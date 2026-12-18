@@ -46,6 +46,26 @@ jobs:
           tool: cargo-nextest,cargo-deny,cargo-machete,typos
       - run: ./dev setup
       - run: ./dev lint
+      # The test of the shared data opens the data of this build with the engine of the last release. A release
+      # without this test does not follow the rules of the shared data, so it has nothing to prove.
+      - name: Download the last release
+        run: |
+          if ! tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName); then
+            echo "::notice::No published release, so no release opens the data of this build"
+            exit 0
+          fi
+          test=crates/engine/tests/engine/release.rs
+          if ! gh api "repos/$GITHUB_REPOSITORY/contents/$test?ref=$tag" --silent; then
+            echo "::notice::The release $tag has no $test, so it does not open the data of this build"
+            exit 0
+          fi
+          folder="$RUNNER_TEMP/last-release"
+          mkdir -p "$folder"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.tar.gz*' --dir "$folder"
+          (cd "$folder" && sha256sum -c ./*.sha256 && tar -xzf ./*.tar.gz)
+          echo "APP_RELEASE_ENGINE=$folder/engine" >>"$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: ./dev test
         env:
           NEXTEST_PROFILE: ci
