@@ -76,6 +76,7 @@ fn a_full_group_loses_its_largest_process() {
     let (mut child, group) = desk.start("x=$(head -c 300000000 /dev/zero | tr '\\000' a); echo $x");
     let status = child.wait().unwrap();
     let stop = group.ended(status.signal() == Some(9)).unwrap();
-    assert_eq!((stop.whole, stop.limit_mb), (true, Some(64)));
+    let events = std::fs::read_to_string(desk.0.folder().unwrap().join("memory.events")).unwrap_or_default();
+    assert_eq!((stop.whole, stop.limit_mb), (true, Some(64)), "the counts of the parent:\n{events}");
     assert_eq!(told.recv_timeout(LONG).unwrap(), stop);
 }
