@@ -47,6 +47,8 @@ jobs:
       - run: ./dev setup
       - run: ./dev lint
       - run: ./dev test
+        env:
+          NEXTEST_PROFILE: ci
       - name: Keep the images that differ
         if: failure()
         uses: actions/upload-artifact@v4

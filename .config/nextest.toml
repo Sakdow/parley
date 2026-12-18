@@ -1,0 +1,3 @@
+# The CI shows each failed test in one run.
+[profile.ci]
+fail-fast = false
