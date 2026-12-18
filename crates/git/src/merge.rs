@@ -33,8 +33,11 @@ impl Git {
         for (name, text) in [("yours", yours), ("base", base), ("theirs", theirs)] {
             fs::write(folder.path().join(name), text).map_err(Error::io("write a temporary file"))?;
         }
+        // Outside a repository, Git reads the configuration files of the user and ignores each `-c` value.
         let mut call = self
             .read(folder.path(), "merge-file")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(["-p", "--quiet", "-L", YOURS, "-L", "base", "-L", THEIRS, "yours", "base", "theirs"]);
         let output = call.run()?;
         let text = lossy(&output.stdout);
