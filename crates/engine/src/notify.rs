@@ -53,7 +53,7 @@ pub async fn remarks(engine: &Shared, id: &PullId, count: u32) {
 
 /// The id of the app gives the desktop its name and its icon.
 fn notification((title, body): &(String, String)) -> notify_rust::Notification {
-    let app = link::app_id(cfg!(debug_assertions));
+    let app = link::app_id(link::dev_build());
     let mut notification = notify_rust::Notification::new();
     notification.appname(&app).icon(&app).summary(title).body(body);
     #[cfg(target_os = "linux")]

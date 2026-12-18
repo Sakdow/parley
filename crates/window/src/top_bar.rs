@@ -4,7 +4,7 @@ use crate::{
     client::{Ask as _, Connection},
     go::{self, CloseWindow, Overlay, Target, TogglePanel, ToggleSidebar},
     keys,
-    shell::{Page, Shell},
+    shell::{Page, Shell, other_name},
 };
 use protocol::Gauge;
 use ui::prelude::*;
@@ -21,10 +21,13 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
     // These pages write their own title.
     let titled = matches!(shell.page(), Page::Reviews | Page::Settings(_) | Page::Faults);
     let (title, subject) = if titled { Default::default() } else { shell.heading(cx) };
-    let broken = match cx.client().read(cx).connection {
-        Connection::Lost => Some("Le moteur redémarre"),
-        Connection::Outdated => Some("L’ancien moteur finit son travail"),
-        Connection::Starting | Connection::Ready => None,
+    let client = cx.client().read(cx);
+    let broken: Option<SharedString> = match (client.connection, client.handover) {
+        (Connection::Lost, _) => Some("Le moteur redémarre".into()),
+        (Connection::Ready, Some(next)) => {
+            Some(format!("{} prend la main après ce travail", other_name(next, cx)).into())
+        }
+        _ => None,
     };
     let toggle = if shell.sidebar_open { "Masquer les fils" } else { "Montrer les fils" };
     div()
@@ -108,6 +111,10 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
         .when_some(broken, |el, text| {
             el.child(
                 div()
+                    .id("engine-state")
+                    .test_support()
+                    .role(accesskit::Role::Status)
+                    .aria_label(text.clone())
                     .row()
                     .flex_none()
                     .gap(px(6.))

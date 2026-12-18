@@ -10,7 +10,7 @@ mod install;
 use client::answers;
 pub use client::{Event, Frames, connect, keep};
 pub use folder::{FOLDER, FOLDER_VARIABLE, app_id, config_folder, log_taken, socket_path, state_folder, take_folders};
-pub use install::{Install, release_number};
+pub use install::{Install, dev_build, release_number};
 
 use interprocess::local_socket::{GenericFilePath, Listener, ListenerOptions, Name, Stream, ToFsName as _};
 use std::{

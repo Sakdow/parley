@@ -67,6 +67,11 @@ pub fn release_number(build: &str) -> Option<Vec<u64>> {
     build.split('.').map(|part| part.parse().ok()).collect()
 }
 
+/// Only the CI gives a release number. Any other build is for development, with its own name, mark and desktop id.
+pub fn dev_build() -> bool {
+    release_number(crate::BUILD).is_none()
+}
+
 #[cfg(unix)]
 fn link_to(target: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)

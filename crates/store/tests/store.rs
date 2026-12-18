@@ -5,9 +5,16 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 use store::{Blobs, Store, limits};
 
+const BUILD: &str = "2026.12.18.1";
+
+/// The columns that the migrations after version 3 add, so a test can bring a database back before them.
+const BEFORE_VERSION_4: &str = "ALTER TABLE object DROP COLUMN build;
+    ALTER TABLE turn DROP COLUMN build;
+    ALTER TABLE step DROP COLUMN build;";
+
 fn open() -> (tempfile::TempDir, Store) {
     let folder = tempfile::tempdir().unwrap();
-    let store = Store::open(folder.path()).unwrap();
+    let store = Store::open(folder.path(), BUILD).unwrap();
     (folder, store)
 }
 
@@ -40,7 +47,7 @@ fn a_new_start_reads_the_same_objects() {
     store.commit(Timestamp(1), None, &changes, &[]).unwrap();
     drop(store);
 
-    let store = Store::open(folder.path()).unwrap();
+    let store = Store::open(folder.path(), BUILD).unwrap();
     let loaded = store.reader().unwrap().load().unwrap();
     assert!(loaded.contains(&Change::Decision(decision("d", &thread))));
     assert!(loaded.contains(&Change::Turn(running)));
@@ -75,7 +82,7 @@ fn effects_stay_until_they_end() {
     let commit = store.commit(Timestamp(1), None, &[], &[json!({ "a": 1 }), json!({ "b": 2 })]).unwrap();
     store.effect_done(commit.effects[0]).unwrap();
     drop(store);
-    let store = Store::open(folder.path()).unwrap();
+    let store = Store::open(folder.path(), BUILD).unwrap();
     assert_eq!(store.pending_effects().unwrap(), [(commit.effects[1], json!({ "b": 2 }))]);
 }
 
@@ -227,7 +234,7 @@ fn a_database_of_version_one_loses_the_objects_that_nothing_reads() {
     let conn = rusqlite::Connection::open(&path).unwrap();
     let id = thread.id.as_str();
     conn.execute_batch(&format!(
-        r#"PRAGMA user_version = 1;
+        r#"{BEFORE_VERSION_4} PRAGMA user_version = 1;
         UPDATE object SET data = CAST(REPLACE(CAST(data AS TEXT), '"subjects":[', '"subjects":["production",') AS BLOB)
             WHERE kind = 'thread';
         INSERT INTO object VALUES ('evidence', 'ev_1', '{id}', CAST('{{}}' AS BLOB));
@@ -237,7 +244,7 @@ fn a_database_of_version_one_loses_the_objects_that_nothing_reads() {
     .unwrap();
     drop(conn);
 
-    let store = Store::open(folder.path()).unwrap();
+    let store = Store::open(folder.path(), BUILD).unwrap();
     let loaded = store.reader().unwrap().load().unwrap();
     assert!(loaded.contains(&Change::Thread(thread)), "an unknown subject is skipped");
     let conn = rusqlite::Connection::open(&path).unwrap();
@@ -255,15 +262,68 @@ fn a_database_of_version_two_gives_its_threads_a_mode_that_exists() {
     drop(store);
     let path = folder.path().join("state.db");
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch(
-        r#"PRAGMA user_version = 2;
+    conn.execute_batch(&format!(
+        r#"{BEFORE_VERSION_4} PRAGMA user_version = 2;
         UPDATE object SET data = CAST(REPLACE(CAST(data AS TEXT), '"mode":"auto"', '"mode":"read_only"') AS BLOB)
             WHERE kind = 'thread';"#,
-    )
+    ))
     .unwrap();
     drop(conn);
 
-    let store = Store::open(folder.path()).unwrap();
+    let store = Store::open(folder.path(), BUILD).unwrap();
     let loaded = store.reader().unwrap().load().unwrap();
     assert!(loaded.contains(&Change::Thread(Thread { mode: Mode::Auto, ..thread })));
+}
+
+/// Sets the data of a row as another program writes it.
+fn written_by_another_program(folder: &std::path::Path, sql: &str) {
+    let conn = rusqlite::Connection::open(folder.join("state.db")).unwrap();
+    conn.execute_batch(sql).unwrap();
+}
+
+fn stored(folder: &std::path::Path, sql: &str) -> (serde_json::Value, Option<String>) {
+    let conn = rusqlite::Connection::open(folder.join("state.db")).unwrap();
+    let (data, build) =
+        conn.query_row(sql, [], |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Option<String>>(1)?))).unwrap();
+    (serde_json::from_slice(&data).unwrap(), build)
+}
+
+#[test]
+fn a_row_of_another_program_keeps_the_fields_that_this_one_does_not_know() {
+    let (folder, mut store) = open();
+    let thread = thread("a");
+    let turn = turn("t1", &thread, 0);
+    store.commit(Timestamp(1), None, &[Change::Thread(thread.clone()), Change::Turn(turn.clone())], &[]).unwrap();
+    let object = "SELECT data, build FROM object WHERE kind = 'thread'";
+    assert_eq!(stored(folder.path(), object).1.as_deref(), Some(BUILD));
+    written_by_another_program(
+        folder.path(),
+        r#"UPDATE object SET build = '2027.1.1.1',
+            data = CAST(json_set(CAST(data AS TEXT), '$.colour', 'blue') AS BLOB) WHERE kind = 'thread';
+        UPDATE turn SET build = '2027.1.1.1', data = CAST(json_set(CAST(data AS TEXT), '$.cost', 3) AS BLOB);"#,
+    );
+
+    let renamed = Thread { title: "Renamed".into(), ..thread };
+    let done = Turn { text: "Done".into(), ..turn };
+    store.commit(Timestamp(2), None, &[Change::Thread(renamed), Change::Turn(done)], &[]).unwrap();
+    let (data, build) = stored(folder.path(), object);
+    assert_eq!((data["title"].as_str(), data["colour"].as_str(), build), (Some("Renamed"), Some("blue"), None));
+    let (data, build) = stored(folder.path(), "SELECT data, build FROM turn");
+    assert_eq!((data["text"].as_str(), data["cost"].as_i64(), build), (Some("Done"), Some(3), None));
+}
+
+#[test]
+fn a_row_that_this_program_cannot_read_is_set_aside() {
+    let (folder, mut store) = open();
+    store.commit(Timestamp(1), None, &[Change::Thread(thread("a"))], &[]).unwrap();
+    written_by_another_program(
+        folder.path(),
+        r#"INSERT INTO object (kind, id, parent, data) VALUES ('thread', 'th_new', 'ws', CAST('{"id":"th_new","kind":{"future":{}}}' AS BLOB));
+        INSERT INTO journal (at, data) VALUES (2, CAST('[{"future":{}}]' AS BLOB));"#,
+    );
+    let reader = store.reader().unwrap();
+    let loaded = reader.load().unwrap();
+    assert_eq!(loaded, [Change::Thread(thread("a"))]);
+    let last = store.last_seq().unwrap();
+    assert_eq!(reader.since(last - 2, last).unwrap(), None, "the window takes the whole state");
 }

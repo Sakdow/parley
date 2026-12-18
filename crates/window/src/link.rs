@@ -18,12 +18,13 @@ pub fn engine(folder: PathBuf, program: PathBuf, cx: &mut App) -> Link {
         let incoming = match event {
             Event::Connected => Incoming::Connected,
             Event::Lost => Incoming::Lost,
-            Event::Outdated => Incoming::Outdated,
+            Event::Handover { build } => Incoming::Handover(build),
+            Event::Elsewhere { build } => Incoming::Elsewhere(build),
             Event::Frame(frame) => Incoming::Frame(frame),
         };
         let _ = sender.try_send(incoming);
     });
-    let last = frames.clone();
+    let (last, claim) = (frames.clone(), frames.clone());
     cx.on_app_quit(move |_| {
         last.send(ToEngine::Windows { count: 0 });
         if !last.settle(LAST_FRAMES) {
@@ -32,7 +33,7 @@ pub fn engine(folder: PathBuf, program: PathBuf, cx: &mut App) -> Link {
         async {}
     })
     .detach();
-    Link { out: Box::new(move |frame| frames.send(frame)), input }
+    Link { out: Box::new(move |frame| frames.send(frame)), input, claim: Box::new(move || claim.claim()) }
 }
 
 struct Clock(#[expect(dead_code, reason = "the task stops when it is dropped")] Task<()>);
@@ -63,5 +64,5 @@ pub fn demo(mut demo: Demo, cx: &mut App) -> Link {
             let _ = sender.try_send(Incoming::Frame(Box::new(answer)));
         }
     };
-    Link { out: Box::new(out), input }
+    Link { out: Box::new(out), input, claim: Box::new(|| {}) }
 }

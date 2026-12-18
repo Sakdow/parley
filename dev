@@ -78,34 +78,34 @@ build() { APP_BUILD="${APP_BUILD:-0.1.0-$(stamp)}" cargo build --quiet --release
 
 cmd_run() { build; exec target/release/window "$@"; }
 
-# The archive of a release: the programs without their debug data, the installer, the launcher and the icons.
+platform() { echo "$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"; }
+
+# The archive of the app: the programs without their debug data, the installer, the launcher and the icons.
+# Only the CI gives a release number. Any other build is Parley Dev, with its own id, so both install side by side.
 cmd_package() {
     sysroot
     export APP_BUILD="${APP_BUILD:-0.1.0-$(stamp)}"
     build
-    local name out program
-    name="$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+    local name out program id=parley
+    [[ "$APP_BUILD" =~ ^[0-9]+(\.[0-9]+)*$ ]] || id=parley-dev
+    name=$(platform)
     out="target/package/$name"
     rm -rf "$out" "target/package/$name.tar.gz"*
     mkdir -p "$out/icons"
     for program in window engine; do strip -o "$out/$program" "target/release/$program"; done
-    cp packaging/linux/install packaging/linux/parley.desktop "$out/"
-    cp packaging/linux/parley.svg packaging/linux/parley-small.svg "$out/icons/"
+    cp packaging/linux/install "packaging/linux/$id.desktop" "$out/"
+    cp "packaging/linux/$id.svg" "packaging/linux/$id-small.svg" "$out/icons/"
     printf '%s\n' "$APP_BUILD" >"$out/VERSION"
+    printf '%s\n' "$id" >"$out/ID"
     tar -C "$out" -czf "target/package/$name.tar.gz" .
     (cd target/package && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")
     step "target/package/$name.tar.gz"
 }
 
-# Installs a build of these sources, as a colleague installs a release. The build for development has its own entry.
+# Installs a build of these sources as Parley Dev, beside the app of the releases. Both use the same data.
 cmd_install() {
     cmd_package
-    "target/package/$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)/install"
-    local data="${XDG_DATA_HOME:-$HOME/.local/share}" size
-    local icons="$data/icons/hicolor"
-    cp packaging/linux/parley-dev.svg "$icons/scalable/apps/parley-dev.svg"
-    for size in 16 24 32; do cp packaging/linux/parley-dev-small.svg "$icons/${size}x$size/apps/parley-dev.svg"; done
-    sed "s|@BIN@|$root/target/debug|" packaging/linux/parley-dev.desktop >"$data/applications/parley-dev.desktop"
+    "target/package/$(platform)/install"
 }
 cmd_demo() { build; exec target/release/window --demo "$@"; }
 # `cargo run` keeps the program in the memory group of the build, so each program starts after its build.
@@ -165,7 +165,7 @@ usage() {
 ./dev fix                corrects what the tools can correct
 ./dev test [crate] [..]  the tests of one crate, or of all crates
 ./dev run                starts the engine if necessary and opens the window
-./dev install            installs a build of these sources, with its icon in the launcher
+./dev install            installs a build of these sources as Parley Dev, beside the app of the releases
 ./dev package            the archive of a release in target/package, as the CI makes it
 ./dev demo [screen]      opens the window on demonstration data, without the engine
 ./dev shot <screen> [f]  draws a screen without a display, writes a PNG

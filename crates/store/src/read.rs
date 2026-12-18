@@ -1,6 +1,6 @@
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use protocol::*;
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, Params, params};
 use serde::de::DeserializeOwned;
 use std::path::Path;
 
@@ -18,8 +18,11 @@ pub struct Found {
     pub excerpt: String,
 }
 
-fn parse<T: DeserializeOwned>(data: &[u8]) -> Result<T> {
-    serde_json::from_slice(data).context("an object of the database is not readable")
+/// `None` for a row that another program wrote in a form that this one does not know. The row stays for that program.
+fn readable<T: DeserializeOwned>(data: &[u8]) -> Option<T> {
+    serde_json::from_slice(data)
+        .inspect_err(|error| tracing::warn!(%error, "a row of another program is set aside"))
+        .ok()
 }
 
 impl Reader {
@@ -58,43 +61,43 @@ impl Reader {
     }
 
     fn rows<T: DeserializeOwned>(&self, sql: &str, wrap: impl Fn(T) -> Change) -> Result<Vec<Change>> {
-        let mut statement = self.conn.prepare(sql)?;
-        let rows = statement.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
-        rows.map(|data| Ok(wrap(parse(&data?)?))).collect()
+        self.read(sql, [], wrap)
     }
 
     fn all<T: DeserializeOwned>(&self, kind: &str, wrap: impl Fn(T) -> Change) -> Result<Vec<Change>> {
-        let mut statement = self.conn.prepare_cached("SELECT data FROM object WHERE kind = ?1 ORDER BY id")?;
-        let rows = statement.query_map([kind], |row| row.get::<_, Vec<u8>>(0))?;
-        rows.map(|data| Ok(wrap(parse(&data?)?))).collect()
+        self.read("SELECT data FROM object WHERE kind = ?1 ORDER BY id", [kind], wrap)
     }
 
     fn children<T: DeserializeOwned>(&self, kind: &str, parent: &str) -> Result<Vec<T>> {
-        let mut statement =
-            self.conn.prepare_cached("SELECT data FROM object WHERE parent = ?2 AND kind = ?1 ORDER BY id")?;
-        let rows = statement.query_map([kind, parent], |row| row.get::<_, Vec<u8>>(0))?;
-        rows.map(|data| parse(&data?)).collect()
+        self.read("SELECT data FROM object WHERE parent = ?2 AND kind = ?1 ORDER BY id", [kind, parent], |t| t)
+    }
+
+    /// The readable rows of a query whose first column is the data.
+    fn read<T: DeserializeOwned, U>(&self, sql: &str, params: impl Params, wrap: impl Fn(T) -> U) -> Result<Vec<U>> {
+        let mut statement = self.conn.prepare_cached(sql)?;
+        let rows = statement.query_map(params, |row| row.get::<_, Vec<u8>>(0))?;
+        let mut found = Vec::new();
+        for data in rows {
+            found.extend(readable(&data?).map(&wrap));
+        }
+        Ok(found)
     }
 
     /// `limit` turns before `before`, or the last ones, with all their steps and the objects of the thread.
     #[tracing::instrument(skip_all, fields(limit))]
     pub fn thread_page(&self, thread: Thread, before: Option<u32>, limit: u32) -> Result<ThreadPage> {
         let id = thread.id.as_str().to_string();
-        let mut turns: Vec<Turn> = self
-            .conn
-            .prepare_cached("SELECT data FROM turn WHERE thread = ?1 AND idx < ?2 ORDER BY idx DESC LIMIT ?3")?
-            .query_map(params![id, before.unwrap_or(u32::MAX), limit + 1], |row| row.get::<_, Vec<u8>>(0))?
-            .map(|data| parse(&data?))
-            .collect::<Result<_>>()?;
+        let mut turns: Vec<Turn> = self.read(
+            "SELECT data FROM turn WHERE thread = ?1 AND idx < ?2 ORDER BY idx DESC LIMIT ?3",
+            params![id, before.unwrap_or(u32::MAX), limit + 1],
+            |turn| turn,
+        )?;
         let more = turns.len() > limit as usize;
         turns.truncate(limit as usize);
         turns.reverse();
         let mut steps = Vec::new();
         for turn in &turns {
-            let mut statement = self.conn.prepare_cached("SELECT data FROM step WHERE turn = ?1 ORDER BY idx")?;
-            for data in statement.query_map([turn.id.as_str()], |row| row.get::<_, Vec<u8>>(0))? {
-                steps.push(parse(&data?)?);
-            }
+            steps.extend(self.read("SELECT data FROM step WHERE turn = ?1 ORDER BY idx", [turn.id.as_str()], |s| s)?);
         }
         let mut pulls: Vec<String> = thread.pulls().map(|p| p.as_str().to_string()).collect();
         if let ThreadKind::Review { pull } = &thread.kind
@@ -123,15 +126,11 @@ impl Reader {
     }
 
     pub fn turn(&self, id: &TurnId) -> Result<Option<Turn>> {
-        use rusqlite::OptionalExtension as _;
-        self.conn
-            .query_row("SELECT data FROM turn WHERE id = ?1", [id.as_str()], |row| row.get::<_, Vec<u8>>(0))
-            .optional()?
-            .map(|data| parse(&data))
-            .transpose()
+        Ok(self.read("SELECT data FROM turn WHERE id = ?1", [id.as_str()], |turn| turn)?.pop())
     }
 
-    /// The changes after `seq`. `None` if the journal does not go back to it.
+    /// The changes after `seq`. `None` if the journal does not go back to it, or if it holds changes of another program
+    /// that this one cannot read.
     pub fn since(&self, seq: u64, last: u64) -> Result<Option<Vec<Entry>>> {
         if seq == last {
             return Ok(Some(Vec::new()));
@@ -142,12 +141,13 @@ impl Reader {
         }
         let mut statement = self.conn.prepare_cached("SELECT seq, data FROM journal WHERE seq > ?1 ORDER BY seq")?;
         let rows = statement.query_map([seq as i64], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)))?;
-        rows.map(|row| {
+        let mut entries = Vec::new();
+        for row in rows {
             let (seq, data) = row?;
-            Ok((seq as u64, parse(&data)?))
-        })
-        .collect::<Result<_>>()
-        .map(Some)
+            let Some(changes) = readable(&data) else { return Ok(None) };
+            entries.push((seq as u64, changes));
+        }
+        Ok(Some(entries))
     }
 
     /// Threads whose title, messages or answers contain all the words. The last word can be incomplete.

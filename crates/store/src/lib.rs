@@ -5,6 +5,7 @@
 //! lets a window catch up. The objects are the truth.
 
 mod blob;
+mod foreign;
 pub mod limits;
 mod read;
 mod schema;
@@ -14,7 +15,8 @@ pub use read::{Entry, Found, Reader};
 
 use anyhow::{Context as _, Result};
 use protocol::{wire::encode, *};
-use rusqlite::{Connection, OptionalExtension as _, params};
+use rusqlite::{Connection, OptionalExtension as _, Params, params};
+use serde::{Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
 
 const DATABASE: &str = "state.db";
@@ -22,6 +24,8 @@ const DATABASE: &str = "state.db";
 pub struct Store {
     conn: Connection,
     path: PathBuf,
+    /// The program that writes. A row of another program keeps the fields that this one does not know.
+    build: String,
 }
 
 /// What a transaction gives back.
@@ -41,14 +45,14 @@ pub struct Purged {
 }
 
 impl Store {
-    /// Opens the database of a folder, or makes it.
+    /// Opens the database of a folder, or makes it. `build` names the program that writes.
     #[tracing::instrument(skip_all)]
-    pub fn open(folder: &Path) -> Result<Self> {
+    pub fn open(folder: &Path, build: &str) -> Result<Self> {
         std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
         let path = folder.join(DATABASE);
         let mut conn = Connection::open(&path).with_context(|| format!("cannot open {}", path.display()))?;
         schema::prepare(&mut conn)?;
-        Ok(Self { conn, path })
+        Ok(Self { conn, path, build: build.into() })
     }
 
     pub fn path(&self) -> &Path {
@@ -79,7 +83,7 @@ impl Store {
     ) -> Result<Commit> {
         let tx = self.conn.transaction()?;
         for change in changes {
-            write(&tx, change)?;
+            write(&tx, &self.build, change)?;
         }
         let mut commit = Commit { seq: 0, effects: Vec::with_capacity(effects.len()) };
         if !changes.is_empty() {
@@ -139,24 +143,20 @@ impl Store {
     }
 }
 
-fn write(tx: &Connection, change: &Change) -> Result<()> {
-    let object = |kind: &str, id: &str, parent: &str, data: Vec<u8>| -> Result<()> {
-        tx.prepare_cached("INSERT OR REPLACE INTO object (kind, id, parent, data) VALUES (?1, ?2, ?3, ?4)")?
-            .execute(params![kind, id, parent, data])?;
-        Ok(())
-    };
+fn write(tx: &Connection, build: &str, change: &Change) -> Result<()> {
+    let object = |kind: &str, id: &str, parent: &str, value: &dyn Object| value.put(tx, build, kind, id, parent);
     let gone = |kind: &str, id: &str| -> Result<()> {
         tx.prepare_cached("DELETE FROM object WHERE kind = ?1 AND id = ?2")?.execute([kind, id])?;
         Ok(())
     };
     match change {
-        Change::Workspace(w) => object("workspace", w.id.as_str(), "", encode(w)),
+        Change::Workspace(w) => object("workspace", w.id.as_str(), "", w),
         Change::WorkspaceGone(id) => gone("workspace", id.as_str()),
-        Change::Repo(r) => object("repo", r.id.as_str(), "", encode(r)),
+        Change::Repo(r) => object("repo", r.id.as_str(), "", r),
         Change::RepoGone(id) => gone("repo", id.as_str()),
-        Change::Settings(s) => object("settings", "settings", "", encode(s)),
+        Change::Settings(s) => object("settings", "settings", "", s),
         Change::Thread(t) => {
-            object("thread", t.id.as_str(), t.workspace.as_str(), encode(t))?;
+            object("thread", t.id.as_str(), t.workspace.as_str(), t)?;
             index_text(tx, t.id.as_str(), t.id.as_str(), &t.title)
         }
         Change::ThreadGone(id) => {
@@ -173,17 +173,22 @@ fn write(tx: &Connection, change: &Change) -> Result<()> {
             Ok(())
         }
         Change::Turn(t) => {
-            tx.prepare_cached("INSERT OR REPLACE INTO turn (id, thread, idx, open, data) VALUES (?1, ?2, ?3, ?4, ?5)")?
-                .execute(params![t.id.as_str(), t.thread.as_str(), t.index, t.state.is_open(), encode(t)])?;
+            let old = foreign_data(tx, "turn", "id = ?2", params![build, t.id.as_str()])?;
+            let (data, by) = keeping(t, old, build)?;
+            tx.prepare_cached(
+                "INSERT OR REPLACE INTO turn (id, thread, idx, open, data, build) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?
+            .execute(params![t.id.as_str(), t.thread.as_str(), t.index, t.state.is_open(), data, by])?;
             index_text(tx, t.id.as_str(), t.thread.as_str(), &t.text)
         }
         Change::Step(s) => {
             let open = matches!(&s.body, StepBody::Tool(t) if t.state == ToolState::Running);
-            let data = encode(&within_limit(s));
+            let old = foreign_data(tx, "step", "id = ?2", params![build, s.id.as_str()])?;
+            let (data, by) = keeping(&*within_limit(s), old, build)?;
             tx.prepare_cached(
-                "INSERT OR REPLACE INTO step (id, thread, turn, idx, open, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT OR REPLACE INTO step (id, thread, turn, idx, open, data, build) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?
-            .execute(params![s.id.as_str(), s.thread.as_str(), s.turn.as_str(), s.index, open, data])?;
+            .execute(params![s.id.as_str(), s.thread.as_str(), s.turn.as_str(), s.index, open, data, by])?;
             match &s.body {
                 StepBody::Say { text, .. } => index_text(tx, s.id.as_str(), s.thread.as_str(), text),
                 _ => Ok(()),
@@ -192,23 +197,59 @@ fn write(tx: &Connection, change: &Change) -> Result<()> {
         Change::Decision(d) => {
             let kind = if d.is_open() { "decision" } else { "decision_closed" };
             gone(if d.is_open() { "decision_closed" } else { "decision" }, d.id.as_str())?;
-            object(kind, d.id.as_str(), d.thread.as_ref().map_or("", ThreadId::as_str), encode(d))
+            object(kind, d.id.as_str(), d.thread.as_ref().map_or("", ThreadId::as_str), d)
         }
-        Change::Checkpoint(c) => object("checkpoint", c.id.as_str(), c.thread.as_str(), encode(c)),
+        Change::Checkpoint(c) => object("checkpoint", c.id.as_str(), c.thread.as_str(), c),
         Change::CheckpointGone(id) => gone("checkpoint", id.as_str()),
-        Change::Pull(p) => object("pull", p.id.as_str(), "", encode(p)),
+        Change::Pull(p) => object("pull", p.id.as_str(), "", p),
         Change::PullGone(id) => {
             tx.prepare_cached("DELETE FROM object WHERE parent = ?1")?.execute([id.as_str()])?;
             gone("pull", id.as_str())
         }
-        Change::Objective(o) => object("objective", o.id.as_str(), o.pull.as_str(), encode(o)),
-        Change::Message(m) => object("message", m.id.as_str(), m.pull.as_str(), encode(m)),
-        Change::Template(key, t) => object("template", key, "", encode(t)),
+        Change::Objective(o) => object("objective", o.id.as_str(), o.pull.as_str(), o),
+        Change::Message(m) => object("message", m.id.as_str(), m.pull.as_str(), m),
+        Change::Template(key, t) => object("template", key, "", t),
         Change::TemplateGone(key) => gone("template", key),
-        Change::Fault(f) => object("fault", f.id.as_str(), "", encode(f)),
+        Change::Fault(f) => object("fault", f.id.as_str(), "", f),
         Change::FaultGone(id) => gone("fault", id.as_str()),
-        Change::Delivery(d) => object("delivery", d.id.as_str(), d.thread.as_str(), encode(d)),
+        Change::Delivery(d) => object("delivery", d.id.as_str(), d.thread.as_str(), d),
     }
+}
+
+/// A value of the `object` table.
+trait Object {
+    fn put(&self, tx: &Connection, build: &str, kind: &str, id: &str, parent: &str) -> Result<()>;
+}
+
+impl<T: Serialize + DeserializeOwned> Object for T {
+    fn put(&self, tx: &Connection, build: &str, kind: &str, id: &str, parent: &str) -> Result<()> {
+        let old = foreign_data(tx, "object", "kind = ?2 AND id = ?3", params![build, kind, id])?;
+        let (data, by) = keeping(self, old, build)?;
+        tx.prepare_cached("INSERT OR REPLACE INTO object (kind, id, parent, data, build) VALUES (?1, ?2, ?3, ?4, ?5)")?
+            .execute(params![kind, id, parent, data, by])?;
+        Ok(())
+    }
+}
+
+/// The data of a row that another program wrote last. `?1` is the build of this one.
+fn foreign_data(tx: &Connection, table: &str, row: &str, params: impl Params) -> Result<Option<Vec<u8>>> {
+    let sql = format!("SELECT CASE WHEN build IS ?1 THEN NULL ELSE data END FROM {table} WHERE {row}");
+    let found = tx.prepare_cached(&sql)?.query_row(params, |row| row.get::<_, Option<Vec<u8>>>(0)).optional()?;
+    Ok(found.flatten())
+}
+
+/// The data of `value` and the program that knows all of it. A row that keeps fields of another program has no
+/// such program, so the next write looks at it again.
+fn keeping<'a, T: Serialize + DeserializeOwned>(
+    value: &T,
+    old: Option<Vec<u8>>,
+    build: &'a str,
+) -> Result<(Vec<u8>, Option<&'a str>)> {
+    let unknown = old.map(|old| foreign::unknown::<T>(&old)).unwrap_or_default();
+    if unknown.is_empty() {
+        return Ok((encode(value), Some(build)));
+    }
+    Ok((foreign::with(value, unknown)?, None))
 }
 
 /// Keeps a text for the search. One entry for each object, so a new version replaces the old one.

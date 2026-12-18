@@ -2,11 +2,11 @@
 
 use super::{Page, Screen};
 use crate::{
-    client::Ask as _,
+    client::{Ask as _, Incoming},
     go::{Go, Open, Overlay, Quit, Section, Target},
 };
 use demo::{Demo, Twist};
-use protocol::{ClaudeHealth, Command, LanguageState, Query, Refusal, RefusalCode, Reply};
+use protocol::{ClaudeHealth, Command, LanguageState, Live, Query, Refusal, RefusalCode, Reply, wire::FromEngine};
 use stage::Stage;
 use std::time::Duration;
 use ui::prelude::{Action, ElementId};
@@ -89,6 +89,12 @@ pub fn all() -> Vec<Screen> {
             stage.press("delete");
             stage.wait(LOAD);
         }),
+        code("elsewhere", |stage| from_link(stage, Incoming::Elsewhere(OTHER_BUILD.into()))),
+        code("elsewhere-ends", |stage| from_link(stage, Incoming::Handover(OTHER_BUILD.into()))),
+        code("handover", |stage| {
+            let live = Live::Handover { to: OTHER_BUILD.into() };
+            from_link(stage, Incoming::Frame(Box::new(FromEngine::Live(live))));
+        }),
         code("unsaved", |stage| {
             unsaved(stage);
             stage.in_window(|window, cx| window.dispatch_action(Box::new(Quit), cx));
@@ -103,6 +109,16 @@ pub fn all() -> Vec<Screen> {
             stage.wait(LOAD);
         }),
     ]
+}
+
+/// A build of development that shares the data of the app.
+const OTHER_BUILD: &str = "0.1.0-dev";
+
+/// What the link of the window says when another build has the data.
+fn from_link(stage: &mut Stage, incoming: Incoming) {
+    stage.wait(LOAD);
+    stage.update(|cx| cx.client().update(cx, |client, cx| client.receive(vec![incoming], cx)));
+    stage.wait(PAUSE);
 }
 
 /// Puts the cursor of the tree on a row.

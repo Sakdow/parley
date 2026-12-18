@@ -130,10 +130,40 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 
 A repository of a thread can be a worktree. Its identifier is then `repo~thread`. `RepoId::base` gives the repository.
 
-## Two builds at the same time
+## Parley and Parley Dev
 
-The window and the engine carry the same build name. If a window finds an engine of another build, it asks this engine
-to stop after its work, then starts its own. If the protocol is also another one, the window waits for this end.
+A build of the CI has a release number and is Parley. Any other build is Parley Dev, with its own name, mark and entry
+in the dock. `./dev install` installs Parley Dev beside Parley. Both apps use the same state folder and the same
+settings, so a test of the sources works on the real threads (decision [019](decisions/019-two-apps-share-the-data.md)).
+
+### One engine at a time
+
+A window talks only to an engine of its own build. The last window that opens takes the data:
+
+1. The window finds the engine of the other build. It asks this engine to stop after the turns that run.
+2. The windows of that engine show « Parley Dev prend la main après ce travail » in the top bar.
+3. When the turns end, the engine stops. The new window starts its own engine.
+4. The windows of the other build cover their page with « Parley Dev utilise tes données » and a button
+   « Reprendre ici ». A click takes the data back in the same way.
+5. When the other app ends, these windows take the data back by themselves.
+
+The `link` crate does this work in `Owner`, with a probe that is a `Tool` client. The engine tells its windows which
+build takes the data with `Live::Handover`.
+
+### Data that two versions share
+
+Parley and Parley Dev can be two different versions. Each one keeps what it does not know:
+
+| Data | Rule |
+|---|---|
+| Settings file | A line that the program does not know stays in the file. A renamed setting is in the table `RENAMED`: the program reads the new name, else the old one, and writes both |
+| Objects, turns and steps | A program that writes a row again keeps the fields that another program added. The column `build` says which program knows all the fields of a row |
+| A row that a program cannot read | The program sets it aside and starts. The row stays for the other program |
+| Journal and effects | A program does not run an effect that it cannot read. A window that finds such an entry in the journal takes the whole state |
+| Schema | Each migration says if an older program can still use the database. The table `reader` keeps the oldest migration that a program must know |
+
+The CI opens the data of each new build with the engine of the last published release. The test is
+`crates/engine/tests/engine/release.rs`.
 
 ## Releases and updates
 
@@ -143,12 +173,13 @@ one folder for each version, and a link `current` to the version that the launch
 ```text
 ~/.local/share/parley/versions/<version>/   window, engine, install, icons
 ~/.local/share/parley/current               -> versions/<version>
+~/.local/share/parley-dev/...               the same for Parley Dev
 ```
 
 The engine of an installed app looks at the latest release every `update.check_hours`. It downloads the archive, checks
 its SHA-256, unpacks it beside the current version and moves the link. The next launch opens the new version. The
-engine keeps the running version and the new one, and deletes the others. A build without a release number, such as a
-build for development, never updates itself.
+engine and the installer keep the running version and the new one, and delete the others. Parley Dev never updates
+itself.
 
 Before a migration of the database, the store keeps a copy of it as `state-v<version>.db`.
 

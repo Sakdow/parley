@@ -12,6 +12,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     time::Duration,
 };
+use ui::Edition;
 
 /// What the screens hear. A view draws again only for the news that touch it.
 #[derive(Debug, Clone)]
@@ -29,8 +30,15 @@ pub enum Connection {
     Starting,
     Ready,
     Lost,
-    /// The engine of the last version ends its work, then the new one starts.
-    Outdated,
+    /// The engine of another build ends its work, then this window starts its own.
+    Handover(Edition),
+    /// The engine of another build has the data. [`Client::claim`] takes them back.
+    Elsewhere(Edition),
+}
+
+/// Only the CI gives a release number.
+pub fn edition_of(build: &str) -> Edition {
+    if ::link::release_number(build).is_some() { Edition::Release } else { Edition::Dev }
 }
 
 /// Frames to the engine, and the frames that come back. The link has a thread of its own.
@@ -38,6 +46,7 @@ pub enum Connection {
 pub struct Link {
     pub out: Box<dyn Fn(ToEngine)>,
     pub input: async_channel::Receiver<Incoming>,
+    pub claim: Box<dyn Fn()>,
 }
 
 /// What a window needs before it can show a page: the state, and the thread that it opens on. The link sends it, so
@@ -52,7 +61,8 @@ pub enum Incoming {
     Frame(Box<FromEngine>),
     Connected,
     Lost,
-    Outdated,
+    Handover(String),
+    Elsewhere(String),
 }
 
 type Waiting<T> = async_channel::Sender<Result<T, Refusal>>;
@@ -67,7 +77,10 @@ pub struct Client {
     /// A fixed time, so that an image is always the same.
     pub clock: Option<Timestamp>,
     pub zone: TimeZone,
+    /// The build that takes the data when the engine ends the turns that run.
+    pub handover: Option<Edition>,
     out: Box<dyn Fn(ToEngine)>,
+    claim: Box<dyn Fn()>,
     focused: bool,
     /// The windows of this program.
     windows: u32,
@@ -165,7 +178,9 @@ impl Client {
                 live: LiveState::default(),
                 clock,
                 zone,
+                handover: None,
                 out: link.out,
+                claim: link.claim,
                 focused: false,
                 windows: 0,
                 memory: None,
@@ -184,13 +199,14 @@ impl Client {
     }
 
     #[tracing::instrument(skip_all, fields(frames = batch.len()))]
-    fn receive(&mut self, batch: Vec<Incoming>, cx: &mut Context<Self>) {
+    pub(crate) fn receive(&mut self, batch: Vec<Incoming>, cx: &mut Context<Self>) {
         let mut touched: Vec<Touch> = Vec::new();
         for incoming in batch {
             match incoming {
                 Incoming::Connected => {
                     startup::mark(Step::Connected);
                     self.connection = Connection::Ready;
+                    self.handover = None;
                     (self.out)(ToEngine::Focus { active: self.focused });
                     (self.out)(ToEngine::Windows { count: self.windows });
                     if let Some(memory) = self.memory.clone() {
@@ -209,8 +225,12 @@ impl Client {
                     self.quiet.clear();
                     cx.emit(News::Connection);
                 }
-                Incoming::Outdated => {
-                    self.connection = Connection::Outdated;
+                Incoming::Handover(build) => {
+                    self.connection = Connection::Handover(edition_of(&build));
+                    cx.emit(News::Connection);
+                }
+                Incoming::Elsewhere(build) => {
+                    self.connection = Connection::Elsewhere(edition_of(&build));
                     cx.emit(News::Connection);
                 }
                 Incoming::Frame(frame) => self.frame(*frame, &mut touched, cx),
@@ -235,6 +255,10 @@ impl Client {
                 self.replica.seq = seq;
             }
             FromEngine::Live(live) => {
+                if let Live::Handover { to } = &live {
+                    self.handover = Some(edition_of(to));
+                    cx.emit(News::Connection);
+                }
                 if let Some(thread) = self.replica.apply_live(&live) {
                     touch(thread);
                 }
@@ -328,6 +352,11 @@ impl Client {
             }
             _ => {}
         }
+    }
+
+    /// Takes the data back from the engine of another build.
+    pub fn claim(&self) {
+        (self.claim)();
     }
 
     /// A window of this program opens, or closes when `opened` is false.

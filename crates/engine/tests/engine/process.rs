@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use fake_claude::Scenario;
-use protocol::wire::ToEngine;
+use protocol::{Live, wire::ToEngine};
 use std::{
     fs,
     io::Write as _,
@@ -33,7 +33,19 @@ fn the_commands_of_the_program_answer() {
 fn a_window_can_stop_the_engine_when_it_has_no_work() {
     let mut app = App::new(Scenario::new());
     let mut window = app.window();
-    window.tell(ToEngine::Shutdown { when_idle: true });
+    window.tell(ToEngine::Shutdown { when_idle: true, by: None });
+    assert!(app.ends());
+}
+
+#[test]
+fn the_windows_hear_which_build_takes_the_data() {
+    let mut app = App::new(Scenario::new());
+    let mut window = app.window();
+    let mut other = app.window();
+    other.tell(ToEngine::Shutdown { when_idle: true, by: Some("2026.12.18.9".into()) });
+    window.until("the build that takes the data", |window| {
+        window.live.iter().find(|live| matches!(live, Live::Handover { to } if to == "2026.12.18.9")).map(drop)
+    });
     assert!(app.ends());
 }
 

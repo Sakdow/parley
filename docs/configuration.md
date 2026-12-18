@@ -22,6 +22,9 @@ The app writes this guide in the folder of the settings. Claude reads it when yo
 
 If a repository has no forge, its folder is `repos/<name>`.
 
+Parley and Parley Dev read the same folder. A line that one app does not know stays in the file. If a setting has a new
+name, the file keeps it under the old name too, so an older app reads it.
+
 ## The texts
 
 A text is a file in Markdown. To change one, write your own file with its key. To get the original text back, delete the

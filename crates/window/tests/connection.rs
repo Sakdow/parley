@@ -34,7 +34,7 @@ fn what_the_window_asks_before_the_connection_waits_for_it() {
     let (engine, input) = async_channel::unbounded();
     let sent = Rc::new(RefCell::new(Vec::new()));
     let frames = sent.clone();
-    let link = Link { out: Box::new(move |frame| frames.borrow_mut().push(frame)), input };
+    let link = Link { out: Box::new(move |frame| frames.borrow_mut().push(frame)), input, claim: Box::new(|| {}) };
     stage.update(|cx| {
         Client::install(link, None, jiff::tz::TimeZone::UTC, cx);
         window::open_window(None, None, cx);
@@ -66,7 +66,7 @@ fn the_first_frame_shows_what_the_engine_sent_while_the_window_opened() {
     let (engine, input) = async_channel::unbounded();
     let sent = Rc::new(RefCell::new(Vec::new()));
     let frames = sent.clone();
-    let link = Link { out: Box::new(move |frame| frames.borrow_mut().push(frame)), input };
+    let link = Link { out: Box::new(move |frame| frames.borrow_mut().push(frame)), input, claim: Box::new(|| {}) };
     stage.update(|cx| Client::install(link, None, jiff::tz::TimeZone::UTC, cx));
     let mut demo = Demo::new();
     engine.try_send(Incoming::Connected).expect("the window listens");

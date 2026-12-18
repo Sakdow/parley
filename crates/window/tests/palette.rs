@@ -113,7 +113,14 @@ impl Slow {
                 kept.borrow_mut().push((id, text));
             }
         };
-        stage.update(|cx| Client::install(Link { out: Box::new(out), input }, Some(demo::NOW), TimeZone::UTC, cx));
+        stage.update(|cx| {
+            Client::install(
+                Link { out: Box::new(out), input, claim: Box::new(|| {}) },
+                Some(demo::NOW),
+                TimeZone::UTC,
+                cx,
+            )
+        });
         answers.try_send(Incoming::Connected).expect("the window listens");
         stage.settle();
         Self { asked, answers }

@@ -48,6 +48,9 @@ pub enum ToEngine {
     Shutdown {
         /// Waits for the end of the turns that run.
         when_idle: bool,
+        /// The build of the window that takes the data after this engine. The windows of the engine say it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
     },
 }
 
@@ -197,11 +200,11 @@ mod tests {
 
     #[test]
     fn read_gives_one_frame_at_a_time() {
-        let mut bytes = encode(&ToEngine::Shutdown { when_idle: true });
+        let mut bytes = encode(&ToEngine::Shutdown { when_idle: true, by: None });
         bytes.extend(encode(&ToEngine::Follow { seq: 2 }));
         let mut input = io::Cursor::new(bytes);
         let mut line = Vec::new();
-        assert_eq!(read(&mut input, &mut line).unwrap(), Some(ToEngine::Shutdown { when_idle: true }));
+        assert_eq!(read(&mut input, &mut line).unwrap(), Some(ToEngine::Shutdown { when_idle: true, by: None }));
         assert_eq!(read(&mut input, &mut line).unwrap(), Some(ToEngine::Follow { seq: 2 }));
         assert_eq!(read::<ToEngine>(&mut input, &mut line).unwrap(), None);
     }

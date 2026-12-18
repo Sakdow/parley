@@ -26,7 +26,7 @@ pub fn ask(folder: &Path, query: Query) -> Result<Reply> {
 
 pub fn stop(folder: &Path, when_idle: bool) -> Result<()> {
     let (_reader, mut writer) = link::connect(folder, ClientKind::Tool)?;
-    Ok(wire::write(&mut writer, &ToEngine::Shutdown { when_idle })?)
+    Ok(wire::write(&mut writer, &ToEngine::Shutdown { when_idle, by: None })?)
 }
 
 /// One line for each check. `false` if one of them blocks the app.

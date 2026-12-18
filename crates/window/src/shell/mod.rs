@@ -2,6 +2,7 @@
 
 mod actions;
 mod draw;
+mod elsewhere;
 mod leave;
 
 use crate::{
@@ -19,6 +20,7 @@ use crate::{
     toasts::Toasts,
     welcome::WelcomePage,
 };
+pub use elsewhere::other_name;
 pub use leave::leave;
 use protocol::{Live, PullId, ShowTarget, ThreadId, WorkspaceId, replica::Touch};
 use std::time::Duration;

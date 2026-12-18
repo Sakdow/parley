@@ -57,7 +57,7 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
         Err(error) if error.kind() == io::ErrorKind::AddrInUse => return Ok(false),
         Err(error) => return Err(error).context("cannot open the socket"),
     };
-    let store = Store::open(&options.folder)?;
+    let store = Store::open(&options.folder, &options.build)?;
     let readers = engine::Readers { path: store.path().to_path_buf(), free: Default::default() };
     let (hub, known) = (Arc::<hub::Hub>::default(), Arc::new(known::Known::open(&options.folder)));
     let state = Arc::default();

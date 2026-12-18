@@ -88,11 +88,24 @@ You need Linux, [Rust](https://rustup.rs), Git and Claude Code. Rustup installs 
 | Command | What it does |
 |---|---|
 | `./dev demo` | Opens the app on false data, without Claude Code and without a change on the computer |
-| `./dev install` | Installs a build of your sources. This build does not update itself |
+| `./dev install` | Installs a build of your sources as Parley Dev, beside Parley. Both use the same settings and threads. Parley Dev does not update itself |
 | `./dev package` | Makes the archive of a release in `target/package`, as the CI does |
 | `./dev` | Lists all the commands |
 
 The app is not tested on macOS yet.
+
+### Parley Dev and Parley
+
+Parley Dev has its own mark and its own entry in the dock. It uses your real threads and settings. One app at a time
+works on them:
+
+- The app that you open last takes the data. The other app ends its turns that run, then stops.
+- The windows of the other app say which app took the data. Click « Reprendre ici » to take it back.
+- When you close one app, the other one takes the data back by itself.
+
+The two apps can be two versions. A new build keeps the fields and the settings that it does not know, and the CI checks
+that the last release opens the data of each new build. The rules for a change of the data are in
+[CLAUDE.md](CLAUDE.md).
 
 ## Release
 
@@ -100,7 +113,7 @@ Each push on `main` makes a release. You have nothing to set up: the CI uses the
 
 The workflow is in [.github/workflows/main.yml](.github/workflows/main.yml). It does these steps:
 
-1. It runs the lint and the tests on Ubuntu 22.04.
+1. It runs the lint and the tests on Ubuntu 22.04. One test opens the data of the new build with the last release.
 2. At the same time, it builds the archive and puts it in a draft release.
 3. If the checks pass, the draft becomes the latest release. If they fail, the CI deletes the draft.
 

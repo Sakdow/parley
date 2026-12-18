@@ -11,6 +11,7 @@ mod failures;
 mod maintain;
 mod memory;
 mod process;
+mod release;
 mod remote;
 mod reviews;
 mod threads;

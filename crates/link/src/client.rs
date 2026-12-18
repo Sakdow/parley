@@ -1,13 +1,16 @@
 use crate::{BUILD, Reader, Writer, folder, name, socket_path, split};
 use interprocess::local_socket::{Stream, prelude::*};
-use protocol::wire::{self, ClientKind, FromEngine, ToEngine, VERSION};
+use protocol::{
+    Live,
+    wire::{self, ClientKind, FromEngine, ToEngine, VERSION},
+};
 use std::{
     io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Sender},
     },
     thread,
@@ -24,25 +27,44 @@ pub enum Event {
     Connected,
     Frame(Box<FromEngine>),
     Lost,
-    /// An engine of another version ends its work. The connection comes with the next engine.
-    Outdated,
+    /// The engine of `build` ends its work for this program. Then this program starts its own engine.
+    Handover {
+        build: String,
+    },
+    /// The engine of `build` has the data. [`Frames::claim`] takes them back.
+    Elsewhere {
+        build: String,
+    },
+}
+
+/// What an engine says first.
+struct Welcome {
+    version: u32,
+    build: String,
+}
+
+impl Welcome {
+    fn ours(&self) -> bool {
+        self.version == VERSION && self.build == BUILD
+    }
 }
 
 /// Opens one connection and says hello. It does not start the engine.
 pub fn connect(folder: &Path, client: ClientKind) -> io::Result<(Reader, Writer)> {
-    hello(folder, client).map(|(reader, writer, _)| (reader, writer))
+    let (reader, writer, welcome) = hello(folder, client)?;
+    if welcome.version != VERSION {
+        let reason = format!("the engine speaks version {}", welcome.version);
+        return Err(io::Error::new(io::ErrorKind::Unsupported, reason));
+    }
+    Ok((reader, writer))
 }
 
-/// The last value is the build of the engine.
-fn hello(folder: &Path, client: ClientKind) -> io::Result<(Reader, Writer, String)> {
+fn hello(folder: &Path, client: ClientKind) -> io::Result<(Reader, Writer, Welcome)> {
     let path = socket_path(folder);
     let (mut reader, mut writer) = split(Stream::connect(name(&path)?)?);
     wire::write(&mut writer, &ToEngine::Hello { version: VERSION, client })?;
     match wire::read(&mut reader, &mut Vec::new())? {
-        Some(FromEngine::Welcome { version: VERSION, engine, .. }) => Ok((reader, writer, engine)),
-        Some(FromEngine::Welcome { version, .. }) => {
-            Err(io::Error::new(io::ErrorKind::Unsupported, format!("the engine speaks version {version}")))
-        }
+        Some(FromEngine::Welcome { version, engine, .. }) => Ok((reader, writer, Welcome { version, build: engine })),
         _ => Err(io::ErrorKind::ConnectionAborted.into()),
     }
 }
@@ -58,12 +80,10 @@ pub(crate) fn answers(folder: &Path, limit: Duration) -> bool {
         && matches!(wire::read(&mut reader, &mut Vec::new()), Ok(Some(FromEngine::Welcome { .. })))
 }
 
-/// Asks an engine of another version to stop after the turns that run.
+/// Asks the engine of another build to stop after the turns that run, so that this build takes the data.
 fn retire(folder: &Path) -> io::Result<()> {
-    let (mut reader, mut writer) = split(Stream::connect(name(&socket_path(folder))?)?);
-    wire::write(&mut writer, &ToEngine::Hello { version: VERSION, client: ClientKind::Window })?;
-    wire::read::<FromEngine>(&mut reader, &mut Vec::new())?;
-    wire::write(&mut writer, &ToEngine::Shutdown { when_idle: true })
+    let (_reader, mut writer, _) = hello(folder, ClientKind::Tool)?;
+    wire::write(&mut writer, &ToEngine::Shutdown { when_idle: true, by: Some(BUILD.into()) })
 }
 
 /// The frames for the engine. A clone sends to the same connection.
@@ -72,9 +92,15 @@ pub struct Frames {
     sender: Sender<ToEngine>,
     /// The frames that are sent and not written yet.
     waiting: Arc<AtomicUsize>,
+    claim: Arc<AtomicBool>,
 }
 
 impl Frames {
+    /// Takes the data back from the engine of another build. It stops after the turns that run.
+    pub fn claim(&self) {
+        self.claim.store(true, Ordering::Release);
+    }
+
     pub fn send(&self, frame: ToEngine) {
         self.waiting.fetch_add(1, Ordering::AcqRel);
         if self.sender.send(frame).is_err() {
@@ -124,17 +150,25 @@ pub fn keep(
             written.fetch_sub(1, Ordering::AcqRel);
         }
     });
+    let claim = Arc::new(AtomicBool::new(true));
+    let mut owner = Owner::new(claim.clone());
     thread::spawn(move || {
-        // Two windows of two builds would replace the engine of each other without end.
-        let mut replaced: Vec<String> = Vec::new();
         loop {
+            if let Some(wait) = owner.wait(&folder) {
+                if owner.told.as_ref() != Some(&wait) {
+                    on(match wait.clone() {
+                        Wait::Handover(build) => Event::Handover { build },
+                        Wait::Elsewhere(build) => Event::Elsewhere { build },
+                    });
+                    owner.told = Some(wait);
+                }
+                thread::sleep(PAUSE);
+                continue;
+            }
+            owner.told = None;
             match open(&folder, &engine) {
-                Ok((mut reader, mut writer, build)) => {
-                    if build != BUILD && !replaced.contains(&build) {
-                        tracing::info!(build, "the engine has another build, so it stops after its work");
-                        let _ = wire::write(&mut writer, &ToEngine::Shutdown { when_idle: true });
-                        replaced.push(build);
-                    }
+                Ok((mut reader, mut writer, welcome)) if welcome.ours() => {
+                    owner.connected();
                     for frame in greeting() {
                         if let Err(error) = wire::write(&mut writer, &frame) {
                             tracing::debug!(%error, "the greeting did not leave");
@@ -149,7 +183,12 @@ pub fn keep(
                         let read = tracing::debug_span!("link.read")
                             .in_scope(|| wire::read::<FromEngine>(&mut reader, &mut line));
                         match read {
-                            Ok(Some(frame)) => on(Event::Frame(Box::new(frame))),
+                            Ok(Some(frame)) => {
+                                if let FromEngine::Live(Live::Handover { to }) = &frame {
+                                    owner.taken_by(to);
+                                }
+                                on(Event::Frame(Box::new(frame)));
+                            }
                             Ok(None) => break,
                             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                                 tracing::error!(code = "link.frame", %error, "A frame of the engine has an unknown format");
@@ -157,35 +196,102 @@ pub fn keep(
                             Err(_) => break,
                         }
                     }
+                    owner.lost();
                 }
-                Err(error) if error.kind() == io::ErrorKind::Unsupported => {
-                    if let Err(error) = retire(&folder) {
-                        tracing::debug!(%error, "the engine of another version is gone");
-                    }
-                    on(Event::Outdated);
-                    thread::sleep(PAUSE);
-                    continue;
-                }
+                Ok(_) => continue,
                 Err(error) => tracing::warn!(%error, "no engine answers"),
             }
             on(Event::Lost);
             thread::sleep(PAUSE);
         }
     });
-    Frames { sender, waiting }
+    Frames { sender, waiting, claim }
 }
 
-fn open(folder: &Path, engine: &Path) -> io::Result<(Reader, Writer, String)> {
-    match hello(folder, ClientKind::Window) {
-        Err(error) if error.kind() != io::ErrorKind::Unsupported => {}
-        found => return found,
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Wait {
+    Handover(String),
+    Elsewhere(String),
+}
+
+/// Who has the data. A window takes them at its start, when the user asks, and when they are free again. A window
+/// whose engine hands them over waits, so two builds never take them from each other without end.
+struct Owner {
+    claim: Arc<AtomicBool>,
+    /// The build that took the data from this window, and when its engine ended.
+    taker: Option<(String, Instant)>,
+    /// This window saw the engine of the taker. When no engine answers after it, the data are free.
+    seen: bool,
+    /// The engine that this window asked to stop. It asks one time.
+    retired: Option<String>,
+    told: Option<Wait>,
+}
+
+impl Owner {
+    fn new(claim: Arc<AtomicBool>) -> Self {
+        Self { claim, taker: None, seen: false, retired: None, told: None }
+    }
+
+    /// What this window waits for, or `None` when it can connect to its own engine or start one.
+    fn wait(&mut self, folder: &Path) -> Option<Wait> {
+        let claims = self.claim.load(Ordering::Acquire);
+        if claims {
+            self.taker = None;
+        }
+        match hello(folder, ClientKind::Tool).ok().map(|(_, _, welcome)| welcome) {
+            Some(welcome) if welcome.ours() => None,
+            Some(other) if claims => {
+                if self.retired.as_ref() != Some(&other.build) {
+                    tracing::info!(build = other.build, "the engine has another build, so it stops after its work");
+                    match retire(folder) {
+                        Ok(()) => self.retired = Some(other.build.clone()),
+                        Err(error) => tracing::debug!(%error, "the engine of another build did not get the stop"),
+                    }
+                }
+                Some(Wait::Handover(other.build))
+            }
+            Some(other) => {
+                self.seen = true;
+                Some(Wait::Elsewhere(other.build))
+            }
+            None if claims => None,
+            None => match &self.taker {
+                Some((build, ended)) if !self.seen && ended.elapsed() < START => Some(Wait::Elsewhere(build.clone())),
+                _ => {
+                    self.claim.store(true, Ordering::Release);
+                    None
+                }
+            },
+        }
+    }
+
+    fn connected(&mut self) {
+        self.retired = None;
+        self.seen = false;
+    }
+
+    fn taken_by(&mut self, build: &str) {
+        self.claim.store(false, Ordering::Release);
+        self.taker = Some((build.to_owned(), Instant::now()));
+    }
+
+    fn lost(&mut self) {
+        if let Some((_, ended)) = &mut self.taker {
+            *ended = Instant::now();
+        }
+    }
+}
+
+fn open(folder: &Path, engine: &Path) -> io::Result<(Reader, Writer, Welcome)> {
+    if let Ok(found) = hello(folder, ClientKind::Window) {
+        return Ok(found);
     }
     start(folder, engine)?;
     let limit = Instant::now() + START;
     loop {
         match hello(folder, ClientKind::Window) {
-            Ok(open) => return Ok(open),
-            Err(error) if Instant::now() > limit || error.kind() == io::ErrorKind::Unsupported => return Err(error),
+            Ok(found) => return Ok(found),
+            Err(error) if Instant::now() > limit => return Err(error),
             Err(_) => thread::sleep(RETRY),
         }
     }

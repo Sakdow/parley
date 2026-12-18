@@ -156,6 +156,14 @@ impl Engine {
         });
     }
 
+    /// The stop that a client asks. `by` is the build that takes the data after this engine.
+    pub fn ask_shutdown(&self, when_idle: bool, by: Option<String>) {
+        if let Some(to) = by.filter(|_| when_idle) {
+            self.live(Live::Handover { to });
+        }
+        self.ask_stop(if when_idle { Stop::WhenIdle } else { Stop::Now });
+    }
+
     pub fn live(&self, live: Live) {
         self.hub.broadcast(&FromEngine::Live(live));
     }

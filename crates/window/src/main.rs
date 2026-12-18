@@ -79,7 +79,7 @@ fn run(demo: bool) -> Result<()> {
 
 fn start(demo: bool, folder: PathBuf, engine: PathBuf, cx: &mut App) -> Result<()> {
     ui::init(Look::default(), cx)?;
-    if cfg!(debug_assertions) && !demo {
+    if ::link::dev_build() && !demo {
         cx.set_global(Edition::Dev);
     }
     startup::mark(Step::Design);

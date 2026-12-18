@@ -1,5 +1,5 @@
 //! The engine looks for a new version of the app in the releases of its repository, and puts it beside the current
-//! one. Only an installed app does it. The next launch opens the new version.
+//! one. Only an installed app of the releases does it. The next launch opens the new version.
 
 use crate::Shared;
 use std::{process::Stdio, time::Duration};
@@ -12,7 +12,7 @@ const OFF_PAUSE: Duration = Duration::from_secs(3600);
 const TOKEN_LIMIT: Duration = Duration::from_secs(5);
 
 pub async fn keep(engine: Shared) {
-    let Some(install) = link::Install::here() else { return };
+    let Some(install) = link::Install::here().filter(|_| !link::dev_build()) else { return };
     let client = match update::client() {
         Ok(client) => client,
         Err(error) => return tracing::warn!(%error, "the app cannot look for a new version"),

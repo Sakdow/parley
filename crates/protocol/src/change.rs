@@ -129,6 +129,10 @@ pub enum Live {
     },
     /// The texts that the app writes are not the same on the disk. A page that shows them asks again.
     PromptsChanged,
+    /// A window of the build `to` takes the data after the turns that run. Then this engine stops.
+    Handover {
+        to: String,
+    },
     SettingsFile(SettingsFile),
     /// The forge has the answer of `Command::AnswerTalk`, or refused it.
     Answered {

@@ -11,6 +11,7 @@ real home folder.
 | Images | `crates/window/tests/images` | A screen still looks the same, in dark and in light |
 | Frames | `crates/window/tests/frames.rs`, `./dev bench` | A frame stays under 6.9 ms on large data |
 | Recorded sessions | `crates/claude/tests/sessions` | The app reads the stream of each supported version of Claude Code |
+| Shared data | `crates/engine/tests/engine/release.rs` | The engine of the last release opens the data of this build |
 
 ## The engine scenarios
 
@@ -80,6 +81,20 @@ CAUTION: This app starts the real Claude Code. Use a repository that you can los
 | `send <json>` | Sends a command of the protocol to the engine |
 | `windows`, `window <number>` | Chooses between two windows |
 
+## The shared data
+
+Parley Dev and Parley share the data (decision [019](decisions/019-two-apps-share-the-data.md)). The test of the shared
+data writes a thread, a turn and a setting with this build. Then it starts the engine of the last release on the same
+folders. The release must start and stop without an error. Then this build must read the data again.
+
+The variable `APP_RELEASE_ENGINE` gives the engine of the release. Without it, the test has nothing to try and passes.
+The CI downloads the last published release before the tests. If this release does not have the test, it does not
+follow the rules of the shared data, and the CI does not try it. On your computer, use the engine of the installed app:
+
+```bash
+APP_RELEASE_ENGINE=~/.local/share/parley/current/engine ./dev test engine
+```
+
 ## What a change needs
 
 | Change | Test |
@@ -90,3 +105,4 @@ CAUTION: This app starts the real Claude Code. Use a repository that you can los
 | A screen | An entry in `window::screens`, its image, and a test of its keys and clicks |
 | A list that can grow | A frame test on large data |
 | A new message of Claude Code | A line in a recorded session |
+| A change of a stored type, a setting or the schema | The test of the shared data, with the engine of the last release |

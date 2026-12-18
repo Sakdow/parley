@@ -21,10 +21,10 @@ impl SettingsPage {
 
 /// The engine of an installed app puts a new version beside the current one. The next launch opens it.
 fn updates(cx: &App) -> String {
-    let Some(install) = ::link::Install::here() else { return "Aucune, cette copie n’est pas installée".into() };
-    if ::link::release_number(::link::BUILD).is_none() {
+    if ::link::dev_build() {
         return "Aucune pour une version construite ici".into();
     }
+    let Some(install) = ::link::Install::here() else { return "Aucune, cette copie n’est pas installée".into() };
     let settings = &cx.replica().settings.update;
     match install.current() {
         Some(next) if next != ::link::BUILD => format!("La version {next} s’ouvre au prochain lancement"),

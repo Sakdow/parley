@@ -121,7 +121,7 @@ impl Pilot {
         });
         let (input, output) = async_channel::unbounded();
         stage.update(|cx| {
-            Client::install(Link { out: real.out, input: output }, None, TimeZone::system(), cx);
+            Client::install(Link { out: real.out, input: output, claim: real.claim }, None, TimeZone::system(), cx);
             window::bind_keys(cx);
             window::open_window(None, None, cx);
         });

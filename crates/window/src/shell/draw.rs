@@ -260,6 +260,7 @@ impl Render for Shell {
                             .child(content),
                     ),
             )
+            .children(super::elsewhere::cover(cx))
             .child(self.toasts.clone())
             .when(Edition::of(cx) == Edition::Dev, |el| {
                 el.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(c.dev_build))

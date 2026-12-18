@@ -17,6 +17,7 @@ Read [docs/architecture.md](docs/architecture.md) before you change a crate boun
 | `./dev check` | Format, clippy, unit tests, boundary check. Run it before you say that a task is done. |
 | `./dev test [crate]` | Unit tests and integration tests of one crate, or of all crates. |
 | `./dev run` | Starts the engine and opens the window. |
+| `./dev install` | Installs a build of the sources as Parley Dev, beside Parley. Both apps use the same data. |
 | `./dev package` | Makes the archive of a release in `target/package`. Each push on `main` makes a release in the CI. |
 | `./dev demo [screen]` | Opens the window on demonstration data, without the engine and without Claude. |
 | `./dev shot <screen> [out.png]` | Draws a screen on the GPU without a display. Writes a PNG. |
@@ -38,7 +39,6 @@ Read [docs/architecture.md](docs/architecture.md) before you change a crate boun
 | A call to Gitea | `review` |
 | A call to the GitHub releases | `update` |
 | A text that Claude receives | `prompts/texts`, one file for each text |
-| A proof, a masked value, a command on production | `investigate` |
 | A search of files or of text | `search` |
 | A shell | `terminal` |
 | A limit of memory for a program | `group` |
@@ -60,6 +60,21 @@ Read [docs/architecture.md](docs/architecture.md) before you change a crate boun
 9. A public function that can take more than 1 ms has a `tracing` span.
 10. No text for Claude is in the code. It is a template of `prompts`, so the user can change it.
 
+## Data that the release reads too
+
+Parley Dev and the installed Parley share the settings and the database. The release must start on the data that your
+build writes. Read [decision 019](docs/decisions/019-two-apps-share-the-data.md).
+
+1. To rename a setting, add it to `RENAMED` in `crates/engine/src/config/merge.rs`. Keep the old name in this table.
+2. If a setting changes its type or its meaning, give it a new name.
+3. A new migration in `crates/store/src/schema.rs` sets `older_programs_read`. Set `false` only if the release cannot
+   use the database after it.
+4. Remove or rename a column, a table or a stored field in two releases. The first release reads both forms. The next
+   one removes the old form.
+5. A new value of an enum in a stored type makes its rows unreadable for the release. The release sets them aside.
+   Make sure that the release can work without them.
+6. Never add `deny_unknown_fields` to a type that the store or the settings file keeps.
+
 ## Tests
 
 - A new rule in `core` needs a test in the same file.
@@ -67,5 +82,7 @@ Read [docs/architecture.md](docs/architecture.md) before you change a crate boun
   false Gitea of the crates `fake-claude` and `fake-gitea`.
 - A new screen needs an entry in `window::screens` and a behavior test in `crates/window/tests`.
 - Tests never call the real Claude, the network or the real home folder.
+- The CI runs `crates/engine/tests/engine/release.rs` with the engine of the last release. Run it with
+  `APP_RELEASE_ENGINE=<path of an engine>` when you change a stored type.
 
 Details: [docs/testing.md](docs/testing.md).

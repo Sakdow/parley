@@ -49,8 +49,8 @@ fn serve(engine: &Shared, stream: Stream) {
         return;
     }
     if version != VERSION {
-        if let Ok(Some(ToEngine::Shutdown { when_idle })) = wire::read(&mut reader, &mut line) {
-            engine.ask_stop(if when_idle { Stop::WhenIdle } else { Stop::Now });
+        if let Ok(Some(ToEngine::Shutdown { when_idle, by })) = wire::read(&mut reader, &mut line) {
+            engine.ask_shutdown(when_idle, by);
         }
         return;
     }
@@ -108,7 +108,7 @@ fn take(engine: &Shared, client: ClientId, frame: ToEngine) {
         ToEngine::Focus { active } => engine.hub.focus(client, active),
         ToEngine::Windows { count } => engine.hub.set_windows(client, count),
         ToEngine::Memory { memory } => engine.hub.set_memory(client, memory),
-        ToEngine::Shutdown { when_idle } => engine.ask_stop(if when_idle { Stop::WhenIdle } else { Stop::Now }),
+        ToEngine::Shutdown { when_idle, by } => engine.ask_shutdown(when_idle, by),
     }
 }
 

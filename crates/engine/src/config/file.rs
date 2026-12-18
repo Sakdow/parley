@@ -111,6 +111,7 @@ impl Task {
         if text == self.text {
             return;
         }
+        let known = serde_json::from_str::<Value>(&self.text).ok();
         self.text.clone_from(&text);
         let value: Value = match serde_json::from_str(if text.trim().is_empty() { "{}" } else { &text }) {
             Ok(value @ Value::Object(_)) => value,
@@ -119,7 +120,7 @@ impl Task {
         };
         self.broken = false;
         let current = engine.state().settings.clone();
-        let (settings, rest) = merge::from_file(&value, &current);
+        let (settings, rest) = merge::from_file(&value, &current, known.as_ref());
         self.rest = rest;
         let ignored = self.rest.iter().map(|line| (line.path.join("."), line.reason.clone())).collect::<Vec<_>>();
         show(engine, path, (!ignored.is_empty()).then_some(SettingsProblem::Ignored { settings: ignored }));

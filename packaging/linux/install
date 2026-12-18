@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Installs Parley for this user, from the folder of this script. `--remove` takes it away.
-# The settings and the threads stay in ~/.config/parley and ~/.local/state/parley.
+# Installs the app of this folder for this user. `--remove` takes it away.
+# The ID file names the app: the releases and the builds for development install side by side.
+# Both use the settings and the threads in ~/.config/parley and ~/.local/state/parley.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+id=$(cat "$here/ID")
+name=$(sed -n 's/^Name=//p' "$here/$id.desktop")
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
-app="$data/parley"
+app="$data/$id"
 apps="$data/applications"
 icons="$data/icons/hicolor"
 sizes=(16 24 32)
@@ -17,10 +20,10 @@ refresh() {
 
 if [ "${1:-}" = --remove ]; then
     rm -rf "$app"
-    rm -f "$apps/parley.desktop" "$icons/scalable/apps/parley.svg"
-    for size in "${sizes[@]}"; do rm -f "$icons/${size}x$size/apps/parley.svg"; done
+    rm -f "$apps/$id.desktop" "$icons/scalable/apps/$id.svg"
+    for size in "${sizes[@]}"; do rm -f "$icons/${size}x$size/apps/$id.svg"; done
     refresh
-    echo "Parley is removed. Your settings and threads stay in ~/.config/parley and ~/.local/state/parley."
+    echo "$name is removed. Your settings and threads stay in ~/.config/parley and ~/.local/state/parley."
     exit 0
 fi
 
@@ -33,19 +36,24 @@ if [ "$here" != "$target" ]; then
     rm -rf "$target"
     mv "$target.part" "$target"
 fi
+previous=$(readlink "$app/current" || true)
 ln -sfn "versions/$version" "$app/current.next"
 mv -T "$app/current.next" "$app/current"
+# A window that is open can run the previous version, so it stays until the next install.
+for old in "$app/versions"/*; do
+    case "versions/${old##*/}" in "versions/$version" | "$previous") ;; *) rm -rf "$old" ;; esac
+done
 
 mkdir -p "$apps" "$icons/scalable/apps"
-cp "$here/icons/parley.svg" "$icons/scalable/apps/parley.svg"
+cp "$here/icons/$id.svg" "$icons/scalable/apps/$id.svg"
 for size in "${sizes[@]}"; do
     mkdir -p "$icons/${size}x$size/apps"
-    cp "$here/icons/parley-small.svg" "$icons/${size}x$size/apps/parley.svg"
+    cp "$here/icons/$id-small.svg" "$icons/${size}x$size/apps/$id.svg"
 done
-sed "s|@BIN@|$app/current|" "$here/parley.desktop" >"$apps/parley.desktop"
+sed "s|@BIN@|$app/current|" "$here/$id.desktop" >"$apps/$id.desktop"
 refresh
 
 for program in claude git; do
-    command -v "$program" >/dev/null || echo "Warning: Parley needs \`$program\`, and it is not in your PATH."
+    command -v "$program" >/dev/null || echo "Warning: $name needs \`$program\`, and it is not in your PATH."
 done
-echo "Parley $version is installed. Open it from the applications of your desktop."
+echo "$name $version is installed. Open it from the applications of your desktop."

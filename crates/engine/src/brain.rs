@@ -192,10 +192,8 @@ impl Work {
     fn run_again(&self, id: i64, effect: serde_json::Value) {
         match serde_json::from_value(effect) {
             Ok(effect) => drop(self.seat.jobs.send(Job { effect, stored: Some(id), again: true })),
-            Err(error) => {
-                tracing::error!(code = "brain.old_effect", %error, "An effect of the last run is not readable");
-                let _ = self.seat.store.effect_done(id);
-            }
+            // Another program of the shared data wrote it. It stays for that program until the purge.
+            Err(error) => tracing::warn!(%error, "an effect of another program is set aside"),
         }
     }
 
