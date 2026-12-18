@@ -25,14 +25,17 @@ You need these on your computer:
 
 Then do these steps:
 
-1. Download `linux-x86_64.tar.gz` from the [latest release](../../releases/latest).
-2. Unpack it and run the installer:
+1. Download `linux-x86_64.tar.gz` and `linux-x86_64.tar.gz.sha256` from the [latest release](../../releases/latest).
+2. Make sure that the archive is complete. Then unpack it and run the installer:
 
    ```bash
+   (cd ~/Downloads && sha256sum -c linux-x86_64.tar.gz.sha256)
    mkdir -p ~/parley-setup
    tar -xzf ~/Downloads/linux-x86_64.tar.gz -C ~/parley-setup
    ~/parley-setup/install
    ```
+
+   If `sha256sum` does not write `OK`, download the archive again.
 
 3. Open Parley from the applications of your desktop.
 4. Delete `~/parley-setup`. You do not need it any more.
@@ -106,6 +109,9 @@ works on them:
 The two apps can be two versions. A new build keeps the fields and the settings that it does not know, and the CI checks
 that the last release opens the data of each new build. The rules for a change of the data are in
 [CLAUDE.md](CLAUDE.md).
+
+To remove Parley Dev, close it, then run `~/.local/share/parley-dev/current/install --remove`. Parley and your data
+stay.
 
 ## Release
 
