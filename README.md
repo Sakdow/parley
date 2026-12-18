@@ -1,0 +1,130 @@
+<p align="center"><img src="packaging/linux/parley.svg" width="112" alt=""></p>
+
+<h1 align="center">Parley</h1>
+
+<p align="center">A desktop app for Claude Code</p>
+
+A native app in Rust that replaces an editor for work with Claude Code. The conversation is in the center. The code and the
+pull requests come beside it.
+
+- **Threads that survive a crash.** An engine owns the `claude` processes. If a window crashes, the work continues.
+- **Reviews.** A pull request arrives, Claude answers your objective, and you choose the messages to send.
+- **Code.** Explorer, editor, language servers, tests, debugger, terminal and delivery.
+- **144 Hz.** A frame has 6.9 ms, and the tests measure it.
+
+## Install
+
+You need these on your computer:
+
+| What | Note |
+|---|---|
+| Linux x86_64 with a desktop | Ubuntu 22.04 or newer, or a system with glibc 2.35 or newer |
+| A Vulkan graphics driver | The Mesa drivers of your system have one |
+| Git | |
+| [Claude Code](https://claude.com/claude-code) | The `claude` command works in a terminal, and you are logged in |
+
+Then do these steps:
+
+1. Download `linux-x86_64.tar.gz` from the [latest release](../../releases/latest).
+2. Unpack it and run the installer:
+
+   ```bash
+   mkdir -p ~/parley-setup
+   tar -xzf ~/Downloads/linux-x86_64.tar.gz -C ~/parley-setup
+   ~/parley-setup/install
+   ```
+
+3. Open Parley from the applications of your desktop.
+4. Delete `~/parley-setup`. You do not need it any more.
+
+## Updates
+
+Parley updates itself. You have nothing to do.
+
+- Every 6 hours, the app looks for a new release. It downloads it in the background and checks its SHA-256.
+- The new version opens at the next launch. When you close the last window, Parley stops after 30 seconds.
+- **Réglages > À propos** shows your version, and the version that waits for the next launch.
+
+If the repository is private, the app needs a GitHub token to see the releases. It asks the GitHub CLI for it, so log in
+once:
+
+```bash
+gh auth login
+```
+
+To stop the updates, set `update.check_hours` to `0` in the settings.
+
+## Where Parley keeps its files
+
+| What | Folder |
+|---|---|
+| The programs, one folder for each version | `~/.local/share/parley/versions` |
+| The link to the version that the launcher opens | `~/.local/share/parley/current` |
+| Your settings and your texts | `~/.config/parley` |
+| The threads, the logs and the traces | `~/.local/state/parley` |
+
+Before a new version changes the database, the app keeps a copy of it beside the database, as `state-v<number>.db`.
+
+## Remove Parley
+
+Close Parley, then run:
+
+```bash
+~/.local/share/parley/current/install --remove
+```
+
+Your settings and your threads stay. To delete them too, delete `~/.config/parley` and `~/.local/state/parley`.
+
+## Develop
+
+You need Linux, [Rust](https://rustup.rs), Git and Claude Code. Rustup installs the right version of Rust by itself.
+
+```bash
+./dev setup    # the tools, the links to the native libraries, the Git hook
+./dev run      # builds the app and opens it
+./dev check    # the lint and all the tests. Run it before a push
+```
+
+| Command | What it does |
+|---|---|
+| `./dev demo` | Opens the app on false data, without Claude Code and without a change on the computer |
+| `./dev install` | Installs a build of your sources. This build does not update itself |
+| `./dev package` | Makes the archive of a release in `target/package`, as the CI does |
+| `./dev` | Lists all the commands |
+
+The app is not tested on macOS yet.
+
+## Release
+
+Each push on `main` makes a release. You have nothing to set up: the CI uses the token that GitHub gives to each run.
+
+The workflow is in [.github/workflows/main.yml](.github/workflows/main.yml). It does these steps:
+
+1. It runs the lint and the tests on Ubuntu 22.04.
+2. At the same time, it builds the archive and puts it in a draft release.
+3. If the checks pass, the draft becomes the latest release. If they fail, the CI deletes the draft.
+
+The installed apps then take the release by themselves. A release has the number `<year>.<month>.<day>.<run>`, for
+example `2026.12.18.42`.
+
+A pull request runs only the lint and the tests. If a test of the screens fails, download the `images` artifact of the
+run. The pixels that differ are red.
+
+## Documents
+
+| Document | Read it to know |
+|---|---|
+| [product.md](docs/product.md) | What the app does and what it refuses to do |
+| [architecture.md](docs/architecture.md) | The processes, the crates and the rules between them |
+| [configuration.md](docs/configuration.md) | Each setting, its default and what it changes |
+| [design-system.md](docs/design-system.md) | How to write a screen |
+| [performance.md](docs/performance.md) | The targets of speed and memory, and how to measure them |
+| [observability.md](docs/observability.md) | How to find an error or a slow operation |
+| [testing.md](docs/testing.md) | Which test to write, and the false programs |
+| [linters.md](docs/linters.md) | The tools that block a change, and how to add a rule |
+| [decisions](docs/decisions) | Why the large choices are what they are |
+
+## The mark
+
+Two voices send waves to each other: you on the left, Claude on the right. Their waves cross in the middle. A wait in
+the app shows the same waves.

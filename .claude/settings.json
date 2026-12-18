@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": ["Bash(./dev:*)", "Bash(cargo check:*)", "Bash(cargo test:*)", "Bash(cargo doc:*)"],
+    "ask": ["Bash(git commit:*)", "Bash(git push:*)"]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/dev hook edit", "timeout": 60 }]
+      }
+    ],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/dev hook stop", "timeout": 600 }] }]
+  }
+}

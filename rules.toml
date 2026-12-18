@@ -1,0 +1,116 @@
+# The rules of this repository that rustfmt and clippy do not know. ./dev check runs them.
+#
+# To add a ban, add a [[ban]] block: no Rust to write. To allow one line, write above it:
+#     // rules: allow(<rule>) <the reason>
+
+# What each crate can depend on. Tests can also use the crates in `tests`.
+[layers]
+protocol = []
+prompts = ["protocol"]
+core-logic = ["protocol"]
+store = ["protocol"]
+group = ["protocol", "trace"]
+claude = ["protocol", "group"]
+context = ["protocol"]
+git = ["protocol"]
+graph = ["protocol"]
+review = ["protocol", "prompts"]
+secrets = []
+editor = ["protocol", "group"]
+search = ["protocol"]
+terminal = ["protocol", "group"]
+trace = ["protocol"]
+link = ["protocol"]
+update = ["link"]
+engine = [
+    "protocol", "core-logic", "store", "claude", "context", "git", "graph", "review", "secrets", "editor",
+    "search", "terminal", "trace", "link", "prompts", "group", "update",
+]
+ui = []
+stage = ["ui"]
+gallery = ["ui", "stage"]
+demo = ["protocol", "core-logic", "prompts"]
+window = ["protocol", "ui", "trace", "stage", "demo", "link", "prompts"]
+fake-claude = []
+fake-gitea = []
+rules = []
+
+[tests]
+can_use = ["fake-claude", "fake-gitea", "stage", "protocol", "engine", "core-logic"]
+
+[size]
+# Lines of one source file, without its tests.
+file = 700
+# Lines of one block of comments. The crate docs can have more.
+comment = 8
+
+# An error without a code cannot become a fault that the maintainer mode studies.
+[errors]
+needs_code = ["error"]
+
+# Words that tell how the code came to be. A comment says how the code is now.
+[history]
+words = [
+    "used to be", "previously", "formerly", "instead of the old", "was renamed", "has been replaced", "now uses",
+    "as of now", "for backward compatibility", "legacy",
+]
+
+[[ban]]
+name = "color"
+code = ["rgb(", "rgba(", "hsla(", "oklch(", "gpui_kit::rgb", "gpui_kit::rgba", "gpui_kit::hsla"]
+only = ["window", "gallery"]
+why = "A screen takes its colors from the design system. Use a token of `cx.colors()`."
+
+[[ban]]
+name = "font-size"
+code = [".text_size(", ".font_family(", ".font_weight("]
+only = ["window"]
+why = "The design system has one set of texts. Use `type_body()`, `type_small()` or another `type_` method."
+
+[[ban]]
+name = "hover-layout"
+code = ["|s| s.hidden()", "|s| s.block()", "|s| s.flex()", "|s| s.grid()"]
+only = ["window", "ui", "gallery", "stage"]
+why = "A hover style that shows or hides an element stops the window: GPUI paints a child that it did not prepaint. Use `invisible()` and `visible()`, or change the element when the state changes."
+
+[[ban]]
+name = "frame"
+code = [
+    "std::fs", "std::net", "std::process::Command", "std::thread::sleep", "thread::sleep", ".block_on(", "ureq",
+    "reqwest", "rusqlite",
+]
+only = ["window", "ui"]
+why = "One frame has 6.9 ms. Do this work in the engine, or in a background task."
+
+[[ban]]
+name = "pure"
+code = [
+    "std::fs", "std::net", "std::process", "std::env", "std::thread", "SystemTime::now", "Instant::now",
+    "Timestamp::now", "tokio", "rusqlite", "rand",
+]
+only = ["core-logic", "protocol"]
+why = "This crate does no input or output. Take the value as an input, or return an effect."
+
+[[ban]]
+name = "sql"
+code = ["rusqlite", "sqlx"]
+except = ["store", "context"]
+why = "Only `store` speaks to the database."
+
+[[ban]]
+name = "lock"
+code = ["std::sync::Mutex::lock", ".lock().unwrap("]
+except = []
+why = "A poisoned lock stops the app. Use `.lock().unwrap_or_else(PoisonError::into_inner)`."
+
+[[ban]]
+name = "print"
+code = ["println!(", "eprintln!(", "print!(", "eprint!("]
+except = ["fake-claude", "fake-gitea", "rules", "gallery"]
+why = "Nobody reads the output of the app. Use `tracing`, so the line goes to the log."
+
+[[ban]]
+name = "prompt"
+code = ["You are ", "Your task is", "Answer with ", "Reply with "]
+except = ["prompts", "fake-claude", "demo", "gallery", "rules"]
+why = "The user can change each text that Claude receives. Write it in `crates/prompts/texts`."

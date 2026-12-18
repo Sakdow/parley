@@ -1,0 +1,93 @@
+--- a/pages/store.py
++++ b/pages/store.py
+@@ -88,15 +88,18 @@ def insert_parts(conn, table, page, parts, vectors):
+     rows = []
+     for index, (part, vector) in enumerate(zip(parts, vectors)):
+         metadata = {
+             "page_id": page.id,
+             "title": page.title,
+             "part": index,
+-            "full_text": page.text,
++            "part_count": len(parts),
++            "splitter_version": SPLITTER_VERSION,
+             "url": page.url,
+         }
+         rows.append((part, Json(metadata), vector))
+     with conn.cursor() as cur:
+-        cur.executemany(insert_sql(table), rows)
++        cur.execute("SET LOCAL synchronous_commit = off")
++        cur.executemany(insert_sql(table), rows)
++        cur.execute(f"CREATE INDEX IF NOT EXISTS {table}_tsv ON {table} USING gin (tsv)")
+     conn.commit()
+ 
+ 
+--- a/pages/split.py
++++ b/pages/split.py
+@@ -12,8 +12,17 @@ MAX_CHARS = 1800
+ OVERLAP = 200
+ 
+ 
+-def split(text):
+-    return [text[i : i + MAX_CHARS] for i in range(0, len(text), MAX_CHARS - OVERLAP)]
++def split(text, header=""):
++    """Cuts a page at its headings. Each part repeats the header of the page."""
++    parts, current = [], ""
++    for block in HEADING.split(text):
++        if len(current) + len(block) > MAX_CHARS and current:
++            parts.append(header + current)
++            current = current[-OVERLAP:]
++        current += block
++    if current.strip():
++        parts.append(header + current)
++    return parts
+ 
+ 
+ def title_of(text):
+--- a/pages/query.py
++++ b/pages/query.py
+@@ -51,6 +51,12 @@ def search(conn, table, vector, text, limit):
+-    sql = f"SELECT text, metadata FROM {table} ORDER BY embedding <=> %s LIMIT %s"
+-    rows = conn.execute(sql, (vector, limit)).fetchall()
+-    return [Hit(text=row[0], **row[1]) for row in rows]
++    near = conn.execute(NEAREST.format(table=table), (vector, limit * 4)).fetchall()
++    words = conn.execute(WORDS.format(table=table), (text, limit * 4)).fetchall()
++    score = Counter()
++    for found in (near, words):
++        for rank, row in enumerate(found):
++            score[row[0]] += 1 / (60 + rank)
++    best = [key for key, _ in score.most_common(limit)]
++    rows = {row[0]: row for row in near + words}
++    return [Hit(text=rows[key][1][:280], **rows[key][2]) for key in best]
+ 
+ 
+ def show(hits):
+--- a/tests/test_split.py
++++ b/tests/test_split.py
+@@ -1,5 +1,15 @@
+ from pages.split import split
+ 
+ 
+-def test_split_keeps_all():
+-    assert "".join(split("a" * 100)) == "a" * 100
++def test_each_part_has_the_header():
++    parts = split("# One\n" + "a" * 2000 + "\n# Two\nb", header="Guide\n")
++    assert len(parts) == 2
++    assert all(part.startswith("Guide\n") for part in parts)
++
++
++def test_an_empty_page_has_no_part():
++    assert split("  \n") == []
++
++
++def test_a_short_page_has_one_part():
++    assert split("Hello") == ["Hello"]
+--- a/README.md
++++ b/README.md
+@@ -20,3 +20,7 @@ Run `pages ingest --space DOCS`.
+ ## Search
+ 
+ Run `pages ask "your question"`.
++
++The search uses the vectors and the words. It merges the two lists.
++
++When the splitter changes, the next ingest reads the pages again.

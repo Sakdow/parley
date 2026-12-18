@@ -1,0 +1,27 @@
+diff --git a/tests/test_rebuild.py b/tests/test_rebuild.py
+index 64dd2ef..15c276a 100644
+--- a/tests/test_rebuild.py
++++ b/tests/test_rebuild.py
+@@ -1,6 +1,22 @@
++import pytest
++
+ from search.rebuild import rebuild
+ 
+ 
+ def test_rebuild_writes_each_page(database, pages):
+     rebuild(database, pages)
+     assert database.count() == len(pages)
++
++
++def test_a_crash_keeps_the_old_index(database, pages):
++    rebuild(database, pages)
++    with pytest.raises(RuntimeError):
++        rebuild(database, broken_after(pages, 3))
++    assert database.count() == len(pages)
++
++
++def broken_after(pages, count):
++    for index, page in enumerate(pages):
++        if index == count:
++            raise RuntimeError("stopped")
++        yield page

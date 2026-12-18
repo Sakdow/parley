@@ -1,0 +1,22 @@
+# Builds, archives of releases, images that differ, notes of the tools
+/target
+# Links to the native libraries, made by ./dev setup
+/.sysroot
+# Local data: the installed app, probes, comparisons
+/.data
+/out
+*.profraw
+
+# Local settings of Claude Code and of the editors
+/.claude/settings.local.json
+/.vscode/
+/.idea/
+*.swp
+.DS_Store
+
+# Secrets
+.env
+.env.*
+.envrc
+*.pem
+*.key

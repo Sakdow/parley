@@ -1,0 +1,177 @@
+use super::Timeouts;
+use crate::{ForgeError, forge::Result, limits, token::Token};
+use reqwest::{
+    Client, Method, Response, StatusCode, Url,
+    header::{self, HeaderMap, HeaderValue},
+    redirect::Policy,
+};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::time::Duration;
+
+/// Two clients, because a redirect turns a `POST` into a `GET`. A write never follows one.
+pub struct Http {
+    reads: Client,
+    writes: Client,
+    retries: [Duration; 2],
+}
+
+pub struct Answer {
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Answer {
+    pub fn json<T: DeserializeOwned>(&self) -> Result<T> {
+        serde_json::from_slice(&self.body).map_err(|e| ForgeError::Unreadable(e.to_string()))
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    /// The number of items in all the pages.
+    pub fn total(&self) -> Option<usize> {
+        self.headers.get("x-total-count")?.to_str().ok()?.parse().ok()
+    }
+}
+
+impl Http {
+    pub fn new(token: &Token, timeouts: Timeouts) -> Result<Self> {
+        let wrong = || ForgeError::Invalid("The token has a character that a token cannot have. Copy it again.".into());
+        let mut secret = HeaderValue::from_str(&format!("token {}", token.expose())).map_err(|_| wrong())?;
+        secret.set_sensitive(true);
+        let headers = HeaderMap::from_iter([
+            (header::AUTHORIZATION, secret),
+            (header::ACCEPT, HeaderValue::from_static("application/json, text/plain")),
+        ]);
+        let client = |timeout: Duration, redirects: Policy| {
+            Client::builder()
+                .user_agent("forge-client")
+                .default_headers(headers.clone())
+                .connect_timeout(timeouts.connect)
+                .timeout(timeout)
+                .redirect(redirects)
+                .build()
+                .map_err(|e| ForgeError::Invalid(format!("The network client does not start: {e}")))
+        };
+        Ok(Self {
+            reads: client(timeouts.read, Policy::limited(3))?,
+            writes: client(timeouts.write, Policy::none())?,
+            retries: timeouts.retries,
+        })
+    }
+
+    pub async fn get(&self, url: Url) -> Result<Answer> {
+        let mut pauses = self.retries.into_iter();
+        loop {
+            let error = match self.read(url.clone()).await {
+                Err(error @ (ForgeError::Offline(_) | ForgeError::Broken(_))) => error,
+                done => return done,
+            };
+            let Some(pause) = pauses.next() else { return Err(error) };
+            tracing::debug!(%error, "read again");
+            tokio::time::sleep(pause).await;
+        }
+    }
+
+    async fn read(&self, url: Url) -> Result<Answer> {
+        let response = self.reads.get(url).send().await.map_err(offline)?;
+        let status = response.status();
+        let answer = receive(response).await?;
+        if status.is_success() { Ok(answer) } else { Err(refusal(status, &answer)) }
+    }
+
+    /// Reads all the pages. The server can have a smaller page than the client asks, so the first page gives the size.
+    pub async fn pages<T: DeserializeOwned>(&self, url: Url) -> Result<Vec<T>> {
+        let mut items: Vec<T> = Vec::new();
+        let mut size = limits::PAGE;
+        for page in 1..=limits::MAX_PAGES {
+            let mut url = url.clone();
+            let pair = [("limit", limits::PAGE.to_string()), ("page", page.to_string())];
+            url.query_pairs_mut().extend_pairs(pair);
+            let answer = self.get(url).await?;
+            let batch: Vec<T> = answer.json()?;
+            let total = answer.total();
+            if page == 1 && total.is_some_and(|t| t > batch.len()) {
+                size = batch.len().clamp(1, limits::PAGE);
+            }
+            let full = batch.len() >= size;
+            items.extend(batch);
+            if total.map_or(!full, |total| page * size >= total) {
+                return Ok(items);
+            }
+        }
+        tracing::warn!(items = items.len(), "too many pages, the end of the list is missing");
+        Ok(items)
+    }
+
+    pub async fn post(&self, url: Url, body: &Value) -> Result<Answer> {
+        self.write(self.writes.post(url).header(header::CONTENT_TYPE, "application/json").body(body.to_string())).await
+    }
+
+    pub async fn delete(&self, url: Url) -> Result<()> {
+        self.write(self.writes.request(Method::DELETE, url)).await.map(drop)
+    }
+
+    async fn write(&self, request: reqwest::RequestBuilder) -> Result<Answer> {
+        let unsure = |error: ForgeError| match error {
+            ForgeError::Offline(reason) => ForgeError::Unsure(reason),
+            other => ForgeError::Unsure(other.to_string()),
+        };
+        let response = request.send().await.map_err(|e| {
+            let never_left = e.is_connect() || e.is_builder();
+            if never_left { offline(e) } else { unsure(offline(e)) }
+        })?;
+        let status = response.status();
+        let answer = receive(response).await;
+        if status.is_success() {
+            return answer.map_err(unsure);
+        }
+        match refusal(status, &answer.unwrap_or(Answer { headers: HeaderMap::new(), body: Vec::new() })) {
+            // A proxy answers these while Gitea can still be at work.
+            ForgeError::Broken(status @ 502..=504) => Err(ForgeError::Unsure(format!("status {status}"))),
+            error => Err(error),
+        }
+    }
+}
+
+async fn receive(mut response: Response) -> Result<Answer> {
+    let headers = std::mem::take(response.headers_mut());
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(offline)? {
+        if body.len() + chunk.len() > limits::MAX_ANSWER {
+            return Err(ForgeError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Answer { headers, body })
+}
+
+/// The address can hold a private name, so the reason does not repeat it.
+fn offline(error: reqwest::Error) -> ForgeError {
+    let error = error.without_url();
+    let reason = if error.is_timeout() {
+        "no answer in time".to_string()
+    } else {
+        let mut deepest: &dyn std::error::Error = &error;
+        while let Some(source) = deepest.source() {
+            deepest = source;
+        }
+        deepest.to_string()
+    };
+    ForgeError::Offline(reason)
+}
+
+fn refusal(status: StatusCode, answer: &Answer) -> ForgeError {
+    let message = answer.json::<Value>().ok().and_then(|v| v["message"].as_str().map(String::from)).unwrap_or_default();
+    match status.as_u16() {
+        300..=399 => ForgeError::Moved,
+        401 => ForgeError::Unauthorized,
+        403 => ForgeError::Forbidden(message),
+        404 => ForgeError::NotFound,
+        429 | 500.. => ForgeError::Broken(status.as_u16()),
+        _ if message.is_empty() => ForgeError::Refused(format!("status {status}")),
+        _ => ForgeError::Refused(message),
+    }
+}

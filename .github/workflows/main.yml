@@ -1,0 +1,112 @@
+# Each push on main: the lint and the tests, and in parallel the build of a release as a draft.
+# The draft becomes the latest release when the checks pass. The installed apps then take it by themselves.
+# A pull request runs only the checks.
+name: main
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # tools/gently gives this number of jobs to cargo.
+  BUILD_JOBS: "4"
+
+jobs:
+  check:
+    name: Lint and tests
+    # The oldest system that the release supports. A build on a newer system needs a newer glibc.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 libwayland-client0 libwayland-cursor0 \
+            libwayland-egl1 mesa-vulkan-drivers gnome-keyring dbus
+          # No graphics card: the screens of the tests draw with the software driver of Mesa.
+          echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >>"$GITHUB_ENV"
+      - name: Install Rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-deny,cargo-machete,typos
+      - run: ./dev setup
+      - run: ./dev lint
+      - run: ./dev test
+      - name: Keep the images that differ
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: images
+          path: target/images
+          if-no-files-found: ignore
+
+  package:
+    name: Build the release
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 libwayland-client0 libwayland-cursor0 libwayland-egl1
+      - name: Install Rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Choose the number of the release
+        id: version
+        run: echo "version=$(date -u +%Y.%m.%d).$GITHUB_RUN_NUMBER" >>"$GITHUB_OUTPUT"
+      - name: Build the archive
+        run: ./dev package
+        env:
+          APP_BUILD: ${{ steps.version.outputs.version }}
+          APP_UPDATE_REPO: ${{ github.repository }}
+      - name: Put the archive in a draft release
+        run: |
+          gh release create "v$VERSION" target/package/*.tar.gz target/package/*.tar.gz.sha256 --repo "$GITHUB_REPOSITORY" \
+            --draft --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+
+  publish:
+    name: Publish the release
+    needs: [check, package]
+    if: always() && needs.package.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the draft if the checks pass, else delete it
+        run: |
+          if [ "$CHECKS" = success ]; then
+            gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          else
+            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS: ${{ needs.check.result }}
+          VERSION: ${{ needs.package.outputs.version }}

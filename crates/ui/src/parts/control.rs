@@ -1,0 +1,314 @@
+use super::On;
+use crate::{Icon, Layout as _, Tokens as _, Type as _, size, style::text};
+use gpui_kit::{
+    App, Bounds, Div, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Refineable as _,
+    SharedString, Style, StyleRefinement, TestSupportExt as _, TransformationMatrix, Window, div, prelude::*, px,
+};
+use std::rc::Rc;
+
+/// An icon in the color of the text around it. The color comes at the paint, so it also follows the pointer.
+pub struct Glyph {
+    icon: Icon,
+    style: StyleRefinement,
+}
+
+pub fn icon(icon: Icon) -> Glyph {
+    Glyph { icon, style: StyleRefinement::default() }.size(px(size::ICON)).flex_none()
+}
+
+impl Styled for Glyph {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl Element for Glyph {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.refine(&self.style);
+        (window.request_layout(style, None, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let color = self.style.text.color.unwrap_or_else(|| window.text_style().color);
+        let path = SharedString::new_static(self.icon.path());
+        if let Err(error) = window.paint_svg(bounds, path, None, TransformationMatrix::default(), color, cx) {
+            tracing::error!(code = "ui.icon", %error, "An icon did not draw");
+        }
+    }
+}
+
+pub fn key_hint(keys: impl Into<SharedString>, cx: &App) -> Div {
+    div().type_key().text_color(cx.colors().text_faint).whitespace_nowrap().child(keys.into())
+}
+
+/// What a point or a count says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Waits for the user.
+    Signal,
+    Good,
+    Bad,
+    Text,
+    /// Something to know, without urgency.
+    Plain,
+    Faint,
+}
+
+impl Tone {
+    pub fn color(self, cx: &App) -> Hsla {
+        let c = cx.colors();
+        match self {
+            Self::Signal => c.signal,
+            Self::Good => c.added,
+            Self::Bad => c.removed,
+            Self::Text => c.text,
+            Self::Plain => c.text_faint,
+            Self::Faint => c.line_strong,
+        }
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Dot {
+    tone: Tone,
+    hollow: bool,
+}
+
+impl Dot {
+    pub fn new(tone: Tone) -> Self {
+        Self { tone, hollow: false }
+    }
+
+    pub fn hollow(mut self) -> Self {
+        self.hollow = true;
+        self
+    }
+}
+
+impl RenderOnce for Dot {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let color = self.tone.color(cx);
+        div().size(px(7.)).flex_none().rounded_full().when_else(
+            self.hollow,
+            |el| el.border(px(1.5)).border_color(color),
+            |el| el.bg(color),
+        )
+    }
+}
+
+/// A part of a whole, from 0 to 100.
+#[derive(IntoElement)]
+pub struct Meter {
+    percent: f32,
+    width: Option<f32>,
+    height: f32,
+    tone: Option<Tone>,
+}
+
+impl Meter {
+    pub fn new(percent: f32) -> Self {
+        Self { percent: percent.clamp(0., 100.), width: None, height: 4., tone: None }
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    pub fn thick(mut self) -> Self {
+        self.height = 6.;
+        self
+    }
+
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.tone = Some(tone);
+        self
+    }
+}
+
+impl RenderOnce for Meter {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let color = self.tone.map_or(cx.colors().text, |tone| tone.color(cx));
+        div()
+            .when_else(self.width.is_some(), |el| el.flex_none(), |el| el.w_full())
+            .when_some(self.width, |el, width| el.w(px(width)))
+            .h(px(self.height))
+            .rounded_full()
+            .overflow_hidden()
+            .bg(cx.colors().line_strong)
+            .child(div().h_full().w(gpui_kit::relative(self.percent / 100.)).rounded_full().bg(color))
+    }
+}
+
+/// Choices where one is always on.
+#[derive(IntoElement)]
+pub struct Segmented {
+    id: SharedString,
+    options: Vec<(SharedString, Option<SharedString>)>,
+    /// The options that the user cannot pick, with the reason.
+    off: Vec<(usize, SharedString)>,
+    selected: usize,
+    on_pick: Option<On<usize>>,
+}
+
+impl Segmented {
+    pub fn new(id: impl Into<SharedString>, selected: usize) -> Self {
+        Self { id: id.into(), options: Vec::new(), off: Vec::new(), selected, on_pick: None }
+    }
+
+    pub fn option(mut self, label: impl Into<SharedString>) -> Self {
+        self.options.push((label.into(), None));
+        self
+    }
+
+    pub fn counted(mut self, label: impl Into<SharedString>, count: usize) -> Self {
+        self.options.push((label.into(), Some(count.to_string().into())));
+        self
+    }
+
+    /// The user cannot pick the last option, and the tooltip says why.
+    pub fn off(mut self, why: impl Into<SharedString>) -> Self {
+        self.off.push((self.options.len().saturating_sub(1), why.into()));
+        self
+    }
+
+    pub fn on_pick(mut self, action: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_pick = Some(Rc::new(action));
+        self
+    }
+}
+
+impl RenderOnce for Segmented {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = *cx.colors();
+        div()
+            .row()
+            .flex_none()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(7.))
+            .bg(c.raised)
+            .border_1()
+            .border_color(c.line)
+            .children(self.options.into_iter().enumerate().map(|(index, (label, count))| {
+                let on = index == self.selected;
+                let why = self.off.iter().find(|(off, _)| *off == index).map(|(_, why)| why.clone());
+                let is_off = why.is_some();
+                let action = self.on_pick.clone().filter(|_| !is_off);
+                div()
+                    .id(ElementId::NamedInteger(self.id.clone(), index as u64))
+                    .test_support()
+                    .role(gpui_kit::accesskit::Role::RadioButton)
+                    .aria_label(label.clone())
+                    .aria_selected(on)
+                    .tab_index(0)
+                    .row()
+                    .gap(px(5.))
+                    .h(px(22.))
+                    .px(px(9.))
+                    .rounded(px(size::RADIUS_SMALL))
+                    .border_1()
+                    .border_color(c.line.opacity(0.))
+                    .focus_visible(move |s| s.border_color(c.link))
+                    .text_size(text(12.5))
+                    .text_color(if on { c.text } else { c.text_soft })
+                    .whitespace_nowrap()
+                    .when(on, |el| el.bg(c.active))
+                    .when(!on && !is_off, |el| el.cursor_pointer().hover(move |s| s.text_color(c.text)))
+                    .when_some(why, |el, why| el.opacity(0.45).tooltip(super::tip(why)))
+                    .child(label)
+                    .children(count.map(|n| div().text_color(c.text_faint).child(n)))
+                    .when_some(action, |el, action| el.on_click(move |_, window, cx| action(index, window, cx)))
+            }))
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Switch {
+    id: ElementId,
+    name: SharedString,
+    on: bool,
+    on_toggle: Option<On<bool>>,
+}
+
+impl Switch {
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, on: bool) -> Self {
+        Self { id: id.into(), name: name.into(), on, on_toggle: None }
+    }
+
+    pub fn on_toggle(mut self, action: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_toggle = Some(Rc::new(action));
+        self
+    }
+}
+
+impl RenderOnce for Switch {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = *cx.colors();
+        let on = self.on;
+        div()
+            .id(self.id)
+            .test_support()
+            .role(gpui_kit::accesskit::Role::Switch)
+            .aria_label(self.name)
+            .aria_toggled(on.into())
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .w(px(28.))
+            .h(px(18.))
+            .p(px(2.))
+            .rounded_full()
+            .border_1()
+            .border_color(c.line.opacity(0.))
+            .focus_visible(move |s| s.border_color(c.link))
+            .bg(if on { c.text_soft } else { c.line_strong })
+            .when(on, |el| el.justify_end())
+            .child(div().size(px(12.)).rounded_full().bg(c.pane))
+            .cursor_pointer()
+            .when_some(self.on_toggle, |el, action| {
+                el.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    action(!on, window, cx)
+                })
+            })
+    }
+}

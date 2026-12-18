@@ -1,0 +1,55 @@
+//! The parts of the settings.
+
+use super::{Page, Screen};
+use crate::go::Section;
+use demo::Demo;
+use stage::Stage;
+use std::time::Duration;
+use ui::Edition;
+
+const ANSWER: Duration = Duration::from_millis(60);
+
+pub fn all() -> Vec<Screen> {
+    let screen =
+        |name, page: fn() -> Page, steps: fn(&mut Stage)| Screen { steps, ..Screen::new(name, page, Vec::new()) };
+    vec![
+        screen("settings-reviews", || Page::Settings(Section::Reviews), |_| {}),
+        screen("settings-token", || Page::Settings(Section::Reviews), |stage| stage.click("token")),
+        screen("settings-claude", || Page::Settings(Section::Claude), |_| {}),
+        screen("settings-workspaces", || Page::Settings(Section::Workspaces), |stage| stage.click(("remove", 0usize))),
+        screen("settings-appearance", || Page::Settings(Section::Appearance), |_| {}),
+        screen("settings-maintainer", || Page::Settings(Section::Maintainer), |_| {}),
+        screen(
+            "settings-engine",
+            || Page::Settings(Section::Notifications),
+            |stage| {
+                stage.click(("part", 7usize));
+                stage.wait(ANSWER);
+            },
+        ),
+        screen("settings-memory", || Page::Settings(Section::Memory), |stage| stage.wait(ANSWER)),
+        screen("settings-about", || Page::Settings(Section::About), |_| {}),
+        screen(
+            "settings-about-dev",
+            || Page::Settings(Section::About),
+            |stage| {
+                stage.update(|cx| {
+                    cx.set_global(Edition::Dev);
+                    cx.refresh_windows();
+                });
+                stage.wait(ANSWER);
+            },
+        ),
+        Screen {
+            scene: large_text,
+            ..Screen::new("settings-large-text", || Page::Settings(Section::Notifications), Vec::new())
+        },
+    ]
+}
+
+fn large_text() -> Demo {
+    let mut demo = Demo::new();
+    let settings = protocol::Settings { text_size: 1.16, ..super::settings_of(&mut demo) };
+    demo.put(protocol::Change::Settings(settings.into()));
+    demo
+}

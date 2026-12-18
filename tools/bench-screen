@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# A GNOME compositor without a screen, for the measures of docs/performance.md.
+# Usage: tools/bench-screen start [WIDTHxHEIGHT@HZ] | stop. The programs then use WAYLAND_DISPLAY=bench-0.
+set -euo pipefail
+folder="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/target/bench-screen"
+case "${1:-}" in
+start)
+    mkdir -p "$folder"/{config,data,cache}
+    XDG_CONFIG_HOME="$folder/config" XDG_DATA_HOME="$folder/data" XDG_CACHE_HOME="$folder/cache" \
+        setsid systemd-run --user --scope --quiet --collect --unit=parley-bench-screen -p MemoryMax=3G -- \
+        dbus-run-session -- gnome-shell --headless --wayland --no-x11 --virtual-monitor "${2:-2880x1800@120}" \
+        --wayland-display=bench-0 >"$folder/log.txt" 2>&1 &
+    for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/bench-0" ] && break; sleep 0.1; done
+    [ -S "$XDG_RUNTIME_DIR/bench-0" ] || { echo "the compositor did not start, read $folder/log.txt" >&2; exit 1; }
+    ;;
+stop)
+    systemctl --user stop parley-bench-screen.scope 2>/dev/null || true
+    rm -f "$XDG_RUNTIME_DIR/bench-0" "$XDG_RUNTIME_DIR/bench-0.lock"
+    ;;
+*) echo "usage: tools/bench-screen start [WIDTHxHEIGHT@HZ] | stop" >&2; exit 2 ;;
+esac

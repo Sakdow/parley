@@ -1,0 +1,76 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+gpui-kit = { version = "=1.0.0", features = [
+    "tree-sitter-bash", "tree-sitter-css", "tree-sitter-diff", "tree-sitter-go", "tree-sitter-html",
+    "tree-sitter-javascript", "tree-sitter-make", "tree-sitter-markdown", "tree-sitter-python",
+    "tree-sitter-rust", "tree-sitter-sql", "tree-sitter-toml", "tree-sitter-tsx",
+    "tree-sitter-typescript", "tree-sitter-yaml",
+] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+tokio = { version = "1", features = ["full"] }
+tempfile = "3"
+
+claude = { path = "crates/claude" }
+core-logic = { path = "crates/core" }
+context = { path = "crates/context" }
+demo = { path = "crates/demo" }
+editor = { path = "crates/editor" }
+fake-claude = { path = "crates/fake-claude" }
+fake-gitea = { path = "crates/fake-gitea" }
+git = { path = "crates/git" }
+graph = { path = "crates/graph" }
+group = { path = "crates/group" }
+link = { path = "crates/link" }
+prompts = { path = "crates/prompts" }
+protocol = { path = "crates/protocol" }
+review = { path = "crates/review" }
+search = { path = "crates/search" }
+secrets = { path = "crates/secrets" }
+stage = { path = "crates/stage" }
+store = { path = "crates/store" }
+terminal = { path = "crates/terminal" }
+trace = { path = "crates/trace" }
+update = { path = "crates/update" }
+ui = { path = "crates/ui" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+too_many_lines = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package.rules]
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+strip = false

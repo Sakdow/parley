@@ -1,0 +1,177 @@
+//! The input. A request gets its answer at once, even during a turn.
+
+use crate::{
+    VERSION,
+    world::{Message, World},
+};
+use serde_json::{Value, json};
+use std::{io::BufRead, sync::PoisonError, thread, time::Duration};
+
+/// A stubborn program must not stay after a failed test.
+const STUBBORN_LIFE: Duration = Duration::from_secs(60);
+
+pub(crate) fn read(world: &World) {
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+        world.log(&message);
+        match message["type"].as_str().unwrap_or_default() {
+            "control_request" => request(world, &message),
+            "control_response" => {
+                let response = &message["response"];
+                let id = response["request_id"].as_str().unwrap_or_default().to_owned();
+                world.change(|state| state.answers.insert(id, response.clone()));
+            }
+            "user" => {
+                let id = message["uuid"].as_str().map(str::to_owned);
+                world.lifecycle(&id, "queued");
+                let text = text(&message["message"]["content"]);
+                world.change(|state| state.messages.push_back(Message { id, text }));
+            }
+            _ => {}
+        }
+    }
+    if world.stubborn {
+        thread::sleep(STUBBORN_LIFE);
+        std::process::exit(1);
+    }
+    world.change(|state| state.closed = true);
+}
+
+fn text(content: &Value) -> String {
+    match content.as_array() {
+        Some(blocks) => blocks.iter().filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        None => content.as_str().unwrap_or_default().to_owned(),
+    }
+}
+
+fn request(world: &World, message: &Value) {
+    let (id, body) = (&message["request_id"], &message["request"]);
+    let kind = body["subtype"].as_str().unwrap_or_default();
+    if kind == "interrupt" {
+        if !world.stubborn {
+            interrupt(world, id, body["cancel_queued"] == true);
+        }
+        return;
+    }
+    let mut response = json!({"subtype": "success", "request_id": id});
+    match answer(world, kind, body) {
+        Some(Value::Null) => {}
+        Some(answer) => response["response"] = answer,
+        None => {
+            response["subtype"] = "error".into();
+            response["error"] = format!("Unsupported control request subtype: {kind}").into();
+            response["error_code"] = "unsupported_request".into();
+        }
+    }
+    world.send(&json!({"type": "control_response", "response": response}));
+}
+
+fn interrupt(world: &World, id: &Value, cancel: bool) {
+    let messages: Vec<Message> = match cancel {
+        true => world.change(|state| state.messages.drain(..).collect()),
+        false => world.state().messages.iter().cloned().collect(),
+    };
+    let ids: Vec<_> = messages.iter().filter_map(|message| message.id.as_deref()).collect();
+    let answer = if cancel {
+        messages.iter().for_each(|message| world.lifecycle(&message.id, "cancelled"));
+        json!({"still_queued": [], "cancelled": ids})
+    } else {
+        json!({"still_queued": ids})
+    };
+    let response = json!({"subtype": "success", "request_id": id, "response": answer});
+    world.send(&json!({"type": "control_response", "response": response}));
+    world.change(|state| state.stops += 1);
+}
+
+/// `None` for a request that the program does not know. `Null` for an answer without content.
+fn answer(world: &World, kind: &str, body: &Value) -> Option<Value> {
+    Some(match kind {
+        "initialize" => json!({
+            "commands": [
+                {"name": "compact", "description": "Summarize the conversation", "argumentHint": "<instructions>"},
+                {"name": "code-review", "description": "Review the changes", "argumentHint": ""},
+            ],
+            "models": [
+                {"value": "default", "displayName": "Default", "description": "The usual model"},
+                {"value": "small", "displayName": "Small", "description": "The fastest model"},
+            ],
+            "agents": [], "output_style": "default", "account": {}, "pid": std::process::id(),
+            "claude_code_version": VERSION, "current_permission_mode": world.state().mode,
+        }),
+        "set_permission_mode" => {
+            let mode = body["mode"].as_str().unwrap_or("default").to_owned();
+            world.change(|state| state.mode = mode.clone());
+            world.emit(json!({"type": "system", "subtype": "status", "status": null, "permissionMode": mode}));
+            json!({"mode": mode})
+        }
+        "set_model" => {
+            let model = body["model"].as_str().unwrap_or(&world.options.model).to_owned();
+            world.change(|state| state.model = model.clone());
+            json!({"model": model})
+        }
+        "mcp_toggle" => {
+            let name = body["serverName"].as_str().unwrap_or_default().to_owned();
+            world.change(|state| match body["enabled"] == true {
+                true => state.servers_off.remove(&name),
+                false => state.servers_off.insert(name),
+            });
+            Value::Null
+        }
+        "get_usage" => {
+            let [five_hours, week] = world.state().limits;
+            let window = |percent: f64, resets: &str| json!({"utilization": percent, "resets_at": resets});
+            json!({
+                "rate_limits_available": true,
+                "rate_limits": {
+                    "five_hour": window(five_hours, "2030-01-01T05:00:00+00:00"),
+                    "seven_day": window(week, "2030-01-07T00:00:00+00:00"),
+                    "model_scoped": [], "extra_usage": {"is_enabled": false},
+                },
+                "behaviors": {"week": {"behaviors": [{"key": "long_context", "pct": 40}], "recommendations": [
+                    {"key": "long_context", "pct": 40, "title": "Start a new session for a new subject"}]}},
+            })
+        }
+        "get_context_usage" => {
+            let used = world.state().tokens;
+            let servers = world.servers.lock().unwrap_or_else(PoisonError::into_inner);
+            let tools = servers.iter().flat_map(|server| {
+                server.tools.iter().map(|tool| {
+                    let name = format!("mcp__{}__{tool}", server.name);
+                    json!({"name": name, "serverName": server.name, "tokens": 100, "isLoaded": true})
+                })
+            });
+            json!({
+                "categories": [
+                    {"id": "system_prompt", "name": "System prompt", "tokens": 18_000, "kind": "used"},
+                    {"id": "messages", "name": "Messages", "tokens": used - 18_000, "kind": "used"},
+                    {"id": "free_space", "name": "Free space", "tokens": 200_000 - used.min(200_000), "kind": "free"},
+                ],
+                "totalTokens": used, "maxTokens": 200_000, "percentage": used / 2_000,
+                "mcpTools": tools.collect::<Vec<_>>(),
+            })
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::options::Options;
+
+    #[test]
+    fn the_text_of_a_message_with_an_image() {
+        assert_eq!(text(&json!("hi")), "hi");
+        assert_eq!(text(&json!([{"type": "text", "text": "hi"}, {"type": "image", "source": {}}])), "hi");
+    }
+
+    #[test]
+    fn a_request_changes_the_session() {
+        let world = World::new(Options { model: "first".into(), ..Options::default() }, false);
+        assert_eq!(answer(&world, "set_model", &json!({"model": "small"})).unwrap()["model"], "small");
+        assert_eq!(answer(&world, "set_model", &json!({"model": null})).unwrap()["model"], "first");
+        answer(&world, "mcp_toggle", &json!({"serverName": "app", "enabled": false}));
+        assert!(world.state().servers_off.contains("app"));
+        assert_eq!(answer(&world, "other", &Value::Null), None);
+    }
+}

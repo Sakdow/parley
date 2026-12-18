@@ -1,0 +1,59 @@
+diff --git a/src/orders/order.ts b/src/orders/order.ts
+index 5e4c4ac..71151b4 100644
+--- a/src/orders/order.ts
++++ b/src/orders/order.ts
+@@ -6,5 +6,6 @@ export interface OrderLine {
+ 
+ export interface Order {
+   id: string;
++  warehouse?: string;
+   lines: OrderLine[];
+ }
+diff --git a/src/orders/split.ts b/src/orders/split.ts
+index fdcd7fa..f38a6f9 100644
+--- a/src/orders/split.ts
++++ b/src/orders/split.ts
+@@ -1,4 +1,5 @@
+ import { Order, OrderLine } from "./order";
++import { Stock } from "../stock/stock";
+ 
+ export function splitByGift(order: Order): Order[] {
+   const gifts = order.lines.filter((line) => line.gift);
+@@ -6,6 +7,18 @@ export function splitByGift(order: Order): Order[] {
+   return [gifts, others].filter((lines) => lines.length > 0).map((lines) => ({ ...order, lines }));
+ }
+ 
++/** Makes one order for each warehouse that holds a line. */
++export function splitByWarehouse(order: Order, stock: Stock): Order[] {
++  const groups = new Map<string, OrderLine[]>();
++  for (const line of order.lines) {
++    const warehouse = stock.find(line.sku, line.quantity);
++    const lines = groups.get(warehouse) ?? [];
++    lines.push(line);
++    groups.set(warehouse, lines);
++  }
++  return [...groups].map(([warehouse, lines]) => ({ ...order, warehouse, lines }));
++}
++
+ export function count(lines: OrderLine[]): number {
+   return lines.reduce((sum, line) => sum + line.quantity, 0);
+ }
+diff --git a/src/stock/stock.ts b/src/stock/stock.ts
+new file mode 100644
+index 0000000..f635745
+--- /dev/null
++++ b/src/stock/stock.ts
+@@ -0,0 +1,13 @@
++export class Stock {
++  constructor(private readonly levels: Map<string, Map<string, number>>) {}
++
++  /** Returns the first warehouse with enough units. */
++  find(sku: string, quantity: number): string {
++    for (const [warehouse, level] of this.levels) {
++      if ((level.get(sku) ?? 0) >= quantity) {
++        return warehouse;
++      }
++    }
++    throw new Error(`No warehouse has ${quantity} units of ${sku}`);
++  }
++}

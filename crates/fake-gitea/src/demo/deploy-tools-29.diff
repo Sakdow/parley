@@ -1,0 +1,56 @@
+diff --git a/rollout/client.go b/rollout/client.go
+index 606be4e..869dc15 100644
+--- a/rollout/client.go
++++ b/rollout/client.go
+@@ -4,4 +4,5 @@ import "context"
+ 
+ type Client interface {
+ 	Deploy(ctx context.Context, region, version string) error
++	Healthy(ctx context.Context, url string) bool
+ }
+diff --git a/rollout/rollout.go b/rollout/rollout.go
+index 89be9c4..5913247 100644
+--- a/rollout/rollout.go
++++ b/rollout/rollout.go
+@@ -3,19 +3,40 @@ package rollout
+ import (
+ 	"context"
+ 	"fmt"
++	"time"
+ )
+ 
++const healthTimeout = 5 * time.Minute
++
+ type Region struct {
+ 	Name string
+ 	URL  string
+ }
+ 
+-// Run deploys the version to each region, one after the other.
++// Run deploys the version to each region and waits for its health before it starts the next one.
+ func Run(ctx context.Context, client Client, version string, regions []Region) error {
+ 	for _, region := range regions {
+ 		if err := client.Deploy(ctx, region.Name, version); err != nil {
+ 			return fmt.Errorf("deploy %s to %s: %w", version, region.Name, err)
+ 		}
++		if err := waitHealthy(ctx, client, region); err != nil {
++			return fmt.Errorf("wait for %s: %w", region.Name, err)
++		}
+ 	}
+ 	return nil
+ }
++
++func waitHealthy(ctx context.Context, client Client, region Region) error {
++	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
++	defer cancel()
++	for {
++		if client.Healthy(ctx, region.URL) {
++			return nil
++		}
++		select {
++		case <-ctx.Done():
++			return ctx.Err()
++		case <-time.After(2 * time.Second):
++		}
++	}
++}

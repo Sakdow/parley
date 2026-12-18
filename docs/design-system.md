@@ -1,0 +1,138 @@
+# Design system
+
+The crate `ui` has all that a screen needs: colors, texts, icons, motion and components. A screen takes its parts from
+`ui::prelude`. `./dev check` refuses a raw color and a raw text size in `window`.
+
+`./dev gallery` shows all the parts, in dark and in light.
+
+## Direction
+
+A quiet tool for long days. Greys make the structure and the text makes the order. There are few boxes and one accent.
+
+- **One accent.** The orange says only one thing: this waits for you. A screen without a pending question has no orange.
+- **One primary button** on a screen. It is the inverse of the background and not orange.
+- **No decoration.** An animation explains where a part comes from. A part that you use often has no animation.
+- **Nothing moves** when a text arrives. The live text grows at the end only.
+- **The mark.** Two voices send waves to each other. Your voice is on the left, in the color of the text. The voice of
+  Claude is on the right, in teal. Their far waves cross in the middle. The teal is only in the mark and in a wait.
+
+## Colors
+
+`cx.colors()` gives a role and never a name of a color. A change of one role touches no other role.
+
+| Role | Use |
+|---|---|
+| `window` | The top bar and the sidebar |
+| `pane` | The work area |
+| `raised` | A message, a card, a menu |
+| `hover`, `active` | A row under the mouse, the selected row |
+| `line`, `line_strong` | A separation, the edge of a part that you can click |
+| `text`, `text_soft`, `text_faint` | Three levels of text |
+| `signal`, `signal_text` | The accent, and the accent as a text |
+| `claude` | The voice of Claude in the mark and in a wait |
+| `dev_build` | A build for development: the line at the top, the badge, and the voice of Claude |
+| `inverse`, `on_inverse` | The primary button and its text |
+| `added`, `removed` and their `_back` | A diff |
+| `link`, `selection` | A link, a selected text |
+| `keyword`, `string`, `function`, `number`, `type_name`, `comment`, `punctuation` | Code |
+
+A theme is three values: a base, an accent and a contrast. The user can change all three. The app moves a text color
+until its contrast ratio is 4.5 on its background, so each choice stays readable. Tests measure these ratios.
+
+## Text
+
+| Function | Size | Use |
+|---|---|---|
+| `type_page` | 22 | The title of a page |
+| `type_title` | 14, medium | The title of a part |
+| `type_message` | 14 | What people and Claude write |
+| `type_body` | 13 | Rows, buttons, labels |
+| `type_small` | 12 | The second line of a row |
+| `type_code` | 12.5 | Code |
+| `type_key` | 11 | A key of the keyboard |
+
+The fonts are Geist and Geist Mono, under the OFL license. The user can choose others. Numbers have the same width, so
+a count does not move the text beside it. A message is at most 640 px wide.
+
+## Space
+
+Distances come from a base of 4. The space in a group is smaller than the space between two groups.
+
+| Constant in `size` | Pixels |
+|---|---|
+| `SIDEBAR` | 236 |
+| `TOP_BAR`, `TAB_BAR` | 40 |
+| `NAV_ROW`, `TREE_ROW`, `CODE_LINE` | 30, 26, 20 |
+| `BUTTON`, `BUTTON_SMALL` | 28, 26 |
+| `RADIUS_SMALL`, `RADIUS`, `RADIUS_CARD`, `RADIUS_FLOATING` | 5, 6, 10, 12 |
+| `PAGE`, `PAGE_MARGIN`, `PAGE_SIDE` | 1000, 24, 236 |
+
+## Components
+
+| Part | Use |
+|---|---|
+| `Button` | An action. Variants: `primary`, `quiet`, `small`, `icon`, `round`. States: `disabled`, `busy`, `selected` |
+| `CopyButton`, `command_line` | Copies a text and says it for two seconds, a command to run in a terminal |
+| `Row` | A line of a list that you can click |
+| `two_lines`, `card_rows` | A title with its detail, rows in one card |
+| `Tabs`, `Tab` | The tabs of the panel |
+| `Segmented` | A choice between two to four values |
+| `Switch` | A setting that is on or off |
+| `Field`, `text_area` | A text of one line, a text of several lines |
+| `code_editor` | The code editor |
+| `markdown`, `prose` | A text of Claude |
+| `Menu`, `floating`, `floating_at`, `tip` | What opens above the page. `Menu::keyboard` moves in the menu with the arrows |
+| `Toast`, `Banner` | A news that goes away, a news that stays |
+| `Empty` | A page with nothing: the reason and what to do |
+| `Meter`, `Dot`, `Waves` | A gauge, a state, a wait |
+| `Mark`, `Wordmark`, `dev_badge` | The mark of the app, the mark with the name, the badge of a build for development |
+| `icon`, `key_hint`, `section_title` | Small parts |
+| `page_column`, `page_line` | The column of a page in the middle of the window, a line of a list in this column |
+| `page_title`, `page_marks`, `page_link` | The head of a page: the title and its actions, the marks under the title, a link that opens elsewhere |
+| `page_body`, `page_section` | The text of a page with its facts on the right, the title of a part of the text |
+| `fact`, `fact_line`, `fact_group` | A fact in words, a fact with a part as its value, a group of facts with a small title |
+
+A page that the user reads uses one model: an error, a pull request. The head has the title, a line under it and
+the marks of the state. The actions are on the right of the title. The text is on the left, and the facts are in a
+column of 236 px on the right. In a narrow place, the actions go under the title, and the facts go above the text.
+
+Each part that you can click has these states: rest, hover, focus, pressed and disabled. It also has a role and a name
+for a screen reader.
+
+## Icons
+
+The icons are in `crates/ui/assets/icons`. They have a grid of 16 px and a line of 1.35 px. An icon alone in a button
+needs a name, because the tip and the screen reader use it.
+
+## Mark
+
+The layers of the mark are in `crates/ui/assets/brand`. Each one is a mask, and the app gives it the color of its
+voice. The icons for the system are in `packaging/linux`.
+
+| Place | Part |
+|---|---|
+| The top bar | `Mark` at 18 px, with the badge in a build for development |
+| A new thread | `Mark` at 56 px |
+| The first page | `Wordmark` at 40 px |
+| Settings, "À propos" | `Wordmark` at 44 px and the version |
+| A wait | `Waves` at 14 px |
+
+At 32 px and less, the mark has two waves on each side. At 20 px and less, a wait has two thicker waves on each side.
+In a wait, each wave lights from the source to the middle and back in 1.6 s. The graphics card animates the light, so
+a wait causes no render. If the system asks for less motion, the waves stay still.
+
+## Motion
+
+| Function | Use |
+|---|---|
+| `motion::rise` | A menu or a dialog that opens |
+| `motion::fade` | A part that replaces another one |
+| `motion::late` | A wait. It shows only after 300 ms |
+
+If the system asks for less motion, nothing moves.
+
+## Words
+
+- The text is in French and says « tu ». A button is a verb: « Corriger », not « OK ».
+- An error says what happened, then what to do.
+- A wait shows nothing for 300 ms, then one quiet line.

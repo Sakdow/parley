@@ -1,0 +1,376 @@
+//! The folders that the app follows: the repositories of the workspaces and the worktrees of the threads. A change on the
+//! disk updates the list of files, the language servers, the status and the windows.
+
+use crate::{Engine, Shared, blocking, failed, prompt};
+use context::Tree;
+use prompts::Values;
+use protocol::*;
+use search::{Cancel, Event, FileIndex, Watcher};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
+    time::{Duration, Instant},
+};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+/// Many events can come together, for example during a build.
+const SETTLE: Duration = Duration::from_millis(120);
+
+pub struct Repos {
+    watcher: Option<Watcher>,
+    events: UnboundedSender<Event>,
+    receiver: Mutex<Option<UnboundedReceiver<Event>>>,
+    followed: Mutex<HashMap<RepoId, Followed>>,
+    search: Mutex<Cancel>,
+    opening: tokio::sync::Mutex<()>,
+}
+
+#[derive(Clone)]
+struct Followed {
+    path: PathBuf,
+    /// Empty until the first search.
+    index: Arc<RwLock<Option<FileIndex>>>,
+    status: Arc<Mutex<Option<RepoStatus>>>,
+    tree: Arc<Mutex<KeptTree>>,
+}
+
+/// The context tree of a repository. Each change on the disk gives a new generation, so a walk that started before the
+/// change does not stay.
+#[derive(Default)]
+struct KeptTree {
+    generation: u64,
+    kept: Option<(Instant, u64, Arc<Tree>)>,
+}
+
+impl KeptTree {
+    fn changed(&mut self) {
+        self.generation += 1;
+        self.kept = None;
+    }
+}
+
+impl Repos {
+    pub fn new() -> Self {
+        let (events, receiver) = unbounded_channel();
+        let sender = events.clone();
+        let watcher = Watcher::new(move |event| drop(sender.send(event)));
+        let watcher = watcher
+            .inspect_err(|error| tracing::error!(code = "repos.watch", %error, "The app cannot follow the files"))
+            .ok();
+        Self {
+            watcher,
+            events,
+            receiver: Mutex::new(Some(receiver)),
+            followed: Mutex::default(),
+            search: Mutex::default(),
+            opening: tokio::sync::Mutex::default(),
+        }
+    }
+
+    fn followed(&self) -> MutexGuard<'_, HashMap<RepoId, Followed>> {
+        self.followed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn get(&self, repo: &RepoId) -> Option<Followed> {
+        self.followed().get(repo).cloned()
+    }
+
+    /// Keeps the new search and gives the one before it.
+    pub fn next_search(&self, search: Cancel) -> Cancel {
+        std::mem::replace(&mut self.search.lock().unwrap_or_else(PoisonError::into_inner), search)
+    }
+
+    /// The folders and the files of `path`. A followed repository keeps them until a change or for `age`.
+    pub fn tree(&self, id: &RepoId, path: &Path, age: Duration) -> Arc<Tree> {
+        let Some(known) = self.get(id).filter(|known| known.path == path) else {
+            return Arc::new(Tree::read(path, ""));
+        };
+        let generation = {
+            let kept = known.tree.lock().unwrap_or_else(PoisonError::into_inner);
+            match &kept.kept {
+                Some((at, generation, tree)) if *generation == kept.generation && at.elapsed() < age => {
+                    return tree.clone();
+                }
+                _ => kept.generation,
+            }
+        };
+        let tree = Arc::new(Tree::read(path, ""));
+        let mut kept = known.tree.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.generation == generation {
+            kept.kept = Some((Instant::now(), generation, tree.clone()));
+        }
+        tree
+    }
+
+    /// Tells that a file changed without the delay of the watcher.
+    pub fn touched(&self, repo: &RepoId, paths: Vec<String>) {
+        let _ = self.events.send(Event { repo: repo.clone(), paths, git: false });
+    }
+}
+
+/// The folders to follow now.
+fn wanted(engine: &Engine) -> BTreeMap<RepoId, PathBuf> {
+    let state = engine.state();
+    let used = state.workspaces.values().flat_map(|workspace| &workspace.repos);
+    let mut wanted: BTreeMap<RepoId, PathBuf> =
+        used.filter_map(|id| state.repos.get(id)).map(|repo| (repo.id.clone(), repo.path.clone())).collect();
+    for thread in state.threads.values().filter(|thread| !thread.archived) {
+        let Some(repo) = thread.repos().next().and_then(|id| state.repos.get(id)) else { continue };
+        let place = thread.place_of(repo);
+        if let (Some(_), Some(cwd)) = (place.worktree(), &thread.cwd) {
+            wanted.insert(place, cwd.clone());
+        }
+    }
+    wanted
+}
+
+/// Follows the new folders and leaves the others.
+pub async fn sync(engine: &Shared) {
+    let wanted = wanted(engine);
+    let (mut added, mut removed) = (Vec::new(), Vec::new());
+    {
+        let mut followed = engine.repos.followed();
+        followed.retain(|id, known| {
+            let keep = wanted.get(id) == Some(&known.path);
+            if !keep {
+                removed.push((id.clone(), known.path.clone()));
+            }
+            keep
+        });
+        for (id, path) in wanted {
+            if !followed.contains_key(&id) {
+                let known = Followed {
+                    path: path.clone(),
+                    index: Arc::default(),
+                    status: Arc::default(),
+                    tree: Arc::default(),
+                };
+                followed.insert(id.clone(), known);
+                added.push((id, path));
+            }
+        }
+    }
+    for (id, path) in removed {
+        if let Some(watcher) = &engine.repos.watcher {
+            watcher.remove(&id);
+        }
+        engine.code.leave(&id, &path).await;
+    }
+    if added.is_empty() {
+        return;
+    }
+    let engine = engine.clone();
+    blocking(move || {
+        for (id, path) in added {
+            if let Some(watcher) = &engine.repos.watcher
+                && let Err(error) = watcher.add(id.clone(), &path)
+            {
+                tracing::warn!(%error, "a repository is not followed");
+            }
+            read_status(&engine, &id);
+        }
+    })
+    .await;
+}
+
+/// Reads the events until the engine stops.
+pub async fn run(engine: Shared) {
+    let receiver = engine.repos.receiver.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let Some(mut events) = receiver else { return };
+    while let Some(first) = events.recv().await {
+        tokio::time::sleep(SETTLE).await;
+        let mut changed: HashMap<RepoId, (HashSet<String>, bool)> = HashMap::new();
+        let mut keep = |event: Event| {
+            let entry = changed.entry(event.repo).or_default();
+            entry.0.extend(event.paths);
+            entry.1 |= event.git;
+        };
+        keep(first);
+        while let Ok(event) = events.try_recv() {
+            keep(event);
+        }
+        for (repo, (paths, _)) in changed {
+            let Some(known) = engine.repos.get(&repo) else { continue };
+            known.tree.lock().unwrap_or_else(PoisonError::into_inner).changed();
+            let mut paths: Vec<String> = paths.into_iter().collect();
+            paths.sort_unstable();
+            engine.code.files_changed(&engine, &repo, &known.path, &paths).await;
+            let (engine, updated) = (engine.clone(), paths.clone());
+            blocking(move || {
+                if let Some(index) = known.index.write().unwrap_or_else(PoisonError::into_inner).as_mut() {
+                    index.update(&updated);
+                }
+                // An event without a path comes from Git: a commit or another branch.
+                engine.live(Live::FilesChanged { repo: repo.clone(), paths });
+                read_status(&engine, &repo);
+            })
+            .await;
+        }
+    }
+}
+
+fn read_status(engine: &Shared, repo: &RepoId) -> Option<RepoStatus> {
+    let known = engine.repos.get(repo)?;
+    let status = match engine.git.repo(&known.path).status() {
+        Ok(status) => status,
+        Err(error) => {
+            tracing::debug!(%error, "no status for a repository");
+            return None;
+        }
+    };
+    let old = known.status.lock().unwrap_or_else(PoisonError::into_inner).replace(status.clone());
+    if old.as_ref() != Some(&status) {
+        engine.live(Live::RepoStatus { repo: repo.clone(), status: status.clone() });
+    }
+    Some(status)
+}
+
+pub async fn status(engine: &Shared, repo: &RepoId) -> Result<RepoStatus, Refusal> {
+    let root = engine.place(repo)?.path;
+    let known = engine.repos.get(repo).and_then(|k| k.status.lock().unwrap_or_else(PoisonError::into_inner).clone());
+    if let Some(status) = known {
+        return Ok(status);
+    }
+    let engine = engine.clone();
+    let repo = repo.clone();
+    blocking(move || match read_status(&engine, &repo) {
+        Some(status) => Ok(status),
+        None => engine.git.repo(root).status().map_err(failed),
+    })
+    .await
+}
+
+/// Files of the workspace whose path looks like `text`. The first search of a repository reads its list.
+pub async fn find(
+    engine: &Shared,
+    workspace: &WorkspaceId,
+    text: String,
+    limit: usize,
+) -> Result<Vec<FoundFile>, Refusal> {
+    let repos = engine.state().workspaces.get(workspace).map(|workspace| workspace.repos.clone()).unwrap_or_default();
+    let known: Vec<(RepoId, Followed)> =
+        repos.into_iter().filter_map(|id| engine.repos.get(&id).map(|known| (id, known))).collect();
+    let recent = engine.files.recent();
+    blocking(move || {
+        for (id, known) in &known {
+            if known.index.read().unwrap_or_else(PoisonError::into_inner).is_some() {
+                continue;
+            }
+            match FileIndex::read(id.clone(), &known.path) {
+                Ok(index) => *known.index.write().unwrap_or_else(PoisonError::into_inner) = Some(index),
+                Err(error) => tracing::warn!(%error, "the files of a repository are not readable"),
+            }
+        }
+        let guards: Vec<_> =
+            known.iter().map(|(_, known)| known.index.read().unwrap_or_else(PoisonError::into_inner)).collect();
+        let indexes: Vec<&FileIndex> = guards.iter().filter_map(|guard| guard.as_ref()).collect();
+        Ok(search::find_files(&indexes, &text, &recent, limit))
+    })
+    .await
+}
+
+/// Opens a repository in a workspace. A submodule knows its parent, in whatever order the two of them open.
+pub async fn open(engine: &Shared, workspace: WorkspaceId, path: PathBuf) -> Result<(), Refusal> {
+    // A parent and its submodule that open at the same time would not see each other.
+    let _gate = engine.repos.opening.lock().await;
+    let git = engine.git.clone();
+    let shown = path.display().to_string();
+    let info = blocking(move || git.open(&path)).await.map_err(|error| {
+        Refusal::new(RefusalCode::NotFound, format!("{shown} is not a Git repository that the app can read. {error}"))
+    })?;
+    let path = info.path.clone();
+    opened(engine, workspace, info).await?;
+    let orphans: Vec<(WorkspaceId, PathBuf)> = {
+        let state = engine.state();
+        let inside = state.repos.values().filter(|r| r.parent.is_none() && r.path != path && r.path.starts_with(&path));
+        let owner = |repo: &Repo| state.workspaces.values().find(|w| w.repos.contains(&repo.id)).map(|w| w.id.clone());
+        inside.filter_map(|repo| Some((owner(repo)?, repo.path.clone()))).collect()
+    };
+    for (workspace, orphan) in orphans {
+        let git = engine.git.clone();
+        if let Ok(info) = blocking(move || git.open(&orphan)).await
+            && info.parent.as_ref() == Some(&path)
+        {
+            opened(engine, workspace, info).await?;
+        }
+    }
+    engine.forge.wake();
+    Ok(())
+}
+
+async fn opened(engine: &Shared, workspace: WorkspaceId, info: git::RepoInfo) -> Result<(), Refusal> {
+    let parent = info
+        .parent
+        .as_ref()
+        .and_then(|parent| engine.state().repos.values().find(|repo| &repo.path == parent).map(|repo| repo.id.clone()));
+    let repo = info.into_repo(RepoId::new(), parent);
+    engine.brain.told(core_logic::Fact::RepoOpened { workspace, repo }).await
+}
+
+/// A folder of its own for a thread, because another thread writes in the repository.
+pub async fn worktree(engine: &Shared, thread: &ThreadId, repo: &RepoId) -> Result<(), Refusal> {
+    let (thread, repo) = (engine.thread(thread)?, engine.repo(repo)?);
+    let under = engine.options.folder.join("worktrees").join(repo.id.as_str());
+    let branch = branch_name(engine, &thread, &repo)?;
+    let git = engine.git.clone();
+    let made = blocking(move || {
+        std::fs::create_dir_all(&under)?;
+        Ok::<_, anyhow::Error>(git.repo(&repo.path).add_worktree(&under, &branch, None)?)
+    });
+    let cwd = made.await.map_err(failed)?.path;
+    engine.brain.told(core_logic::Fact::WorktreeReady { thread: thread.id, cwd }).await
+}
+
+pub fn branch_name(engine: &Engine, thread: &Thread, repo: &Repo) -> Result<String, Refusal> {
+    let values = Values::default().with("slug", slug(&thread.title, &thread.id)).with("repo", &repo.name);
+    engine.write(&prompts::BRANCH, Some(&prompt::scope_of(repo)), &values)
+}
+
+/// Words from the title of a thread. The end of the identifier makes the result unique.
+fn slug(title: &str, thread: &ThreadId) -> String {
+    let mut slug = String::new();
+    for c in title.chars().take(40) {
+        match c {
+            'a'..='z' | '0'..='9' => slug.push(c),
+            'A'..='Z' => slug.push(c.to_ascii_lowercase()),
+            'é' | 'è' | 'ê' | 'ë' | 'É' => slug.push('e'),
+            'à' | 'â' => slug.push('a'),
+            'ç' => slug.push('c'),
+            _ if !slug.ends_with('-') && !slug.is_empty() => slug.push('-'),
+            _ => {}
+        }
+    }
+    let id = thread.as_str();
+    let end = &id[id.len().saturating_sub(6)..];
+    format!("{}-{end}", slug.trim_end_matches('-')).trim_start_matches('-').to_string()
+}
+
+/// Deletes the worktree of a thread that is gone, unless it has work that no branch of a remote has.
+pub async fn leave_worktree(engine: &Shared, thread: &Thread) {
+    let Some(repo) = thread.repos().next().and_then(|id| engine.repo(id).ok()) else { return };
+    let (Some(_), Some(cwd)) = (thread.place_of(&repo).worktree(), thread.cwd.clone()) else { return };
+    if !cwd.starts_with(engine.options.folder.join("worktrees")) {
+        return;
+    }
+    let git = engine.git.clone();
+    blocking(move || {
+        let clean = git.repo(&cwd).status().is_ok_and(|status| status.dirty == 0);
+        if clean && let Err(error) = git.repo(&repo.path).remove_worktree(&cwd, false) {
+            tracing::warn!(%error, "a worktree was not deleted");
+        }
+    })
+    .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_branch_name_comes_from_the_title() {
+        let thread = ThreadId::from("th_0199abcdef");
+        assert_eq!(slug("Corrige l’écran des réglages !", &thread), "corrige-l-ecran-des-reglages-abcdef");
+        assert_eq!(slug("", &thread), "abcdef");
+    }
+}

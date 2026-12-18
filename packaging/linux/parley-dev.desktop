@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Parley Dev
+Comment=The build for development of Parley
+Exec=env MALLOC_ARENA_MAX=2 @BIN@/window
+Icon=parley-dev
+Terminal=false
+Categories=Development;IDE;
+StartupWMClass=parley-dev
+StartupNotify=true

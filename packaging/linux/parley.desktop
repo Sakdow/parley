@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Parley
+Comment=A desktop app for Claude Code
+Exec=env MALLOC_ARENA_MAX=2 @BIN@/window
+Icon=parley
+Terminal=false
+Categories=Development;IDE;
+StartupWMClass=parley
+StartupNotify=true

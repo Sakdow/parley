@@ -1,0 +1,140 @@
+//! How a `claude` process starts for a thread.
+
+use crate::{Engine, failed};
+use claude::{APP_SERVER, ASK_TOOL, Launch, WRITERS};
+use core_logic::tools;
+use prompts::Values;
+use protocol::*;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+/// The bridge reads this variable to say which thread calls it.
+pub const THREAD_VARIABLE: &str = "APP_THREAD";
+/// A question to the user is a tool call that can wait for hours.
+const TOOL_TIMEOUT_MS: u64 = 7 * 24 * 3600 * 1000;
+
+pub fn compose(engine: &Engine, thread: &Thread, forget: bool) -> Result<Launch, Refusal> {
+    let binary = binary(engine)?;
+    let folders = engine.folders(thread);
+    let cwd = match (&thread.cwd, folders.first()) {
+        (Some(cwd), _) => cwd.clone(),
+        (None, Some((_, folder))) => folder.clone(),
+        (None, None) => scratch(engine, thread.id.as_str())?,
+    };
+    if !cwd.is_dir() {
+        let detail = format!("the folder {} does not exist", cwd.display());
+        return Err(Refusal::new(RefusalCode::NotFound, detail));
+    }
+    let add_dirs: Vec<PathBuf> =
+        folders.iter().map(|(_, folder)| folder.clone()).filter(|folder| !cwd.starts_with(folder)).collect();
+    let scope = engine.scope(thread);
+    let config = Values::default().with("config", engine.options.config.display().to_string());
+    let append = engine.write(&prompts::SYSTEM, scope.as_deref(), &config)?;
+    let mut denied_tools = vec![ASK_TOOL.to_string()];
+    denied_tools.extend(thread.muted.iter().map(|server| format!("mcp__{server}")));
+    // A review and a study of an error only read. The user decides what changes, after them.
+    if matches!(thread.kind, ThreadKind::Review { .. } | ThreadKind::Maintain) {
+        denied_tools.extend(WRITERS.map(String::from));
+    }
+    Ok(Launch {
+        binary,
+        cwd,
+        session: thread.session.clone().filter(|_| !forget),
+        model: thread.model.clone(),
+        effort: thread.effort.map(Effort::flag),
+        mode: thread.mode,
+        unattended: false,
+        settings: settings(engine),
+        mcp_config: mcp(engine, thread),
+        system_append: Some(append),
+        add_dirs,
+        denied_tools,
+        allowed_tools: vec![format!("mcp__{APP_SERVER}")],
+        env: env(engine, &thread.id),
+        more_args: engine.state().settings.claude.args.clone(),
+        group: engine.memory.open(Heavy::Thread { thread: thread.id.clone() }),
+    })
+}
+
+/// A session without a thread: no tool, no hook and no repository.
+pub fn alone(engine: &Engine) -> Result<Launch, Refusal> {
+    Ok(Launch {
+        binary: binary(engine)?,
+        cwd: scratch(engine, "alone")?,
+        model: engine.state().settings.claude.model.clone(),
+        unattended: true,
+        denied_tools: ["Bash", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "Agent", ASK_TOOL]
+            .into_iter()
+            .chain(WRITERS)
+            .map(String::from)
+            .collect(),
+        env: engine.options.env.clone(),
+        group: engine.memory.open(Heavy::App),
+        ..Launch::default()
+    })
+}
+
+fn binary(engine: &Engine) -> Result<PathBuf, Refusal> {
+    let health = engine.known.claude();
+    match health.path {
+        Some(path) if health.ok => Ok(path),
+        Some(_) => {
+            let version = health.version.unwrap_or_default();
+            let detail = format!("Claude Code {version} is too old. Install {} or later", health.wanted);
+            Err(Refusal::new(RefusalCode::ClaudeMissing, detail))
+        }
+        None => Err(Refusal::new(RefusalCode::ClaudeMissing, "Claude Code is not installed")),
+    }
+}
+
+fn scratch(engine: &Engine, name: &str) -> Result<PathBuf, Refusal> {
+    let folder = engine.options.folder.join("scratch").join(name);
+    std::fs::create_dir_all(&folder).map_err(failed)?;
+    Ok(folder)
+}
+
+fn env(engine: &Engine, thread: &ThreadId) -> Vec<(String, String)> {
+    let mut env = engine.options.env.clone();
+    env.extend(engine.state().settings.claude.env.clone());
+    env.extend([
+        (link::FOLDER_VARIABLE.to_string(), engine.options.folder.display().to_string()),
+        (THREAD_VARIABLE.to_string(), thread.to_string()),
+        ("MCP_TOOL_TIMEOUT".to_string(), TOOL_TIMEOUT_MS.to_string()),
+    ]);
+    env
+}
+
+fn mcp(engine: &Engine, thread: &Thread) -> Value {
+    json!({ "mcpServers": { tools::SERVER: {
+        "type": "stdio",
+        // Claude Code hides the tools of a server behind a search when there are many of them.
+        "alwaysLoad": true,
+        "command": engine.options.bridge,
+        "args": ["bridge", "mcp"],
+        "env": {
+            link::FOLDER_VARIABLE: engine.options.folder,
+            THREAD_VARIABLE: thread.id,
+        },
+    } } })
+}
+
+fn settings(engine: &Engine) -> Value {
+    let command = format!("{} bridge hook", quoted(&engine.options.bridge));
+    json!({ "hooks": { "InstructionsLoaded": [{ "hooks": [{ "type": "command", "command": command, "timeout": 10 }] }] } })
+}
+
+/// One word for a POSIX shell.
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_one_word_for_the_shell() {
+        assert_eq!(quoted(Path::new("/opt/my app/engine")), "'/opt/my app/engine'");
+        assert_eq!(quoted(Path::new("/it's")), r"'/it'\''s'");
+    }
+}

@@ -1,0 +1,201 @@
+//! A window without a display. The tests, the images and the benches of the interface use it. The
+//! graphics card draws the real pixels, so an image shows what the user sees.
+
+mod compare;
+mod measure;
+
+pub use compare::{Difference, check_image};
+pub use measure::{BUDGET, Frames};
+
+use anyhow::{Context as _, Result};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, ElementId, Entity, HeadlessAppContext, MouseButton, Render, ScrollDelta,
+    Window, point, px, size,
+    test::{ClickOptions, ElementSnapshot, TestWindowExt as _},
+};
+use image::RgbaImage;
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use ui::{Assets, Look};
+
+/// The size of the screens in the images, in points. The image has two pixels for each point.
+pub const SIZE: (f32, f32) = (1440., 900.);
+
+pub struct Stage {
+    cx: HeadlessAppContext,
+    /// The one that gets the clicks and the keys.
+    window: Option<AnyWindowHandle>,
+}
+
+impl Stage {
+    /// No movement, so two images of the same screen are the same.
+    pub fn new(look: Look) -> Result<Self> {
+        let mut cx = HeadlessAppContext::with_platform(
+            gpui_kit::platform::current_platform(true).text_system(),
+            Arc::new(Assets),
+            gpui_kit::platform::current_headless_renderer,
+        );
+        cx.update(|cx| ui::init(Look { still: true, ..look }, cx))?;
+        Ok(Self { cx, window: None })
+    }
+
+    pub fn open<V: Render>(
+        &mut self,
+        (width, height): (f32, f32),
+        build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    ) -> Result<Entity<V>> {
+        let mut view = None;
+        let window = self.cx.open_window(size(px(width), px(height)), |window, cx| {
+            let content = build(window, cx);
+            view = Some(content.clone());
+            cx.new(|cx| gpui_kit::component::Root::new(content, window, cx))
+        })?;
+        self.window = Some(window.into());
+        self.settle();
+        view.context("the window has no content")
+    }
+
+    /// The window that the next calls use. `open` chooses the window that it makes.
+    pub fn choose(&mut self, window: AnyWindowHandle) {
+        self.window = Some(window);
+        self.settle();
+    }
+
+    pub fn update<R>(&mut self, change: impl FnOnce(&mut App) -> R) -> R {
+        let result = self.cx.update(change);
+        self.settle();
+        result
+    }
+
+    pub fn in_window<R>(&mut self, run: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        let window = self.window.expect("open a window first");
+        let result = self.cx.update_window(window, |_, window, cx| run(window, cx)).expect("the window is open");
+        self.settle();
+        result
+    }
+
+    /// The windows that are open, the oldest one first. The app can open one by itself.
+    pub fn windows(&mut self) -> Vec<AnyWindowHandle> {
+        self.cx.update(|cx| cx.windows())
+    }
+
+    /// The clicks, the keys and the images are for this window from now.
+    pub fn turn_to(&mut self, window: AnyWindowHandle) {
+        self.window = Some(window);
+        self.in_window(|window, _| window.activate_window());
+    }
+
+    /// Runs all the work that waits, then draws each window.
+    pub fn settle(&mut self) {
+        self.cx.run_until_parked();
+        for window in self.windows() {
+            let _ = self.cx.update_window(window, |_, window, cx| window.render_frame(cx));
+            self.cx.run_until_parked();
+        }
+    }
+
+    pub fn wait(&mut self, time: Duration) {
+        self.cx.advance_clock(time);
+        self.settle();
+    }
+
+    /// Runs an action and the time after it, one frame after the other. The result is the longest time that each part
+    /// keeps the thread of the window. The stage has one thread, so the work of the background pool does not count.
+    pub fn longest_wait(&mut self, time: Duration, run: impl FnOnce(&mut Window, &mut App)) -> Duration {
+        let window = self.window.expect("open a window first");
+        let start = Instant::now();
+        self.cx.update_window(window, |_, window, cx| run(window, cx)).expect("the window is open");
+        let mut longest = start.elapsed();
+        let mut left = time;
+        loop {
+            longest = longest.max(self.longest_task());
+            let start = Instant::now();
+            self.cx.update_window(window, |_, window, cx| window.render_frame(cx)).expect("the window is open");
+            longest = longest.max(start.elapsed());
+            if left.is_zero() {
+                return longest;
+            }
+            let step = left.min(BUDGET);
+            left -= step;
+            self.cx.advance_clock(step);
+        }
+    }
+
+    fn longest_task(&self) -> Duration {
+        let dispatcher = self.cx.background_executor().dispatcher().clone();
+        let Some(tasks) = dispatcher.as_test() else { return Duration::ZERO };
+        let mut longest = Duration::ZERO;
+        loop {
+            while tasks.tick(true) {}
+            let start = Instant::now();
+            if !tasks.tick(false) {
+                return longest;
+            }
+            longest = longest.max(start.elapsed());
+        }
+    }
+
+    pub fn click(&mut self, id: impl Into<ElementId>) {
+        self.in_window(|window, cx| window.click(id, cx));
+    }
+
+    /// Opens the menu of an element.
+    pub fn right_click(&mut self, id: impl Into<ElementId>) {
+        let right = ClickOptions::new().with_button(MouseButton::Right);
+        self.in_window(|window, cx| window.click_with_options(id, right, cx));
+    }
+
+    pub fn hover(&mut self, id: impl Into<ElementId>) {
+        self.in_window(|window, cx| window.hover(id, cx));
+    }
+
+    pub fn press(&mut self, key: &str) {
+        self.in_window(|window, cx| window.press(key, cx));
+    }
+
+    pub fn write(&mut self, text: &str) {
+        self.in_window(|window, cx| window.input(text, cx));
+    }
+
+    pub fn scroll(&mut self, id: impl Into<ElementId>, lines: f32) {
+        self.in_window(|window, cx| window.scroll(id, ScrollDelta::Pixels(point(px(0.), px(-20. * lines))), cx));
+    }
+
+    pub fn find(&mut self, id: impl Into<ElementId>) -> Option<ElementSnapshot> {
+        self.in_window(|window, _| window.try_find(id))
+    }
+
+    pub fn image(&mut self) -> Result<RgbaImage> {
+        self.settle();
+        self.cx.capture_screenshot(self.window.context("open a window first")?)
+    }
+
+    pub fn save(&mut self, path: &Path) -> Result<()> {
+        let image = self.image()?;
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        image.save(path).with_context(|| format!("cannot write {}", path.display()))
+    }
+
+    /// Draws the window many times. `step` changes something before each frame, for example the scroll.
+    pub fn frames(&mut self, count: usize, mut step: impl FnMut(usize, &mut Window, &mut App)) -> Frames {
+        let window = self.window.expect("open a window first");
+        let mut times = Vec::with_capacity(count);
+        for index in 0..count {
+            let took = self.cx.update_window(window, |_, window, cx| {
+                step(index, window, cx);
+                window.refresh();
+                let start = Instant::now();
+                window.render_frame(cx);
+                start.elapsed()
+            });
+            times.push(took.expect("the window is open"));
+            self.cx.run_until_parked();
+        }
+        Frames::new(times)
+    }
+}

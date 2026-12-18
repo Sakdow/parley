@@ -1,0 +1,519 @@
+use crate::startup::{self, Step};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
+use jiff::tz::TimeZone;
+use protocol::{
+    Command, CommandId, DebugState, LanguageState, Live, Problem, ProcessMemory, Query, Refusal, RefusalCode, Reply,
+    RepoId, RequestId, SendWhen, TerminalFrame, TerminalId, TerminalRun, TestState, ThreadId, Timestamp, Turn,
+    TurnState,
+    replica::{Replica, Touch},
+    wire::{FromEngine, ToEngine},
+};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    time::Duration,
+};
+
+/// What the screens hear. A view draws again only for the news that touch it.
+#[derive(Debug, Clone)]
+pub enum News {
+    /// The whole replica is new.
+    Loaded,
+    Touch(Touch),
+    Live(Box<Live>),
+    Refused(Refusal),
+    Connection,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connection {
+    Starting,
+    Ready,
+    Lost,
+    /// The engine of the last version ends its work, then the new one starts.
+    Outdated,
+}
+
+/// Frames to the engine, and the frames that come back. The link has a thread of its own.
+/// The connection to an engine. On each connection, the link sends the [`greeting`] before it says `Connected`.
+pub struct Link {
+    pub out: Box<dyn Fn(ToEngine)>,
+    pub input: async_channel::Receiver<Incoming>,
+}
+
+/// What a window needs before it can show a page: the state, and the thread that it opens on. The link sends it, so
+/// the engine answers while the main thread makes the window.
+pub fn greeting() -> Vec<ToEngine> {
+    let ask = |query| ToEngine::Query { id: RequestId::new(), query };
+    vec![ask(Query::Snapshot), ask(Query::Opening { limit: THREAD_PAGE })]
+}
+
+#[derive(Debug)]
+pub enum Incoming {
+    Frame(Box<FromEngine>),
+    Connected,
+    Lost,
+    Outdated,
+}
+
+type Waiting<T> = async_channel::Sender<Result<T, Refusal>>;
+
+/// The turns that a thread loads at a time.
+pub const THREAD_PAGE: u32 = 40;
+
+pub struct Client {
+    pub replica: Replica,
+    pub connection: Connection,
+    pub live: LiveState,
+    /// A fixed time, so that an image is always the same.
+    pub clock: Option<Timestamp>,
+    pub zone: TimeZone,
+    out: Box<dyn Fn(ToEngine)>,
+    focused: bool,
+    /// The windows of this program.
+    windows: u32,
+    /// The last measure of this process. The engine keeps it with the memory of the app.
+    memory: Option<ProcessMemory>,
+    replies: HashMap<RequestId, Waiting<Reply>>,
+    input: async_channel::Receiver<Incoming>,
+    /// A snapshot of the engine is in the replica.
+    loaded: bool,
+    /// The number of views that show each thread.
+    shown: HashMap<ThreadId, usize>,
+    results: HashMap<CommandId, Waiting<()>>,
+    /// The link drops what leaves without a connection, so these frames wait for the next one.
+    unsent: Vec<ToEngine>,
+    /// The commands whose refusal the view shows in its own place.
+    quiet: HashSet<CommandId>,
+    _pump: Task<()>,
+}
+
+/// The live events that a screen reads more than one time.
+#[derive(Default)]
+pub struct LiveState {
+    pub problems: BTreeMap<(RepoId, String), Vec<Problem>>,
+    pub terminals: HashMap<TerminalId, Screen>,
+    pub tests: HashMap<(RepoId, String, u32), TestState>,
+    pub debug: HashMap<RepoId, DebugState>,
+    pub languages: BTreeMap<(RepoId, String), LanguageState>,
+    /// The program that each language needs and its size in megabytes. An install has no name of its own.
+    pub tools: HashMap<String, (String, u32)>,
+}
+
+/// The visible rows of a terminal. The engine sends only the rows that change.
+#[derive(Debug, Default, Clone)]
+pub struct Screen {
+    pub cols: u16,
+    pub lines: Vec<Vec<TerminalRun>>,
+    pub cursor: Option<(u16, u16)>,
+    pub title: Option<String>,
+    pub history: u32,
+    pub below: u32,
+    pub modes: protocol::keys::Modes,
+    pub ended: Option<Option<i32>>,
+}
+
+impl Screen {
+    pub fn apply(&mut self, frame: &TerminalFrame) {
+        self.cols = frame.cols;
+        self.lines.resize(usize::from(frame.rows), Vec::new());
+        for (row, runs) in &frame.lines {
+            if let Some(line) = self.lines.get_mut(usize::from(*row)) {
+                line.clone_from(runs);
+            }
+        }
+        self.cursor = frame.cursor;
+        self.title.clone_from(&frame.title);
+        self.history = frame.history;
+        self.below = frame.below;
+        self.modes = frame.modes;
+    }
+
+    pub fn text(&self) -> String {
+        let lines = self.lines.iter().map(|runs| runs.iter().map(|run| run.text.as_str()).collect::<String>());
+        lines.map(|line| line.trim_end().to_string()).collect::<Vec<_>>().join("\n")
+    }
+}
+
+impl EventEmitter<News> for Client {}
+
+struct Handle(Entity<Client>);
+impl Global for Handle {}
+
+impl Client {
+    pub fn install(link: Link, clock: Option<Timestamp>, zone: TimeZone, cx: &mut App) -> Entity<Self> {
+        let client = cx.new(|cx| {
+            let input = link.input;
+            let pump = cx.spawn({
+                let input = input.clone();
+                async move |this, cx| {
+                    while let Ok(first) = input.recv().await {
+                        let mut batch = vec![first];
+                        while let Ok(next) = input.try_recv() {
+                            batch.push(next);
+                        }
+                        if this.update(cx, |this: &mut Self, cx| this.receive(batch, cx)).is_err() {
+                            return;
+                        }
+                        // Faster than a frame at 144 Hz, and the events of one burst still come together.
+                        cx.background_executor().timer(Duration::from_millis(4)).await;
+                    }
+                }
+            });
+            Self {
+                replica: Replica::default(),
+                connection: Connection::Starting,
+                live: LiveState::default(),
+                clock,
+                zone,
+                out: link.out,
+                focused: false,
+                windows: 0,
+                memory: None,
+                replies: HashMap::new(),
+                input: input.clone(),
+                loaded: false,
+                shown: HashMap::new(),
+                results: HashMap::new(),
+                unsent: Vec::new(),
+                quiet: HashSet::new(),
+                _pump: pump,
+            }
+        });
+        cx.set_global(Handle(client.clone()));
+        client
+    }
+
+    #[tracing::instrument(skip_all, fields(frames = batch.len()))]
+    fn receive(&mut self, batch: Vec<Incoming>, cx: &mut Context<Self>) {
+        let mut touched: Vec<Touch> = Vec::new();
+        for incoming in batch {
+            match incoming {
+                Incoming::Connected => {
+                    startup::mark(Step::Connected);
+                    self.connection = Connection::Ready;
+                    (self.out)(ToEngine::Focus { active: self.focused });
+                    (self.out)(ToEngine::Windows { count: self.windows });
+                    if let Some(memory) = self.memory.clone() {
+                        (self.out)(ToEngine::Memory { memory });
+                    }
+                    self.unsent.drain(..).for_each(&self.out);
+                    cx.emit(News::Connection);
+                }
+                Incoming::Lost => {
+                    self.connection = Connection::Lost;
+                    self.unsent.clear();
+                    self.live.languages.clear();
+                    let lost = || Refusal::new(RefusalCode::Offline, "the engine stopped");
+                    self.replies.drain().for_each(|(_, waiting)| drop(waiting.try_send(Err(lost()))));
+                    self.results.drain().for_each(|(_, waiting)| drop(waiting.try_send(Err(lost()))));
+                    self.quiet.clear();
+                    cx.emit(News::Connection);
+                }
+                Incoming::Outdated => {
+                    self.connection = Connection::Outdated;
+                    cx.emit(News::Connection);
+                }
+                Incoming::Frame(frame) => self.frame(*frame, &mut touched, cx),
+            }
+        }
+        for touch in touched {
+            cx.emit(News::Touch(touch));
+        }
+    }
+
+    fn frame(&mut self, frame: FromEngine, touched: &mut Vec<Touch>, cx: &mut Context<Self>) {
+        let mut touch = |touch: Touch| {
+            if !touched.contains(&touch) {
+                touched.push(touch);
+            }
+        };
+        match frame {
+            FromEngine::Changes { seq, changes } => {
+                for change in changes {
+                    touch(self.replica.apply(change));
+                }
+                self.replica.seq = seq;
+            }
+            FromEngine::Live(live) => {
+                if let Some(thread) = self.replica.apply_live(&live) {
+                    touch(thread);
+                }
+                self.keep(&live);
+                cx.emit(News::Live(Box::new(live)));
+            }
+            FromEngine::Reply { id, result } => {
+                let result = result.map(|reply| self.absorb(reply, cx));
+                if let Some(waiting) = self.replies.remove(&id) {
+                    let _ = waiting.try_send(result);
+                }
+            }
+            FromEngine::Ack { id, result } => {
+                if let (Err(refusal), false) = (&result, self.quiet.remove(&id)) {
+                    cx.emit(News::Refused(refusal.clone()));
+                }
+                if let Some(waiting) = self.results.remove(&id) {
+                    let _ = waiting.try_send(result);
+                }
+            }
+            FromEngine::Behind => {
+                self.request(Query::Snapshot);
+            }
+            FromEngine::Welcome { .. } | FromEngine::BridgeReply { .. } => {}
+        }
+    }
+
+    /// The snapshot and the threads go in the replica. The others go to the screen that asked.
+    fn absorb(&mut self, reply: Reply, cx: &mut Context<Self>) -> Reply {
+        match reply {
+            Reply::Snapshot(snapshot) => {
+                let seq = snapshot.seq;
+                startup::mark(Step::State);
+                self.replica.load(*snapshot);
+                self.loaded = true;
+                (self.out)(ToEngine::Follow { seq });
+                cx.emit(News::Loaded);
+                Reply::Snapshot(Box::default())
+            }
+            Reply::Thread(mut page) => {
+                let (turns, steps) = (std::mem::take(&mut page.turns), std::mem::take(&mut page.steps));
+                let empty = page.clone();
+                page.turns = turns;
+                page.steps = steps;
+                let thread = self.replica.load_thread(*page);
+                startup::mark(Step::Page);
+                cx.emit(News::Touch(Touch::Thread(thread)));
+                Reply::Thread(empty)
+            }
+            Reply::Review(page) => {
+                let pull = page.objectives.first().map(|o| &o.pull).or_else(|| page.messages.first().map(|m| &m.pull));
+                let touch = pull.cloned().map(Touch::Pull);
+                self.replica.load_review(page);
+                if let Some(touch) = touch {
+                    cx.emit(News::Touch(touch));
+                }
+                Reply::Review(Default::default())
+            }
+            reply => reply,
+        }
+    }
+
+    fn keep(&mut self, live: &Live) {
+        match live {
+            Live::Problems { repo, path, problems } => {
+                let key = (repo.clone(), path.clone());
+                if problems.is_empty() {
+                    self.live.problems.remove(&key);
+                } else {
+                    self.live.problems.insert(key, problems.clone());
+                }
+            }
+            Live::Terminal { terminal, frame } => {
+                self.live.terminals.entry(terminal.clone()).or_default().apply(frame);
+            }
+            Live::TerminalClosed { terminal, code } => {
+                self.live.terminals.entry(terminal.clone()).or_default().ended = Some(*code);
+            }
+            Live::Test { repo, path, line, state } => {
+                self.live.tests.insert((repo.clone(), path.clone(), *line), state.clone());
+            }
+            Live::Debug { repo, state } => {
+                self.live.debug.insert(repo.clone(), state.clone());
+            }
+            Live::Language(server) => {
+                if let LanguageState::Missing { tool, megabytes, .. } = &server.state {
+                    self.live.tools.insert(server.language.clone(), (tool.clone(), *megabytes));
+                }
+                let key = (server.repo.clone(), server.language.clone());
+                self.live.languages.insert(key, server.state.clone());
+            }
+            _ => {}
+        }
+    }
+
+    /// A window of this program opens, or closes when `opened` is false.
+    pub fn count_window(&mut self, opened: bool) {
+        self.windows = if opened { self.windows + 1 } else { self.windows.saturating_sub(1) };
+        if self.connection == Connection::Ready {
+            (self.out)(ToEngine::Windows { count: self.windows });
+        }
+    }
+
+    pub fn report_memory(&mut self, memory: ProcessMemory) {
+        self.memory = Some(memory.clone());
+        if self.connection == Connection::Ready {
+            (self.out)(ToEngine::Memory { memory });
+        }
+    }
+
+    /// Says if a window of this program is in front of the user.
+    pub fn focus(&mut self, active: bool) {
+        if self.focused != active {
+            self.focused = active;
+            (self.out)(ToEngine::Focus { active });
+        }
+    }
+
+    fn request(&mut self, query: Query) -> async_channel::Receiver<Result<Reply, Refusal>> {
+        let id = RequestId::new();
+        let (sender, receiver) = async_channel::bounded(1);
+        self.replies.insert(id.clone(), sender);
+        self.send(ToEngine::Query { id, query });
+        receiver
+    }
+
+    /// Takes now what the engine sent while the window opened, so the first frame shows it.
+    pub fn catch_up(&mut self, cx: &mut Context<Self>) {
+        let batch: Vec<Incoming> = std::iter::from_fn(|| self.input.try_recv().ok()).collect();
+        if !batch.is_empty() {
+            self.receive(batch, cx);
+        }
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
+    }
+
+    /// A view shows the thread until it calls [`Self::hide`]. The replica keeps the pages of the threads that a view
+    /// shows, and forgets the others, so the memory follows the open panes and not all the threads of the day.
+    pub fn show(&mut self, thread: &ThreadId) {
+        *self.shown.entry(thread.clone()).or_default() += 1;
+    }
+
+    pub fn hide(&mut self, thread: &ThreadId) {
+        let Some(views) = self.shown.get_mut(thread) else { return };
+        *views -= 1;
+        if *views == 0 {
+            self.shown.remove(thread);
+            self.replica.open.remove(thread);
+        }
+    }
+
+    fn send(&mut self, frame: ToEngine) {
+        if self.connection == Connection::Ready {
+            (self.out)(frame);
+        } else {
+            self.unsent.push(frame);
+        }
+    }
+
+    fn run(
+        &mut self,
+        command: Command,
+        quiet: bool,
+        cx: &mut Context<Self>,
+    ) -> async_channel::Receiver<Result<(), Refusal>> {
+        self.show_now(&command, cx);
+        let id = CommandId::new();
+        if quiet {
+            self.quiet.insert(id.clone());
+        }
+        let (sender, receiver) = async_channel::bounded(1);
+        self.results.insert(id.clone(), sender);
+        self.send(ToEngine::Command { id, command });
+        receiver
+    }
+
+    /// Shows the result of a frequent command before the answer of the engine.
+    fn show_now(&mut self, command: &Command, cx: &mut Context<Self>) {
+        let Command::Send(message) = command else { return };
+        let now = self.now();
+        let Some(open) = self.replica.open.get_mut(&message.thread) else { return };
+        let running = open.last_turn().is_some_and(|turn| turn.state.is_open());
+        let index = open.turns.keys().next_back().map_or(0, |last| last + 1);
+        open.turns.insert(
+            index,
+            Turn {
+                id: message.turn.clone(),
+                thread: message.thread.clone(),
+                index,
+                origin: protocol::Origin::You,
+                text: message.text.clone(),
+                attachments: message.attachments.clone(),
+                state: if running { TurnState::Queued } else { TurnState::Running },
+                sent: !running || message.when == SendWhen::Now,
+                started_at: now,
+                ended_at: None,
+                usage: None,
+                report: Vec::new(),
+                changed: Vec::new(),
+                checkpoint: None,
+                failure: None,
+            },
+        );
+        cx.emit(News::Touch(Touch::Thread(message.thread.clone())));
+    }
+
+    pub fn now(&self) -> Timestamp {
+        self.clock.unwrap_or_else(Timestamp::now)
+    }
+}
+
+fn offline<T>() -> Result<T, Refusal> {
+    Err(Refusal::new(RefusalCode::Offline, "the engine did not answer"))
+}
+
+/// How a view speaks to the engine.
+pub trait Ask {
+    fn client(&self) -> Entity<Client>;
+    fn replica(&self) -> &Replica;
+    fn live(&self) -> &LiveState;
+    fn now(&self) -> Timestamp;
+    fn zone(&self) -> &TimeZone;
+    /// A refusal shows as a notification.
+    fn command(&mut self, command: Command);
+    fn command_result(&mut self, command: Command) -> Task<Result<(), Refusal>>;
+    /// A command whose refusal shows in the view of the user, and not as a notification.
+    fn attempt(&mut self, command: Command) -> Task<Result<(), Refusal>>;
+    fn ask(&mut self, query: Query) -> Task<Result<Reply, Refusal>>;
+}
+
+impl Ask for App {
+    fn client(&self) -> Entity<Client> {
+        self.global::<Handle>().0.clone()
+    }
+
+    fn replica(&self) -> &Replica {
+        &self.global::<Handle>().0.read(self).replica
+    }
+
+    fn live(&self) -> &LiveState {
+        &self.global::<Handle>().0.read(self).live
+    }
+
+    fn now(&self) -> Timestamp {
+        self.global::<Handle>().0.read(self).now()
+    }
+
+    fn zone(&self) -> &TimeZone {
+        &self.global::<Handle>().0.read(self).zone
+    }
+
+    fn command(&mut self, command: Command) {
+        self.client().update(self, |client, cx| drop(client.run(command, false, cx)));
+    }
+
+    fn command_result(&mut self, command: Command) -> Task<Result<(), Refusal>> {
+        let answer = self.client().update(self, |client, cx| client.run(command, false, cx));
+        self.background_spawn(async move { answer.recv().await.unwrap_or_else(|_| offline()) })
+    }
+
+    fn attempt(&mut self, command: Command) -> Task<Result<(), Refusal>> {
+        let answer = self.client().update(self, |client, cx| client.run(command, true, cx));
+        self.background_spawn(async move { answer.recv().await.unwrap_or_else(|_| offline()) })
+    }
+
+    fn ask(&mut self, query: Query) -> Task<Result<Reply, Refusal>> {
+        let answer = self.client().update(self, |client, _| client.request(query));
+        self.background_spawn(async move { answer.recv().await.unwrap_or_else(|_| offline()) })
+    }
+}
+
+/// True if the news is about this thread, or about the object that all the views show.
+pub fn about(news: &News, thread: &ThreadId) -> bool {
+    match news {
+        News::Loaded => true,
+        News::Touch(Touch::Thread(id)) => id == thread,
+        News::Touch(Touch::Shell) => true,
+        _ => false,
+    }
+}

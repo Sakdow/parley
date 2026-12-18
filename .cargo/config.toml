@@ -1,0 +1,2 @@
+[env]
+LIBRARY_PATH = { value = ".sysroot/lib", relative = true }

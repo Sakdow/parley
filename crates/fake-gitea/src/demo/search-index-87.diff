@@ -1,0 +1,89 @@
+diff --git a/README.md b/README.md
+index 5ebd75d..9a5ea23 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+ # search-index
+ 
+-Finds the pages that answer a question.
++Finds the pages that answer a question. It joins a vector search and a word search.
+ 
+ ```bash
+ python -m search "how do I cancel an order"
+diff --git a/search/query.py b/search/query.py
+index 88c77c7..e527f09 100644
+--- a/search/query.py
++++ b/search/query.py
+@@ -1,24 +1,33 @@
+ from search.embed import embed_query
++from search.rank import fuse
+ from search.store import connect
+ 
+ LIMIT = 10
++POOL = 50
+ 
+ 
+ def search(text: str, limit: int = LIMIT) -> list[dict]:
+-    """Return the closest chunks, the best one first."""
++    """Return the best chunks of the vector search and of the word search, the best one first."""
+     vector = embed_query(text)
+     with connect() as db:
+-        rows = db.execute(
+-            "SELECT id, page, text, embedding <=> %s AS distance FROM chunks ORDER BY distance LIMIT %s",
+-            (vector, limit),
++        near = db.execute(
++            "SELECT id, page, text FROM chunks ORDER BY embedding <=> %s LIMIT %s",
++            (vector, POOL),
+         ).fetchall()
++        exact = db.execute(
++            "SELECT id, page, text FROM chunks WHERE words @@ websearch_to_tsquery(%s) "
++            "ORDER BY ts_rank(words, websearch_to_tsquery(%s)) DESC LIMIT %s",
++            (text, text, POOL),
++        ).fetchall()
++    rows = {row["id"]: row for row in [*near, *exact]}
++    ranking = fuse([[row["id"] for row in near], [row["id"] for row in exact]])
+     return [
+         {
+-            "page": row["page"],
+-            "snippet": row["text"][:300],
+-            "score": 1 - row["distance"],
++            "page": rows[chunk]["page"],
++            "text": rows[chunk]["text"],
++            "score": score,
+         }
+-        for row in rows
++        for chunk, score in ranking[:limit]
+     ]
+ 
+ 
+diff --git a/search/rank.py b/search/rank.py
+new file mode 100644
+index 0000000..b2731a9
+--- /dev/null
++++ b/search/rank.py
+@@ -0,0 +1,12 @@
++from collections import defaultdict
++
++K = 60
++
++
++def fuse(rankings: list[list[int]]) -> list[tuple[int, float]]:
++    """Merge several rankings with Reciprocal Rank Fusion."""
++    scores: dict[int, float] = defaultdict(float)
++    for ranking in rankings:
++        for rank, chunk in enumerate(ranking, start=1):
++            scores[chunk] += 1 / (K + rank)
++    return sorted(scores.items(), key=lambda item: item[1], reverse=True)
+diff --git a/search/store.py b/search/store.py
+index bd65857..6014b5b 100644
+--- a/search/store.py
++++ b/search/store.py
+@@ -14,3 +14,8 @@ def init(db) -> None:
+         "CREATE TABLE IF NOT EXISTS chunks ("
+         "id bigserial PRIMARY KEY, page text NOT NULL, text text NOT NULL, embedding vector(1536))"
+     )
++    db.execute(
++        "ALTER TABLE chunks ADD COLUMN IF NOT EXISTS words tsvector "
++        "GENERATED ALWAYS AS (to_tsvector('english', text)) STORED"
++    )
++    db.execute("CREATE INDEX IF NOT EXISTS chunks_words ON chunks USING gin (words)")

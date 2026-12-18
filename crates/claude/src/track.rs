@@ -1,0 +1,137 @@
+//! What a line does not say alone: the call behind a subagent, and whether the equipment changed.
+
+use crate::{Event, Ready, wire::Wire};
+use protocol::ContextFill;
+use serde_json::Value;
+use std::collections::HashMap;
+
+/// What the session does with a line.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    Show(Event),
+    /// An answer to a request of the app.
+    Reply {
+        id: String,
+        result: Result<Value, String>,
+    },
+    /// A request to refuse, so that Claude Code does not wait.
+    Refuse {
+        id: String,
+        kind: String,
+    },
+    /// The process stops before the first turn.
+    Refused {
+        cause: String,
+        text: String,
+    },
+}
+
+/// The memory of a session between two lines.
+#[derive(Debug, Default)]
+pub struct Tracker {
+    calls: HashMap<String, String>,
+    ready: Option<Box<Ready>>,
+    size: u32,
+}
+
+impl Tracker {
+    pub fn apply(&mut self, wire: Wire) -> Vec<Step> {
+        match wire {
+            Wire::Event(Event::Background { mut tasks }) => {
+                for task in &mut tasks {
+                    task.call = self.calls.get(&task.id).cloned();
+                }
+                vec![Step::Show(Event::Background { tasks })]
+            }
+            Wire::Event(event) => vec![Step::Show(event)],
+            Wire::Turn { ready, messages } => {
+                let start = Step::Show(Event::TurnStart { messages });
+                if self.ready.as_ref() == Some(&ready) {
+                    return vec![start];
+                }
+                self.ready = Some(ready.clone());
+                vec![Step::Show(Event::Ready(ready)), start]
+            }
+            Wire::Ask { mut permission, agent } => {
+                permission.parent = agent.and_then(|agent| self.calls.get(&agent).cloned());
+                vec![Step::Show(Event::Permission(permission))]
+            }
+            Wire::Task { task, call } => {
+                self.calls.insert(task, call);
+                Vec::new()
+            }
+            Wire::Context { tokens } => match self.size {
+                0 => Vec::new(),
+                size => vec![Step::Show(Event::ContextFill(ContextFill { used: tokens, size }))],
+            },
+            Wire::Reply { id, result } => vec![Step::Reply { id, result }],
+            Wire::Request { id, kind, json } => {
+                let show = Step::Show(Event::Unknown { kind: format!("control_request.{kind}"), json });
+                vec![show, Step::Refuse { id, kind }]
+            }
+            Wire::Refused { cause, text } => vec![Step::Refused { cause, text }],
+        }
+    }
+
+    /// The answer to `get_context_usage`. The size it gives also serves the next calls of the turn.
+    pub fn fill(&mut self, reply: &Value) -> Option<ContextFill> {
+        let tokens = |key: &str| reply[key].as_u64().map(|n| n.min(u32::MAX.into()) as u32);
+        let fill = ContextFill { used: tokens("totalTokens")?, size: tokens("maxTokens")? };
+        self.size = fill.size;
+        Some(fill)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::decode;
+    use serde_json::json;
+    use std::path::Path;
+
+    fn feed(tracker: &mut Tracker, message: Value) -> Vec<Step> {
+        decode(&message.to_string(), Path::new("/work")).into_iter().flat_map(|w| tracker.apply(w)).collect()
+    }
+
+    #[test]
+    fn the_permission_of_a_subagent_points_to_its_call() {
+        let mut tracker = Tracker::default();
+        let started = json!({"type": "system", "subtype": "task_started", "task_id": "a1", "tool_use_id": "call_1"});
+        assert!(feed(&mut tracker, started).is_empty());
+        let ask = json!({"type": "control_request", "request_id": "r", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}, "tool_use_id": "call_2", "agent_id": "a1"}});
+        let [Step::Show(Event::Permission(permission))] = &feed(&mut tracker, ask)[..] else { panic!() };
+        assert_eq!(permission.parent.as_deref(), Some("call_1"));
+        let tasks = json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
+            {"task_id": "a1", "task_type": "local_agent", "description": "Look"}]});
+        let [Step::Show(Event::Background { tasks })] = &feed(&mut tracker, tasks)[..] else { panic!() };
+        assert_eq!(tasks[0].call.as_deref(), Some("call_1"));
+    }
+
+    #[test]
+    fn the_equipment_shows_only_when_it_changes() {
+        let mut tracker = Tracker::default();
+        let init = |status: &str| {
+            json!({"type": "system", "subtype": "init", "session_id": "s", "tools": ["Read", "mcp__app__show"],
+                   "mcp_servers": [{"name": "app", "status": status}]})
+        };
+        assert_eq!(feed(&mut tracker, init("pending")).len(), 2);
+        assert_eq!(feed(&mut tracker, init("pending")), [Step::Show(Event::TurnStart { messages: vec![] })]);
+        let again = feed(&mut tracker, init("connected"));
+        let Step::Show(Event::Ready(ready)) = &again[0] else { panic!() };
+        assert_eq!(ready.servers[0].tools, 1);
+    }
+
+    #[test]
+    fn the_fill_needs_a_size() {
+        let mut tracker = Tracker::default();
+        let call = json!({"type": "stream_event", "parent_tool_use_id": null, "event": {"type": "message_start",
+            "message": {"usage": {"input_tokens": 2, "cache_read_input_tokens": 90, "cache_creation_input_tokens": 8}}}});
+        assert!(feed(&mut tracker, call.clone()).is_empty());
+        let reply = json!({"totalTokens": 50, "maxTokens": 1000});
+        assert_eq!(tracker.fill(&reply), Some(ContextFill { used: 50, size: 1000 }));
+        let shown = feed(&mut tracker, call);
+        assert_eq!(shown, [Step::Show(Event::ContextFill(ContextFill { used: 100, size: 1000 }))]);
+        assert_eq!(tracker.fill(&json!({})), None);
+    }
+}

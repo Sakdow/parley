@@ -1,0 +1,21 @@
+[package]
+name = "store"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+protocol.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+blake3 = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+[dev-dependencies]
+protocol = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true

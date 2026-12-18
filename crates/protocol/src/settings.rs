@@ -1,0 +1,444 @@
+use crate::{Effort, Maintainer, MemoryLimit, Mode};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::PathBuf};
+
+/// What the user can choose. The engine keeps it in the database and in `settings.json`, which has only the changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: ThemeChoice,
+    /// From 0.8 to 1.3. It spreads the greys of the theme.
+    pub contrast: f32,
+    /// From 0.85 to 1.2. It changes the text and not the place of things.
+    pub text_size: f32,
+    pub colors: Colors,
+    pub fonts: Fonts,
+    pub detail: Detail,
+    /// The tools between two texts of Claude show in one line that opens.
+    pub group_tools: bool,
+    /// The lines of a tool output before it opens with a click. The chat is the only part that scrolls.
+    pub output_lines: u32,
+    /// The keys of an action, by the name of the action. An empty text leaves the action without keys.
+    pub shortcuts: BTreeMap<String, String>,
+    pub notify: Notify,
+    pub alerts: Alerts,
+    pub forge: Forge,
+    pub claude: ClaudeSettings,
+    pub review: ReviewSettings,
+    pub delivery: DeliverySettings,
+    pub code: CodeSettings,
+    pub rules: RulesSettings,
+    pub keep: Keep,
+    pub memory: MemoryWatch,
+    pub update: UpdateSettings,
+    /// Folders where the engine looks for repositories.
+    pub roots: Vec<PathBuf>,
+    pub trace: bool,
+    /// Seconds that the engine waits after the user closes the last window. Then it stops with the `claude` processes,
+    /// the language servers and the terminals. A window that crashes stops nothing.
+    pub stop_secs: u32,
+    pub maintainer: Option<Maintainer>,
+    /// The editor formats a file before it saves it.
+    pub format_on_save: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::Dark,
+            contrast: 1.0,
+            text_size: 1.0,
+            colors: Colors::default(),
+            fonts: Fonts::default(),
+            detail: Detail::Normal,
+            group_tools: false,
+            output_lines: 12,
+            shortcuts: BTreeMap::new(),
+            notify: Notify::default(),
+            alerts: Alerts::default(),
+            forge: Forge::default(),
+            claude: ClaudeSettings::default(),
+            review: ReviewSettings::default(),
+            delivery: DeliverySettings::default(),
+            code: CodeSettings::default(),
+            rules: RulesSettings::default(),
+            keep: Keep::default(),
+            memory: MemoryWatch::default(),
+            update: UpdateSettings::default(),
+            roots: Vec::new(),
+            trace: false,
+            stop_secs: 30,
+            maintainer: None,
+            format_on_save: false,
+        }
+    }
+}
+
+impl Settings {
+    /// A file can have any number. Each one goes to the nearest value that works.
+    #[must_use]
+    pub fn bounded(mut self) -> Self {
+        let within = |value: &mut u32, low: u32, high: u32| *value = (*value).clamp(low, high);
+        self.contrast = if self.contrast.is_finite() { self.contrast.clamp(0.8, 1.3) } else { 1.0 };
+        self.text_size = if self.text_size.is_finite() { self.text_size.clamp(0.85, 1.2) } else { 1.0 };
+        within(&mut self.output_lines, 3, 200);
+        within(&mut self.alerts.context, 10, 100);
+        within(&mut self.alerts.limits, 10, 100);
+        within(&mut self.forge.poll_secs, 15, 24 * 3600);
+        within(&mut self.stop_secs, 0, 3600);
+        within(&mut self.claude.idle_mins, 1, 24 * 60);
+        within(&mut self.claude.limits_mins, 0, 24 * 60);
+        within(&mut self.review.hold_secs, 0, 60);
+        within(&mut self.delivery.check_every_secs, 5, 3600);
+        within(&mut self.delivery.check_limit_mins, 1, 24 * 60);
+        within(&mut self.delivery.title_chars, 20, 200);
+        within(&mut self.code.test_limit_mins, 1, 24 * 60);
+        within(&mut self.code.terminals, 1, 100);
+        within(&mut self.code.scrollback, 100, 200_000);
+        within(&mut self.rules.check_hours, 1, 24 * 30);
+        within(&mut self.rules.questions, 0, 50);
+        within(&mut self.rules.tree_secs, 1, 3600);
+        within(&mut self.keep.outputs_days, 1, 3650);
+        within(&mut self.keep.checkpoints_days, 1, 3650);
+        within(&mut self.keep.checkpoints_per_thread, 1, 1000);
+        within(&mut self.keep.checkpoint_file_mb, 1, 1000);
+        within(&mut self.keep.checkpoint_total_mb, 1, 10_000);
+        within(&mut self.memory.rise_mins, 8, 120);
+        within(&mut self.update.check_hours, 0, 24 * 30);
+        for limit in [&mut self.claude.memory, &mut self.code.program_memory, &mut self.code.language_memory] {
+            *limit = limit.bounded();
+        }
+        self
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeChoice {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+/// Two colors make a theme: the base gives the greys and the accent gives the rest. `None` takes the one of the app.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Colors {
+    pub dark: ThemeColors,
+    pub light: ThemeColors,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeColors {
+    /// `#rrggbb`.
+    pub base: Option<String>,
+    pub accent: Option<String>,
+}
+
+/// The names of fonts that the system has. `None` takes the one of the app.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fonts {
+    pub text: Option<String>,
+    pub code: Option<String>,
+}
+
+/// How much of the work of Claude a thread shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Detail {
+    #[default]
+    Normal,
+    Detailed,
+    Full,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Notify {
+    pub pull_arrived: bool,
+    pub messages_ready: bool,
+    /// Someone wrote on a pull request of the user.
+    pub remarks: bool,
+    pub decisions: bool,
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Self { pull_arrived: true, messages_ready: true, remarks: true, decisions: true }
+    }
+}
+
+/// The percentages from which a gauge becomes orange.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Alerts {
+    /// The context of a thread.
+    pub context: u32,
+    /// The limits of the plan of Claude.
+    pub limits: u32,
+}
+
+impl Default for Alerts {
+    fn default() -> Self {
+        Self { context: 80, limits: 75 }
+    }
+}
+
+/// The token is not here. It is in the keyring of the system.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Forge {
+    pub url: Option<String>,
+    pub poll_secs: u32,
+    pub has_token: bool,
+    /// Slugs the user does not want to see in Reviews.
+    pub muted: Vec<String>,
+}
+
+impl Default for Forge {
+    fn default() -> Self {
+        Self { url: None, poll_secs: 60, has_token: false, muted: Vec::new() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClaudeSettings {
+    pub binary: Option<PathBuf>,
+    pub model: Option<String>,
+    /// The effort of a new thread. `None` leaves it to Claude Code.
+    pub effort: Option<Effort>,
+    pub mode: Mode,
+    /// Arguments to add to the command `claude` of each thread.
+    pub args: Vec<String>,
+    /// Variables to add to the environment of `claude`.
+    pub env: BTreeMap<String, String>,
+    /// A process without work stops after this time. The next message starts it again.
+    pub idle_mins: u32,
+    /// The memory of each thread: Claude Code and the commands that it runs.
+    pub memory: MemoryLimit,
+    /// The gauges of the plan are read again after this time while a window is open. Claude Code used in another
+    /// place changes them too. Zero reads them only after a turn.
+    pub limits_mins: u32,
+}
+
+impl Default for ClaudeSettings {
+    fn default() -> Self {
+        Self {
+            binary: None,
+            model: None,
+            effort: None,
+            mode: Mode::default(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            idle_mins: 10,
+            memory: MemoryLimit::Percent(50),
+            limits_mins: 5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewSettings {
+    pub language: String,
+    /// Write `issue (blocking):` in front of each message on the forge.
+    pub conventional: bool,
+    pub short: bool,
+    /// Seconds during which the user can cancel a send.
+    pub hold_secs: u32,
+    /// The conversations of the reviews stay out of the list of threads.
+    pub apart: bool,
+    /// The key of the objective to propose first. `None` takes the last one that the user chose in the repository.
+    pub objective: Option<String>,
+    /// The keys of the objectives of the app that the user does not want to see.
+    pub hidden: Vec<String>,
+    /// Names of folders or ends of file names that the map of a pull request leaves out, with the usual ones.
+    pub map_skips: Vec<String>,
+}
+
+impl Default for ReviewSettings {
+    fn default() -> Self {
+        Self {
+            language: "fr".into(),
+            conventional: true,
+            short: true,
+            hold_secs: 5,
+            apart: true,
+            objective: None,
+            hidden: Vec::new(),
+            map_skips: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeliverySettings {
+    /// Follow the checks of the forge after a delivery.
+    pub follow: bool,
+    pub check_every_secs: u32,
+    pub check_limit_mins: u32,
+    /// The longest title that the app proposes for a commit and for a pull request.
+    pub title_chars: u32,
+}
+
+impl Default for DeliverySettings {
+    fn default() -> Self {
+        Self { follow: true, check_every_secs: 20, check_limit_mins: 60, title_chars: 72 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CodeSettings {
+    /// The path of a program in place of the one that the app finds, by its name: `gopls`, `prettier`, `node`. An
+    /// empty path means that the app does not use this program.
+    pub programs: BTreeMap<String, String>,
+    /// The command that formats the files with this extension. It reads the text and writes the result. `$FILE` is the
+    /// path.
+    pub formatters: BTreeMap<String, String>,
+    pub test_limit_mins: u32,
+    /// How many terminals can be open at the same time.
+    pub terminals: u32,
+    /// The lines that a terminal keeps.
+    pub scrollback: u32,
+    /// The shell of the terminals. `None` takes the one of the user.
+    pub shell: Option<PathBuf>,
+    /// The memory of each terminal, of each test and of each program in the debugger.
+    pub program_memory: MemoryLimit,
+    /// The memory of each language server.
+    pub language_memory: MemoryLimit,
+}
+
+impl Default for CodeSettings {
+    fn default() -> Self {
+        Self {
+            programs: BTreeMap::new(),
+            formatters: BTreeMap::new(),
+            test_limit_mins: 10,
+            terminals: 24,
+            scrollback: 5_000,
+            shell: None,
+            program_memory: MemoryLimit::Percent(50),
+            language_memory: MemoryLimit::Percent(30),
+        }
+    }
+}
+
+/// The search for rules of Claude Code that are no longer true.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RulesSettings {
+    pub check_hours: u32,
+    /// The questions that one search can ask. Zero stops the search.
+    pub questions: u32,
+    /// The time that the engine keeps the folders and the files of a repository. A change that the watcher sees ends
+    /// it sooner. The watcher does not follow a repository inside another one.
+    pub tree_secs: u32,
+}
+
+impl Default for RulesSettings {
+    fn default() -> Self {
+        Self { check_hours: 24, questions: 3, tree_secs: 60 }
+    }
+}
+
+/// How long and how much the app keeps on the disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Keep {
+    /// The long outputs of the tools. The thread keeps their first lines.
+    pub outputs_days: u32,
+    pub checkpoints_days: u32,
+    pub checkpoints_per_thread: u32,
+    /// A larger file stays out of a checkpoint.
+    pub checkpoint_file_mb: u32,
+    pub checkpoint_total_mb: u32,
+}
+
+impl Default for Keep {
+    fn default() -> Self {
+        Self {
+            outputs_days: 30,
+            checkpoints_days: 14,
+            checkpoints_per_thread: 50,
+            checkpoint_file_mb: 10,
+            checkpoint_total_mb: 500,
+        }
+    }
+}
+
+/// When the memory of the app itself is not normal. The app then reports an error, and the maintainer studies it. Each
+/// value is a limit of memory, and `none` turns its check off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemoryWatch {
+    /// The window process stays over it for some minutes.
+    pub window: MemoryLimit,
+    pub engine: MemoryLimit,
+    /// A process rises by this much at least during `rise_mins`, and never goes back down.
+    pub rise: MemoryLimit,
+    pub rise_mins: u32,
+}
+
+impl Default for MemoryWatch {
+    fn default() -> Self {
+        Self {
+            window: MemoryLimit::Megabytes(1024),
+            engine: MemoryLimit::Megabytes(512),
+            rise: MemoryLimit::Megabytes(256),
+            rise_mins: 60,
+        }
+    }
+}
+
+/// Where the app finds its new versions. Only an app that its installer put in place updates itself. The engine puts a
+/// new version beside the current one, and the next launch opens it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    /// The GitHub repository of the releases, as `owner/name`. The build gives the default. Empty turns the updates off.
+    pub repo: String,
+    /// Zero turns the updates off.
+    pub check_hours: u32,
+    /// The program that gives a GitHub token, for a private repository. Empty sends no token.
+    pub token_command: Vec<String>,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            repo: option_env!("APP_UPDATE_REPO").unwrap_or_default().to_string(),
+            check_hours: 6,
+            token_command: vec!["gh".into(), "auth".into(), "token".into()],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_out_of_range_goes_to_the_nearest_one() {
+        let wild = Settings {
+            contrast: f32::NAN,
+            text_size: 9.0,
+            forge: Forge { poll_secs: 0, ..Forge::default() },
+            keep: Keep { outputs_days: 0, ..Keep::default() },
+            ..Settings::default()
+        };
+        let sane = wild.bounded();
+        assert_eq!((sane.contrast, sane.text_size), (1.0, 1.2));
+        assert_eq!((sane.forge.poll_secs, sane.keep.outputs_days), (15, 1));
+    }
+
+    #[test]
+    fn the_default_settings_are_in_range() {
+        assert_eq!(Settings::default().bounded(), Settings::default());
+    }
+}

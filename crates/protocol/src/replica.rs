@@ -1,0 +1,434 @@
+//! The copy of the state that a window holds. It applies the changes of the engine and answers the
+//! questions of the screens. It has no GPUI type, so the tests run without a window.
+
+use crate::*;
+use std::collections::{BTreeMap, HashMap};
+
+/// The workspace that the user opened last.
+pub fn last_workspace<'a>(workspaces: impl Iterator<Item = &'a Workspace>) -> Option<&'a Workspace> {
+    workspaces.max_by_key(|workspace| workspace.opened_at)
+}
+
+/// The thread that a window of the workspace shows first: the last one that changed, out of the archive and the reviews.
+pub fn latest_thread<'a>(threads: impl Iterator<Item = &'a Thread>, workspace: &WorkspaceId) -> Option<&'a Thread> {
+    threads.filter(|t| &t.workspace == workspace && !t.archived && !t.is_review()).max_by_key(|t| t.updated_at)
+}
+
+#[derive(Debug, Default)]
+pub struct Replica {
+    pub seq: u64,
+    pub workspaces: BTreeMap<WorkspaceId, Workspace>,
+    pub repos: BTreeMap<RepoId, Repo>,
+    pub threads: BTreeMap<ThreadId, Thread>,
+    pub decisions: BTreeMap<DecisionId, Decision>,
+    pub pulls: BTreeMap<PullId, Pull>,
+    pub faults: BTreeMap<FaultId, Fault>,
+    pub settings: Settings,
+    pub settings_file: SettingsFile,
+    pub limits: Option<Limits>,
+    pub claude: ClaudeHealth,
+    pub status: HashMap<RepoId, RepoStatus>,
+    /// Only the threads that a window asked for.
+    pub open: HashMap<ThreadId, OpenThread>,
+    /// Objectives and messages of the reviews. A thread and the Reviews page read the same list.
+    pub objectives: BTreeMap<ObjectiveId, Objective>,
+    pub messages: BTreeMap<MessageId, ReviewMessage>,
+}
+
+#[derive(Debug, Default)]
+pub struct OpenThread {
+    pub turns: BTreeMap<u32, Turn>,
+    pub steps: HashMap<TurnId, BTreeMap<u32, Step>>,
+    pub checkpoints: BTreeMap<CheckpointId, Checkpoint>,
+    pub deliveries: BTreeMap<DeliveryId, Delivery>,
+    pub live: String,
+    /// The engine has older turns.
+    pub more: bool,
+}
+
+impl OpenThread {
+    pub fn steps_of(&self, turn: &TurnId) -> impl Iterator<Item = &Step> {
+        self.steps.get(turn).into_iter().flat_map(|steps| steps.values())
+    }
+
+    pub fn last_turn(&self) -> Option<&Turn> {
+        self.turns.values().next_back()
+    }
+}
+
+/// What a change touches, so that a window draws again only that part.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Touch {
+    /// The sidebar, the top bar or the settings.
+    Shell,
+    Thread(ThreadId),
+    Pull(PullId),
+}
+
+/// One group of the Reviews page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PullGroup {
+    ToRead,
+    NotReviewed,
+    Mine,
+    Sent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ThreadGroup {
+    Yours,
+    Working,
+    Recent,
+}
+
+impl Replica {
+    pub fn load(&mut self, snapshot: Snapshot) {
+        fn by_id<K: Ord, V>(items: Vec<V>, key: impl Fn(&V) -> K) -> BTreeMap<K, V> {
+            items.into_iter().map(|item| (key(&item), item)).collect()
+        }
+        self.seq = snapshot.seq;
+        self.workspaces = by_id(snapshot.workspaces, |w| w.id.clone());
+        self.repos = by_id(snapshot.repos, |r| r.id.clone());
+        self.threads = by_id(snapshot.threads, |t| t.id.clone());
+        self.decisions = by_id(snapshot.decisions, |d| d.id.clone());
+        self.pulls = by_id(snapshot.pulls, |p| p.id.clone());
+        self.faults = by_id(snapshot.faults, |f| f.id.clone());
+        self.settings = snapshot.settings;
+        self.limits = snapshot.limits;
+        self.claude = snapshot.claude;
+        self.settings_file = snapshot.settings_file;
+        self.open.clear();
+        self.objectives.clear();
+        self.messages.clear();
+    }
+
+    /// Adds a page of turns. A second page goes before the first one.
+    pub fn load_thread(&mut self, page: ThreadPage) -> ThreadId {
+        let id = page.thread.id.clone();
+        let open = self.open.entry(id.clone()).or_default();
+        for turn in page.turns {
+            open.turns.insert(turn.index, turn);
+        }
+        for step in page.steps {
+            open.steps.entry(step.turn.clone()).or_default().insert(step.index, step);
+        }
+        open.checkpoints.extend(page.checkpoints.into_iter().map(|c| (c.id.clone(), c)));
+        open.deliveries.extend(page.deliveries.into_iter().map(|d| (d.id.clone(), d)));
+        open.live = page.live;
+        open.more = page.more;
+        self.objectives.extend(page.objectives.into_iter().map(|o| (o.id.clone(), o)));
+        self.messages.extend(page.messages.into_iter().map(|m| (m.id.clone(), m)));
+        self.decisions.extend(page.decisions.into_iter().map(|d| (d.id.clone(), d)));
+        self.threads.insert(id.clone(), page.thread);
+        id
+    }
+
+    pub fn load_review(&mut self, page: ReviewPage) {
+        self.objectives.extend(page.objectives.into_iter().map(|o| (o.id.clone(), o)));
+        self.messages.extend(page.messages.into_iter().map(|m| (m.id.clone(), m)));
+    }
+
+    pub fn apply(&mut self, change: Change) -> Touch {
+        match change {
+            Change::Workspace(w) => {
+                self.workspaces.insert(w.id.clone(), w);
+            }
+            Change::WorkspaceGone(id) => {
+                self.workspaces.remove(&id);
+            }
+            Change::Repo(r) => {
+                self.repos.insert(r.id.clone(), r);
+            }
+            Change::RepoGone(id) => {
+                self.repos.remove(&id);
+            }
+            Change::Settings(s) => self.settings = *s,
+            Change::Thread(t) => {
+                self.threads.insert(t.id.clone(), t);
+            }
+            Change::ThreadGone(id) => {
+                self.threads.remove(&id);
+                self.open.remove(&id);
+                self.decisions.retain(|_, d| d.thread.as_ref() != Some(&id));
+            }
+            Change::Decision(d) => {
+                self.decisions.insert(d.id.clone(), d);
+            }
+            Change::Pull(p) => {
+                let id = p.id.clone();
+                self.pulls.insert(id.clone(), *p);
+                return Touch::Pull(id);
+            }
+            Change::PullGone(id) => {
+                self.pulls.remove(&id);
+                return Touch::Pull(id);
+            }
+            Change::Objective(o) => {
+                let pull = o.pull.clone();
+                self.objectives.insert(o.id.clone(), o);
+                return Touch::Pull(pull);
+            }
+            Change::Message(m) => {
+                let pull = m.pull.clone();
+                self.messages.insert(m.id.clone(), m);
+                return Touch::Pull(pull);
+            }
+            Change::Template(..) | Change::TemplateGone(_) => {}
+            Change::Fault(f) => {
+                self.faults.insert(f.id.clone(), f);
+            }
+            Change::FaultGone(id) => {
+                self.faults.remove(&id);
+            }
+            Change::Turn(t) => {
+                let thread = t.thread.clone();
+                if let Some(open) = self.open.get_mut(&thread) {
+                    open.turns.insert(t.index, t);
+                }
+                return Touch::Thread(thread);
+            }
+            Change::Step(s) => {
+                let thread = s.thread.clone();
+                if let Some(open) = self.open.get_mut(&thread) {
+                    open.steps.entry(s.turn.clone()).or_default().insert(s.index, s);
+                }
+                return Touch::Thread(thread);
+            }
+            Change::Checkpoint(c) => {
+                let thread = c.thread.clone();
+                if let Some(open) = self.open.get_mut(&thread) {
+                    open.checkpoints.insert(c.id.clone(), c);
+                }
+                return Touch::Thread(thread);
+            }
+            Change::CheckpointGone(id) => {
+                for open in self.open.values_mut() {
+                    open.checkpoints.remove(&id);
+                }
+            }
+            Change::Delivery(d) => {
+                let thread = d.thread.clone();
+                if let Some(open) = self.open.get_mut(&thread) {
+                    open.deliveries.insert(d.id.clone(), d);
+                }
+                return Touch::Thread(thread);
+            }
+        }
+        Touch::Shell
+    }
+
+    /// Applies the live events that change the state. The window handles the others itself.
+    pub fn apply_live(&mut self, live: &Live) -> Option<Touch> {
+        match live {
+            Live::Text { thread, text, .. } => {
+                self.open.get_mut(thread)?.live.push_str(text);
+                Some(Touch::Thread(thread.clone()))
+            }
+            Live::TextDone { thread, .. } => {
+                self.open.get_mut(thread)?.live.clear();
+                Some(Touch::Thread(thread.clone()))
+            }
+            Live::Limits(limits) => {
+                let heavy = self.limits.take().map(|old| old.heavy).unwrap_or_default();
+                let mut limits = limits.clone();
+                if limits.heavy.is_empty() {
+                    limits.heavy = heavy;
+                }
+                self.limits = Some(limits);
+                Some(Touch::Shell)
+            }
+            Live::RepoStatus { repo, status } => {
+                self.status.insert(repo.clone(), status.clone());
+                Some(Touch::Shell)
+            }
+            Live::SettingsFile(file) => {
+                self.settings_file = file.clone();
+                Some(Touch::Shell)
+            }
+            Live::Claude(health) => {
+                self.claude = health.clone();
+                Some(Touch::Shell)
+            }
+            _ => None,
+        }
+    }
+
+    /// The threads of the sidebar, from the most recent.
+    pub fn threads_in(&self, workspace: &WorkspaceId, group: ThreadGroup) -> Vec<&Thread> {
+        let mut threads: Vec<_> = self
+            .threads
+            .values()
+            .filter(|t| &t.workspace == workspace && !t.archived)
+            .filter(|t| t.kind == ThreadKind::Work || (t.is_review() && !self.settings.review.apart))
+            .filter(|t| self.group_of(t) == group)
+            .collect();
+        threads.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+        threads
+    }
+
+    pub fn group_of(&self, thread: &Thread) -> ThreadGroup {
+        match thread.status {
+            ThreadStatus::Waiting | ThreadStatus::Interrupted { .. } | ThreadStatus::Failed { .. } => {
+                ThreadGroup::Yours
+            }
+            _ if self.next_decision(&thread.id).is_some() => ThreadGroup::Yours,
+            ThreadStatus::Working => ThreadGroup::Working,
+            ThreadStatus::Idle if matches!(thread.activity, Activity::ReadyToShip { .. }) => ThreadGroup::Yours,
+            ThreadStatus::Idle => ThreadGroup::Recent,
+        }
+    }
+
+    pub fn last_workspace(&self) -> Option<&Workspace> {
+        last_workspace(self.workspaces.values())
+    }
+
+    pub fn latest_thread(&self, workspace: &WorkspaceId) -> Option<&Thread> {
+        latest_thread(self.threads.values(), workspace)
+    }
+
+    /// The oldest question of a thread. The banner shows one at a time.
+    pub fn next_decision(&self, thread: &ThreadId) -> Option<&Decision> {
+        self.decisions
+            .values()
+            .filter(|d| d.is_open() && d.thread.as_ref() == Some(thread))
+            .min_by_key(|d| d.created_at)
+    }
+
+    pub fn pulls_in(&self, group: PullGroup) -> Vec<&Pull> {
+        let mut pulls: Vec<_> = self.pulls.values().filter(|p| group_of_pull(p) == Some(group)).collect();
+        pulls.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
+        pulls
+    }
+
+    /// The number beside Reviews.
+    pub fn pulls_waiting(&self) -> usize {
+        self.pulls
+            .values()
+            .filter(|p| matches!(group_of_pull(p), Some(PullGroup::ToRead | PullGroup::NotReviewed)))
+            .count()
+    }
+
+    /// The errors to show first: a correction waits, then the crashes, then the most frequent.
+    pub fn faults_by_weight(&self) -> Vec<&Fault> {
+        let mut faults: Vec<_> = self.faults.values().collect();
+        faults.sort_by_key(|f| {
+            let rank = match f.state {
+                FaultState::Studied if f.cure.is_some() => 0,
+                FaultState::Fixed | FaultState::Ignored => 2,
+                _ => 1,
+            };
+            (rank, !f.last.crash, std::cmp::Reverse(f.last.at))
+        });
+        faults
+    }
+
+    /// The number beside the maintainer entry.
+    pub fn cures_waiting(&self) -> usize {
+        self.faults.values().filter(|f| f.state == FaultState::Studied && f.cure.is_some()).count()
+    }
+
+    pub fn messages_of(&self, pull: &PullId) -> Vec<&ReviewMessage> {
+        let mut messages: Vec<_> = self.messages.values().filter(|m| &m.pull == pull).collect();
+        messages.sort_by(|a, b| {
+            (a.aside, &a.anchor.path, a.anchor.line, a.at).cmp(&(b.aside, &b.anchor.path, b.anchor.line, b.at))
+        });
+        messages
+    }
+
+    pub fn objectives_of(&self, pull: &PullId) -> Vec<&Objective> {
+        let mut objectives: Vec<_> = self.objectives.values().filter(|o| &o.pull == pull).collect();
+        objectives.sort_by_key(|o| o.at);
+        objectives
+    }
+}
+
+/// `None` for a pull request that is merged or closed.
+pub fn group_of_pull(pull: &Pull) -> Option<PullGroup> {
+    if pull.state != PullState::Open {
+        return None;
+    }
+    Some(match pull.review.stage {
+        ReviewStage::Ready => PullGroup::ToRead,
+        ReviewStage::Sent => PullGroup::Sent,
+        _ if pull.mine => PullGroup::Mine,
+        _ => PullGroup::NotReviewed,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::*;
+
+    #[test]
+    fn a_thread_with_an_open_decision_goes_to_the_user() {
+        let mut replica = Replica::default();
+        let thread = thread("a");
+        let workspace = thread.workspace.clone();
+        replica.apply(Change::Thread(Thread { status: ThreadStatus::Working, ..thread.clone() }));
+        assert_eq!(replica.threads_in(&workspace, ThreadGroup::Working).len(), 1);
+
+        let mut decision = decision("d", &thread);
+        replica.apply(Change::Decision(decision.clone()));
+        assert_eq!(replica.threads_in(&workspace, ThreadGroup::Yours).len(), 1);
+        assert_eq!(replica.threads_in(&workspace, ThreadGroup::Working).len(), 0);
+
+        decision.answer = Some(Answer::Allow { always: false });
+        replica.apply(Change::Decision(decision));
+        assert_eq!(replica.threads_in(&workspace, ThreadGroup::Working).len(), 1);
+    }
+
+    #[test]
+    fn a_review_thread_stays_out_of_the_sidebar() {
+        let mut replica = Replica::default();
+        let thread = Thread { kind: ThreadKind::Review { pull: "p".into() }, ..thread("a") };
+        let workspace = thread.workspace.clone();
+        replica.apply(Change::Thread(thread));
+        assert!(replica.threads_in(&workspace, ThreadGroup::Recent).is_empty());
+    }
+
+    #[test]
+    fn a_sent_review_leaves_the_count() {
+        let mut replica = Replica::default();
+        let mut pull = pull("p");
+        replica.apply(Change::Pull(Box::new(pull.clone())));
+        assert_eq!(replica.pulls_waiting(), 1);
+        assert_eq!(replica.pulls_in(PullGroup::NotReviewed).len(), 1);
+
+        pull.review.stage = ReviewStage::Sent;
+        replica.apply(Change::Pull(Box::new(pull.clone())));
+        assert_eq!(replica.pulls_waiting(), 0);
+        assert_eq!(replica.pulls_in(PullGroup::Sent).len(), 1);
+
+        pull.state = PullState::Merged;
+        replica.apply(Change::Pull(Box::new(pull)));
+        assert!(replica.pulls_in(PullGroup::Sent).is_empty());
+    }
+
+    #[test]
+    fn live_text_grows_then_goes_when_the_step_arrives() {
+        let mut replica = Replica::default();
+        let thread = thread("a");
+        replica.load_thread(page(thread.clone()));
+        for text in ["Bon", "jour"] {
+            replica.apply_live(&Live::Text { thread: thread.id.clone(), turn: "t".into(), text: text.into() });
+        }
+        assert_eq!(replica.open[&thread.id].live, "Bonjour");
+        replica.apply_live(&Live::TextDone { thread: thread.id.clone(), turn: "t".into() });
+        assert_eq!(replica.open[&thread.id].live, "");
+    }
+
+    #[test]
+    fn a_second_page_keeps_the_order_of_the_turns() {
+        let mut replica = Replica::default();
+        let thread = thread("a");
+        let with = |indexes: std::ops::Range<u32>| ThreadPage {
+            turns: indexes.map(|i| turn(&format!("t{i}"), &thread, i)).collect(),
+            ..page(thread.clone())
+        };
+        replica.load_thread(with(5..8));
+        replica.load_thread(with(2..5));
+        let order: Vec<_> = replica.open[&thread.id].turns.keys().copied().collect();
+        assert_eq!(order, [2, 3, 4, 5, 6, 7]);
+    }
+}

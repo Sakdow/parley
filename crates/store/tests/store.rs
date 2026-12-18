@@ -1,0 +1,269 @@
+#![allow(clippy::unwrap_used, reason = "a test stops at the first surprise")]
+
+use protocol::{fixtures::*, *};
+use serde_json::json;
+use std::time::{Duration, Instant};
+use store::{Blobs, Store, limits};
+
+fn open() -> (tempfile::TempDir, Store) {
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::open(folder.path()).unwrap();
+    (folder, store)
+}
+
+fn say(id: &str, turn: &Turn, index: u32, text: &str) -> Change {
+    Change::Step(Step {
+        id: id.into(),
+        thread: turn.thread.clone(),
+        turn: turn.id.clone(),
+        index,
+        at: Timestamp(0),
+        body: StepBody::Say { text: text.into(), parent: None },
+    })
+}
+
+#[test]
+fn a_new_start_reads_the_same_objects() {
+    let (folder, mut store) = open();
+    let thread = thread("a");
+    let running = Turn { state: TurnState::Running, ..turn("t2", &thread, 1) };
+    let changes = [
+        Change::Settings(Settings { contrast: 1.2, ..Settings::default() }.into()),
+        Change::Repo(repo("r", "/code/r")),
+        Change::Thread(thread.clone()),
+        Change::Turn(turn("t1", &thread, 0)),
+        Change::Turn(running.clone()),
+        say("s", &running, 0, "Hello"),
+        Change::Decision(decision("d", &thread)),
+        Change::Pull(Box::new(pull("p"))),
+    ];
+    store.commit(Timestamp(1), None, &changes, &[]).unwrap();
+    drop(store);
+
+    let store = Store::open(folder.path()).unwrap();
+    let loaded = store.reader().unwrap().load().unwrap();
+    assert!(loaded.contains(&Change::Decision(decision("d", &thread))));
+    assert!(loaded.contains(&Change::Turn(running)));
+    assert!(!loaded.iter().any(|c| matches!(c, Change::Turn(t) if t.id.as_str() == "t1")), "only the last turn");
+    assert!(loaded.iter().any(|c| matches!(c, Change::Settings(s) if s.contrast == 1.2)));
+}
+
+#[test]
+fn a_closed_decision_leaves_the_start() {
+    let (_folder, mut store) = open();
+    let thread = thread("a");
+    let open = decision("d", &thread);
+    store.commit(Timestamp(1), None, &[Change::Decision(open.clone())], &[]).unwrap();
+    let closed = Decision { answer: Some(Answer::Dismiss), ..open };
+    store.commit(Timestamp(2), None, &[Change::Decision(closed)], &[]).unwrap();
+    assert!(store.reader().unwrap().load().unwrap().is_empty());
+}
+
+#[test]
+fn a_receipt_comes_back() {
+    let (_folder, mut store) = open();
+    let command = CommandId::from("c");
+    assert_eq!(store.receipt(&command).unwrap(), None);
+    let result = Err(Refusal::new(RefusalCode::NotFound, "gone"));
+    store.commit(Timestamp(1), Some((&command, &result)), &[], &[]).unwrap();
+    assert_eq!(store.receipt(&command).unwrap(), Some(result));
+}
+
+#[test]
+fn effects_stay_until_they_end() {
+    let (folder, mut store) = open();
+    let commit = store.commit(Timestamp(1), None, &[], &[json!({ "a": 1 }), json!({ "b": 2 })]).unwrap();
+    store.effect_done(commit.effects[0]).unwrap();
+    drop(store);
+    let store = Store::open(folder.path()).unwrap();
+    assert_eq!(store.pending_effects().unwrap(), [(commit.effects[1], json!({ "b": 2 }))]);
+}
+
+#[test]
+fn the_journal_lets_a_window_catch_up() {
+    let (_folder, mut store) = open();
+    for index in 0..5 {
+        let thread = thread(&format!("a{index}"));
+        store.commit(Timestamp(index), None, &[Change::Thread(thread)], &[]).unwrap();
+    }
+    let last = store.last_seq().unwrap();
+    let reader = store.reader().unwrap();
+    assert_eq!(reader.since(last - 2, last).unwrap().unwrap().len(), 2);
+    assert_eq!(reader.since(last, last).unwrap(), Some(Vec::new()));
+    assert_eq!(reader.since(last + 10, last).unwrap(), None, "a position from another database");
+}
+
+#[test]
+fn the_purge_keeps_the_objects_and_tells_a_late_window() {
+    let (_folder, mut store) = open();
+    store.commit(Timestamp(0), None, &[Change::Thread(thread("a"))], &[]).unwrap();
+    let now = Timestamp(0) + limits::JOURNAL_AGE + Duration::from_secs(1);
+    store.commit(now, None, &[Change::Thread(thread("b"))], &[]).unwrap();
+    assert_eq!(store.purge(now).unwrap().journal, 1);
+    let reader = store.reader().unwrap();
+    assert_eq!(reader.since(0, store.last_seq().unwrap()).unwrap(), None);
+    assert_eq!(reader.load().unwrap().len(), 2);
+}
+
+#[test]
+fn a_page_has_the_last_turns_and_says_if_there_are_more() {
+    let (_folder, mut store) = open();
+    let thread = thread("a");
+    let turns: Vec<Turn> = (0..10).map(|i| turn(&format!("t{i}"), &thread, i)).collect();
+    let mut changes = vec![Change::Thread(thread.clone())];
+    for (i, turn) in turns.iter().enumerate() {
+        changes.push(Change::Turn(turn.clone()));
+        changes.push(say(&format!("s{i}"), turn, 0, "ok"));
+    }
+    store.commit(Timestamp(1), None, &changes, &[]).unwrap();
+    let reader = store.reader().unwrap();
+    let last = reader.thread_page(thread.clone(), None, 4).unwrap();
+    assert_eq!(last.turns.iter().map(|t| t.index).collect::<Vec<_>>(), [6, 7, 8, 9]);
+    assert_eq!(last.steps.len(), 4);
+    assert!(last.more);
+    let first = reader.thread_page(thread, Some(4), 4).unwrap();
+    assert_eq!(first.turns[0].index, 0);
+    assert!(!first.more);
+}
+
+#[test]
+fn a_thread_that_goes_takes_its_rows() {
+    let (_folder, mut store) = open();
+    let thread = thread("a");
+    let turn = turn("t", &thread, 0);
+    let changes = [Change::Thread(thread.clone()), Change::Turn(turn.clone()), say("s", &turn, 0, "secret")];
+    store.commit(Timestamp(1), None, &changes, &[]).unwrap();
+    store.commit(Timestamp(2), None, &[Change::ThreadGone(thread.id)], &[]).unwrap();
+    let reader = store.reader().unwrap();
+    assert_eq!(reader.count("turn").unwrap() + reader.count("step").unwrap(), 0);
+    assert!(reader.search("secret", 10).unwrap().is_empty());
+}
+
+#[test]
+fn search_finds_words_without_accents_and_incomplete() {
+    let (_folder, mut store) = open();
+    let one = Thread { title: "Réparer la recherche".into(), ..thread("a") };
+    let two = thread("b");
+    let turn = turn("t", &two, 0);
+    let changes = [
+        Change::Thread(one),
+        Change::Thread(two),
+        Change::Turn(turn.clone()),
+        say("s", &turn, 0, "The table is locked during the migration"),
+    ];
+    store.commit(Timestamp(1), None, &changes, &[]).unwrap();
+    let reader = store.reader().unwrap();
+    let ids = |text: &str| -> Vec<String> {
+        reader.search(text, 10).unwrap().into_iter().map(|f| f.thread.to_string()).collect()
+    };
+    assert_eq!(ids("reparer rech"), ["a"]);
+    assert_eq!(ids("locked migr"), ["b"]);
+    assert!(ids("\"; DROP TABLE").is_empty());
+}
+
+#[test]
+fn a_huge_step_is_cut() {
+    let (_folder, mut store) = open();
+    let thread = thread("a");
+    let turn = turn("t", &thread, 0);
+    let changes = [Change::Turn(turn.clone()), say("s", &turn, 0, &"é".repeat(200_000))];
+    store.commit(Timestamp(1), None, &changes, &[]).unwrap();
+    let page = store.reader().unwrap().thread_page(thread, None, 1).unwrap();
+    let StepBody::Say { text, .. } = &page.steps[0].body else { panic!("a text") };
+    assert!(text.len() <= limits::STEP_BYTES && text.ends_with('…'));
+}
+
+#[test]
+fn a_long_output_goes_to_a_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let blobs = Blobs::new(folder.path());
+    assert_eq!(blobs.keep("short").unwrap().hash, None);
+    let long = "line\n".repeat(10_000);
+    let blob = blobs.keep(&long).unwrap();
+    assert_eq!(blobs.keep(&long).unwrap(), blob, "the same output is stored one time");
+    let hash = blob.hash.unwrap();
+    assert_eq!(blobs.read(&hash).unwrap(), long);
+    assert!(blobs.read("../../etc/passwd").is_err());
+    assert_eq!(blobs.purge(Timestamp::now(), Duration::from_secs(60)).unwrap(), 0);
+    let later = Timestamp::now() + Duration::from_secs(65);
+    assert_eq!(blobs.purge(later, Duration::from_secs(60)).unwrap(), 1);
+    assert!(blobs.read(&hash).is_err());
+}
+
+#[test]
+fn an_output_above_the_limit_says_that_it_is_cut() {
+    let folder = tempfile::tempdir().unwrap();
+    let blob = Blobs::new(folder.path()).keep(&"x".repeat(limits::BLOB_BYTES + 10)).unwrap();
+    assert!(blob.cut);
+    assert_eq!(blob.bytes as usize, limits::BLOB_BYTES + 10);
+}
+
+#[test]
+fn a_thread_of_ten_thousand_steps_opens_fast() {
+    let (_folder, mut store) = open();
+    let thread = thread("a");
+    let mut changes = vec![Change::Thread(thread.clone())];
+    for t in 0..100 {
+        let turn = turn(&format!("t{t}"), &thread, t);
+        changes.push(Change::Turn(turn.clone()));
+        changes.extend((0..100).map(|s| say(&format!("s{t}-{s}"), &turn, s, "A sentence of a usual length.")));
+    }
+    store.commit(Timestamp(1), None, &changes, &[]).unwrap();
+    let reader = store.reader().unwrap();
+    let start = Instant::now();
+    let page = reader.thread_page(thread, None, 20).unwrap();
+    let took = start.elapsed();
+    println!("page of {} steps in {took:?}", page.steps.len());
+    assert!(took < Duration::from_millis(200), "{took:?}");
+}
+
+#[test]
+fn a_database_of_version_one_loses_the_objects_that_nothing_reads() {
+    let (folder, mut store) = open();
+    let thread = Thread { subjects: vec![Subject::Repo { repo: "repo_r".into() }], ..thread("a") };
+    store.commit(Timestamp(1), None, &[Change::Thread(thread.clone())], &[]).unwrap();
+    drop(store);
+    let path = folder.path().join("state.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let id = thread.id.as_str();
+    conn.execute_batch(&format!(
+        r#"PRAGMA user_version = 1;
+        UPDATE object SET data = CAST(REPLACE(CAST(data AS TEXT), '"subjects":[', '"subjects":["production",') AS BLOB)
+            WHERE kind = 'thread';
+        INSERT INTO object VALUES ('evidence', 'ev_1', '{id}', CAST('{{}}' AS BLOB));
+        INSERT INTO object VALUES ('decision_closed', 'de_1', '', CAST('{{"kind":{{"tool_class":{{"tool":"x"}}}}}}' AS BLOB));
+        INSERT INTO wording (object, thread, text) VALUES ('ev_1', '{id}', 'old proof');"#
+    ))
+    .unwrap();
+    drop(conn);
+
+    let store = Store::open(folder.path()).unwrap();
+    let loaded = store.reader().unwrap().load().unwrap();
+    assert!(loaded.contains(&Change::Thread(thread)), "an unknown subject is skipped");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let count = |sql: &str| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("SELECT count(*) FROM object WHERE kind != 'thread'"), 0);
+    assert_eq!(count("SELECT count(*) FROM wording WHERE object = 'ev_1'"), 0);
+    assert_eq!(count("SELECT count(*) FROM journal"), 0);
+}
+
+#[test]
+fn a_database_of_version_two_gives_its_threads_a_mode_that_exists() {
+    let (folder, mut store) = open();
+    let thread = thread("a");
+    store.commit(Timestamp(1), None, &[Change::Thread(thread.clone())], &[]).unwrap();
+    drop(store);
+    let path = folder.path().join("state.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        r#"PRAGMA user_version = 2;
+        UPDATE object SET data = CAST(REPLACE(CAST(data AS TEXT), '"mode":"auto"', '"mode":"read_only"') AS BLOB)
+            WHERE kind = 'thread';"#,
+    )
+    .unwrap();
+    drop(conn);
+
+    let store = Store::open(folder.path()).unwrap();
+    let loaded = store.reader().unwrap().load().unwrap();
+    assert!(loaded.contains(&Change::Thread(Thread { mode: Mode::Auto, ..thread })));
+}

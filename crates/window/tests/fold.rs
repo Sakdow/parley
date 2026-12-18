@@ -1,0 +1,57 @@
+//! The thread folds to a rail, so the panel takes the width, and comes back.
+
+mod common;
+
+use common::{ANSWER, dispatch, is_there, label, open};
+use window::go::{TogglePanel, ToggleThread};
+
+/// The button that sends a message stands for the thread.
+const THREAD: &str = "send";
+
+#[test]
+fn the_thread_folds_and_comes_back() {
+    let mut stage = open("thread");
+    assert!(is_there(&mut stage, THREAD));
+    assert_eq!(label(&mut stage, "toggle-thread"), "Replier le fil");
+    let open = stage.find("toggle-thread").unwrap().bounds();
+
+    stage.click("toggle-thread");
+    stage.wait(ANSWER);
+    assert!(!is_there(&mut stage, THREAD), "the panel takes the width");
+    assert!(is_there(&mut stage, "thread-rail"));
+    assert_eq!(label(&mut stage, "toggle-thread"), "Montrer le fil");
+    assert_eq!(stage.find("toggle-thread").unwrap().bounds(), open, "the button keeps its place");
+
+    stage.click("toggle-thread");
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, THREAD));
+    assert!(!is_there(&mut stage, "thread-rail"));
+}
+
+#[test]
+fn a_closed_panel_gives_the_thread_back() {
+    let mut stage = open("thread");
+    dispatch(&mut stage, ToggleThread);
+    dispatch(&mut stage, TogglePanel);
+    assert!(is_there(&mut stage, THREAD), "without the panel, the thread shows");
+    assert!(!is_there(&mut stage, "toggle-thread"));
+
+    dispatch(&mut stage, TogglePanel);
+    assert!(is_there(&mut stage, THREAD), "the panel opens beside the thread");
+}
+
+#[test]
+fn the_key_opens_a_closed_panel_in_the_whole_width() {
+    let mut stage = open("thread");
+    dispatch(&mut stage, TogglePanel);
+    dispatch(&mut stage, ToggleThread);
+    assert!(is_there(&mut stage, "thread-rail"));
+    assert!(is_there(&mut stage, ("panel-tabs", 0usize)));
+}
+
+#[test]
+fn the_rail_says_that_claude_works() {
+    let mut stage = open("working");
+    dispatch(&mut stage, ToggleThread);
+    assert_eq!(label(&mut stage, "thread-mark"), "Claude travaille");
+}

@@ -1,0 +1,123 @@
+//! The states of the palette, of « Ce que Claude sait » and of « Livrer ».
+
+use super::{Page, Screen, settings_of};
+use crate::go::{Open, Overlay, PaletteMode};
+use demo::Demo;
+use protocol::{Change, DeliveryKind, DeliveryPlan, DeliveryRisk, RepoDelivery};
+use stage::Stage;
+use std::time::Duration;
+
+const ANSWER: Duration = Duration::from_millis(60);
+
+pub fn all() -> Vec<Screen> {
+    let screen = |name, overlay: Overlay, scene: fn() -> Demo, steps: fn(&mut Stage)| Screen {
+        scene,
+        steps,
+        ..Screen::new(name, || Page::Thread("th_bug".into()), vec![Box::new(Open(overlay))])
+    };
+    let palette = |name, mode, steps| screen(name, Overlay::Palette(mode), Demo::new, steps);
+    vec![
+        palette("palette-typed", PaletteMode::All, |stage| write(stage, "pa")),
+        palette("palette-none", PaletteMode::Files, |stage| write(stage, "zzz")),
+        palette("palette-recent", PaletteMode::Files, |_| {}),
+        palette("palette-files", PaletteMode::Files, |stage| write(stage, "search.t")),
+        palette("palette-text", PaletteMode::Text, |stage| write(stage, "client")),
+        screen("palette-many", Overlay::Palette(PaletteMode::Text), many_files, |stage| write(stage, "te")),
+        screen("tray-skills", Overlay::Tray, Demo::new, |stage| write(stage, "writ")),
+        screen("tray-none", Overlay::Tray, Demo::new, |stage| write(stage, "zzz")),
+        screen("tray-full", Overlay::Tray, Demo::full_context, |_| {}),
+        screen("deliver-texts", Overlay::Deliver, Demo::new, |stage| {
+            stage.click(("files", 0usize));
+            stage.click(("read", 0usize));
+        }),
+        screen("deliver-risks", Overlay::Deliver, risky, |_| {}),
+        screen("deliver-secret", Overlay::Deliver, secret, |_| {}),
+        screen("deliver-repos", Overlay::Deliver, two_repos, |_| {}),
+        screen("deliver-no-token", Overlay::Deliver, no_token, |_| {}),
+        screen("deliver-nothing", Overlay::Deliver, nothing, |_| {}),
+        screen("deliver-running", Overlay::Deliver, Demo::new, |stage| send(stage, 900)),
+        screen("deliver-checks", Overlay::Deliver, Demo::new, |stage| send(stage, 2_200)),
+        screen("deliver-done", Overlay::Deliver, Demo::new, |stage| send(stage, 5_000)),
+        screen("deliver-failed", Overlay::Deliver, refused_push, |stage| send(stage, 5_000)),
+        screen("deliver-red", Overlay::Deliver, red_checks, |stage| send(stage, 5_000)),
+        screen("tray-servers", Overlay::Tray, Demo::new, |stage| stage.click("mine")),
+    ]
+}
+
+fn write(stage: &mut Stage, text: &str) {
+    stage.write(text);
+    stage.wait(ANSWER);
+}
+
+fn send(stage: &mut Stage, time: u64) {
+    stage.click("deliver-now");
+    stage.wait(Duration::from_millis(time));
+}
+
+fn with(change: impl FnOnce(&mut demo::Twist)) -> Demo {
+    let mut demo = Demo::new();
+    change(&mut demo.twist);
+    demo
+}
+
+fn not_tested() -> DeliveryRisk {
+    DeliveryRisk::NotTested { repo: "repo_nodes".into() }
+}
+
+fn conflict() -> DeliveryRisk {
+    let paths = ["search/db.ts", "search/operations.ts", "search/page.ts"].map(String::from).into();
+    DeliveryRisk::Conflict { repo: "repo_nodes".into(), paths }
+}
+
+fn risky() -> Demo {
+    with(|twist| twist.plan = Some(|plan| plan.risks = vec![not_tested(), conflict()]))
+}
+
+fn secret() -> Demo {
+    let change = |plan: &mut DeliveryPlan| {
+        let (repo, path, what) = ("repo_nodes".into(), "search/db.ts".into(), "password".into());
+        plan.risks = vec![DeliveryRisk::Secret { repo, path, line: 43, what }, not_tested(), conflict()];
+    };
+    with(|twist| twist.plan = Some(change))
+}
+
+fn nothing() -> Demo {
+    with(|twist| twist.plan = Some(|plan| plan.repos.clear()))
+}
+
+/// The module goes first, so its parent can point to the new commit.
+fn two_repos() -> Demo {
+    let change = |plan: &mut DeliveryPlan| {
+        let module = plan.repos[0].clone();
+        plan.repos.push(RepoDelivery {
+            repo: "repo_stack".into(),
+            files: vec!["compose.yaml".into()],
+            commit: Some("chore(search): keep the whole page".into()),
+            parent: None,
+            ..module
+        });
+    };
+    with(|twist| twist.plan = Some(change))
+}
+
+fn no_token() -> Demo {
+    let mut demo = with(|twist| twist.plan = Some(|plan| plan.repos[0].pull = None));
+    let mut settings = settings_of(&mut demo);
+    settings.forge.has_token = false;
+    demo.put(Change::Settings(settings.into()));
+    demo
+}
+
+fn refused_push() -> Demo {
+    let reason = "! [rejected] fix/whole-page -> fix/whole-page (non-fast-forward). The tip of your current branch is \
+                  behind its remote counterpart.";
+    with(|twist| twist.step_fails = Some((DeliveryKind::Push, reason.into())))
+}
+
+fn red_checks() -> Demo {
+    with(|twist| twist.step_fails = Some((DeliveryKind::Follow, "integration / postgres Failing after 1m 12s".into())))
+}
+
+fn many_files() -> Demo {
+    with(|twist| twist.copies = 60)
+}

@@ -1,0 +1,29 @@
+[files]
+extend-exclude = ["docs/product.md", "crates/window", "crates/gallery", "crates/*/tests/fixtures", "crates/*/tests/sessions", "*.svg", "*.ttf", "Cargo.lock"]
+
+[default]
+# French words in the strings, and the address ranges of /proc/self/smaps.
+extend-ignore-re = ["\"[^\"\\n]*[À-ÿ][^\"\\n]*\"", "[0-9a-f]{8,}-[0-9a-f]{8,}"]
+
+[default.extend-words]
+# French words without an accent.
+sur = "sur"
+autorisation = "autorisation"
+commentaires = "commentaires"
+bord = "bord"
+maintenant = "maintenant"
+lecteurs = "lecteurs"
+confirme = "confirme"
+copie = "copie"
+branche = "branche"
+reste = "reste"
+# Mistakes and broken text that the tests make on purpose.
+caf = "caf"
+nam = "nam"
+mesage = "mesage"
+abd = "abd"
+rech = "rech"
+ot = "ot"
+# The translations of the fake forge.
+titel = "titel"
+adres = "adres"

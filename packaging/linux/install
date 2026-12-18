@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Installs Parley for this user, from the folder of this script. `--remove` takes it away.
+# The settings and the threads stay in ~/.config/parley and ~/.local/state/parley.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+app="$data/parley"
+apps="$data/applications"
+icons="$data/icons/hicolor"
+sizes=(16 24 32)
+
+refresh() {
+    if command -v update-desktop-database >/dev/null; then update-desktop-database -q "$apps" 2>/dev/null || true; fi
+    if command -v gtk-update-icon-cache >/dev/null; then gtk-update-icon-cache -q -t "$icons" 2>/dev/null || true; fi
+}
+
+if [ "${1:-}" = --remove ]; then
+    rm -rf "$app"
+    rm -f "$apps/parley.desktop" "$icons/scalable/apps/parley.svg"
+    for size in "${sizes[@]}"; do rm -f "$icons/${size}x$size/apps/parley.svg"; done
+    refresh
+    echo "Parley is removed. Your settings and threads stay in ~/.config/parley and ~/.local/state/parley."
+    exit 0
+fi
+
+version=$(cat "$here/VERSION")
+target="$app/versions/$version"
+mkdir -p "$app/versions"
+if [ "$here" != "$target" ]; then
+    rm -rf "$target.part"
+    cp -R "$here" "$target.part"
+    rm -rf "$target"
+    mv "$target.part" "$target"
+fi
+ln -sfn "versions/$version" "$app/current.next"
+mv -T "$app/current.next" "$app/current"
+
+mkdir -p "$apps" "$icons/scalable/apps"
+cp "$here/icons/parley.svg" "$icons/scalable/apps/parley.svg"
+for size in "${sizes[@]}"; do
+    mkdir -p "$icons/${size}x$size/apps"
+    cp "$here/icons/parley-small.svg" "$icons/${size}x$size/apps/parley.svg"
+done
+sed "s|@BIN@|$app/current|" "$here/parley.desktop" >"$apps/parley.desktop"
+refresh
+
+for program in claude git; do
+    command -v "$program" >/dev/null || echo "Warning: Parley needs \`$program\`, and it is not in your PATH."
+done
+echo "Parley $version is installed. Open it from the applications of your desktop."

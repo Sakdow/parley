@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Runs a heavy command in its own memory group and at a low priority. Two can run at the same time, the others wait.
+# Without this group, a build that fills the memory also ends the editor or the terminal that started it.
+set -uo pipefail
+
+[ $# -gt 0 ] || { echo "usage: tools/gently <command> [arguments]" >&2; exit 2; }
+
+export CARGO_BUILD_JOBS=${BUILD_JOBS:-5}
+[ -z "${BUILD_GROUP:-}" ] || exec "$@"
+export BUILD_GROUP=1
+
+run=(nice -n 15 "$@")
+if command -v ionice >/dev/null; then run=(ionice -c 3 "${run[@]}"); fi
+if systemctl --user is-active --quiet default.target 2>/dev/null; then
+    # The limit of the slice is for all the builds together.
+    systemctl --user set-property --runtime build.slice "MemoryMax=${BUILD_MEMORY_ALL:-14G}" CPUWeight=20 2>/dev/null
+    run=(systemd-run --user --scope --quiet --collect --slice=build.slice
+        -p "MemoryMax=${BUILD_MEMORY:-10G}" -p MemorySwapMax=1G -- "${run[@]}")
+fi
+command -v flock >/dev/null || exec "${run[@]}"
+
+busy=200
+while true; do
+    for place in 1 2; do
+        lock="${XDG_RUNTIME_DIR:-/tmp}/parley-build-$(id -u)-$place.lock"
+        flock --nonblock --close --conflict-exit-code $busy "$lock" "${run[@]}"
+        code=$?
+        [ $code -eq $busy ] || exit $code
+    done
+    sleep 1
+done

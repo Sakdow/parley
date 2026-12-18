@@ -1,0 +1,309 @@
+{
+  "always": [
+    "**",
+    "/**"
+  ],
+  "files": [
+    "src/a.ts",
+    "src/deep/b.ts",
+    "packages/a/src/c.ts",
+    "root.ts",
+    "lib/x.ts",
+    "lib/sub/y.ts",
+    "docs/d.md",
+    "sub/z.py",
+    "a.ts",
+    "#x.ts",
+    "SRC2/A.TS",
+    "photos [2024/p.ts",
+    "docs/deep/d.md",
+    "src/.hid.ts",
+    "src/t.d.ts"
+  ],
+  "matches": {
+    "src/**": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "src/**/*": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "src": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "src/": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "*.ts": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "root.ts",
+      "lib/x.ts",
+      "lib/sub/y.ts",
+      "a.ts",
+      "#x.ts",
+      "SRC2/A.TS",
+      "photos [2024/p.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "/*.ts": [
+      "root.ts",
+      "a.ts",
+      "#x.ts"
+    ],
+    "**/*.ts": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "root.ts",
+      "lib/x.ts",
+      "lib/sub/y.ts",
+      "a.ts",
+      "#x.ts",
+      "SRC2/A.TS",
+      "photos [2024/p.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "lib/*": [
+      "lib/x.ts",
+      "lib/sub/y.ts"
+    ],
+    "lib/sub/**": [
+      "lib/sub/y.ts"
+    ],
+    "./src/**/*.ts": [],
+    "/src/**": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "**/src/**": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "src/*/b.ts": [
+      "src/deep/b.ts"
+    ],
+    "[ab].ts": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "a.ts",
+      "SRC2/A.TS"
+    ],
+    "photos [2024/**": [],
+    "?.ts": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "lib/x.ts",
+      "lib/sub/y.ts",
+      "a.ts",
+      "SRC2/A.TS",
+      "photos [2024/p.ts"
+    ],
+    "**/deep/*.ts": [
+      "src/deep/b.ts"
+    ],
+    "deep/b.ts": [],
+    "*.{ts,py}": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "root.ts",
+      "lib/x.ts",
+      "lib/sub/y.ts",
+      "sub/z.py",
+      "a.ts",
+      "#x.ts",
+      "SRC2/A.TS",
+      "photos [2024/p.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "{src,lib}/**": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "lib/x.ts",
+      "lib/sub/y.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "docs/d.md": [
+      "docs/d.md"
+    ],
+    "d.md": [
+      "docs/d.md",
+      "docs/deep/d.md"
+    ],
+    "src/de*/**": [
+      "src/deep/b.ts"
+    ],
+    "!src/a.ts": [],
+    "src/**/": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "{a}.ts": [
+      "src/a.ts",
+      "a.ts",
+      "SRC2/A.TS"
+    ],
+    "*.{ts,{py,md}}": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "root.ts",
+      "lib/x.ts",
+      "lib/sub/y.ts",
+      "docs/d.md",
+      "sub/z.py",
+      "a.ts",
+      "#x.ts",
+      "SRC2/A.TS",
+      "photos [2024/p.ts",
+      "docs/deep/d.md",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "*.T[Ss]": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "root.ts",
+      "lib/x.ts",
+      "lib/sub/y.ts",
+      "a.ts",
+      "#x.ts",
+      "SRC2/A.TS",
+      "photos [2024/p.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "#x.ts": [],
+    "\\#x.ts": [
+      "#x.ts"
+    ],
+    "[!a].ts": [
+      "src/a.ts",
+      "a.ts",
+      "SRC2/A.TS"
+    ],
+    "src/**/b.ts": [
+      "src/deep/b.ts"
+    ],
+    "**/deep": [
+      "src/deep/b.ts",
+      "docs/deep/d.md"
+    ],
+    "**": [],
+    "*": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "root.ts",
+      "lib/x.ts",
+      "lib/sub/y.ts",
+      "docs/d.md",
+      "sub/z.py",
+      "a.ts",
+      "#x.ts",
+      "SRC2/A.TS",
+      "photos [2024/p.ts",
+      "docs/deep/d.md",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "/**": [],
+    "lib/**/y.ts": [
+      "lib/sub/y.ts"
+    ],
+    "a.ts ": [
+      "src/a.ts",
+      "a.ts",
+      "SRC2/A.TS"
+    ],
+    "{a,b}": [
+      "packages/a/src/c.ts"
+    ],
+    "*.{ts}": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "root.ts",
+      "lib/x.ts",
+      "lib/sub/y.ts",
+      "a.ts",
+      "#x.ts",
+      "SRC2/A.TS",
+      "photos [2024/p.ts",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "lib/[^x].ts": [
+      "lib/x.ts"
+    ],
+    "/lib": [
+      "lib/x.ts",
+      "lib/sub/y.ts"
+    ],
+    "docs/**/d.md": [
+      "docs/d.md",
+      "docs/deep/d.md"
+    ],
+    "**/": [
+      "src/a.ts",
+      "src/deep/b.ts",
+      "packages/a/src/c.ts",
+      "lib/x.ts",
+      "lib/sub/y.ts",
+      "docs/d.md",
+      "sub/z.py",
+      "SRC2/A.TS",
+      "photos [2024/p.ts",
+      "docs/deep/d.md",
+      "src/.hid.ts",
+      "src/t.d.ts"
+    ],
+    "sub/../src/a.ts": [],
+    "src//a.ts": [],
+    "*/a.ts": [
+      "src/a.ts",
+      "SRC2/A.TS"
+    ],
+    "{,src/}a.ts": [
+      "src/a.ts",
+      "a.ts",
+      "SRC2/A.TS"
+    ],
+    "src/***/b.ts": [
+      "src/deep/b.ts"
+    ],
+    "*.d.ts": [
+      "src/t.d.ts"
+    ]
+  }
+}

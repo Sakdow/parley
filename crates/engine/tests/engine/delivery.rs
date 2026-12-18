@@ -1,0 +1,199 @@
+//! The work of a thread from the files on the disk to the pull request on the forge.
+
+use crate::{
+    app::{App, Window},
+    remote::{Remote, SLUG},
+};
+use fake_claude::{Scenario, Turn as Plays};
+use protocol::*;
+use serde_json::json;
+use std::fs;
+
+const FILE: (&str, &str) = ("src/total.ts", "export const total = 1;\n");
+
+fn work() -> Scenario {
+    let report = json!({ "items": [
+        { "kind": "done", "title": "Le total vaut 2" }, { "kind": "not_done", "title": "Les tests", "ask": "Lance les tests" }] });
+    Scenario::new().turn(
+        Plays::new().edit_file("src/total.ts", "= 1", "= 2").mcp("app", "report_turn", report).say("The total is 2."),
+    )
+}
+
+fn plan(window: &mut Window, thread: &ThreadId) -> DeliveryPlan {
+    let Reply::Plan(plan) = window.ask(Query::Plan { thread: thread.clone() }).unwrap() else { panic!("no plan") };
+    plan
+}
+
+fn delivery(window: &Window, thread: &ThreadId) -> Option<Delivery> {
+    window.replica.open[thread].deliveries.values().next_back().cloned()
+}
+
+fn states(delivery: &Delivery) -> Vec<(DeliveryKind, DeliveryState)> {
+    delivery.steps.iter().map(|step| (step.kind, step.state.clone())).collect()
+}
+
+#[test]
+fn the_work_becomes_a_pull_request() {
+    let app = App::new(work());
+    let remote = Remote::new(&app, &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&remote.clone]);
+    remote.connect(&mut window, 1);
+    let repo = window.repo("app");
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: repo.clone() }]);
+    let turn = window.send(&thread, "Corrige le total");
+    window.end(&thread, &turn);
+    window.until("the files of the turn", |w| (!w.turn(&thread, &turn)?.changed.is_empty()).then_some(()));
+    fs::write(remote.clone.join("notes.txt"), "mine\n").unwrap();
+
+    let mut plan = plan(&mut window, &thread);
+    let proposed = &plan.repos[0];
+    assert_eq!(proposed.files, ["src/total.ts"], "the file of the user stays out of the commit");
+    assert_eq!((proposed.base.as_str(), proposed.commit.as_deref()), ("main", Some("Corrige le total")));
+    assert!(proposed.branch.starts_with("wip/corrige-le-total-"), "{}", proposed.branch);
+    assert_eq!(proposed.pull.as_ref().unwrap().body, "- Le total vaut 2\n\nReste à faire\n\n- Les tests");
+    assert_eq!(plan.risks, [DeliveryRisk::NotTested { repo }]);
+    assert_eq!(remote.gitea.writes().len(), 0, "a plan sends nothing");
+
+    let branch = "fix/total".to_string();
+    plan.repos[0] = RepoDelivery {
+        branch: branch.clone(),
+        commit: Some("fix: correct the total".into()),
+        pull: Some(PullDraft { title: "fix: correct the total".into(), body: "Le total vaut 2.".into() }),
+        ..plan.repos[0].clone()
+    };
+    window.command(Command::Deliver(plan)).unwrap();
+    let delivery = window.until("the pull request", |window| {
+        let delivery = delivery(window, &thread)?;
+        (delivery.steps[2].state == DeliveryState::Done).then_some(delivery)
+    });
+    assert_eq!(
+        states(&delivery)[..3],
+        [DeliveryKind::Commit, DeliveryKind::Push, DeliveryKind::Pull].map(|kind| (kind, DeliveryState::Done))
+    );
+    let tip = remote.tip(&app, &branch);
+    assert_eq!(app.git(&remote.clone, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(
+        app.git(&remote.clone, &["show", "--format=%s", "--name-only", "HEAD"]),
+        "fix: correct the total\n\nsrc/total.ts"
+    );
+    assert_eq!(app.git(&remote.clone, &["status", "--short"]), "?? notes.txt");
+    let pull = window.until("the pull request in Reviews", |window| {
+        window.replica.pulls.values().find(|pull| pull.head.branch == branch).cloned()
+    });
+    assert_eq!((pull.title.as_str(), pull.mine, pull.slug.as_str()), ("fix: correct the total", true, SLUG));
+    assert_eq!(delivery.steps[2].detail, pull.url);
+}
+
+#[test]
+fn a_second_delivery_goes_to_the_open_pull_request() {
+    let app = App::new(work().turn(Plays::new().edit_file("src/total.ts", "= 2", "= 3").say("The total is 3.")));
+    let remote = Remote::new(&app, &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&remote.clone]);
+    remote.connect(&mut window, 1);
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: window.repo("app") }]);
+    for (text, count) in [("Corrige le total", 1), ("Encore", 2)] {
+        let turn = window.send(&thread, text);
+        window.end(&thread, &turn);
+        window.until("the files of the turn", |w| (!w.turn(&thread, &turn)?.changed.is_empty()).then_some(()));
+        let mut plan = plan(&mut window, &thread);
+        plan.follow = false;
+        let repo = &plan.repos[0];
+        assert_eq!((repo.push, repo.pull.is_some()), (count == 2, count == 1), "the plan says what it sends");
+        assert_eq!(repo.base, "main");
+        let branch = repo.branch.clone();
+        window.command(Command::Deliver(plan)).unwrap();
+        let done = window.until("the end", |window| {
+            let all = window.replica.open[&thread].deliveries.values();
+            let ended: Vec<&Delivery> = all.filter(|delivery| !delivery.is_open()).collect();
+            (ended.len() == count).then(|| ended[count - 1].clone())
+        });
+        let pull = (count == 1).then_some(DeliveryKind::Pull);
+        let kinds = [DeliveryKind::Commit, DeliveryKind::Push].into_iter().chain(pull);
+        assert_eq!(states(&done), kinds.map(|kind| (kind, DeliveryState::Done)).collect::<Vec<_>>());
+        assert_eq!(app.git(&remote.clone, &["rev-parse", "HEAD"]), remote.tip(&app, &branch));
+    }
+    assert_eq!(remote.gitea.writes().len(), 1, "one pull request for the two deliveries");
+}
+
+#[test]
+fn the_plan_says_the_risks() {
+    let app = App::new(
+        Scenario::new().turn(
+            Plays::new()
+                .write_file("src/total.ts", "export const total = 3;\n")
+                .write_file("src/key.ts", &format!("export const key = \"ghp_{}\";\n", "a1B2".repeat(9))),
+        ),
+    );
+    let remote = Remote::new(&app, &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&remote.clone]);
+    remote.connect(&mut window, 1);
+    let repo = window.repo("app");
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: repo.clone() }]);
+    let turn = window.send(&thread, "Change it");
+    window.end(&thread, &turn);
+    window.until("the files of the turn", |w| (w.turn(&thread, &turn)?.changed.len() == 2).then_some(()));
+    // Another person changes the same line of the base.
+    remote.write_base(&app, &[("src/total.ts", "export const total = 4;\n")]);
+    app.git(&remote.clone, &["fetch", "-q"]);
+
+    let risks = plan(&mut window, &thread).risks;
+    let secret = DeliveryRisk::Secret { repo: repo.clone(), path: "src/key.ts".into(), line: 1, what: "token".into() };
+    let conflict = DeliveryRisk::Conflict { repo: repo.clone(), paths: vec!["src/total.ts".into()] };
+    assert_eq!(risks, [DeliveryRisk::NotTested { repo }, secret, conflict]);
+    assert!(!app.git(&remote.clone, &["for-each-ref"]).contains("app-plans"), "the plan leaves nothing");
+}
+
+#[test]
+fn a_step_that_fails_stops_the_delivery_and_says_why() {
+    let app = App::new(work());
+    let remote = Remote::new(&app, &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&remote.clone]);
+    remote.connect(&mut window, 1);
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: window.repo("app") }]);
+    let turn = window.send(&thread, "Corrige le total");
+    window.end(&thread, &turn);
+    let plan = plan(&mut window, &thread);
+    fs::rename(app.path("forge"), app.path("away")).unwrap();
+    window.command(Command::Deliver(plan)).unwrap();
+    let delivery = window.until("the end", |window| delivery(window, &thread).filter(|delivery| !delivery.is_open()));
+    let states = states(&delivery);
+    assert_eq!(states[0], (DeliveryKind::Commit, DeliveryState::Done));
+    let DeliveryState::Failed { reason } = &states[1].1 else { panic!("{states:?}") };
+    assert!(!reason.is_empty());
+    assert!(matches!(&delivery.steps[1].failure, Some(DeliveryFailure::Git { output }) if !output.is_empty()));
+    assert_eq!(states[2].1, DeliveryState::Waiting);
+    assert_eq!(remote.gitea.writes().len(), 0);
+}
+
+#[test]
+fn a_submodule_goes_first_and_its_parent_points_to_the_new_commit() {
+    let app = App::new(Scenario::new().turn(Plays::new().edit_file("app/src/total.ts", "= 1", "= 2")));
+    let remote = Remote::new(&app, &[FILE]);
+    let stack = app.repo("stack", &[("README.md", "The stack.\n")]);
+    app.git(&stack, &["submodule", "--quiet", "add", &format!("git@forge.test:{SLUG}.git"), "app"]);
+    app.git(&stack, &["commit", "-q", "-m", "feat: add the app"]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&stack.join("app"), &stack]);
+    remote.connect(&mut window, 1);
+    let (parent, child) = (window.repo("stack"), window.repo("app"));
+    let subjects = vec![Subject::Repo { repo: parent.clone() }, Subject::Repo { repo: child.clone() }];
+    let thread = window.thread(&workspace, subjects);
+    let turn = window.send(&thread, "Change the total");
+    window.end(&thread, &turn);
+
+    let mut plan = plan(&mut window, &thread);
+    let order: Vec<&RepoId> = plan.repos.iter().map(|repo| &repo.repo).collect();
+    assert_eq!(order[0], &child, "{plan:#?}");
+    assert_eq!(plan.repos[0].parent.as_ref(), Some(&parent));
+    plan.repos.truncate(1);
+    plan.follow = false;
+    window.command(Command::Deliver(plan)).unwrap();
+    let delivery = window.until("the end", |window| delivery(window, &thread).filter(|delivery| !delivery.is_open()));
+    assert!(delivery.steps.iter().all(|step| step.state == DeliveryState::Done), "{delivery:#?}");
+    let head = app.git(&stack.join("app"), &["rev-parse", "HEAD"]);
+    assert!(app.git(&stack, &["ls-tree", "HEAD", "app"]).contains(&head), "the parent has the new commit");
+}

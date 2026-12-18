@@ -1,0 +1,94 @@
+--- a/search/db.ts
++++ b/search/db.ts
+@@ -1,7 +1,9 @@
+ import { createHash } from 'node:crypto';
+ 
+ import { Client } from 'pg';
+ 
++import { rebuildPage } from './page';
++
+ export interface PgSettings {
+   host: string;
+   port: number;
+@@ -102,3 +104,33 @@ export async function readModel(client: Client, table: string) {
+   );
+   return res.rows[0]?.embedding_model ?? null;
+ }
++
++// The whole text of each page, built again from its parts.
++export async function fetchPagesText(
++  client: Client,
++  table: string,
++  textCol: string,
++  pageIds: string[],
++): Promise<Map<string, string>> {
++  const out = new Map<string, string>();
++  if (pageIds.length === 0) return out;
++  const res = await client.query<{ page_id: string; content: string }>(
++    `SELECT metadata->>'page_id' AS page_id,
++            ${quoteIdent(textCol)} AS content
++       FROM ${quoteIdent(table)}
++      WHERE metadata->>'page_id' = ANY($1)
++      ORDER BY metadata->>'page_id',
++               (metadata->>'part')::INTEGER ASC NULLS LAST`,
++    [pageIds],
++  );
++  const parts = new Map<string, string[]>();
++  for (const row of res.rows) {
++    const known = parts.get(row.page_id) ?? [];
++    known.push(row.content);
++    parts.set(row.page_id, known);
++  }
++  for (const [id, texts] of parts) {
++    out.set(id, rebuildPage(texts));
++  }
++  return out;
++}
+--- /dev/null
++++ b/search/page.ts
+@@ -0,0 +1,31 @@
++const HEADER_END = '\n---\n';
++const LONGEST_OVERLAP = 400;
++
++/** Removes the header that each part repeats. */
++export function withoutHeader(part: string): string {
++  const end = part.indexOf(HEADER_END);
++  return end === -1 ? part : part.slice(end + HEADER_END.length);
++}
++
++/** The number of characters that `next` repeats from the end of `text`. */
++export function overlap(text: string, next: string): number {
++  const longest = Math.min(text.length, next.length, LONGEST_OVERLAP);
++  for (let size = longest; size > 0; size--) {
++    if (text.endsWith(next.slice(0, size))) return size;
++  }
++  return 0;
++}
++
++export function rebuildPage(parts: string[]): string {
++  let text = '';
++  for (const part of parts.map(withoutHeader)) {
++    text += part.slice(overlap(text, part));
++  }
++  return text.trim();
++}
++
++export function excerpt(text: string, size: number): string {
++  if (text.length <= size) return text;
++  const end = text.lastIndexOf(' ', size);
++  return `${text.slice(0, end === -1 ? size : end)}…`;
++}
+--- a/search/operations.ts
++++ b/search/operations.ts
+@@ -44,8 +44,9 @@ export async function search(input: SearchInput): Promise<SearchHit[]> {
+   const hits = (await nearest(client, table, vector, input.limit)).map(toHit);
+   const ids = [...new Set(hits.map((hit) => hit.pageId))];
+ 
+-  const texts = new Map(hits.map((hit) => [hit.pageId, hit.metadata.full_text]));
+-  return hits.map((hit) => ({ ...hit, text: texts.get(hit.pageId) ?? hit.text }));
++  const texts = await fetchPagesText(client, table, columns.text, ids);
++  const whole = (hit: SearchHit) => texts.get(hit.pageId) ?? hit.text;
++  return hits.map((hit) => ({ ...hit, text: whole(hit) }));
+ }
+ 
+ export async function count(input: CountInput): Promise<number> {

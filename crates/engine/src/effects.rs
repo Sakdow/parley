@@ -1,0 +1,172 @@
+//! Runs the effects of the decisions. An effect that fails tells the state or the windows, and never both in silence.
+
+use crate::{Shared, brain::Job, checkpoints, delivery, files, forge, notify, repos, rules, sessions};
+use core_logic::{ClaudeFact, Effect, Fact};
+use protocol::*;
+use std::time::Duration;
+
+pub async fn run(engine: Shared, job: Job) {
+    let Job { effect, stored, again } = job;
+    let thread = thread_of(&effect);
+    if let Err(refusal) = execute(&engine, effect, again).await {
+        engine.trouble(thread, refusal);
+    }
+    if let Some(stored) = stored {
+        engine.brain.effect_done(stored);
+    }
+}
+
+#[tracing::instrument(name = "effect", skip_all, fields(kind = kind(&effect), again))]
+async fn execute(engine: &Shared, effect: Effect, again: bool) -> Result<(), Refusal> {
+    match effect {
+        Effect::Prompt { thread, turn } => {
+            if let Err(refusal) = engine.sessions.prompt(engine, &thread, &turn).await {
+                prompt_failed(engine, &thread, &turn, &refusal).await;
+            }
+            Ok(())
+        }
+        Effect::Interrupt { thread } => engine.sessions.interrupt(engine, &thread).await,
+        Effect::AnswerPermission { thread, call, allow, rule, message } => {
+            engine.sessions.answer(&thread, &call, allow, rule, message)
+        }
+        Effect::AnswerTool { call, reply } => {
+            engine.calls.answer(engine, &call, reply);
+            Ok(())
+        }
+        Effect::SetMode { thread, mode } => engine.sessions.set_mode(&thread, mode).await,
+        Effect::SetModel { thread, model } => engine.sessions.set_model(&thread, model.as_deref()).await,
+        Effect::Reconfigure { thread } => {
+            engine.sessions.reconfigure(&thread);
+            Ok(())
+        }
+        Effect::CloseSession { thread } => {
+            engine.sessions.forget(&thread).await;
+            if let Ok(thread) = engine.thread(&thread) {
+                repos::leave_worktree(engine, &thread).await;
+            }
+            Ok(())
+        }
+        Effect::Worktree { thread, repo } => repos::worktree(engine, &thread, &repo).await,
+        Effect::Checkpoint { thread, turn } => checkpoints::save(engine, &thread, &turn).await,
+        Effect::Measure { turn, .. } => checkpoints::measure(engine, &turn).await,
+        Effect::Restore { checkpoint } => checkpoints::restore(engine, &checkpoint).await,
+        Effect::Summarize { thread } => {
+            let summary = engine.sessions.summarize(engine, &thread).await?;
+            engine.brain.told(Fact::Summarized { thread, summary }).await
+        }
+        Effect::OpenRepo { workspace, path } => repos::open(engine, workspace, path).await,
+        Effect::PollPulls => {
+            engine.forge.wake();
+            Ok(())
+        }
+        Effect::FindPull { url } => {
+            let found = forge::find(engine, &url).await;
+            if let Err(refusal) = &found {
+                tracing::info!(%refusal, "a pasted link gave no pull request");
+            }
+            engine.live(Live::LinkRead { url, found });
+            Ok(())
+        }
+        Effect::FetchPull { pull } => forge::fetch(engine, &pull).await,
+        Effect::Hold { pull, at } => {
+            let wait = u64::try_from(at.0 - Timestamp::now().0).unwrap_or(0);
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            engine.brain.told(Fact::HoldElapsed { pull }).await
+        }
+        Effect::SendReview { pull, messages, whole } => {
+            if let Err(refusal) = forge::send(engine, &pull, &messages, whole, again).await {
+                let reason = refusal.detail;
+                engine.brain.told(Fact::SendFailed { pull, messages, reason }).await?;
+            }
+            Ok(())
+        }
+        Effect::TakeBack { pull, remote } => forge::take_back(engine, &pull, remote).await,
+        Effect::AnswerTalk { pull, place, text } => {
+            let result = forge::answer(engine, &pull, place.as_ref(), &text).await;
+            engine.live(Live::Answered { pull, place, result });
+            Ok(())
+        }
+        Effect::Shorten { message } => {
+            let written = engine.state().messages.get(&message).cloned();
+            let written = written.ok_or_else(|| crate::not_found("this message does not exist"))?;
+            let slug = engine.pull(&written.pull)?.slug;
+            let request = engine.write(&prompts::SHORTEN, Some(&slug), &review::prompt::shorten(&written))?;
+            let text = sessions::ask(engine, &request).await?;
+            engine.brain.told(Fact::Shortened { message, text }).await
+        }
+        Effect::StoreToken { token } => forge::store_token(engine, &token).await,
+        Effect::WriteRule { rule, text } => rules::write(engine, rule, text).await,
+        Effect::FixStale { line, text } => rules::fix(engine, line, text).await,
+        Effect::Resolve { repo, path, side } => files::resolve(engine, &repo, path, side).await,
+        Effect::Deliver { delivery, plan } => {
+            delivery::run(engine, delivery, plan).await;
+            Ok(())
+        }
+        Effect::Show { thread, target } => {
+            engine.live(Live::Show { thread, target });
+            Ok(())
+        }
+        Effect::Notify { decision } => {
+            notify::decision(engine, &decision).await;
+            Ok(())
+        }
+    }
+}
+
+/// A turn whose message did not leave ends, so the thread does not stay at work.
+pub async fn prompt_failed(engine: &Shared, thread: &ThreadId, turn: &TurnId, refusal: &Refusal) {
+    tracing::warn!(%refusal, "a message did not leave");
+    let running = engine.running_turn(thread).is_some_and(|running| &running.id == turn);
+    let fact = ClaudeFact::NotSent { turn: turn.clone(), refusal: refusal.clone() };
+    let _ = engine.brain.told(Fact::Claude { thread: thread.clone(), fact }).await;
+    if !running {
+        engine.trouble(Some(thread.clone()), refusal.clone());
+    }
+}
+
+fn thread_of(effect: &Effect) -> Option<ThreadId> {
+    match effect {
+        Effect::Interrupt { thread }
+        | Effect::AnswerPermission { thread, .. }
+        | Effect::SetMode { thread, .. }
+        | Effect::SetModel { thread, .. }
+        | Effect::Worktree { thread, .. }
+        | Effect::Checkpoint { thread, .. }
+        | Effect::Summarize { thread } => Some(thread.clone()),
+        _ => None,
+    }
+}
+
+fn kind(effect: &Effect) -> &'static str {
+    match effect {
+        Effect::Prompt { .. } => "prompt",
+        Effect::Interrupt { .. } => "interrupt",
+        Effect::AnswerPermission { .. } => "answer_permission",
+        Effect::AnswerTool { .. } => "answer_tool",
+        Effect::SetMode { .. } => "set_mode",
+        Effect::SetModel { .. } => "set_model",
+        Effect::Reconfigure { .. } => "reconfigure",
+        Effect::CloseSession { .. } => "close_session",
+        Effect::Worktree { .. } => "worktree",
+        Effect::Checkpoint { .. } => "checkpoint",
+        Effect::Measure { .. } => "measure",
+        Effect::Restore { .. } => "restore",
+        Effect::Summarize { .. } => "summarize",
+        Effect::OpenRepo { .. } => "open_repo",
+        Effect::PollPulls => "poll_pulls",
+        Effect::FindPull { .. } => "find_pull",
+        Effect::FetchPull { .. } => "fetch_pull",
+        Effect::Hold { .. } => "hold",
+        Effect::SendReview { .. } => "send_review",
+        Effect::TakeBack { .. } => "take_back",
+        Effect::AnswerTalk { .. } => "answer_talk",
+        Effect::Shorten { .. } => "shorten",
+        Effect::StoreToken { .. } => "store_token",
+        Effect::WriteRule { .. } => "write_rule",
+        Effect::FixStale { .. } => "fix_stale",
+        Effect::Resolve { .. } => "resolve",
+        Effect::Deliver { .. } => "deliver",
+        Effect::Show { .. } => "show",
+        Effect::Notify { .. } => "notify",
+    }
+}

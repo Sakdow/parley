@@ -1,0 +1,16 @@
+[package]
+name = "rules"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+proc-macro2 = { version = "1", features = ["span-locations"] }
+toml = "1.2.3"
+ignore = "0.4"
+regex = "1"

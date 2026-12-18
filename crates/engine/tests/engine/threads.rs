@@ -1,0 +1,317 @@
+//! A conversation from the first message to the files on the disk.
+
+use crate::app::App;
+use fake_claude::{Scenario, Turn as Plays, run, write_file};
+use protocol::*;
+use serde_json::json;
+use std::{fs, time::Duration, time::Instant};
+
+const FILE: (&str, &str) = ("src/a.ts", "export const a = 1;\n");
+
+#[test]
+fn a_message_changes_a_file_and_the_files_come_back() {
+    let plays = Plays::new()
+        .think("The value is wrong")
+        .edit_file("src/a.ts", "a = 1", "a = 2")
+        .run("cat src/a.ts")
+        .stream("The value is 2 now.", 4, 20);
+    let app = App::new(Scenario::new().turn(plays));
+    let folder = app.repo("nodes", &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&folder]);
+    let repo = window.repo("nodes");
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: repo.clone() }]);
+
+    let turn = window.send(&thread, "Put 2 in a");
+    let ended = window.end(&thread, &turn);
+    assert_eq!(ended.state, TurnState::Done, "{:?}", window.story(&thread, &turn));
+    assert_eq!(
+        window.story(&thread, &turn),
+        ["think The value is wrong", "Edit src/a.ts Done", "Run cat src/a.ts Done", "say The value is 2 now."]
+    );
+    assert!(window.live.iter().any(|live| matches!(live, Live::Text { .. })), "the text comes during the turn");
+    assert_eq!(fs::read_to_string(folder.join("src/a.ts")).unwrap(), "export const a = 2;\n");
+    window.status(&thread, ThreadStatus::Idle);
+
+    let changed = window.until("the files of the turn", |window| {
+        let turn = window.turn(&thread, &turn)?;
+        (!turn.changed.is_empty()).then(|| turn.changed.clone())
+    });
+    assert_eq!((changed[0].path.as_str(), changed[0].added, changed[0].removed), ("src/a.ts", 1, 1));
+    let Reply::Changes(changes) = window.ask(Query::Changes { thread: thread.clone() }).unwrap() else { panic!() };
+    assert_eq!((changes[0].repo.clone(), changes[0].files.len()), (repo, 1));
+
+    let checkpoint = window.turn(&thread, &turn).unwrap().checkpoint.clone().unwrap();
+    let Reply::RestorePlan(plan) = window.ask(Query::RestorePlan { checkpoint: checkpoint.clone() }).unwrap() else {
+        panic!()
+    };
+    assert_eq!(plan.len(), 1);
+    window.command(Command::Restore { checkpoint }).unwrap();
+    crate::app::until("the old text", || {
+        (fs::read_to_string(folder.join("src/a.ts")).unwrap() == FILE.1).then_some(())
+    });
+}
+
+#[test]
+fn the_second_message_continues_the_same_session() {
+    let app = App::new(Scenario::new());
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    for text in ["one", "two"] {
+        let turn = window.send(&thread, text);
+        assert_eq!(window.end(&thread, &turn).state, TurnState::Done);
+        assert_eq!(window.story(&thread, &turn), [format!("say {text}")]);
+    }
+    assert_eq!(app.claude.starts().len(), 1, "one process for the two messages");
+    let equipment = Query::Equipment { thread: thread.clone() };
+    let Reply::Equipment(first) = window.ask(equipment.clone()).unwrap() else { panic!() };
+    assert_eq!(first.server_weights, [], "the list does not wait for the count of Claude Code");
+    window.until("the count of the context", |window| {
+        window.live.iter().any(|live| matches!(live, Live::Weights { thread: of, .. } if *of == thread)).then_some(())
+    });
+    let Reply::Equipment(known) = window.ask(equipment).unwrap() else { panic!() };
+    assert_eq!(known.server_weights[0].label, "app");
+    assert_eq!(known.server_weights[0].tokens, app.claude.tools().len() as u32 * 100);
+}
+
+#[test]
+fn a_subagent_keeps_its_text_under_its_call() {
+    let plays = Plays::new().agent("Read the logs", |agent| agent.say("The logs are empty.").run("ls")).say("Done.");
+    let app = App::new(Scenario::new().turn(plays));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Look");
+    window.end(&thread, &turn);
+    let steps: Vec<Step> = window.replica.open[&thread].steps_of(&turn).cloned().collect();
+    let call = steps.iter().find_map(|step| match &step.body {
+        StepBody::Tool(tool) if tool.verb == ToolVerb::Agent => Some(tool.call.clone()),
+        _ => None,
+    });
+    let call = call.expect("the call of the subagent");
+    let of_agent: Vec<&Step> = steps.iter().filter(|step| step.parent() == Some(call.as_str())).collect();
+    assert!(
+        of_agent.iter().any(|step| matches!(&step.body, StepBody::Say { text, .. } if text == "The logs are empty.")),
+        "{steps:?}"
+    );
+    assert!(of_agent.iter().any(|step| matches!(&step.body, StepBody::Tool(tool) if tool.target == "ls")));
+    let main: Vec<&Step> = steps.iter().filter(|step| step.parent().is_none()).collect();
+    assert!(main.iter().any(|step| matches!(&step.body, StepBody::Say { text, .. } if text == "Done.")));
+}
+
+#[test]
+fn a_new_window_gets_the_thread_that_changed_last() {
+    let app = App::new(Scenario::new());
+    let mut window = app.window();
+    let opening = Query::Opening { limit: 10 };
+    assert!(window.ask(opening.clone()).is_err(), "no thread, nothing to open");
+    let workspace = window.workspace("Work", &[]);
+    let first = window.thread(&workspace, Vec::new());
+    let second = window.thread(&workspace, Vec::new());
+    let turn = window.send(&first, "one");
+    window.end(&first, &turn);
+    let Reply::Thread(page) = window.ask(opening).unwrap() else { panic!("a page") };
+    assert_eq!(page.thread.id, first, "the thread with the last message, and not {second}");
+    let says_one = page.steps.iter().any(|step| matches!(&step.body, StepBody::Say { text, .. } if text == "one"));
+    assert!(says_one, "the page has the steps: {:?}", page.steps);
+}
+
+#[test]
+fn a_permission_waits_for_the_user() {
+    let ask = |file: &str| {
+        Plays::new().ask(write_file(file, "new"), |plays| plays.say("Written."), |plays| plays.say("I stop."))
+    };
+    let app = App::new(Scenario::new().turn(ask("yes.txt")).turn(ask("no.txt")));
+    let folder = app.repo("nodes", &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&folder]);
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: window.repo("nodes") }]);
+
+    let turn = window.send(&thread, "Write it");
+    let question = window.question(&thread);
+    assert!(matches!(&question.kind, DecisionKind::Permission { target, .. } if target.ends_with("yes.txt")));
+    window.status(&thread, ThreadStatus::Waiting);
+    window.decide(&question.id, Answer::Allow { always: false }).unwrap();
+    window.end(&thread, &turn);
+    assert_eq!(window.story(&thread, &turn).last().unwrap(), "say Written.");
+    assert!(folder.join("yes.txt").exists());
+    assert_eq!(
+        window.decide(&question.id, Answer::Deny { reason: None }).unwrap_err().code,
+        RefusalCode::Expired,
+        "an answer counts one time"
+    );
+
+    let turn = window.send(&thread, "Write another one");
+    let question = window.until("a second question", |window| {
+        window.replica.next_decision(&thread).filter(|next| next.id != question.id).cloned()
+    });
+    window.decide(&question.id, Answer::Deny { reason: Some("Not here".into()) }).unwrap();
+    window.end(&thread, &turn);
+    assert_eq!(window.story(&thread, &turn).last().unwrap(), "say I stop.");
+    assert!(!folder.join("no.txt").exists());
+}
+
+#[test]
+fn the_tools_of_the_app_reach_the_window() {
+    let app = App::new(Scenario::new());
+    let folder = app.repo("nodes", &[FILE]);
+    app.play(
+        &Scenario::new()
+            .turn(Plays::new().mcp(
+                "app",
+                "ask_decision",
+                json!({ "question": "Which one?", "choices": [
+                    { "label": "Left", "detail": "The short way" }, { "label": "Right", "detail": "The long way" }] }),
+            ))
+            .turn(
+                Plays::new()
+                    .mcp("app", "open_in_face", json!({ "path": folder.join("src/a.ts"), "line": 1 }))
+                    .mcp(
+                        "app",
+                        "propose_rule",
+                        json!({ "folder": folder.join("src"), "name": "values", "text": "Keep the values small.",
+                                "reason": "You asked it." }),
+                    )
+                    .mcp(
+                        "app",
+                        "report_turn",
+                        json!({ "items": [{ "kind": "not_done", "title": "Les tests", "ask": "Lance les tests" }] }),
+                    ),
+            ),
+    );
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&folder]);
+    let repo = window.repo("nodes");
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: repo.clone() }]);
+
+    let turn = window.send(&thread, "Choose");
+    let question = window.question(&thread);
+    let DecisionKind::Question { choices, .. } = &question.kind else { panic!("{question:?}") };
+    assert_eq!(choices.len(), 2);
+    window.decide(&question.id, Answer::Choose { picked: vec![1], text: None }).unwrap();
+    window.end(&thread, &turn);
+    let received = serde_json::to_string(&window.replica.open[&thread].steps[&turn]).unwrap();
+    assert!(received.contains("Right"), "Claude reads the choice: {received}");
+
+    let turn = window.send(&thread, "Show me the file and remember it");
+    let ended = window.end(&thread, &turn);
+    let shown = window.until("the file in the panel", |window| {
+        window.live.iter().find_map(|live| match live {
+            Live::Show { target: ShowTarget::File { repo, path, line, .. }, .. } => {
+                Some((repo.clone(), path.clone(), *line))
+            }
+            _ => None,
+        })
+    });
+    assert_eq!(shown, (repo, "src/a.ts".into(), 1));
+    assert_eq!((ended.report[0].kind, ended.report[0].ask.as_deref()), (ReportKind::NotDone, Some("Lance les tests")));
+    let rule = window.question(&thread);
+    let DecisionKind::Rule(proposed) = &rule.kind else { panic!("{rule:?}") };
+    assert_eq!((proposed.folder.as_str(), proposed.covers), ("src", 1));
+    let text = proposed.text.clone();
+    window.decide(&rule.id, Answer::SaveRule { text }).unwrap();
+    let file = folder.join(".claude/rules/values.md");
+    crate::app::until("the rule on the disk", || file.exists().then_some(()));
+    assert!(fs::read_to_string(file).unwrap().contains("src/**"));
+}
+
+#[test]
+fn a_stop_is_quick_and_keeps_what_claude_wrote() {
+    let app = App::new(Scenario::new().turn(Plays::new().say("I start.").hang()).turn(Plays::new().say("Again.")));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Go");
+    window.until("the first text", |window| (window.story(&thread, &turn) == ["say I start."]).then_some(()));
+
+    let start = Instant::now();
+    window.command(Command::Stop { thread: thread.clone() }).unwrap();
+    let ended = window.end(&thread, &turn);
+    let took = start.elapsed();
+    assert_eq!(ended.state, TurnState::Stopped);
+    assert!(took < Duration::from_millis(600), "{took:?}");
+    println!("a stop takes {took:?}");
+    window.status(&thread, ThreadStatus::Idle);
+
+    let turn = window.send(&thread, "Continue");
+    assert_eq!(window.end(&thread, &turn).state, TurnState::Done);
+    assert_eq!(window.story(&thread, &turn), ["say Again."]);
+}
+
+#[test]
+fn a_message_joins_the_work_or_waits_for_its_end() {
+    let app = App::new(
+        Scenario::new()
+            .turn(Plays::new().run("sleep 1").run("echo two").say("First."))
+            .turn(Plays::on("joins").say("I read it."))
+            .turn(Plays::on("later").say("Second.")),
+    );
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let first = window.send(&thread, "Go");
+    window.until("the first command", |window| (!window.story(&thread, &first).is_empty()).then_some(()));
+    let later = window.send_when(&thread, "later", SendWhen::AfterTurn);
+    let joins = window.send(&thread, "joins");
+    assert_eq!(window.turn(&thread, &later).unwrap().state, TurnState::Queued);
+    for turn in [&first, &joins, &later] {
+        assert_eq!(window.end(&thread, turn).state, TurnState::Done);
+    }
+    assert!(
+        window.story(&thread, &joins).contains(&"say I read it.".to_string()),
+        "{:?}",
+        window.story(&thread, &joins)
+    );
+    assert_eq!(window.story(&thread, &later), ["say Second."]);
+    assert_eq!(app.claude.starts().len(), 1);
+}
+
+#[test]
+fn two_threads_of_one_repository_do_not_share_their_files() {
+    let app = App::new(
+        Scenario::new()
+            .turn(Plays::on("slow").write_file("one.txt", "1").hang())
+            .turn(Plays::on("other").write_file("two.txt", "2").say("Done.")),
+    );
+    let folder = app.repo("nodes", &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&folder]);
+    let repo = window.repo("nodes");
+    let one = window.thread(&workspace, vec![Subject::Repo { repo: repo.clone() }]);
+    let turn = window.send(&one, "slow");
+    window.until("the first file", |window| (!window.story(&one, &turn).is_empty()).then_some(()));
+    let two = window.thread(&workspace, vec![Subject::Repo { repo: repo.clone() }]);
+    let turn = window.send(&two, "other");
+    assert_eq!(window.end(&two, &turn).state, TurnState::Done);
+    let cwd = window.until("a worktree", |window| window.replica.threads[&two].cwd.clone());
+    assert!(cwd != folder && cwd.join("two.txt").exists() && !folder.join("two.txt").exists(), "{}", cwd.display());
+    assert!(folder.join("one.txt").exists() && !cwd.join("one.txt").exists());
+    let place = window.replica.threads[&two].place_of(&window.replica.repos[&repo]);
+    let Reply::File(file) = window.ask(Query::File { repo: place, path: "two.txt".into(), rev: None }).unwrap() else {
+        panic!()
+    };
+    assert_eq!(file.text, "2");
+}
+
+#[test]
+fn a_failed_command_and_an_unknown_tool_stay_readable() {
+    let app = App::new(Scenario::new().turn(Plays::new().then(run("exit 3")).tool("Teleport", json!({}), "gone")));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Go");
+    window.end(&thread, &turn);
+    let story = window.story(&thread, &turn);
+    assert_eq!(story[0], "Run exit 3 Failed");
+    assert!(story[1].starts_with("Other"), "{story:?}");
+}
+
+#[test]
+fn the_gauges_of_the_plan_are_there_before_the_first_turn() {
+    let app = App::with_settings(Scenario::new(), None);
+    let mut window = app.window();
+    let limits = window.until("the gauges", |window| window.replica.limits.clone());
+    assert!(limits.five_hours.is_some() && limits.week.is_some(), "{limits:?}");
+    assert_eq!(app.claude.starts().len(), 1, "one process reads the gauges, without the model");
+}

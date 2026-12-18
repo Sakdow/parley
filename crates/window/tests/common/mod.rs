@@ -1,0 +1,57 @@
+//! What the tests of the screens share.
+#![allow(dead_code, reason = "each test uses only a part of it")]
+
+use protocol::{Command, replica::Replica};
+use stage::Stage;
+use std::time::Duration;
+use ui::prelude::*;
+use window::{client::Ask as _, screens};
+
+pub const ANSWER: Duration = Duration::from_millis(60);
+/// The effects of the demo answer after 300 ms.
+pub const EFFECT: Duration = Duration::from_millis(400);
+
+pub fn open(name: &str) -> Stage {
+    let screen = screens::all().into_iter().find(|screen| screen.name == name);
+    let screen = screen.unwrap_or_else(|| panic!("no screen {name}"));
+    let mut stage = screen.open(Look::default()).expect("the screen opens");
+    stage.wait(ANSWER);
+    stage
+}
+
+pub fn command(stage: &mut Stage, command: Command) {
+    stage.update(|cx| cx.command(command));
+    stage.wait(ANSWER);
+}
+
+pub fn replica<R>(stage: &mut Stage, read: impl FnOnce(&Replica) -> R) -> R {
+    stage.update(|cx| read(cx.replica()))
+}
+
+pub fn is_there(stage: &mut Stage, id: impl Into<ElementId>) -> bool {
+    stage.find(id).is_some()
+}
+
+pub fn label(stage: &mut Stage, id: impl Into<ElementId>) -> String {
+    let id = id.into();
+    let found = stage.find(id.clone()).unwrap_or_else(|| panic!("{id} is not on the screen"));
+    found.label().unwrap_or_default().to_string()
+}
+
+pub fn text(id: impl Into<SharedString>) -> ElementId {
+    ElementId::Name(id.into())
+}
+
+pub fn clipboard(stage: &mut Stage) -> String {
+    stage.update(|cx| cx.read_from_clipboard()).and_then(|item| item.text()).unwrap_or_default()
+}
+
+pub fn shows_code(stage: &mut Stage) -> bool {
+    let mut tabs = (0..4usize).filter_map(|at| stage.find(("panel-tabs", at)));
+    tabs.any(|tab| tab.selected() == Some(true) && tab.label() == Some("Code"))
+}
+
+pub fn dispatch(stage: &mut Stage, action: impl Action) {
+    stage.in_window(|window, cx| window.dispatch_action(Box::new(action), cx));
+    stage.wait(ANSWER);
+}

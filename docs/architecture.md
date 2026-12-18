@@ -1,0 +1,207 @@
+# Architecture
+
+Two programs share the work. The window shows. The engine decides and runs. The `claude` processes are children of the
+engine, so a crash of a window stops no thread. When the user closes the last window, the engine stops with them after
+`stop_secs`.
+
+```
+┌──────────── window process ────────────┐        ┌───────────────── engine process ─────────────────┐
+│ window 1        window 2               │        │                                                  │
+│ workspace A     workspace B            │        │  core      decides, without input or output      │
+│      └──── replica ─┘                  │ socket │  store     writes all in one transaction         │
+│              │                         │◄──────►│  lanes     run the effects                       │
+│          client thread                 │  JSON  │     ├─ claude ── one process for each thread     │
+└────────────────────────────────────────┘ lines  │     ├─ git, graph, review, editor, secrets       │
+                                                  │     └─ context                                   │
+                 bridge ──────────────────────────►                                                  │
+                 (started by claude for a hook    │                                                  │
+                  or for an MCP tool)             └──────────────────────────────────────────────────┘
+```
+
+- **One engine for one user.** It listens on a local socket. No network port is open. The engine locks the file
+  `engine.lock` in the state folder. A second engine stops when the first one answers on the socket. If nothing
+  answers, it waits 2 seconds for the lock. A program that the old engine started at its end can keep a copy of the
+  lock and of the socket for this time.
+- **One window process.** All the windows share it, so they share the GPU memory and the fonts. Each window shows one
+  workspace. A workspace is a named set of repositories.
+- **The bridge** is a mode of the engine program. Claude Code starts it for each hook and for the MCP server of the app.
+  It sends the call to the socket and writes the answer.
+
+## The path of a message
+
+1. The window makes a `TurnId`, shows the message and sends `Command::Send`.
+2. The engine loads the state of the thread. `core::decide` returns the changes and the effects.
+3. One SQLite transaction writes the changes, the effects to run and the receipt of the command.
+4. The windows receive the changes. They apply them to their replica.
+5. A lane takes the effect and sends the message to the `claude` process.
+6. Claude answers with a stream. The windows receive the text every 50 ms. The database receives only finished steps.
+7. If Claude asks for a permission, `core` makes a decision. The thread goes to the group "À toi".
+
+If the same command arrives two times, the engine finds the receipt and answers without a second effect.
+
+## The start of a window
+
+1. `main` loads the fonts and the colors, then starts the link on its own thread.
+2. The link connects and sends `Hello`, then the greeting of the client: the snapshot and the thread that a new window
+   shows first (`Query::Opening`). The engine answers while the main thread waits for the system to make the window and
+   its surface on the graphics card, about 90 ms.
+3. Before it makes the views, the window takes all that the link received (`Client::catch_up`).
+4. The shell opens on the thread that changed last. Its pages are in the replica, so the first frame shows them.
+5. If the state is not here yet, the shell shows no page. The welcome page waits for the state, because only the state
+   says if the user has a workspace.
+
+Each new connection starts with the same greeting, for example after a restart of the engine. Inside a connection, the
+client asks for a snapshot only when the engine says that the window is behind.
+
+## What the window keeps
+
+| Data | Kept while |
+|---|---|
+| The objects of the snapshot: workspaces, threads, decisions, pull requests | The window process lives |
+| The pages of a thread | A view shows the thread. A window keeps 8 panes |
+| The output of a tool | Its first part only. The engine keeps the rest in a file named by its hash |
+| Live text | The turn runs |
+
+A view reads the replica when it opens, and the news tell it only what changed after. A view can open long after the
+start, so it never waits for `News::Loaded` to show what the replica already has.
+
+## Rules
+
+| Rule | Failure that it prevents |
+|---|---|
+| `core::decide` does no input or output | A state error that nobody can reproduce |
+| Stop and answers to decisions have their own lane | A blocked turn that the user cannot stop |
+| An open decision is in the database, outside its turn | A permission that is refused alone at the end of a turn |
+| Live text never goes to the database | A database that grows at each word |
+| The start reads the objects and replays nothing | A start that fills the memory |
+| Each kind of data has a maximum size and a maximum age | A full disk |
+| An unknown message of Claude Code shows as it is | An update of the CLI that breaks the app |
+| Each program of the user starts in its own memory group | One thread that fills the memory and stops the app |
+| The engine reads `settings.json` before it accepts a window | A change in a window that the file then replaces |
+| The link asks for the state and the first thread when it connects | A first image without its content |
+| The replica keeps only the threads that a view shows | A window that grows with each thread of the day |
+
+## Crates
+
+`rules.toml` has the same table, and `./dev check` fails if a crate breaks it.
+
+| Crate | Role | Depends on |
+|---|---|---|
+| `protocol` | Commands, objects, changes, wire format, replica of the window | nothing |
+| `core-logic` (folder `core`) | The function that decides | `protocol` |
+| `prompts` | The texts for Claude, with the changes of the user | `protocol` |
+| `link` | The local socket, the state folder and the build of the program | `protocol` |
+| `update` | New versions from the GitHub releases: download, sum, install beside the current one | `link` |
+| `group` | Groups of processes with a limit of memory, made by systemd | `protocol` |
+| `store` | SQLite, the single transaction, the journal, the purge, the blobs | `protocol` |
+| `claude` | The `claude` process and its stream | `protocol`, `group` |
+| `context` | Skills, rules and MCP servers, their weight and their cause | `protocol` |
+| `git` | Status, diff, worktrees, checkpoints, delivery | `protocol` |
+| `graph` | Modules and links, read with tree-sitter | `protocol` |
+| `review` | The client of the forge, the send of a review, the anchors, the watch | `protocol`, `prompts` |
+| `secrets` | Finds the secrets and the personal data of a text, and hides them | nothing |
+| `editor` | Language servers, debugger, tests of a file, formatters | `protocol`, `group` |
+| `search` | Search of files by name and of lines by text | `protocol` |
+| `terminal` | Shells and their screens | `protocol`, `group` |
+| `trace` | Logs, spans, flight recorder, faults | `protocol` |
+| `engine` | Assembles the crates above. Also the `bridge` mode | all of the above |
+| `ui` | Design system: tokens, fonts, icons, components | GPUI |
+| `stage` | Windows without a display, for images, tests and benches | `ui` |
+| `gallery` | Shows all the components of `ui` | `ui`, `stage` |
+| `demo` | An engine in memory with neutral data | `protocol`, `core-logic`, `prompts` |
+| `window` | The screens and the connection to the engine | `protocol`, `prompts`, `ui`, `trace`, `stage`, `demo`, `link` |
+| `fake-claude`, `fake-gitea` | The false programs of the tests | nothing |
+| `rules` | The checks that rustfmt and clippy do not know | nothing |
+
+## Inside the engine
+
+| Part | Role |
+|---|---|
+| `server` | Accepts the clients of the socket and reads their frames |
+| `brain` | One task. It calls `core`, commits, applies the changes and sends the effects to the lanes |
+| `lanes` | Run the effects. A stop or an answer never waits behind another effect |
+| `sessions` | One `claude` process for each thread, its launch, its stream and its tools |
+| `bridge` | The hooks and the MCP tools of the app |
+| `hub` | Sends the changes to the windows. A slow window gets a snapshot |
+| `queries` | Answers what does not change the state |
+| `services` | Runs the commands that change files or programs and not the state |
+| `memory` | Gives each program its group and its limit. Tells the windows which program the memory stopped |
+| `config` | Keeps the settings file and the settings equal. Reads and writes the texts of the user |
+
+A repository of a thread can be a worktree. Its identifier is then `repo~thread`. `RepoId::base` gives the repository.
+
+## Two builds at the same time
+
+The window and the engine carry the same build name. If a window finds an engine of another build, it asks this engine
+to stop after its work, then starts its own. If the protocol is also another one, the window waits for this end.
+
+## Releases and updates
+
+Each push on `main` makes a release on GitHub (decision [018](decisions/018-releases-on-github.md)). An installed app has
+one folder for each version, and a link `current` to the version that the launcher opens:
+
+```text
+~/.local/share/parley/versions/<version>/   window, engine, install, icons
+~/.local/share/parley/current               -> versions/<version>
+```
+
+The engine of an installed app looks at the latest release every `update.check_hours`. It downloads the archive, checks
+its SHA-256, unpacks it beside the current version and moves the link. The next launch opens the new version. The
+engine keeps the running version and the new one, and deletes the others. A build without a release number, such as a
+build for development, never updates itself.
+
+Before a migration of the database, the store keeps a copy of it as `state-v<version>.db`.
+
+## Configuration
+
+Nothing that a user can want to change is in the code. The settings are in the database and in a file. The texts for
+Claude are files only, and the engine reads them at each use. The engine watches the folder, so a change by hand or by
+Claude applies at once. [configuration.md](configuration.md) has the complete list.
+
+An error in a text stops the message. The engine never sends another text in its place, because the user does not see
+this replacement. The descriptions of the tools are the exception: a thread without its tools is worse than a thread
+with the original text.
+
+## Objects
+
+| Object | Meaning |
+|---|---|
+| Workspace | A named set of repositories. One window shows one workspace |
+| Thread | A conversation and its subjects, bound to one Claude Code session |
+| Subject | What a thread is about: a repository or a pull request |
+| Turn | A message and all that it starts |
+| Step | A finished action in a turn |
+| Decision | A question that waits for the user: permission, rule, question, new pull request |
+| Review message | A remark on a line of a pull request, as a draft or sent |
+| Checkpoint | The state of the files before a turn |
+
+A review is a thread with a pull request. It can be joined to one work thread. Both read the same list of messages.
+
+## Storage
+
+The state folder is `parley` in the state folder of the system. `APP_STATE` gives another one, and then the settings are
+in its `config` folder. At start, the window
+and the engine move a folder with another name of the app to this name. The user can change the values with a star
+in the settings.
+
+| Data | Place | Maximum size | Maximum age |
+|---|---|---|---|
+| Threads, turns, steps, decisions | SQLite | 64 KB for each step | Until the user deletes the thread |
+| Long output of a tool | A file named by its hash | 5 MB, then cut | 30 days * |
+| Journal of changes | SQLite | 10 000 rows | 1 day |
+| Checkpoints | Hidden Git references | No file of more than 10 MB * | 14 days, 50 for each thread * |
+| Graph of a commit | A file | 20 MB | 30 days |
+| Live text | Memory | 1 turn | The time of the turn |
+
+The journal lets a window catch up after a lost connection. It does not rebuild the state. If a window is too late, it
+asks for a snapshot.
+
+## Threads of the window process
+
+| Thread | Work |
+|---|---|
+| Main | GPUI. Applies the changes to the replica and draws |
+| Client | Reads and writes the socket. Decodes the JSON |
+| Background pool | Highlights code, computes line layouts |
+
+The main thread receives decoded changes in batches, at most once for each frame.

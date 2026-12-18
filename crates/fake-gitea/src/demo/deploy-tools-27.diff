@@ -1,0 +1,30 @@
+diff --git a/cli/flags.go b/cli/flags.go
+index a416b16..e61d3be 100644
+--- a/cli/flags.go
++++ b/cli/flags.go
+@@ -1,6 +1,9 @@
+ package cli
+ 
+-import "flag"
++import (
++	"flag"
++	"os"
++)
+ 
+ type Flags struct {
+ 	Version string
+@@ -11,6 +14,13 @@ func Parse(args []string) (Flags, error) {
+ 	var flags Flags
+ 	set := flag.NewFlagSet("deploy", flag.ContinueOnError)
+ 	set.StringVar(&flags.Version, "version", "", "version to deploy")
+-	set.StringVar(&flags.Region, "region", "eu", "region to deploy to")
++	set.StringVar(&flags.Region, "region", defaultRegion(), "region to deploy to")
+ 	return flags, set.Parse(args)
+ }
++
++func defaultRegion() string {
++	if region := os.Getenv("DEPLOY_REGION"); region != "" {
++		return region
++	}
++	return "eu"
++}

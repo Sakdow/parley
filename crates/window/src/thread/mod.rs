@@ -1,0 +1,510 @@
+//! A conversation: the messages, the work of Claude, the question that waits and the message to write.
+
+mod agents;
+pub mod composer;
+mod decision;
+mod draw;
+mod pieces;
+mod review;
+mod work;
+
+pub use decision::finding;
+pub use review::{state as message_state, tone as message_tone};
+
+use crate::{
+    client::{Ask as _, News, THREAD_PAGE, about},
+    go::{self, Overlay},
+    health::Health,
+    words,
+};
+use composer::{Composer, ComposerEvent};
+use gpui_kit::component::{scroll::Scrollbar, text::TextViewState};
+use pieces::Piece;
+use protocol::{
+    Answer, Command, Decision, DecisionKind, Detail, Live, Outgoing, Query, Reply, StepId, Thread, ThreadId,
+    ThreadStatus, TurnId,
+};
+use std::collections::{HashMap, HashSet};
+use ui::prelude::*;
+
+/// The pixels that the list draws above and below the visible part.
+const OVERDRAW: f32 = 600.;
+
+pub struct ThreadView {
+    id: ThreadId,
+    list: ListState,
+    pieces: Vec<Piece>,
+    prose: HashMap<StepId, Entity<TextViewState>>,
+    live: Option<(TurnId, Entity<TextViewState>)>,
+    /// The groups of steps and the cards that the user opened.
+    opened: HashSet<(u32, u32)>,
+    steps: HashSet<StepId>,
+    /// The outputs that show all their lines.
+    whole: HashSet<StepId>,
+    /// The call of the subagent whose conversation shows in place of the thread.
+    agent: Option<String>,
+    /// The task of the open subagent shows all its lines.
+    whole_task: bool,
+    /// Where the thread was, and whether it followed its end, before a subagent opened.
+    main_top: Option<(ListOffset, bool)>,
+    joined_open: bool,
+    restore: Option<u32>,
+    pub composer: Entity<Composer>,
+    health: Entity<Health>,
+    picked: Vec<u32>,
+    asked: Option<protocol::DecisionId>,
+    knows: Option<Knows>,
+    loading: bool,
+    _news: Subscription,
+    _composer: Subscription,
+    _shown: Subscription,
+}
+
+/// The line under the message: what Claude reads with each message.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Knows {
+    skills: usize,
+    rules: usize,
+    servers: usize,
+    broken: bool,
+}
+
+impl ThreadView {
+    pub fn new(id: ThreadId, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| {
+            let composer = Composer::new(Some(id.clone()), window, cx);
+            let client = cx.client();
+            client.update(cx, |client, _| client.show(&id));
+            let shown = cx.on_release({
+                let (client, id) = (client.downgrade(), id.clone());
+                move |_, cx| drop(client.update(cx, |client, _| client.hide(&id)))
+            });
+            let mut this = Self {
+                list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
+                pieces: Vec::new(),
+                prose: HashMap::new(),
+                live: None,
+                opened: HashSet::new(),
+                steps: HashSet::new(),
+                whole: HashSet::new(),
+                agent: None,
+                whole_task: false,
+                main_top: None,
+                joined_open: true,
+                restore: None,
+                health: Health::new(cx),
+                picked: Vec::new(),
+                asked: None,
+                knows: None,
+                loading: false,
+                _news: cx.subscribe(&client, |this: &mut Self, _, news, cx| this.hear(news, cx)),
+                _composer: cx
+                    .subscribe_in(&composer, window, |this, _, event, window, cx| this.send(event, window, cx)),
+                composer,
+                _shown: shown,
+                id,
+            };
+            this.list.set_follow_mode(FollowMode::Tail);
+            // The replica keeps an open thread up to date.
+            if !cx.replica().open.contains_key(&this.id) {
+                this.load(None, cx);
+            }
+            this.learn(cx);
+            this.refresh(cx);
+            this
+        })
+    }
+
+    fn load(&mut self, before: Option<u32>, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.loading, true) {
+            return;
+        }
+        let page = cx.ask(Query::Thread { thread: self.id.clone(), before, limit: THREAD_PAGE });
+        cx.spawn(async move |this, cx| {
+            let _ = page.await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading = false;
+                this.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn learn(&mut self, cx: &mut Context<Self>) {
+        let equipment = cx.ask(Query::Equipment { thread: self.id.clone() });
+        cx.spawn(async move |this, cx| {
+            let Ok(Reply::Equipment(equipment)) = equipment.await else { return };
+            // A server that waits for a sign-in gives nothing to Claude, and it is not a fault of this thread.
+            let servers = equipment
+                .servers
+                .iter()
+                .filter(|server| server.on && server.status != protocol::ServerStatus::NeedsAuth);
+            let knows = Knows {
+                skills: equipment.skills.iter().filter(|skill| skill.cause.is_some()).count(),
+                rules: equipment.rules.iter().filter(|rule| rule.loaded).count(),
+                servers: servers.clone().count(),
+                broken: servers.clone().any(|s| matches!(s.status, protocol::ServerStatus::Failed { .. })),
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.knows != Some(knows) {
+                    this.knows = Some(knows);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn hear(&mut self, news: &News, cx: &mut Context<Self>) {
+        match news {
+            News::Live(live) => match &**live {
+                Live::Text { thread, turn, text } if *thread == self.id => self.hear_text(turn, text, cx),
+                _ => {}
+            },
+            News::Loaded => {
+                self.loading = false;
+                self.load(None, cx);
+            }
+            news if about(news, &self.id) => self.refresh(cx),
+            _ => {}
+        }
+    }
+
+    fn hear_text(&mut self, turn: &TurnId, text: &str, cx: &mut Context<Self>) {
+        match &self.live {
+            Some((id, state)) if id == turn => state.update(cx, |state, cx| state.push_str(text, cx)),
+            _ => self.refresh(cx),
+        }
+        cx.notify();
+    }
+
+    /// Computes the pieces again and gives the list only the part that changed.
+    #[tracing::instrument(level = "debug", skip_all)]
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let replica = cx.replica();
+        let (Some(thread), Some(open)) = (replica.threads.get(&self.id), replica.open.get(&self.id)) else {
+            return cx.notify();
+        };
+        let (objectives, messages) = match thread.pulls().next() {
+            Some(pull) => (replica.objectives_of(pull).len(), replica.messages_of(pull).len()),
+            None => (0, 0),
+        };
+        let show = pieces::Show { detail: replica.settings.detail, group_tools: replica.settings.group_tools };
+        let new = match &self.agent {
+            Some(call) => pieces::agent(open, call, show.detail),
+            None => pieces::build(thread, open, show, objectives, messages),
+        };
+        let ended = open.last_turn().is_some_and(|turn| !turn.state.is_open());
+        self.take_live(&new, cx);
+        let was_open =
+            self.pieces.iter().any(|piece| matches!(piece, Piece::Work { running: true, .. } | Piece::Live { .. }));
+        if let Some((range, count)) = pieces::changed(&self.pieces, &new) {
+            // The space below a piece depends on the next one: the piece before the change is measured again.
+            let start = range.start.saturating_sub(1);
+            self.list.splice(start..range.end, count + range.start - start);
+            self.pieces = new;
+        }
+        if was_open && ended {
+            self.learn(cx);
+        }
+        cx.notify();
+    }
+
+    /// The text that arrives keeps its view when it becomes a step, so nothing moves on the screen.
+    fn take_live(&mut self, new: &[Piece], cx: &mut Context<Self>) {
+        let open = &cx.replica().open[&self.id];
+        let live = new.iter().rev().find_map(|piece| match piece {
+            Piece::Live { turn } => open.turns.get(turn).map(|turn| (turn.id.clone(), open.live.clone())),
+            _ => None,
+        });
+        match live {
+            Some((turn, text)) => {
+                if self.live.as_ref().is_none_or(|(id, _)| *id != turn) {
+                    self.live = Some((turn, cx.new(|cx| TextViewState::markdown(&text, cx))));
+                }
+            }
+            None => {
+                let Some((turn, state)) = self.live.take() else { return };
+                let last = open.steps_of(&turn).filter_map(|step| match &step.body {
+                    protocol::StepBody::Say { text, .. } => Some((step.id.clone(), text.clone())),
+                    _ => None,
+                });
+                if let Some((step, text)) = last.last() {
+                    state.update(cx, |state, cx| state.set_text(&text, cx));
+                    self.prose.entry(step).or_insert(state);
+                }
+            }
+        }
+    }
+
+    fn thread<'a>(&self, cx: &'a App) -> Option<&'a Thread> {
+        cx.replica().threads.get(&self.id)
+    }
+
+    fn decision<'a>(&self, cx: &'a App) -> Option<&'a Decision> {
+        cx.replica().next_decision(&self.id)
+    }
+
+    fn send(&mut self, event: &ComposerEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            ComposerEvent::Send { text, attachments, when } => {
+                if let Some(decision) = self.decision(cx)
+                    && matches!(decision.kind, DecisionKind::Question { .. })
+                {
+                    let answer = Answer::Choose { picked: std::mem::take(&mut self.picked), text: Some(text.clone()) };
+                    let decision = decision.id.clone();
+                    return cx.command(Command::Decide { decision, answer });
+                }
+                self.say(text.clone(), attachments.clone(), *when, cx);
+            }
+            ComposerEvent::Pick(index) => self.pick(*index, cx),
+            ComposerEvent::Accept => self.answer_permission(true, cx),
+            ComposerEvent::Refuse => self.answer_permission(false, cx),
+            ComposerEvent::Stop => cx.command(Command::Stop { thread: self.id.clone() }),
+        }
+    }
+
+    fn say(
+        &mut self,
+        text: String,
+        attachments: Vec<protocol::Attachment>,
+        when: protocol::SendWhen,
+        cx: &mut Context<Self>,
+    ) {
+        cx.command(Command::Send(Outgoing { thread: self.id.clone(), turn: TurnId::new(), text, attachments, when }));
+        self.list.set_follow_mode(FollowMode::Tail);
+        self.list.scroll_to_end();
+    }
+
+    fn answer_permission(&mut self, allow: bool, cx: &mut Context<Self>) {
+        let Some(decision) = self.decision(cx) else { return };
+        if matches!(decision.kind, DecisionKind::Permission { .. }) {
+            let answer = if allow { Answer::Allow { always: false } } else { Answer::Deny { reason: None } };
+            let decision = decision.id.clone();
+            cx.command(Command::Decide { decision, answer });
+        }
+    }
+
+    fn toggle(&mut self, key: (u32, u32), index: usize, cx: &mut Context<Self>) {
+        if !self.opened.remove(&key) {
+            self.opened.insert(key);
+        }
+        self.resize(index, cx);
+    }
+
+    /// A piece changes its height after a click. The list stops to follow its end, so the clicked line does not move.
+    /// An output that opens in place, so the list measures its piece again.
+    fn output(&self, index: usize, step: StepId, text: impl Into<SharedString>, cx: &mut Context<Self>) -> Div {
+        let whole = self.whole.contains(&step);
+        let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if !this.whole.remove(&step) {
+                this.whole.insert(step.clone());
+            }
+            this.resize(index, cx);
+        });
+        draw::output_block(text, whole, toggle, cx)
+    }
+
+    fn resize(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.list.pause_following_tail();
+        self.list.remeasure_items(index..index + 1);
+        cx.notify();
+    }
+
+    fn is_detailed(cx: &App) -> bool {
+        cx.replica().settings.detail != Detail::Normal
+    }
+
+    fn log(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.pieces.is_empty() {
+            return div().flex_1().into_any_element();
+        }
+        self.read_older(cx);
+        let last = self.pieces.len() - 1;
+        let item = cx.processor(move |this: &mut Self, index: usize, window, cx| {
+            let Some(piece) = this.pieces.get(index).cloned() else { return div().into_any_element() };
+            let close = piece.is_line() && this.pieces.get(index + 1).is_some_and(Piece::is_line);
+            let below = if index == last {
+                12.
+            } else if close {
+                2.
+            } else {
+                16.
+            };
+            div()
+                .id(("piece", index))
+                .w_full()
+                .flex()
+                .justify_center()
+                .px(px(24.))
+                .when(index == 0, |el| el.pt(px(20.)))
+                .pb(px(below))
+                .child(div().w_full().max_w(px(size::READING)).child(this.piece(index, &piece, window, cx)))
+                .into_any_element()
+        });
+        div()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(list(self.list.clone(), item).size_full())
+            .child(div().absolute().top_0().bottom_0().right_0().w(px(12.)).child(Scrollbar::vertical(&self.list)))
+            .when(!self.list.is_following_tail() && self.list.is_scrolled_to_end() == Some(false), |el| {
+                let below = cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.list.set_follow_mode(FollowMode::Tail);
+                    this.list.scroll_to_end();
+                    cx.notify();
+                });
+                let button = Button::icon("to-end", Icon::ArrowDown, "Aller à la fin").on_click(below);
+                let c = cx.colors();
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom(px(10.))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(div().rounded_full().bg(c.raised).border_1().border_color(c.line_strong).child(button)),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Loads the older turns when the user comes near the top.
+    fn read_older(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = cx.replica().open.get(&self.id) else { return };
+        let first = open.turns.keys().next().copied();
+        if open.more && !self.loading && self.list.logical_scroll_top().item_ix < 8 {
+            self.load(first, cx);
+        }
+    }
+
+    fn dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let c = *cx.colors();
+        let decision = self.decision(cx).cloned();
+        if self.asked != decision.as_ref().map(|d| d.id.clone()) {
+            self.asked = decision.as_ref().map(|d| d.id.clone());
+            self.picked.clear();
+        }
+        let waiting = match decision.as_ref().map(|d| &d.kind) {
+            Some(DecisionKind::Permission { .. }) => composer::Waiting::Permission,
+            Some(DecisionKind::Question { .. }) => composer::Waiting::Question,
+            _ => composer::Waiting::Nothing,
+        };
+        self.composer.update(cx, |composer, cx| composer.set_waiting(waiting, window, cx));
+        let banner = decision.map(|decision| self.banner(&decision, cx));
+        let interrupted = self.thread(cx).and_then(|thread| match &thread.status {
+            ThreadStatus::Interrupted { at } => {
+                Some(format!("Interrompu à {}. Le moteur a redémarré pendant ce tour.", words::time(*at, cx.zone())))
+            }
+            _ => None,
+        });
+        let resume = interrupted.map(|text| {
+            let thread = self.id.clone();
+            Banner::new("interrupted", text).child(
+                Button::new("resume", "Reprendre")
+                    .small()
+                    .on_click(move |_, _, cx| cx.command(Command::Resume { thread: thread.clone() })),
+            )
+        });
+        div().w_full().flex().justify_center().px(px(24.)).pt(px(4.)).pb(px(12.)).child(
+            div()
+                .w_full()
+                .max_w(px(size::READING))
+                .col()
+                .child(self.health.clone())
+                .children(resume)
+                .children(banner)
+                .child(self.composer.clone())
+                .child(self.knows(c, cx)),
+        )
+    }
+
+    fn knows(&self, c: ui::Palette, cx: &mut Context<Self>) -> Div {
+        let knows = self.knows.unwrap_or_default();
+        let text = words::join([
+            if knows.skills > 0 { words::count(knows.skills, "skill") } else { String::new() },
+            if knows.rules > 0 { words::count(knows.rules, "règle") } else { String::new() },
+            if knows.servers > 0 { format!("{} MCP", knows.servers) } else { String::new() },
+        ]);
+        let fill = self.thread(cx).and_then(|thread| thread.fill).map(|fill| fill.percent());
+        let agents = self.agents_now(cx);
+        let line = |id: &'static str| {
+            div()
+                .id(id)
+                .test_support()
+                .row()
+                .gap(px(5.))
+                .h(px(26.))
+                .px(px(5.))
+                .rounded(px(size::RADIUS))
+                .type_small()
+                .text_color(c.text_soft)
+                .tab_index(0)
+                .cursor_pointer()
+                .hover(move |s| s.bg(c.raised).text_color(c.text))
+                .focus_visible(move |s| s.bg(c.raised))
+        };
+        div()
+            .row()
+            .justify_between()
+            .mt(px(6.))
+            .mx(px(-5.))
+            .child(
+                line("knows")
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .aria_label("Ce que Claude sait")
+                    .child(icon(Icon::Layers).size(px(size::ICON_SMALL)))
+                    .child("Ce que Claude sait")
+                    // The chip of the subagents takes the room of the detail.
+                    .when(agents.is_none(), |el| el.child(div().text_color(c.text_faint).child(text)))
+                    .when(knows.broken, |el| el.child(ui::Dot::new(Tone::Signal)))
+                    .on_click(go::open(Overlay::Tray)),
+            )
+            .children(agents.map(|(text, first)| {
+                line("agents")
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .aria_label(format!("{text} au travail, ouvrir le premier"))
+                    .flex_none()
+                    .child(Waves::new())
+                    .child(text)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_agent(first.clone(), cx)))
+            }))
+            .children(fill.map(|percent| {
+                let full = percent >= cx.replica().settings.alerts.context;
+                line("fill")
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .aria_label(format!("Contexte du fil rempli à {percent} %"))
+                    .when(full, |el| el.text_color(c.signal_text))
+                    .child(icon(Icon::Gauge).size(px(size::ICON_SMALL)))
+                    .child(format!("Contexte {percent} %"))
+                    .on_click(go::open(Overlay::Tray))
+            }))
+    }
+}
+
+impl Focusable for ThreadView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.composer.focus_handle(cx)
+    }
+}
+
+impl Render for ThreadView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _span = tracing::debug_span!("render.thread").entered();
+        let c = *cx.colors();
+        let drop = cx.listener(|this, paths: &ExternalPaths, window, cx| {
+            let paths = paths.paths().to_vec();
+            this.composer.update(cx, |composer, cx| composer.attach_paths(paths, cx));
+            this.composer.focus_handle(cx).focus(window, cx);
+        });
+        div()
+            .id("thread")
+            .col()
+            .size_full()
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(c.hover))
+            .on_drop(drop)
+            .child(self.log(cx))
+            .child(self.dock(window, cx))
+    }
+}

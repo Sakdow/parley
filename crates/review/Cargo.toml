@@ -1,0 +1,29 @@
+[package]
+name = "review"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+prompts.workspace = true
+protocol.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+async-trait = "0.1.92"
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+keyring = "4.2.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["gzip", "http2", "rustls"] }
+similar = { version = "3.3.0", default-features = false }
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["parsing"] }
+
+[dev-dependencies]
+fake-gitea.workspace = true
+protocol = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true

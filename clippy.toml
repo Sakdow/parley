@@ -1,0 +1,4 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+# A function with one arm for each command or each tool is long and simple. It says so with an `expect`.
+too-many-lines-threshold = 120
