@@ -95,20 +95,24 @@ jobs:
   publish:
     name: Publish the release
     needs: [check, package]
-    if: always() && needs.package.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Publish the draft if the checks pass, else delete it
-        run: |
-          if [ "$CHECKS" = success ]; then
-            gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-          else
-            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
-            exit 1
-          fi
+      - run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
         env:
           GH_TOKEN: ${{ github.token }}
-          CHECKS: ${{ needs.check.result }}
+          VERSION: ${{ needs.package.outputs.version }}
+
+  discard:
+    name: Delete the release of failed checks
+    needs: [check, package]
+    if: always() && needs.package.result == 'success' && needs.check.result != 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}
