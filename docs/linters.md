@@ -8,7 +8,8 @@ The tools run at five moments.
 | Claude ends its turn | `./dev lint --quick` | Claude continues until the code is correct |
 | `git commit` | `./dev lint --quick` | Git refuses the commit |
 | `git push` | `./dev check`, unless these sources passed it already | Git refuses the push |
-| A push or a pull request on GitHub | `./dev lint`, then `./dev test`, on Linux | The draft release of the push is deleted |
+| A push or a pull request on GitHub | `./dev lint`, then `./dev test`, on Linux | The run fails |
+| A release, started by hand on GitHub | The same, unless the run turns off `checks` | The draft release is deleted |
 
 The CI is free and slow, so it runs only the lint and the debug tests. The heavy checks run on the computer: the timing
 tests in release, and the long runs of random input. The agent runs `./dev check` once, at the end of its conversation, before its report.

@@ -1,16 +1,15 @@
-# Each push on main: the lint and the tests, and in parallel the build of a release as a draft.
-# The draft becomes the latest release when the checks pass. The installed apps then take it by themselves.
-# A pull request runs only the checks.
-name: main
+# The lint and the tests, on each push on main and on each pull request. The release workflow calls it too.
+name: checks
 
 on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch:
+  workflow_call:
 
+# The event is in the group, so a push never cancels the checks that a release waits for.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: checks-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -74,64 +73,3 @@ jobs:
           name: images
           path: target/images
           if-no-files-found: ignore
-
-  package:
-    name: Build the release
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 120
-    permissions:
-      contents: write
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v6
-      - name: Install the system libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 libwayland-client0 libwayland-cursor0 libwayland-egl1
-      - name: Install Rust
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - name: Choose the number of the release
-        id: version
-        run: echo "version=$(date -u +%Y.%m.%d).$GITHUB_RUN_NUMBER" >>"$GITHUB_OUTPUT"
-      - name: Build the archive
-        run: ./dev package
-        env:
-          APP_BUILD: ${{ steps.version.outputs.version }}
-          APP_UPDATE_REPO: ${{ github.repository }}
-      - name: Put the archive in a draft release
-        run: |
-          gh release create "v$VERSION" target/package/*.tar.gz target/package/*.tar.gz.sha256 --repo "$GITHUB_REPOSITORY" \
-            --draft --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-
-  publish:
-    name: Publish the release
-    needs: [check, package]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.package.outputs.version }}
-
-  discard:
-    name: Delete the release of failed checks
-    needs: [check, package]
-    if: always() && needs.package.result == 'success' && needs.check.result != 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      # A draft has no tag yet: the tag comes with the publish.
-      - run: gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.package.outputs.version }}

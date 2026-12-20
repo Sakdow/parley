@@ -115,19 +115,30 @@ stay.
 
 ## Release
 
-Each push on `main` makes a release. You have nothing to set up: the CI uses the token that GitHub gives to each run.
+A release starts by hand, from `main`. You have nothing to set up: the CI uses the token that GitHub gives to each run.
 
-The workflow is in [.github/workflows/main.yml](.github/workflows/main.yml). It does these steps:
+```bash
+gh workflow run release.yml                 # with the lint and the tests
+gh workflow run release.yml -f checks=false # without them
+```
 
-1. It runs the lint and the tests on Ubuntu 22.04. One test opens the data of the new build with the last release.
+You can also click **Run workflow** on the page of the workflow `release` in the Actions tab. The workflow is in
+[.github/workflows/release.yml](.github/workflows/release.yml). It does these steps:
+
+1. It runs the lint and the tests on Ubuntu 22.04, unless you turn off `checks`. One test opens the data of the new
+   build with the last release.
 2. At the same time, it builds the archive and puts it in a draft release.
-3. If the checks pass, the draft becomes the latest release. If they fail, the CI deletes the draft.
+3. If the checks pass, or if you turned them off, the draft becomes the latest release. If they fail, the CI deletes
+   the draft.
+
+CAUTION: A release without the checks has no proof that it opens the data of the last release. Turn them off only for
+a release that does not change a stored type or a setting.
 
 The installed apps then take the release by themselves. A release has the number `<year>.<month>.<day>.<run>`, for
 example `2026.12.18.42`.
 
-A pull request runs only the lint and the tests. If a test of the screens fails, download the `images` artifact of the
-run. The pixels that differ are red.
+Each push on `main` and each pull request run the lint and the tests, in [checks.yml](.github/workflows/checks.yml).
+If a test of the screens fails, download the `images` artifact of the run. The pixels that differ are red.
 
 ## Documents
 

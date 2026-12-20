@@ -1,6 +1,6 @@
 # Releases on GitHub, and an app that updates itself
 
-Decided on 2026-12-18. Built.
+Decided on 2026-12-18. Built. Decision [021](021-releases-start-by-hand.md) replaces the release on each push.
 
 ## Context
 

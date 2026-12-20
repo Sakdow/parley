@@ -188,7 +188,8 @@ The CI opens the data of each new build with the engine of the last published re
 
 ## Releases and updates
 
-Each push on `main` makes a release on GitHub (decision [018](decisions/018-releases-on-github.md)). An installed app has
+A release starts by hand on GitHub (decisions [018](decisions/018-releases-on-github.md) and
+[021](decisions/021-releases-start-by-hand.md)). An installed app has
 one folder for each version, and a link `current` to the version that the launcher opens:
 
 ```text

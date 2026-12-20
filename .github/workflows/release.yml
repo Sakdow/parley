@@ -1,0 +1,98 @@
+# A release, started by hand: Actions > release > Run workflow, or `gh workflow run release.yml`.
+# The archive goes in a draft release. The draft becomes the latest release when the checks pass, or at once when the
+# run skips them. The installed apps then take it by themselves.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      checks:
+        description: Run the lint and the tests first
+        type: boolean
+        default: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # tools/gently gives this number of jobs to cargo.
+  BUILD_JOBS: "4"
+
+jobs:
+  check:
+    name: Checks
+    if: inputs.checks
+    uses: ./.github/workflows/checks.yml
+
+  package:
+    name: Build the release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 libwayland-client0 libwayland-cursor0 libwayland-egl1
+      - name: Install Rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Choose the number of the release
+        id: version
+        run: echo "version=$(date -u +%Y.%m.%d).$GITHUB_RUN_NUMBER" >>"$GITHUB_OUTPUT"
+      - name: Build the archive
+        run: ./dev package
+        env:
+          APP_BUILD: ${{ steps.version.outputs.version }}
+          APP_UPDATE_REPO: ${{ github.repository }}
+      - name: Put the archive in a draft release
+        run: |
+          gh release create "v$VERSION" target/package/*.tar.gz target/package/*.tar.gz.sha256 --repo "$GITHUB_REPOSITORY" \
+            --draft --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+
+  publish:
+    name: Publish the release
+    needs: [check, package]
+    # The checks are skipped only when the run asks for it.
+    if: >-
+      always() && needs.package.result == 'success'
+      && (needs.check.result == 'success' || needs.check.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+
+  discard:
+    name: Delete the release of failed checks
+    needs: [check, package]
+    if: >-
+      always() && needs.package.result == 'success'
+      && needs.check.result != 'success' && needs.check.result != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # A draft has no tag yet: the tag comes with the publish.
+      - run: gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
