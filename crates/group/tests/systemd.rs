@@ -13,6 +13,8 @@ use std::{
 };
 
 const LONG: Duration = Duration::from_secs(20);
+/// Longer than the wait of the watcher after a change.
+const LATE: Duration = Duration::from_millis(600);
 
 struct Desk(Groups);
 
@@ -73,8 +75,10 @@ fn a_full_group_loses_its_largest_process() {
     child.wait().unwrap();
     assert_eq!(group.ended(false), None);
 
-    let (mut child, group) = desk.start("x=$(head -c 300000000 /dev/zero | tr '\\000' a); echo $x");
+    let (mut child, group) = desk.start("sleep 3 & x=$(head -c 300000000 /dev/zero | tr '\\000' a); echo $x");
     let status = child.wait().unwrap();
+    // The sleep keeps the group after the end of the program, as a slow computer does. The watcher looks first.
+    std::thread::sleep(LATE);
     let stop = group.ended(status.signal() == Some(9)).unwrap();
     let events = std::fs::read_to_string(desk.0.folder().unwrap().join("memory.events")).unwrap_or_default();
     assert_eq!((stop.whole, stop.limit_mb), (true, Some(64)), "the counts of the parent:\n{events}");

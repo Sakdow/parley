@@ -8,6 +8,8 @@ use std::{
 };
 
 pub const EVENTS: &str = "memory.events";
+/// The processes of a group, one pid a line.
+const PROCS: &str = "cgroup.procs";
 /// The processes that the kernel stopped.
 const KILLS: &str = "oom_kill";
 /// The times that a group needed more than its limit.
@@ -77,8 +79,11 @@ impl Counts {
         if self.live.values().all(|live| live.folder.exists()) {
             self.owned += rest;
         }
-        let lost =
-            self.live.values_mut().filter_map(|live| (std::mem::take(&mut live.fresh) > 0).then(|| live.stop.clone()));
+        let lost = self.live.values_mut().filter(|live| live.fresh > 0 && !program_ended(&live.folder));
+        let lost = lost.map(|live| {
+            live.fresh = 0;
+            live.stop.clone()
+        });
         let lost: Vec<MemoryStop> = lost.collect();
         lost.into_iter().map(|stop| self.cause(parent, stop)).collect()
     }
@@ -96,6 +101,19 @@ impl Counts {
         }
         Some(MemoryStop { limit_mb: None, ..stop })
     }
+}
+
+/// The kernel counts a kill before the program ends. A kill that ended the program waits for [`Counts::ended`], which
+/// tells it once, with the whole program. The program is the process that this engine started.
+fn program_ended(folder: &Path) -> bool {
+    let Ok(procs) = std::fs::read_to_string(folder.join(PROCS)) else { return false };
+    let engine = std::process::id();
+    !procs.lines().any(|pid| {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim())).unwrap_or_default();
+        let mut fields = stat.rsplit_once(')').map_or("", |(_, rest)| rest).split_whitespace();
+        let (state, parent) = (fields.next(), fields.next().and_then(|parent| parent.parse::<u32>().ok()));
+        state != Some("Z") && parent == Some(engine)
+    })
 }
 
 /// A count of the kernel for this group and what is below it.
@@ -202,5 +220,27 @@ mod tests {
         tree.write("a", 1);
         assert_eq!(tree.ended(1, true), Some(true));
         assert!(tree.look().is_empty(), "the end of the program says it already");
+    }
+
+    #[test]
+    fn a_kill_that_ends_the_program_is_told_with_its_end() {
+        let mut tree = Tree::new(&["a"]);
+        std::fs::write(tree.parent.path().join("a").join(PROCS), "").unwrap();
+        tree.write("", 1);
+        tree.write("a", 1);
+        assert!(tree.look().is_empty(), "the group has no program left");
+        assert_eq!(tree.ended(1, true), Some(true));
+    }
+
+    #[test]
+    fn a_kill_beside_the_program_is_told_at_once() {
+        let mut tree = Tree::new(&["a"]);
+        let mut program = std::process::Command::new("sleep").arg("10").spawn().unwrap();
+        std::fs::write(tree.parent.path().join("a").join(PROCS), format!("{}\n", program.id())).unwrap();
+        tree.write("", 1);
+        tree.write("a", 1);
+        assert_eq!(tree.look(), ["a"]);
+        program.kill().unwrap();
+        program.wait().unwrap();
     }
 }
