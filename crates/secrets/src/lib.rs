@@ -40,6 +40,8 @@ static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("a valid expression")
 });
+/// What [`mask`] writes in the place of a hidden part.
+const LABELS: [&str; 5] = ["[email]", "[phone]", "[card]", "[token]", "[secret]"];
 const MAX_SECRET: usize = 4 << 10;
 const MAX_KEY: usize = 16 << 10;
 /// The bytes that tell if a value is random.
@@ -175,7 +177,9 @@ fn value(text: &str, found: &Captures, start: usize) -> Option<(usize, usize, &'
     let strong = found.name("strong").is_some() || is_header;
     // The end of the value can be far. A key that comes many times reads only the start of each value.
     let head = &tail[..tail.floor_char_boundary(JUDGED)];
-    if !strong && !is_random(&head[..up_to_end(head)], 12) {
+    let judged = &head[..up_to_end(head)];
+    // A value with a hidden part is one that an earlier call kept, and the letters of the label must not change that.
+    if !strong && (LABELS.iter().any(|label| judged.contains(label)) || !is_random(judged, 12)) {
         return None;
     }
     let value = &tail[..up_to_end(tail)];
@@ -424,6 +428,18 @@ mod tests {
             let (_, time) = cpu_time(|| mask(&text));
             assert!(time.as_secs() < 3, "{part:?} {time:?}");
         }
+    }
+
+    #[test]
+    fn a_value_with_a_hidden_part_stays() {
+        let once = masked("token=\" a00=+33612345678");
+        assert_eq!(once, "token=\" a00=[phone]");
+        assert_eq!(masked(&once), once);
+        assert_eq!(
+            masked("password=\"a00 [phone]\""),
+            "password=\"[secret]\"",
+            "a password is hidden whatever it holds"
+        );
     }
 
     proptest::proptest! {
