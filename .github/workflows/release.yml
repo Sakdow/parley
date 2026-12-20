@@ -51,7 +51,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Choose the number of the release
         id: version
-        run: echo "version=$(date -u +%Y.%m.%d).$GITHUB_RUN_NUMBER" >>"$GITHUB_OUTPUT"
+        # The run counter belongs to one workflow. The time grows in each day, whatever workflow makes the release.
+        run: echo "version=$(date -u +%Y.%m.%d.%H%M)" >>"$GITHUB_OUTPUT"
       - name: Build the archive
         run: ./dev package
         env:

@@ -13,8 +13,8 @@ document or a test, then reached each user. The person who makes the app wants t
   runs only by hand, from `main`.
 - **Checks by default.** `release` calls `checks`, then publishes the draft when they pass. The input `checks` turns
   them off, for a release that cannot wait for them.
-- **The same number.** A release still takes the number `<year>.<month>.<day>.<run>`, so the installed apps compare
-  versions as before.
+- **A number from the time.** A release takes the number `<year>.<month>.<day>.<hour><minute>`, in UTC. The run
+  counter belongs to one workflow, so the first runs of `release` gave numbers below the last release of `main`.
 
 ## Result
 

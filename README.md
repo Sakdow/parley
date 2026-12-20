@@ -134,8 +134,8 @@ You can also click **Run workflow** on the page of the workflow `release` in the
 CAUTION: A release without the checks has no proof that it opens the data of the last release. Turn them off only for
 a release that does not change a stored type or a setting.
 
-The installed apps then take the release by themselves. A release has the number `<year>.<month>.<day>.<run>`, for
-example `2026.12.18.42`.
+The installed apps then take the release by themselves. A release has the number `<year>.<month>.<day>.<hour><minute>`, in
+UTC, for example `2026.12.18.2105`.
 
 Each push on `main` and each pull request run the lint and the tests, in [checks.yml](.github/workflows/checks.yml).
 If a test of the screens fails, download the `images` artifact of the run. The pixels that differ are red.
