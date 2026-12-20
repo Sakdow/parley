@@ -1,0 +1,73 @@
+# Changelog
+
+A release starts by hand and takes the number `vYYYY.MM.DD.N` from the UTC date of its run. The entries of a day ship
+in the first release after them. The newest day comes first.
+
+## 2026-12-20
+
+### Added
+
+- **Update notice.** When a new version is installed, a message tells it once. A mark then stays in the top bar until
+  a restart. "Restart" opens the new version at once.
+- **Setup page.** At each start, the app looks for Claude Code, Git and a workspace. If one is missing, a notification
+  names it and opens the page.
+- **Checks in the thread.** When a delivery opens a pull request, a card under it shows the checks. "Fix with Claude"
+  sends the failed checks to Claude, which corrects them without a commit and without a push.
+- **Failed CI in the thread list.** A thread whose pull request fails its checks goes up to "Your turn", with
+  "PR #n, CI failing".
+- **Pull request panel.** It has four views: Info (the default), Files, Comments and Map. Files shows the tree of the
+  folders. Comments shows the general comments, the comments on a line and the drafts, with a filter.
+- **Changes of the thread.** Above the tree of the Code panel, a switch shows what is not committed, or all that the
+  thread changed. The mark of Claude is on the files that a turn changed.
+- **Mark hues.** Five colors mark people, repositories and file changes. A name always gets the same color.
+- **Drafts.** A thread keeps the text that you did not send, also after a restart and in another window. Up in an
+  empty message box gives back your last message.
+- **Search in a thread.** Ctrl F finds words in your messages and in the texts of Claude.
+- **Copy button** on each code block.
+
+### Changed
+
+- All the texts of the window are in English, and shorter.
+- The main text color is softer, in the dark and the light theme.
+
+### Fixed
+
+- A thread of 1,000 turns keeps 26 MB in the window instead of 96 MB.
+- When the memory limit stops a program, the app tells it once, with its cause. It no longer blames the system.
+- The engine sends its last messages to the window before it stops.
+
+### Development
+
+- `./dev quick` runs the fast steps of the gate in about one minute. `./dev check --from <step>` starts at one step,
+  and a step that passed on the same files does not run again.
+- Ratchets count the raw `div()` calls and the calls that can stop a program. A count can go down, never up.
+- `./dev bench` has budgets: the first page, a change in a thread of 1,000 turns, and the memory of that thread.
+- The rule `english` refuses French in the texts that the user reads.
+- [docs/mockups.md](docs/mockups.md) lists the mockup of each screen.
+- This changelog. `./dev quick` and `./dev check` say when the sources changed and the changelog did not.
+- A release starts by hand, with the workflow `release`. An option turns off the lint and the tests. A push on `main`
+  runs only the checks.
+
+## 2026-12-18
+
+### Added
+
+- **First release.** A window and an engine in two processes, so a crash of a window stops no thread. The window has:
+  - threads with Claude Code, the plan card, the changes card and the message menu (change, go back, continue in a new
+    thread)
+  - the Reviews page: Claude answers an objective, and you choose the messages that go to the forge
+  - the Code panel: explorer, editor, language servers, tests, debugger, terminal and delivery
+  - the use of the 5-hour and week limits, the context line and the tray of what Claude knows
+  - the maintainer mode, where Claude studies the errors of the app and proposes a correction
+  - updates from the GitHub releases
+- **Parley Dev.** `./dev install` installs a build of the sources beside Parley. The two apps share the settings and the
+  database.
+
+### Fixed
+
+- The merge of two versions of a text gives the same result whatever your Git configuration.
+
+### Development
+
+- Each push to `main` makes a release. The CI tests that the last release opens the data of the new build.
+- The README tells how to check the sum of the archive.

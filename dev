@@ -99,7 +99,18 @@ cmd_lint() {
 }
 
 # What a change breaks most often, in minutes and without the tests. Run it before `./dev check`.
-cmd_quick() { run_steps format rules clippy words crashes; }
+cmd_quick() {
+    run_steps format rules clippy words crashes
+    changelog_note
+}
+
+# A refactor needs no entry in the changelog, so a change of the sources without one is a note and not a failure.
+changelog_note() {
+    [ -n "$(git status --porcelain -- crates dev rules.toml tools packaging)" ] || return 0
+    [ -z "$(git status --porcelain -- CHANGELOG.md)" ] || return 0
+    printf '\033[33m· %s\n  %s\033[0m\n' "changelog: the sources changed and CHANGELOG.md did not." \
+        "Add an entry if a user or a contributor notices the change." >&2
+}
 
 cmd_fix() {
     cargo clippy --quiet --workspace --all-targets --fix --allow-dirty --allow-staged
@@ -130,6 +141,7 @@ cmd_check() {
     gate_passed || fail "The steps from ${steps[0]} passed. The steps before it did not pass on these sources: run ./dev check."
     stamp >target/.passed
     step "all is correct"
+    changelog_note
 }
 
 # The calls that can stop a program: `expect`, `panic!` and an index that can go out. The fake programs of the tests do

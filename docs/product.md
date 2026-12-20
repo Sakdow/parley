@@ -98,21 +98,21 @@ The discussion shows what people wrote on the pull request, from the oldest text
 The user answers a line under its discussion, and the conversation in the box at the end. An answer to a general text
 starts with the name of its author, because the conversation of the forge has no threads. An answer goes to the forge
 at once and does not wait for the review. If the engine stops before the forge has it, the engine does not send it
-again, so the forge never shows it twice. The Commentaires view of the panel shows the same discussion, with the drafts.
+again, so the forge never shows it twice. The Comments view of the panel shows the same discussion, with the drafts.
 
 The map shows the modules and their links before and after the pull request. It also shows the names that the pull
 request removes and that another repository still reads.
 
-The panel of a review has four views: Infos, Fichiers, Commentaires and Carte. It opens on Infos.
+The panel of a review has four views: Info, Files, Comments and Map. It opens on Info.
 
 | View | What it shows |
 |---|---|
-| Infos | The state, the branch, the size, each reviewer and their last verdict, the checks of the head commit, the labels and the description. The assignees and the milestone show only when they exist. One line counts the comments that wait for an answer and the drafts to read, with a button to the comments |
-| Fichiers | The files in the tree of their folders, the folders first. A folder that holds only one folder shares its line. A click on a folder closes it. Each file shows its change letter, its comments, and a check when the user read it |
-| Commentaires | The general comments, then the comments on a line in the order of the files. A filter keeps all of them, the drafts, the comments of the user, or the comments of the other people. The tab shows an orange dot when a comment waits for the user |
-| Carte | The map |
+| Info | The state, the branch, the size, each reviewer and their last verdict, the checks of the head commit, the labels and the description. The assignees and the milestone show only when they exist. One line counts the comments that wait for an answer and the drafts to read, with a button to the comments |
+| Files | The files in the tree of their folders, the folders first. A folder that holds only one folder shares its line. A click on a folder closes it. Each file shows its change letter, its comments, and a check when the user read it |
+| Comments | The general comments, then the comments on a line in the order of the files. A filter keeps all of them, the drafts, the comments of the user, or the comments of the other people. The tab shows an orange dot when a comment waits for the user |
+| Map | The map |
 
-The overview and the Infos view put the facts on the right of the text. When the place is narrow, the facts go above
+The overview and the Info view put the facts on the right of the text. When the place is narrow, the facts go above
 the text.
 
 The app reads the pull request again when the user opens this view, because a check does not change the date of the

@@ -21,7 +21,7 @@ Read [docs/architecture.md](docs/architecture.md) before you change a crate boun
 | `./dev test [crate] [name]` | Unit tests and integration tests of one crate, or of all crates. A name keeps the tests that contain it. |
 | `./dev run` | Starts the engine and opens the window. |
 | `./dev install` | Installs a build of the sources as Parley Dev, beside Parley. Both apps use the same data. |
-| `./dev package` | Makes the archive of a release in `target/package`. Each push on `main` makes a release in the CI. |
+| `./dev package` | Makes the archive of a release in `target/package`. The workflow `release` on GitHub makes a release, started by hand. |
 | `./dev demo [screen]` | Opens the window on demonstration data, without the engine and without Claude. |
 | `./dev shot <screen> [out.png]` | Draws a screen on the GPU without a display. Writes a PNG. |
 | `./dev drive [--demo]` | Opens the real window and reads one command on each line of the standard input. See `docs/testing.md`. |
@@ -83,6 +83,20 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
 8. A frame has 6.9 ms. Do no input or output and no parsing in `render`. Use a virtual list for a list that can grow.
 9. A public function that can take more than 1 ms has a `tracing` span.
 10. No text for Claude is in the code. It is a template of `prompts`, so the user can change it.
+
+## Changelog
+
+[CHANGELOG.md](CHANGELOG.md) tells what changed, day by day. Write its entry in the same change as the code.
+
+1. A change that a user or a contributor notices gets an entry: a feature, a new behavior, a fixed fault, a setting, a
+   `./dev` command, a rule. A refactor, a test or a CI step that changes nothing for them gets none.
+2. Put the entry under the UTC date of the day, in Added, Changed, Fixed, Removed or Development. If the day has no
+   section, add it at the top.
+3. An entry has one or two sentences. Use the names that the window shows. Tell what the user gets, not how the code
+   does it.
+4. If the change corrects or replaces an entry of the same day, change that entry. Do not add a second one.
+
+`./dev quick` and `./dev check` say when the sources changed and the changelog did not.
 
 ## Data that the release reads too
 
