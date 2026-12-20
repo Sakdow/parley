@@ -27,6 +27,10 @@ pub struct Launch {
     pub cwd: PathBuf,
     /// The conversation to continue. `None` starts a new one.
     pub session: Option<String>,
+    /// The last message of the conversation that the process keeps. The later ones go.
+    pub resume_at: Option<String>,
+    /// The process continues the conversation under a new identifier, and the conversation of `session` stays.
+    pub fork: bool,
     pub model: Option<String>,
     /// The value of `--effort`. `None` leaves it to Claude Code.
     pub effort: Option<&'static str>,
@@ -80,6 +84,7 @@ impl Launch {
         let json = |value: &Value| (!value.is_null()).then(|| value.to_string());
         let id_flag = if self.session.is_some() { "--resume" } else { "--session-id" };
         add(id_flag, &mut std::iter::once(id.to_owned()));
+        add("--resume-session-at", &mut self.resume_at.iter().filter(|_| self.session.is_some()).cloned());
         add("--model", &mut self.model.iter().cloned());
         add("--effort", &mut self.effort.iter().map(|effort| effort.to_string()));
         add("--settings", &mut json(&self.settings).into_iter());
@@ -88,6 +93,9 @@ impl Launch {
         add("--add-dir", &mut self.add_dirs.iter().map(|dir| dir.to_string_lossy().into_owned()));
         add("--allowedTools", &mut self.allowed_tools.iter().cloned());
         add("--disallowedTools", &mut self.denied_tools.iter().cloned());
+        if self.fork && self.session.is_some() {
+            args.push("--fork-session".to_owned());
+        }
         args.extend(self.more_args.iter().cloned());
         args
     }
@@ -157,5 +165,16 @@ mod tests {
         assert_eq!(after(&args, "--settings"), Some(r#"{"hooks":{}}"#));
         let text = args.join("|");
         assert!(text.contains("--add-dir|/a|/b c|--allowedTools|mcp__app|Bash(git diff *)|--disallowedTools|WebFetch"));
+    }
+
+    #[test]
+    fn a_conversation_resumes_at_a_message_and_can_part() {
+        let launch =
+            Launch { session: Some("old".into()), resume_at: Some("m2".into()), fork: true, ..Launch::default() };
+        let args = launch.args("old");
+        assert_eq!(after(&args, "--resume-session-at"), Some("m2"));
+        assert!(args.contains(&"--fork-session".to_string()));
+        let new = Launch { resume_at: Some("m2".into()), fork: true, ..Launch::default() }.args("id");
+        assert!(!new.iter().any(|arg| arg == "--resume-session-at" || arg == "--fork-session"), "only a resume");
     }
 }

@@ -363,3 +363,49 @@ fn a_file_without_the_right_to_read_stays_out() {
     let report = points(&work).save("cp_1").unwrap();
     assert_eq!((report.files, report.skipped[0].reason), (1, SkipReason::Unreadable));
 }
+
+#[test]
+fn one_block_of_a_turn_goes_out_and_comes_back() {
+    let sandbox = Sandbox::new();
+    let work = sandbox.repo("work");
+    let lines: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+    work.write("a.txt", &lines);
+    work.write("tail.txt", "one\ntwo");
+    points(&work).save("cp_1").unwrap();
+    let changed = lines.replace("line 2\n", "line 2\nfirst\n").replace("line 25\n", "second\n");
+    work.write("a.txt", &changed);
+    work.write("tail.txt", "one\nthree");
+    work.write("new.txt", "by claude\n");
+    let diff = points(&work).changes_since("cp_1", None).unwrap();
+    let starts: Vec<(&str, Vec<u32>)> =
+        diff.iter().map(|file| (file.path.as_str(), file.hunks.iter().map(|hunk| hunk.new_start).collect())).collect();
+    assert_eq!(starts, [("a.txt", vec![1, 23]), ("new.txt", vec![1]), ("tail.txt", vec![1])]);
+
+    let second = points(&work).hunk("cp_1", &strings(&["a.txt"]), 23).unwrap();
+    work.repo.apply(&second, true).unwrap();
+    assert_eq!(work.read("a.txt"), lines.replace("line 2\n", "line 2\nfirst\n"));
+    work.repo.apply(&second, false).unwrap();
+    assert_eq!(work.read("a.txt"), changed);
+
+    let tail = points(&work).hunk("cp_1", &strings(&["tail.txt"]), 1).unwrap();
+    work.repo.apply(&tail, true).unwrap();
+    assert_eq!(work.read("tail.txt"), "one\ntwo", "the missing last newline stays missing");
+    let new = points(&work).hunk("cp_1", &strings(&["new.txt"]), 1).unwrap();
+    work.repo.apply(&new, true).unwrap();
+    assert!(!work.exists("new.txt"), "a new file goes away with its only block");
+}
+
+#[test]
+fn a_block_that_the_file_lost_changes_nothing() {
+    let sandbox = Sandbox::new();
+    let work = sandbox.repo("work");
+    work.write("a.txt", "one\ntwo\nthree\n");
+    points(&work).save("cp_1").unwrap();
+    work.write("a.txt", "one\n2\nthree\n");
+    let block = points(&work).hunk("cp_1", &strings(&["a.txt"]), 1).unwrap();
+    assert!(matches!(points(&work).hunk("cp_1", &strings(&["a.txt"]), 9), Err(Error::NoHunk { line: 9, .. })));
+    work.write("a.txt", "one\nTWO\nthree\n");
+    let error = work.repo.apply(&block, true).unwrap_err();
+    assert!(matches!(&error, Error::HunkDoesNotFit { path, .. } if path == "a.txt"), "{error}");
+    assert_eq!(work.read("a.txt"), "one\nTWO\nthree\n");
+}

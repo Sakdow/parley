@@ -1,0 +1,48 @@
+//! The main screens against their saved images. `./dev images` saves them again.
+
+#![allow(clippy::unwrap_used, reason = "a test stops at the first surprise")]
+
+use std::path::Path;
+use ui::Look;
+use window::screens;
+
+/// One screen for each mockup of the design. The other states have their own tests.
+const MAIN: [&str; 20] = [
+    "thread",
+    "working",
+    "reviews",
+    "review",
+    "review-mine",
+    "review-info",
+    "review-wide",
+    "new",
+    "settings",
+    "faults",
+    "limits",
+    "palette",
+    "tray",
+    "launch",
+    "deliver",
+    "rule",
+    "file",
+    "folder",
+    "settings-memory",
+    "setup",
+];
+
+#[test]
+fn the_main_screens_look_the_same() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = root.join("../../target/images");
+    let all = screens::all();
+    let mut changed = Vec::new();
+    for name in MAIN {
+        let screen = all.iter().find(|screen| screen.name == name).unwrap_or_else(|| panic!("no screen {name}"));
+        for (dark, theme) in [(true, "dark"), (false, "light")] {
+            let image = screen.open(Look { dark, ..Look::default() }).unwrap().image().unwrap();
+            let saved = root.join(format!("tests/images/{name}-{theme}.png"));
+            changed.extend(stage::check_image(&saved, &image, &out).err().map(|error| error.to_string()));
+        }
+    }
+    assert!(changed.is_empty(), "{}", changed.join("\n"));
+}

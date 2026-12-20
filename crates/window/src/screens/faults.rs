@@ -16,6 +16,7 @@ const ENOUGH: Duration = Duration::from_secs(3);
 const MEASURE: &str = "git.measure@crates/engine/src/lanes.rs";
 const PANIC: &str = "panic@crates/window/src/panel/code/diff.rs:131";
 const FORGE: &str = "forge.poll@crates/review/src/client.rs";
+const MOVED: &str = "session.not_sent.not_found@crates/engine/src/effects.rs";
 
 pub fn all() -> Vec<Screen> {
     let screen = |name, scene: fn() -> Demo, steps: fn(&mut Stage)| Screen {
@@ -26,6 +27,7 @@ pub fn all() -> Vec<Screen> {
     vec![
         screen("faults-detail", Demo::new, |stage| open(stage, MEASURE)),
         screen("faults-crash", Demo::new, |stage| open(stage, PANIC)),
+        screen("faults-outside", Demo::new, |stage| open(stage, MOVED)),
         screen("faults-ignored", Demo::new, |stage| {
             stage.click("ignored");
             stage.press("down");
@@ -79,7 +81,7 @@ fn change(demo: &mut Demo, id: &str, change: impl FnOnce(&mut Fault)) {
 }
 
 fn fresh(fault: &mut Fault) {
-    (fault.state, fault.studied_at, fault.cure) = (FaultState::New, None, None);
+    (fault.state, fault.studied_at, fault.cure, fault.verdict) = (FaultState::New, None, None, None);
 }
 
 /// Claude starts to study the error as soon as the settings change.

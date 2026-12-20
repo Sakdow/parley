@@ -7,13 +7,14 @@ mod decision;
 mod delivery;
 mod input;
 mod maintain;
+mod repos;
 mod review;
 mod state;
 mod thread;
 pub mod tools;
 
 pub use decision::PLAN_DONE;
-pub use input::{ClaudeFact, Effect, Fact, Input, PullNotice, SessionFacts, ToolReply};
+pub use input::{AgentFact, Effect, Fact, Input, PullNotice, SessionFacts, ToolReply};
 pub use state::State;
 
 use protocol::*;
@@ -130,6 +131,10 @@ impl Draft<'_> {
         latest!(self, Turn, id, self.state.turns).ok_or_else(|| missing("turn", id))
     }
 
+    pub fn repo(&self, id: &RepoId) -> Result<Repo, Refusal> {
+        latest!(self, Repo, id, self.state.repos).ok_or_else(|| missing("repository", id))
+    }
+
     pub fn workspace(&self, id: &WorkspaceId) -> Result<Workspace, Refusal> {
         latest!(self, Workspace, id, self.state.workspaces).ok_or_else(|| missing("workspace", id))
     }
@@ -205,6 +210,12 @@ impl Draft<'_> {
                 workspace.repos.retain(|r| r != &repo);
                 self.put(Change::Workspace(workspace));
             }
+            MoveRepo { repo, path } => {
+                let repo = self.repo(&repo)?;
+                if repo.path != path {
+                    self.run(Effect::MoveRepo { repo: repo.id, path });
+                }
+            }
             RemoveWorkspace { workspace } => {
                 self.workspace(&workspace)?;
                 let threads: Vec<_> =
@@ -232,12 +243,14 @@ impl Draft<'_> {
             CreateThread(new) => self.create_thread(new)?,
             ResumeSession { workspace, session, cwd, title } => self.resume_session(workspace, session, cwd, title)?,
             Send(outgoing) => self.send(outgoing)?,
+            Queued { turn, action } => self.change_queued(&turn, action)?,
             Stop { thread } => self.stop(&thread)?,
             Resume { thread } => self.resume(&thread)?,
             Rename { thread, title } => {
                 let thread = self.thread(&thread)?;
                 self.put(Change::Thread(Thread { title, ..thread }));
             }
+            Command::Draft { thread, text } => self.keep_draft(&thread, text)?,
             Archive { thread } => self.archive(&thread)?,
             AddSubject { thread, subject } => self.add_subject(&thread, subject)?,
             RemoveSubject { thread, subject } => self.remove_subject(&thread, subject)?,
@@ -286,6 +299,9 @@ impl Draft<'_> {
                 self.put(Change::Turn(turn));
             }
             Restore { checkpoint } => self.restore(&checkpoint)?,
+            RevertBlock { checkpoint, block, old_path } => self.revert_block(&checkpoint, block, old_path)?,
+            Rewind { thread, turn, files, text } => self.rewind(thread, turn, files, text)?,
+            Branch { id, thread, turn } => self.branch(id, thread, turn)?,
 
             WatchPull { url } => self.run(Effect::FindPull { url }),
             LaunchReview(launch) => self.launch_review(launch)?,
@@ -370,6 +386,7 @@ impl Draft<'_> {
             StudyFault { fault } => self.study(&fault)?,
             FixFault { fault, thread } => self.fix_fault(&fault, thread)?,
             IgnoreFault { fault, ignored } => self.ignore_fault(&fault, ignored)?,
+            ClassifyFault { fault, app } => self.classify_fault(&fault, app)?,
             MarkFaultFixed { fault, fixed } => self.mark_fixed(&fault, fixed)?,
 
             WriteFile { .. }
@@ -381,6 +398,8 @@ impl Draft<'_> {
             | SavePrompt { .. }
             | ResetPrompt { .. }
             | CheckClaude
+            | CheckSetup
+            | SetIdentity { .. }
             | OpenTerminal { .. }
             | TypeTerminal { .. }
             | ResizeTerminal { .. }
@@ -388,6 +407,7 @@ impl Draft<'_> {
             | CloseTerminal { .. }
             | RunTest { .. }
             | InstallLanguage { .. }
+            | FixChecks { .. }
             | Debug { .. } => {
                 return Err(Refusal::new(RefusalCode::Invalid, "this command does not change the state"));
             }

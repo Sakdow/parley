@@ -1,4 +1,7 @@
+mod badge;
 mod button;
+mod changes;
+mod chat;
 mod command;
 mod control;
 mod editor;
@@ -6,18 +9,23 @@ mod field;
 mod floating;
 mod mark;
 mod note;
+mod output;
 mod page;
 mod row;
 mod tabs;
 
+pub use badge::{Avatar, ChangeLetter, FileChange, RepoMark};
 pub use button::Button;
+pub use changes::{ChangeBlock, ChangedFile, line_counts};
+pub use chat::{LiveStrip, PlanList, PlanMark, QueuedMessage, StatusLine, StepCard};
 pub use command::{CopyButton, command_line};
-pub use control::{Dot, Meter, Segmented, Switch, Tone, icon, key_hint};
+pub use control::{Dot, Meter, Segmented, Switch, Tag, Tone, icon, key_hint};
 pub use editor::code_editor;
 pub use field::{Field, detail_area, markdown, prose, text_area};
 pub use floating::{Menu, Place, floating, floating_at, tip};
 pub use mark::{Mark, Waves, Wordmark, dev_badge};
 pub use note::{Banner, Empty, Toast, section_title};
+pub use output::{OutputBlock, shown_lines};
 pub use page::{
     fact, fact_group, fact_line, page_body, page_column, page_line, page_link, page_marks, page_section, page_title,
 };

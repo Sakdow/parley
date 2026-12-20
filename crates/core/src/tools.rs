@@ -18,6 +18,7 @@ pub enum AppTool {
     ReadReview(ReadReview),
     AskDecision(AskDecision),
     ReportTurn(ReportTurn),
+    ClassifyError(ClassifyError),
     ProposeFix(ProposeFix),
 }
 
@@ -107,6 +108,15 @@ pub struct ProposeFix {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ClassifyError {
+    pub app: bool,
+    pub label: String,
+    pub cause: String,
+    #[serde(default)]
+    pub advice: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ReportInput {
     pub kind: ReportKind,
     pub title: String,
@@ -132,7 +142,7 @@ pub fn list(thread: &Thread) -> Vec<Value> {
         return tools;
     }
     if thread.kind == ThreadKind::Maintain {
-        tools.push(propose_fix());
+        tools.extend([classify_error(), propose_fix()]);
         return tools;
     }
     tools.extend([propose_rule(), report_turn()]);
@@ -152,6 +162,7 @@ pub fn descriptions() -> Vec<(String, String)> {
         answer_objective(),
         add_review_message(),
         read_review(),
+        classify_error(),
         propose_fix(),
     ];
     let field = |tool: &Value, name: &str| tool[name].as_str().unwrap_or_default().to_string();
@@ -227,6 +238,20 @@ fn report_turn() -> Value {
             "ask": text("For not_done: the message that the user can send to you to do it."),
             "files": { "type": "array", "items": { "type": "string" }, "description": "Paths of the files of this item." },
         } } } }),
+    )
+}
+
+fn classify_error() -> Value {
+    tool(
+        "classify_error",
+        "Says whether the error that you study comes from the code of the app. Call it one time, before `propose_fix`.",
+        &["app", "label", "cause"],
+        json!({
+            "app": { "type": "boolean", "description": "true: the code of the app is wrong. false: the cause is outside the app, for example a folder that moved, the network, a value that the user wrote or a program that is missing." },
+            "label": text("Two or three words that name the cause, in the language of the user, for example « Dossier déplacé » or « Réseau »."),
+            "cause": text("What caused the error. At most two sentences, in the language of the user."),
+            "advice": text("What the user can do now. One sentence, in the language of the user. Empty if nothing."),
+        }),
     )
 }
 
@@ -404,6 +429,29 @@ impl Draft<'_> {
                 self.settle_status(&thread.id)?;
                 Ok(None)
             }
+            AppTool::ClassifyError(input) => {
+                let Some(Origin::Fault { fault }) = self.running_turn(&thread.id).map(|t| t.origin) else {
+                    return Err(invalid("no error is under study"));
+                };
+                if input.label.trim().is_empty() || input.cause.trim().is_empty() {
+                    return Err(invalid("give a label and a cause"));
+                }
+                let fault = self.fault(&fault)?;
+                if fault.verdict.as_ref().is_some_and(|verdict| verdict.by_user) {
+                    return done("The user already said it. Keep the verdict of the user.");
+                }
+                let app = input.app;
+                let verdict = FaultVerdict {
+                    app,
+                    label: input.label,
+                    cause: input.cause,
+                    advice: input.advice,
+                    by_user: false,
+                    at: self.now,
+                };
+                self.put(Change::Fault(Fault { verdict: Some(verdict), ..fault }));
+                if app { done("Saved. Now find the correction.") } else { done("Saved. Do not call `propose_fix`.") }
+            }
             AppTool::ProposeFix(input) => {
                 let Some(Origin::Fault { fault }) = self.running_turn(&thread.id).map(|t| t.origin) else {
                     return Err(invalid("no error is under study"));
@@ -419,7 +467,18 @@ impl Draft<'_> {
                     sure: input.sure,
                 };
                 let fault = self.fault(&fault)?;
-                self.put(Change::Fault(Fault { cure: Some(cure), ..fault }));
+                let verdict = fault.verdict.clone().or_else(|| {
+                    let cause = cure.cause.clone();
+                    Some(FaultVerdict {
+                        app: true,
+                        label: String::new(),
+                        cause,
+                        advice: String::new(),
+                        by_user: false,
+                        at: self.now,
+                    })
+                });
+                self.put(Change::Fault(Fault { cure: Some(cure), verdict, ..fault }));
                 done("Saved. The user decides. Do not change the files.")
             }
             AppTool::ReportTurn(input) => {

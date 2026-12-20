@@ -32,6 +32,42 @@ pub struct Thread {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub archived: bool,
+    /// The next start of Claude Code keeps the conversation only until this point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_at: Option<ResumeAt>,
+    /// The thread that this one continues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branched_from: Option<Branched>,
+    /// What the user wrote in the message box and did not send.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<Draft>,
+    /// The pull request that the last delivery of the thread opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered: Option<PullId>,
+}
+
+/// A message that waits in the message box of a thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    pub text: String,
+    /// The last change of the text.
+    pub at: Timestamp,
+}
+
+/// Where the next start of Claude Code takes the conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeAt {
+    /// The last message of Claude that the conversation keeps.
+    pub message: String,
+    /// The conversation continues under a new identifier, and the old conversation stays with its thread.
+    pub fork: bool,
+}
+
+/// The thread that a thread continues, and its turn where they part.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Branched {
+    pub thread: ThreadId,
+    pub turn: u32,
 }
 
 /// How much Claude thinks before it acts. A higher effort is slower and uses more of the plan.
@@ -223,6 +259,9 @@ pub struct Turn {
     /// Why the turn failed, if it is something that the app knows. `TurnState::Failed` has the same in English words.
     #[serde(default)]
     pub failure: Option<TurnFailure>,
+    /// The last message of Claude in the turn. The conversation can start again from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,6 +285,19 @@ impl std::fmt::Display for TurnFailure {
             Self::NotSent(refusal) => write!(f, "The message did not leave. {}", refusal.detail),
         }
     }
+}
+
+/// A block of the changes of a turn that the user took out of its file, or put back.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RevertedBlock {
+    pub repo: RepoId,
+    pub path: String,
+    /// The first line of the block in the file with the change.
+    pub line: u32,
+    /// The function or the class around the block.
+    pub context: String,
+    /// The block came back.
+    pub back: bool,
 }
 
 /// What started a turn.
@@ -273,6 +325,9 @@ pub enum Origin {
     Restored {
         checkpoint: CheckpointId,
         files: u32,
+        /// One block of one file. Without it, all the files of the checkpoint came back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        block: Option<RevertedBlock>,
     },
     /// Claude starts again by itself, because a task in the background ended.
     Background,
@@ -461,6 +516,9 @@ pub enum ToolVerb {
     App,
     Other,
 }
+
+/// The tool that Claude calls when its plan is ready. To accept the plan is to let Claude do it.
+pub const PLAN_DONE: &str = "ExitPlanMode";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

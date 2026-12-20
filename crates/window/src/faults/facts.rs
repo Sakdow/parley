@@ -14,25 +14,38 @@ const SOURCE: &str = "crates/";
 pub enum Group {
     /// Claude has a correction, and the user decides.
     Cured,
-    Open,
+    /// The code of the app is wrong.
+    App,
+    /// No study and no user said where the error comes from.
+    Unsorted,
+    /// The cause is outside the app: a folder that moved, the network, a value of the user.
+    Outside,
     Fixed,
     Ignored,
 }
 
 impl Group {
+    const ORDER: [Self; 6] = [Self::Cured, Self::App, Self::Unsorted, Self::Outside, Self::Fixed, Self::Ignored];
+
     pub fn of(fault: &Fault) -> Self {
-        match fault.state {
-            FaultState::Fixed => Self::Fixed,
-            FaultState::Ignored => Self::Ignored,
-            FaultState::Studied if fault.cure.is_some() => Self::Cured,
-            _ => Self::Open,
+        match (fault.state, &fault.verdict) {
+            (FaultState::Fixed, _) => Self::Fixed,
+            (FaultState::Ignored, _) => Self::Ignored,
+            (FaultState::Studied, _) if fault.cure.is_some() => Self::Cured,
+            (_, Some(verdict)) if !verdict.app => Self::Outside,
+            (_, Some(_)) => Self::App,
+            // A stop of a process is always in the code of the app.
+            (_, None) if fault.last.crash => Self::App,
+            (_, None) => Self::Unsorted,
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Cured => "Corrections à relire",
-            Self::Open => "À corriger",
+            Self::App => "Erreurs de l’app",
+            Self::Outside => "Pas une erreur de l’app",
+            Self::Unsorted => "Pas encore classées",
             Self::Fixed => "Corrigées",
             Self::Ignored => "Ignorées",
         }
@@ -53,7 +66,7 @@ pub enum Entry {
 /// The lines of the list, from the faults in their order of weight.
 pub fn entries(faults: &[&Fault], unfolded: &[Group]) -> Vec<Entry> {
     let mut entries = Vec::new();
-    for group in [Group::Cured, Group::Open, Group::Fixed, Group::Ignored] {
+    for group in Group::ORDER {
         let ids: Vec<_> =
             faults.iter().filter(|fault| Group::of(fault) == group).map(|fault| fault.id.clone()).collect();
         if ids.is_empty() {
@@ -103,8 +116,11 @@ impl Watch {
     }
 }
 
-pub fn state(fault: &Fault) -> &'static str {
-    match (fault.state, fault.cure.as_ref().map(|cure| cure.sure)) {
+pub fn state(fault: &Fault) -> SharedString {
+    if Group::of(fault) == Group::Outside {
+        return label(fault).unwrap_or("Hors de l’app").to_string().into();
+    }
+    let state = match (fault.state, fault.cure.as_ref().map(|cure| cure.sure)) {
         (FaultState::Fixed, _) => "Corrigée",
         (FaultState::Ignored, _) => "Ignorée",
         (FaultState::Studying, _) => "Claude l’étudie",
@@ -114,7 +130,17 @@ pub fn state(fault: &Fault) -> &'static str {
         (FaultState::Studied, Some(Sure::Likely)) => "Correction probable",
         (FaultState::Studied, Some(Sure::Guess)) => "Correction à vérifier",
         (FaultState::New, _) => "Pas encore étudiée",
+    };
+    state.into()
+}
+
+/// The kind of the error in two or three words, as the study names it.
+pub fn label(fault: &Fault) -> Option<&str> {
+    let verdict = fault.verdict.as_ref()?;
+    if verdict.by_user {
+        return Some("Classée par toi");
     }
+    Some(verdict.label.trim()).filter(|label| !label.is_empty())
 }
 
 /// How sure Claude is, and what that means.
@@ -269,6 +295,9 @@ pub fn markdown(fault: &Fault, now: Timestamp, zone: &TimeZone) -> String {
     fact("Place", format!("`{}`", place(last)));
     fact("Processus", process(last.process).into());
     fact("Version", last.build.clone());
+    if !fault.first_build.is_empty() && !fault.is_new() {
+        fact("Première version", fault.first_build.clone());
+    }
     fact("Nombre", times(fault.count));
     fact("Première fois", when(fault.first_at, zone));
     fact("Dernière fois", format!("{} ({})", when(last.at, zone), words::ago(now, last.at, zone)));
@@ -300,7 +329,7 @@ pub fn when(at: Timestamp, zone: &TimeZone) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::Cure;
+    use protocol::{Cure, FaultVerdict};
 
     fn fault(code: &str, state: FaultState, cure: bool) -> Fault {
         let last = FaultReport {
@@ -325,7 +354,20 @@ mod tests {
             test: "an_empty_repo".into(),
             sure: Sure::Likely,
         });
-        Fault { id: last.id(), count: 2, first_at: Timestamp(0), studied_at: None, thread: None, last, state, cure }
+        let first_at = Timestamp(0);
+        let first_build = last.build.clone();
+        Fault {
+            id: last.id(),
+            count: 2,
+            first_at,
+            first_build,
+            studied_at: None,
+            thread: None,
+            last,
+            state,
+            cure,
+            verdict: None,
+        }
     }
 
     const DIFF: &str = "--- a/src/diff.rs\n+++ b/src/diff.rs\n@@ -40,3 +40,3 @@ impl Repo {\n a\n-b\n+c\n@@ -90 +90,2 @@\n z\n+-- sql\n\\ No newline at end of file\n";
@@ -351,7 +393,7 @@ mod tests {
             [
                 "Corrections à relire 1",
                 "b@crates/git/src/diff.rs true",
-                "À corriger 1",
+                "Pas encore classées 1",
                 "a@crates/git/src/diff.rs true",
                 "Corrigées 1",
                 "Ignorées 1"
@@ -361,6 +403,23 @@ mod tests {
         assert_eq!(groups(&fixed)[4..], ["Corrigées 1", "d@crates/git/src/diff.rs true", "Ignorées 1"]);
         assert_eq!(entries(&[&b, &a, &c, &d], &[Group::Fixed, Group::Ignored]).len(), 8);
         assert_eq!(entries(&[], &[]), []);
+    }
+
+    #[test]
+    fn the_verdict_puts_an_error_in_the_app_or_outside() {
+        let verdict = |app, by_user| {
+            let label = "Dossier déplacé".into();
+            Some(FaultVerdict { app, label, cause: "c".into(), advice: String::new(), by_user, at: Timestamp(0) })
+        };
+        let outside = Fault { verdict: verdict(false, false), ..fault("a", FaultState::Studied, false) };
+        assert_eq!((Group::of(&outside), state(&outside).as_ref()), (Group::Outside, "Dossier déplacé"));
+        let app = Fault { verdict: verdict(true, true), ..fault("b", FaultState::New, false) };
+        assert_eq!((Group::of(&app), label(&app)), (Group::App, Some("Classée par toi")));
+        let crash = fault("c", FaultState::New, false);
+        let crash = Fault { last: FaultReport { crash: true, ..crash.last.clone() }, ..crash };
+        assert_eq!(Group::of(&crash), Group::App);
+        let cured = Fault { verdict: verdict(true, false), ..fault("d", FaultState::Studied, true) };
+        assert_eq!(Group::of(&cured), Group::Cured);
     }
 
     #[test]

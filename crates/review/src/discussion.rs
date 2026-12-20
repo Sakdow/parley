@@ -8,6 +8,8 @@ use protocol::{DiffSide, Remark, TalkPlace, Timestamp, Verdict};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Discussion {
     pub talks: Vec<Talk>,
+    /// The login of the user on the forge.
+    pub me: String,
 }
 
 /// The messages on one line of code, or one message outside the code.
@@ -29,16 +31,18 @@ impl Discussion {
 
     /// The talks for a window, from the oldest first message.
     pub fn shown(self) -> Vec<protocol::Talk> {
-        let mut talks: Vec<_> = self.talks.into_iter().map(Talk::shown).collect();
+        let me = self.me;
+        let mut talks: Vec<_> = self.talks.into_iter().map(|talk| talk.shown(&me)).collect();
         talks.sort_by_key(|talk| talk.remarks.first().map(|remark| (remark.at, remark.id)));
         talks
     }
 }
 
 impl Talk {
-    fn shown(self) -> protocol::Talk {
+    fn shown(self, me: &str) -> protocol::Talk {
         let remark = |m: RemoteRemark| Remark {
             id: m.id,
+            mine: m.author.eq_ignore_ascii_case(me),
             author: m.author,
             body: m.body,
             at: m.at,
@@ -166,7 +170,7 @@ fn arrange(
         let waits = mine && !is_me(&message.author) && message.at > answered;
         Talk { place: None, messages: vec![message], resolved: false, waits }
     }));
-    Discussion { talks }
+    Discussion { talks, me: me.to_string() }
 }
 
 #[cfg(test)]
@@ -238,6 +242,8 @@ mod tests {
         assert_eq!(waits, [(1, false), (2, true), (4, false), (7, false)]);
         assert_eq!(talks[3].remarks[0].verdict, Some(Verdict::Comment));
         assert_eq!(talks[1].place, Some(TalkPlace { path: "a.ts".into(), side: DiffSide::New, line: 9 }));
+        let mine: Vec<_> = talks[1].remarks.iter().map(|remark| remark.mine).collect();
+        assert_eq!(mine, [true, false], "the login of the user marks its remarks");
     }
 
     #[test]

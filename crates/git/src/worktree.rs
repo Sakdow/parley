@@ -57,6 +57,12 @@ impl Repo {
         found.ok_or_else(|| Error::NotRepo { path: path.to_path_buf() })
     }
 
+    /// Links the worktrees at `paths` to this clone again, after the clone moved to another folder.
+    #[tracing::instrument(skip_all, fields(repo = %self.name(), worktrees = paths.len()))]
+    pub fn repair_worktrees(&self, paths: &[PathBuf]) -> Result<()> {
+        self.write("worktree").arg("repair").args(paths).done()
+    }
+
     #[tracing::instrument(skip_all, fields(repo = %self.name()))]
     pub fn worktrees(&self) -> Result<Vec<Worktree>> {
         Ok(parse(&self.read("worktree").args(["list", "--porcelain", "-z"]).bytes()?))

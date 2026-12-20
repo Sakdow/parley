@@ -23,8 +23,10 @@ mod panel;
 mod reviews;
 pub mod screens;
 mod settings;
+mod setup;
 mod shell;
 mod sidebar;
+mod slow;
 pub mod startup;
 mod texts;
 mod thread;
@@ -35,4 +37,4 @@ mod welcome;
 pub mod words;
 
 pub use keys::bind as bind_keys;
-pub use shell::{Page, Shell, open_window};
+pub use shell::{MIN_SIZE, Page, Shell, open_window};

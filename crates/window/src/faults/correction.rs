@@ -49,7 +49,7 @@ pub fn colors(files: &[DiffFile], theme: &HighlightTheme) -> Vec<Vec<Runs>> {
     files.iter().map(color).collect()
 }
 
-fn fact(name: &'static str, value: impl IntoElement, cx: &App) -> Div {
+pub(super) fn fact(name: &'static str, value: impl IntoElement, cx: &App) -> Div {
     let name = div().w(px(LABEL)).flex_none().text_color(cx.colors().text_faint).child(name);
     div().flex().gap(px(12.)).child(name).child(div().fill().child(value))
 }

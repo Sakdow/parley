@@ -284,6 +284,7 @@ impl Render for Launch {
             .text_color(cx.colors().text)
             .col()
             .w(px(WIDTH))
+            .max_w_full()
             .max_h(view.height - px(OUTSIDE))
             .overflow_hidden()
             .capture_key_down(cx.listener(Self::key_down))

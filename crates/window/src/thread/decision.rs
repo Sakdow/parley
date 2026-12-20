@@ -26,12 +26,7 @@ impl ThreadView {
                 div()
                     .child(
                         Banner::new(key, permission_text(tool, *verb, target, cx))
-                            .child(
-                                button("deny", "Refuser")
-                                    .quiet()
-                                    .key("Échap")
-                                    .on_click(answer(Answer::Deny { reason: None })),
-                            )
+                            .child(button("deny", "Refuser").quiet().on_click(answer(Answer::Deny { reason: None })))
                             .when(always, |banner| {
                                 banner.child(
                                     button("always", "Toujours").on_click(answer(Answer::Allow { always: true })),

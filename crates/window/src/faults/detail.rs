@@ -90,6 +90,11 @@ impl Detail {
     }
 }
 
+/// An error from outside the app needs no correction in its code, unless the study still proposes one.
+fn needs_code(fault: &Fault) -> bool {
+    Group::of(fault) != Group::Outside || fault.cure.is_some()
+}
+
 /// Opens a file of the source in the Code panel.
 pub fn source(repo: &RepoId, path: &str, line: Option<u32>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     go(Target::File { repo: repo.clone(), path: path.to_string(), line })
@@ -103,7 +108,8 @@ impl FaultsPage {
         let main = div()
             .col()
             .gap(px(32.))
-            .child(self.correction(fault, cx))
+            .child(self.verdict(fault, cx))
+            .children(needs_code(fault).then(|| self.correction(fault, cx)))
             .children(self.stack(fault, cx))
             .children(trail(fault, cx));
         let side = facts_of(fault, cx);
@@ -212,7 +218,8 @@ impl FaultsPage {
             FaultState::New | FaultState::Studied if can_study => {
                 let study = cx.listener(move |this, _: &ClickEvent, _, cx| this.study(&id, cx));
                 let label = if fault.state == FaultState::New { "Étudier" } else { "Étudier à nouveau" };
-                Some(Button::new("study", label).primary().on_click(study))
+                let button = Button::new("study", label).on_click(study);
+                Some(if needs_code(fault) { button.primary() } else { button })
             }
             _ => None,
         };
@@ -342,6 +349,9 @@ fn facts_of(fault: &Fault, cx: &App) -> Div {
         .child(fact("Partie", part, cx))
         .child(fact("Version", version.to_string(), cx))
         .children(commit.map(|commit| fact("Commit", commit.to_string(), cx)))
+        .when(!fault.first_build.is_empty() && !fault.is_new(), |el| {
+            el.child(fact("Première version", facts::build(&fault.first_build).0.to_string(), cx))
+        })
         .children(fault.studied_at.map(|at| fact("Étude", when(at), cx)))
         .children(thread)
         .children(spans)

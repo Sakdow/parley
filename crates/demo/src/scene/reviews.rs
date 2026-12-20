@@ -185,6 +185,31 @@ fn checks(failing: bool) -> Checks {
     Checks { state: Some(if failing { CheckState::Failure } else { CheckState::Pending }), all }
 }
 
+/// The checks of the pull request that a delivery opened: `None` while they run, then the reason of a failure.
+pub fn ran(end: Option<Result<(), &str>>) -> Checks {
+    let check = |name: &str, state, detail: &str| Check {
+        name: name.into(),
+        state,
+        detail: detail.into(),
+        url: format!("https://ci.atelier.test/{}", name.replace(" / ", "-")),
+    };
+    let tests = "integration / postgres";
+    let (state, run, image) = match end {
+        None => (CheckState::Pending, check(tests, CheckState::Pending, ""), check("image", CheckState::Pending, "")),
+        Some(Ok(())) => (
+            CheckState::Success,
+            check(tests, CheckState::Success, "148 tests pass"),
+            check("image", CheckState::Success, "Pushed to the registry"),
+        ),
+        Some(Err(reason)) => (
+            CheckState::Failure,
+            check(tests, CheckState::Failure, reason.strip_prefix(tests).unwrap_or(reason).trim()),
+            check("image", CheckState::Skipped, "Waits for the tests"),
+        ),
+    };
+    Checks { state: Some(state), all: vec![check("lint", CheckState::Success, "Ruff and mypy pass"), run, image] }
+}
+
 pub fn fill(demo: &mut Demo) {
     for row in ROWS {
         let mut review = Review { stage: row.stage, ..Review::default() };

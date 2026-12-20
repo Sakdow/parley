@@ -27,6 +27,13 @@ pub struct FaultReport {
     pub at: Timestamp,
 }
 
+impl Fault {
+    /// No build before the last one showed it.
+    pub fn is_new(&self) -> bool {
+        self.first_build == self.last.build
+    }
+}
+
 impl FaultReport {
     /// Two reports with the same id are the same error. A line moves between two versions, so only a
     /// panic uses it.
@@ -54,11 +61,32 @@ pub struct Fault {
     pub last: FaultReport,
     pub count: u64,
     pub first_at: Timestamp,
+    /// The build that showed it first, or that showed it again after a correction.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub first_build: String,
     pub state: FaultState,
     pub cure: Option<Cure>,
     pub studied_at: Option<Timestamp>,
     /// The thread that corrects it.
     pub thread: Option<ThreadId>,
+    /// Whether the code of the app is wrong. `None` until a study or the user says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<FaultVerdict>,
+}
+
+/// What a study says of the origin of an error. The user can say the opposite, and the next study keeps it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FaultVerdict {
+    /// The code of the app is wrong. Else the cause is outside: a folder that moved, the network, a value of the user.
+    pub app: bool,
+    /// Two or three words in the language of the user. Empty when the user gave the verdict.
+    pub label: String,
+    pub cause: String,
+    /// What the user can do. Empty if nothing.
+    pub advice: String,
+    #[serde(default)]
+    pub by_user: bool,
+    pub at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -1,12 +1,21 @@
+use crate::{gitea::Gitea, token::Token};
 use async_trait::async_trait;
 use protocol::{Checks, DiffSide, FileDiff, Pull, RefusalCode, Timestamp, Verdict};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 pub type Result<T, E = ForgeError> = std::result::Result<T, E>;
+
+/// The forge at this address. The app speaks to Gitea only, so the others need their own [`Forge`].
+pub fn connect(base: &str, token: &Token) -> Result<Arc<dyn Forge>> {
+    Ok(Arc::new(Gitea::new(base, token)?))
+}
 
 /// What the app asks of a forge. Reads try again by themselves, writes never do.
 #[async_trait]
 pub trait Forge: Send + Sync {
+    /// The address of the forge, without the last slash. The ids of its pull requests start with it.
+    fn base(&self) -> &str;
     /// The login of the user.
     async fn me(&self) -> Result<String>;
     async fn search(&self, list: List) -> Result<Vec<Listed>>;

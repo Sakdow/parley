@@ -1,6 +1,7 @@
 use crate::{
     brain::{self, Brain},
     bridge::Calls,
+    checkpoints::Taken,
     code::Code,
     files::Files,
     forge::Desk,
@@ -58,6 +59,7 @@ pub struct Engine {
     pub forge: Desk,
     pub repos: Repos,
     pub files: Files,
+    pub taken: Taken,
     pub loads: Loads,
     pub code: Code,
     pub memory: Memory,
@@ -169,8 +171,8 @@ impl Engine {
     }
 
     /// Tells the windows about a failure outside a command.
+    /// Shows the failure to the user. The caller logs it as an error with its code, so it reaches the errors of the app.
     pub fn trouble(&self, thread: Option<ThreadId>, refusal: Refusal) {
-        tracing::warn!(%refusal, "an effect failed");
         self.live(Live::Trouble { thread, refusal });
     }
 

@@ -4,7 +4,7 @@ use protocol::*;
 use serde_json::json;
 
 /// Writes the turns of a thread in order.
-struct Script<'a> {
+pub(super) struct Script<'a> {
     demo: &'a mut Demo,
     thread: ThreadId,
     turn: Option<Turn>,
@@ -13,13 +13,13 @@ struct Script<'a> {
 }
 
 impl<'a> Script<'a> {
-    fn new(demo: &'a mut Demo, thread: Thread) -> Self {
+    pub(super) fn new(demo: &'a mut Demo, thread: Thread) -> Self {
         let id = thread.id.clone();
         demo.put(Change::Thread(thread));
         Self { demo, thread: id, turn: None, step: 0, turns: 0 }
     }
 
-    fn ask(&mut self, origin: Origin, text: &str, from: i64, until: Option<i64>) -> &mut Self {
+    pub(super) fn ask(&mut self, origin: Origin, text: &str, from: i64, until: Option<i64>) -> &mut Self {
         let turn = Turn {
             id: format!("{}_t{}", self.thread, self.turns).into(),
             thread: self.thread.clone(),
@@ -36,6 +36,7 @@ impl<'a> Script<'a> {
             changed: Vec::new(),
             checkpoint: None,
             failure: None,
+            reply: None,
         };
         self.turns += 1;
         self.step = 0;
@@ -44,7 +45,7 @@ impl<'a> Script<'a> {
         self
     }
 
-    fn step(&mut self, body: StepBody) -> &mut Self {
+    pub(super) fn step(&mut self, body: StepBody) -> &mut Self {
         if let Some(turn) = &self.turn {
             let at = Timestamp(turn.started_at.0 + i64::from(self.step) * 4_000);
             let step = Step {
@@ -61,19 +62,19 @@ impl<'a> Script<'a> {
         self
     }
 
-    fn say(&mut self, text: &str) -> &mut Self {
+    pub(super) fn say(&mut self, text: &str) -> &mut Self {
         self.step(StepBody::Say { text: text.into(), parent: None })
     }
 
-    fn think(&mut self, text: &str) -> &mut Self {
+    pub(super) fn think(&mut self, text: &str) -> &mut Self {
         self.step(StepBody::Think { text: text.into(), parent: None })
     }
 
-    fn tool(&mut self, name: &str, verb: ToolVerb, target: &str, output: &str) -> &mut Self {
+    pub(super) fn tool(&mut self, name: &str, verb: ToolVerb, target: &str, output: &str) -> &mut Self {
         self.call(name, verb, target, Some(output), None)
     }
 
-    fn call(
+    pub(super) fn call(
         &mut self,
         name: &str,
         verb: ToolVerb,
@@ -124,7 +125,7 @@ impl<'a> Script<'a> {
     }
 }
 
-fn thread(id: &str, title: &str, subjects: Vec<Subject>, updated: i64) -> Thread {
+pub(super) fn thread(id: &str, title: &str, subjects: Vec<Subject>, updated: i64) -> Thread {
     Thread {
         id: id.into(),
         workspace: "ws_support".into(),
@@ -144,10 +145,14 @@ fn thread(id: &str, title: &str, subjects: Vec<Subject>, updated: i64) -> Thread
         created_at: ago(updated + HOUR),
         updated_at: ago(updated),
         archived: false,
+        branched_from: None,
+        draft: None,
+        resume_at: None,
+        delivered: None,
     }
 }
 
-fn repo(id: &str) -> Subject {
+pub(super) fn repo(id: &str) -> Subject {
     Subject::Repo { repo: id.into() }
 }
 
@@ -216,7 +221,7 @@ fn support(demo: &mut Demo) {
             "Je lis les parties dans l’ordre de `part`. J’enlève l’en-tête de chacune, puis le texte que deux voisines ont en commun.",
         )
         .report(
-            &[("search/db.ts", 29, 0), ("search/page.ts", 31, 0), ("search/operations.ts", 3, 2)],
+            &[("search/db.ts", 32, 0), ("search/page.ts", 31, 0), ("search/operations.ts", 3, 2)],
             vec![
                 ReportItem {
                     kind: ReportKind::Done,
@@ -278,6 +283,30 @@ fn readme(demo: &mut Demo) {
     }
 }
 
+/// A thread of `turns` turns, each with ten steps, for the measures of speed and of memory.
+pub fn long(demo: &mut Demo, turns: u32) {
+    let title = "Migration des pages vers le nouveau stockage";
+    let mut script = Script::new(demo, thread("th_long", title, vec![repo("repo_pages")], 3 * DAY));
+    for index in 0..turns {
+        let from = 3 * DAY + i64::from(turns - index) * 10 * MINUTE;
+        let table = format!("pages/tables/table_{index}.py");
+        script
+            .ask(Origin::You, &format!("Passe la table {index} au nouveau format."), from, Some(from - 6 * MINUTE))
+            .think("Je lis la table, puis ses lecteurs, avant de changer le format.")
+            .tool("Read", ToolVerb::Read, &table, "160 lines")
+            .tool("Grep", ToolVerb::Search, &format!("table_{index}"), "4 matches")
+            .tool("Read", ToolVerb::Read, "pages/store.py", "212 lines")
+            .tool("Edit", ToolVerb::Edit, &table, "ok")
+            .tool("Edit", ToolVerb::Edit, "pages/store.py", "ok")
+            .tool("Bash", ToolVerb::Run, "pytest tests/test_store.py", "38 passed")
+            .tool("Read", ToolVerb::Read, "docs/storage.md", "64 lines")
+            .tool("Edit", ToolVerb::Edit, "docs/storage.md", "ok")
+            .say(&format!(
+                "La table {index} suit le nouveau format. Les 38 tests du stockage passent, et la doc décrit ses colonnes."
+            ));
+    }
+}
+
 fn spec(demo: &mut Demo) {
     Script::new(demo, thread("th_spec", "Spec de l’app", vec![repo("repo_pages")], 2 * HOUR))
         .ask(
@@ -288,7 +317,9 @@ fn spec(demo: &mut Demo) {
         )
         .call("Skill", ToolVerb::Skill, "docs", Some("ok"), None)
         .call("Skill", ToolVerb::Skill, "simple-french", Some("ok"), Some("writing.md"))
-        .say("La proposition est prête. Elle prend la PR #7 de `pages` comme exemple.");
+        .say(
+            "La proposition est prête. Elle prend la PR #7 de `pages` comme exemple.\n\nChaque fichier changé devient une carte, avec son chemin et ses lignes :\n\n```ts\ntype Card = {\n  path: string;\n  added: number;\n  removed: number;\n};\n```",
+        );
 }
 
 fn review(demo: &mut Demo) {

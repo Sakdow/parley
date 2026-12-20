@@ -35,6 +35,7 @@ file. The settings page shows the original text and the difference.
 | `system` | Claude Code starts in a thread |
 | `message` | You send a message |
 | `note` | Something changed in the thread between two messages |
+| `recap` | Claude Code lost the conversation of the thread, for example after its repository moved |
 | `summarize` | You start again from a summary |
 | `fresh` | The new thread starts from the summary |
 | `review` | A review starts. The app sends it one time for each objective |
@@ -46,6 +47,7 @@ file. The settings page shows the original text and the difference.
 | `pull_request_title` | The app proposes the title of a pull request |
 | `pull_request_body` | The app proposes the description of a pull request |
 | `submodule_commit` | A delivery moves a submodule in its parent |
+| `checks` | You click « Corriger avec Claude » on the checks of a pull request that failed |
 | `study` | Claude studies an error of the app |
 | `cure` | Claude corrects an error of the app |
 | `tool.<name>` | Claude reads the description of a tool of the app |
@@ -107,9 +109,16 @@ that started it continues. The app shows what stopped. The limits need systemd, 
 | `detail` | `normal` | The work of Claude in a thread: `normal`, `detailed` or `full` |
 | `group_tools` | `false` | The tools between two texts of Claude show in one line that opens |
 | `output_lines` | 12 | The lines of a tool output before it opens with a click. From 3 to 200 |
+| `block_lines` | 12 | The lines of a block of changes in the chat before it opens with a click |
 | `shortcuts` | `{}` | The keys of an action, by its name. An empty text removes the keys |
 | `alerts.context` | 80 | The percentage where the gauge of the context becomes orange |
 | `alerts.limits` | 75 | The percentage where the gauges of the plan become orange |
+
+### Setup
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `setup_later` | `[]` | The needs that the app does not ask for at start: `identity`, `forge` or `language.<name>`, such as `language.go`. The page « Mise en route » still shows them |
 
 ### Notifications
 
@@ -119,6 +128,7 @@ that started it continues. The app shows what stopped. The limits need systemd, 
 | `notify.messages_ready` | `true` | The messages of a review are ready |
 | `notify.remarks` | `true` | A person wrote on your pull request |
 | `notify.decisions` | `true` | Claude asks a question |
+| `notify.turns` | `true` | A thread finishes the work that you asked for. The notification counts the files to read |
 
 ### Claude Code
 
@@ -202,6 +212,18 @@ error of the app. If the maintainer is on, Claude studies it.
 | `memory.rise_mins` | 60 | The time of a rise, from 8 to 120 minutes. The lowest point of each quarter is higher than the one before |
 
 The three limits have the same text as the limits of memory. The text `none` turns one check off.
+
+| Key | Default | What becomes an error of the app |
+|---|---|---|
+| `slow.frame_ms` | 50 | A frame of the window takes longer. The error comes at most once a minute for each page |
+| `slow.start_ms` | 1000 | The first image of a window comes later after the launch |
+| `slow.answer_ms` | 2000 | The engine answers a question of a window later |
+| `slow.slower_percent` | 50 | An operation takes this share more time than in the version before, at the 95th percentile |
+
+Zero turns one of these checks off. A debug build is slow everywhere, so it checks none of them.
+
+Each process compares its operations every 10 minutes. It keeps the times of its last 5 versions in the `timings`
+folder of the state. An operation counts only with 200 measures in each version, and when it grows by 1 ms or more.
 
 ### The app
 

@@ -1,4 +1,5 @@
 //! What the thread changed in its repositories. The explorer, the diff and the header read the same copy.
+//! The list holds what is not committed, or everything since the thread began.
 
 use crate::client::{Ask as _, News};
 use protocol::{FileDiff, Live, Query, Refusal, Reply, RepoChanges, RepoId, ThreadId};
@@ -8,8 +9,19 @@ use ui::prelude::*;
 /// A turn of Claude writes many files. One question is enough for all of them.
 const PAUSE: Duration = Duration::from_millis(120);
 
+/// How far back the list goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Since {
+    /// What is not committed yet.
+    #[default]
+    Commit,
+    /// What changed since the thread began, committed or not.
+    Start,
+}
+
 pub struct Changes {
     thread: Option<ThreadId>,
+    pub since: Since,
     pub repos: Vec<RepoChanges>,
     /// The first answer came.
     pub loaded: bool,
@@ -25,6 +37,7 @@ impl Changes {
             let mut this = Self {
                 loaded: thread.is_none(),
                 thread,
+                since: Since::Commit,
                 repos: Vec::new(),
                 refusal: None,
                 asking: Task::ready(()),
@@ -47,11 +60,15 @@ impl Changes {
 
     pub fn load(&mut self, wait: Duration, cx: &mut Context<Self>) {
         let Some(thread) = self.thread.clone() else { return };
+        let query = match self.since {
+            Since::Commit => Query::Changes { thread },
+            Since::Start => Query::AllChanges { thread },
+        };
         self.asking = cx.spawn(async move |this, cx| {
             if !wait.is_zero() {
                 cx.background_executor().timer(wait).await;
             }
-            let Ok(answer) = this.update(cx, |_, cx| cx.ask(Query::Changes { thread })) else { return };
+            let Ok(answer) = this.update(cx, |_, cx| cx.ask(query)) else { return };
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 match answer {
@@ -69,6 +86,18 @@ impl Changes {
                 cx.notify();
             });
         });
+    }
+
+    pub fn set_since(&mut self, since: Since, cx: &mut Context<Self>) {
+        if self.since != since {
+            self.since = since;
+            self.load(Duration::ZERO, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn by_claude(&self, repo: &RepoId, path: &str) -> bool {
+        self.repos.iter().any(|changes| changes.repo == *repo && changes.by_claude.iter().any(|file| file == path))
     }
 
     pub fn files(&self) -> impl Iterator<Item = (&RepoId, &FileDiff)> {

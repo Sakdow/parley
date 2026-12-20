@@ -46,6 +46,7 @@ pub fn fill(demo: &mut Demo) {
                 at: ago(said.minutes * MINUTE),
                 url: format!("{url}#issuecomment-{id}"),
                 verdict: said.verdict,
+                mine: said.author == "you",
             }
         };
         let talks = entries

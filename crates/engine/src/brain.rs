@@ -70,6 +70,13 @@ impl Brain {
         wait.await.unwrap_or_else(|_| Err(Refusal::new(RefusalCode::Failed, "the engine stops")))
     }
 
+    /// Waits until the brain decides the command.
+    pub async fn commanded(&self, command: Command) -> Result<(), Refusal> {
+        let (done, wait) = oneshot::channel();
+        self.command(CommandId::new(), command, move |result| drop(done.send(result)));
+        wait.await.unwrap_or_else(|_| Err(Refusal::new(RefusalCode::Failed, "the engine stops")))
+    }
+
     /// Goes after the changes that came before it.
     pub fn live(&self, live: Live) {
         self.give(Order::Live(live));
@@ -368,6 +375,10 @@ impl Work {
         let known = &self.seat.known;
         let mut now = vec![Live::Claude(known.claude()), Live::SettingsFile(known.settings_file())];
         now.extend(known.limits().map(Live::Limits));
+        let setup = known.setup();
+        if !setup.is_empty() {
+            now.push(Live::Setup(setup));
+        }
         now.into_iter().for_each(|live| self.seat.hub.send(client, &FromEngine::Live(live)));
     }
 

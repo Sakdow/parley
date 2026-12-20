@@ -32,6 +32,8 @@ pub struct Tracker {
     calls: HashMap<String, String>,
     ready: Option<Box<Ready>>,
     size: u32,
+    /// The last message of Claude in this turn.
+    said: Option<String>,
 }
 
 impl Tracker {
@@ -43,7 +45,15 @@ impl Tracker {
                 }
                 vec![Step::Show(Event::Background { tasks })]
             }
+            Wire::Event(Event::TurnEnd(mut end)) => {
+                end.reply = self.said.take();
+                vec![Step::Show(Event::TurnEnd(end))]
+            }
             Wire::Event(event) => vec![Step::Show(event)],
+            Wire::Said { uuid } => {
+                self.said = Some(uuid);
+                Vec::new()
+            }
             Wire::Turn { ready, messages } => {
                 let start = Step::Show(Event::TurnStart { messages });
                 if self.ready.as_ref() == Some(&ready) {
@@ -106,6 +116,23 @@ mod tests {
             {"task_id": "a1", "task_type": "local_agent", "description": "Look"}]});
         let [Step::Show(Event::Background { tasks })] = &feed(&mut tracker, tasks)[..] else { panic!() };
         assert_eq!(tasks[0].call.as_deref(), Some("call_1"));
+    }
+
+    #[test]
+    fn the_end_of_a_turn_has_the_last_message_of_the_main_conversation() {
+        let mut tracker = Tracker::default();
+        let said = |uuid: &str, parent: Option<&str>| {
+            json!({"type": "assistant", "uuid": uuid, "parent_tool_use_id": parent,
+                   "message": {"content": [{"type": "text", "text": "Done."}]}})
+        };
+        feed(&mut tracker, said("m1", None));
+        feed(&mut tracker, said("m2", None));
+        feed(&mut tracker, said("sub", Some("call_1")));
+        let result = json!({"type": "result", "subtype": "success", "usage": {}});
+        let [Step::Show(Event::TurnEnd(end))] = &feed(&mut tracker, result.clone())[..] else { panic!() };
+        assert_eq!(end.reply.as_deref(), Some("m2"), "a subagent does not count");
+        let [Step::Show(Event::TurnEnd(next))] = &feed(&mut tracker, result)[..] else { panic!() };
+        assert_eq!(next.reply, None, "a turn without a message of Claude has none");
     }
 
     #[test]

@@ -4,10 +4,14 @@ use crate::{Engine, Shared, failed, forge, not_found};
 use claude::Image;
 use prompts::{Original, Values, template};
 use protocol::*;
-use std::fmt::Write as _;
+use std::{collections::HashSet, fmt::Write as _};
 
 /// The events between two messages that the search for them reads.
 const NOTES: u32 = 12;
+/// The exchanges that a new conversation receives in place of a lost one.
+const RECAP_TURNS: u32 = 8;
+/// The characters of one text in these exchanges. The end of a long answer says what it did.
+const RECAP_TEXT: usize = 2_000;
 
 #[derive(Default)]
 pub struct Message {
@@ -15,9 +19,12 @@ pub struct Message {
     pub images: Vec<Image>,
 }
 
-pub async fn compose(engine: &Shared, thread: &Thread, turn: &Turn) -> Result<Message, Refusal> {
+/// With `recap`, Claude Code lost the conversation, and the message starts with the last exchanges of the thread.
+pub async fn compose(engine: &Shared, thread: &Thread, turn: &Turn, recap: bool) -> Result<Message, Refusal> {
     let scope = engine.scope(thread);
-    let mut message = Message { text: notes(engine, thread, turn).await?, images: Vec::new() };
+    let mut text = if recap { exchanges(engine, thread, turn)? } else { String::new() };
+    text.push_str(&notes(engine, thread, turn).await?);
+    let mut message = Message { text, images: Vec::new() };
     let text = match &turn.origin {
         Origin::You => you(engine, turn, &mut message.images).await?,
         Origin::Objective { objective } => objective_text(engine, objective)?,
@@ -61,6 +68,21 @@ pub fn refused(error: &prompts::Error) -> Refusal {
     Refusal::new(code, error.to_string())
 }
 
+/// The blocks that are out of their files now. `recent` has the newest first, so the first word on a block wins.
+fn taken_blocks(recent: &[Origin]) -> String {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for origin in recent {
+        let Origin::Restored { block: Some(block), .. } = origin else { continue };
+        if seen.insert((&block.repo, &block.path, block.line)) && !block.back {
+            let around = if block.context.is_empty() { String::new() } else { format!(" ({})", block.context) };
+            out.push(format!("`{}:{}`{around}", block.path, block.line));
+        }
+    }
+    out.reverse();
+    out.join(", ")
+}
+
 /// What happened in the thread since the last message. Claude did not see it.
 async fn notes(engine: &Shared, thread: &Thread, turn: &Turn) -> Result<String, Refusal> {
     let page = {
@@ -80,12 +102,18 @@ async fn notes(engine: &Shared, thread: &Thread, turn: &Turn) -> Result<String, 
         Origin::Detached { pull } => name(pull),
         _ => None,
     });
-    let restored: u32 = recent.iter().map(|o| if let Origin::Restored { files, .. } = o { *files } else { 0 }).sum();
+    let restored: u32 =
+        recent.iter().map(|o| if let Origin::Restored { files, block: None, .. } = o { *files } else { 0 }).sum();
     let restored = if restored > 0 { restored.to_string() } else { String::new() };
-    if [&joined, &detached, &restored].into_iter().all(String::is_empty) {
+    let blocks = taken_blocks(&recent);
+    if [&joined, &detached, &restored, &blocks].into_iter().all(String::is_empty) {
         return Ok(String::new());
     }
-    let values = Values::default().with("joined", joined).with("detached", detached).with("restored", restored);
+    let values = Values::default()
+        .with("joined", joined)
+        .with("detached", detached)
+        .with("restored", restored)
+        .with("blocks", blocks);
     let mut notes = engine.write(&prompts::NOTE, engine.scope(thread).as_deref(), &values)? + "\n\n";
     for origin in &recent {
         let Origin::Joined { pull } = origin else { continue };
@@ -99,6 +127,36 @@ async fn notes(engine: &Shared, thread: &Thread, turn: &Turn) -> Result<String, 
         }
     }
     Ok(notes)
+}
+
+fn exchanges(engine: &Shared, thread: &Thread, turn: &Turn) -> Result<String, Refusal> {
+    let page = {
+        let thread = thread.clone();
+        engine.readers.with(move |reader| reader.thread_page(thread, Some(turn.index), RECAP_TURNS))?
+    };
+    let mut turns = String::new();
+    for earlier in page.turns.iter().filter(|earlier| earlier.origin.calls_claude()) {
+        if earlier.origin == Origin::You {
+            let _ = writeln!(turns, "<user>\n{}\n</user>", last_chars(&earlier.text, RECAP_TEXT));
+        }
+        let said = page.steps.iter().rev().find_map(|step| match &step.body {
+            StepBody::Say { text, parent: None } if step.turn == earlier.id => Some(text),
+            _ => None,
+        });
+        if let Some(said) = said {
+            let _ = writeln!(turns, "<you>\n{}\n</you>", last_chars(said, RECAP_TEXT));
+        }
+    }
+    if turns.is_empty() {
+        return Ok(String::new());
+    }
+    let values = Values::default().with("turns", turns.trim_end());
+    Ok(engine.write(&prompts::RECAP, engine.scope(thread).as_deref(), &values)? + "\n\n")
+}
+
+fn last_chars(text: &str, limit: usize) -> &str {
+    let count = text.chars().count();
+    if count <= limit { text } else { text.char_indices().nth(count - limit).map_or(text, |(at, _)| &text[at..]) }
 }
 
 fn fresh(summary: &str) -> Values {
@@ -184,6 +242,16 @@ fn fix_text(engine: &Engine, id: &MessageId) -> Result<String, Refusal> {
     engine.write(&prompts::FIX, Some(&pull.slug), &review::prompt::fix(&message, &pull))
 }
 
+/// The message that asks Claude to correct the checks of a pull request that failed.
+pub fn checks_text(engine: &Engine, id: &PullId) -> Result<String, Refusal> {
+    let pull = engine.pull(id)?;
+    let checks = pull.checks.as_ref().map(|checks| checks.all.as_slice()).unwrap_or_default();
+    if !checks.iter().any(|check| check.state == CheckState::Failure) {
+        return Err(Refusal::new(RefusalCode::Invalid, "no check of this pull request failed"));
+    }
+    engine.write(&prompts::CHECKS, Some(&pull.slug), &review::prompt::checks(&pull))
+}
+
 fn study(fault: &Fault) -> Values {
     let FaultReport { code, message, crash, process, file, line, build, spans, trail, backtrace, .. } = &fault.last;
     let process = format!("{process:?}").to_lowercase();
@@ -201,8 +269,13 @@ fn study(fault: &Fault) -> Values {
     list("Operations that ran, from the outside to the inside", spans);
     list("Last actions of the user, from the oldest", trail);
     list("Backtrace", backtrace);
-    Values::default().with("report", report).flag("crash", *crash).flag("memory", trace::anomaly::is_anomaly(code))
+    let slow = SLOW.iter().any(|prefix| code.starts_with(prefix));
+    let values = Values::default().with("report", report).flag("crash", *crash);
+    values.flag("memory", trace::anomaly::is_anomaly(code)).flag("slow", slow)
 }
+
+/// The codes of a moment where the user waits. Their place is the code that measures the time.
+const SLOW: [&str; 4] = ["window.slow_frame", "window.slow_start", "engine.slow_answer", "trace.slower"];
 
 /// `None` if the user opened the thread without a correction.
 fn cure(fault: &Fault) -> Option<Values> {
@@ -241,17 +314,20 @@ mod tests {
             },
             count: 4,
             first_at: Timestamp(1),
+            first_build: "0.1.0".into(),
             state: FaultState::New,
             cure: None,
             studied_at: None,
             thread: None,
+            verdict: None,
         }
     }
 
     #[test]
     fn a_study_has_the_place_and_what_ran() {
         let text = template::render(prompts::STUDY.text, &study(&fault())).unwrap();
-        for part in ["`store.commit`", "line 70", "Seen: 4 times", "  brain.decide\n  store.commit", "propose_fix"] {
+        let parts = ["`store.commit`", "line 70", "Seen: 4 times", "  brain.decide\n  store.commit"];
+        for part in parts.into_iter().chain(["classify_error", "propose_fix"]) {
             assert!(text.contains(part), "{part}\n{text}");
         }
         assert!(!text.contains("Backtrace"), "an empty list does not show");
@@ -268,8 +344,37 @@ mod tests {
     }
 
     #[test]
+    fn a_study_of_a_slow_moment_looks_for_the_work_on_its_path() {
+        let mut slow = fault();
+        slow.last.code = "window.slow_frame.thread".into();
+        let text = template::render(prompts::STUDY.text, &study(&slow)).unwrap();
+        assert!(text.contains("measures the time") && !text.contains("what calls it"), "{text}");
+        assert!(!text.contains("never releases"), "{text}");
+    }
+
+    #[test]
     fn a_fence_is_longer_than_the_ones_in_the_text() {
         assert_eq!(fence("let a = 1;"), "```");
         assert_eq!(fence("```rust\n````"), "`````");
+    }
+
+    #[test]
+    fn a_block_that_came_back_is_not_in_the_note() {
+        let block = |path: &str, line, back| Origin::Restored {
+            checkpoint: "cp_1".into(),
+            files: 1,
+            block: Some(RevertedBlock {
+                repo: "repo_a".into(),
+                path: path.into(),
+                line,
+                context: if line == 12 { "fn you()".into() } else { String::new() },
+                back,
+            }),
+        };
+        // The newest first, as the thread gives them.
+        let recent =
+            [block("a.rs", 40, true), block("b.rs", 3, false), block("a.rs", 12, false), block("a.rs", 40, false)];
+        assert_eq!(taken_blocks(&recent), "`a.rs:12` (fn you()), `b.rs:3`");
+        assert_eq!(taken_blocks(&[block("a.rs", 40, true), block("a.rs", 40, false)]), "");
     }
 }

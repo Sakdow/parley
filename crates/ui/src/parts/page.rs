@@ -28,7 +28,7 @@ pub fn page_title(title: impl IntoElement, actions: impl IntoIterator<Item = imp
         .gap_x(px(24.))
         .gap_y(px(14.))
         .child(title)
-        .child(div().row().flex_none().gap(px(6.)).children(actions))
+        .child(div().row().flex_wrap().max_w_full().gap(px(6.)).children(actions))
 }
 
 /// The line of marks under the title of a page: its state, the place it comes from.

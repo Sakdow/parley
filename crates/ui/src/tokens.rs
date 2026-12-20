@@ -19,6 +19,7 @@ pub mod size {
     pub const BUTTON_SMALL: f32 = 26.;
     pub const ICON: f32 = 16.;
     pub const ICON_SMALL: f32 = 14.;
+    pub const TAG: f32 = 20.;
     /// The width of a message. A longer line is hard to read.
     pub const READING: f32 = 640.;
     /// The width of a page that the user reads, in the middle of the window: an error, a pull request, a list.
@@ -69,6 +70,7 @@ pub struct Palette {
     pub link: Hsla,
     pub selection: Hsla,
     pub shadow: Hsla,
+    pub hues: Hues,
 
     pub keyword: Hsla,
     pub string: Hsla,
@@ -77,6 +79,47 @@ pub struct Palette {
     pub type_name: Hsla,
     pub comment: Hsla,
     pub punctuation: Hsla,
+}
+
+/// The marks that tell things apart: a person, a repository, the kind of change of a file. Each one is small and
+/// comes with a word. None of them says that something waits: only the signal says it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hues {
+    pub blue: Hsla,
+    pub violet: Hsla,
+    pub rose: Hsla,
+    pub amber: Hsla,
+    pub sage: Hsla,
+    /// The opacity of a hue behind its text.
+    pub back: f32,
+}
+
+impl Hues {
+    fn all_mut(&mut self) -> [&mut Hsla; 5] {
+        [&mut self.blue, &mut self.violet, &mut self.rose, &mut self.amber, &mut self.sage]
+    }
+
+    /// The same name has the same hue in each window and after each start.
+    pub fn of(&self, name: &str) -> Hsla {
+        let hash = name.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+            (hash ^ u32::from(byte.to_ascii_lowercase())).wrapping_mul(0x0100_0193)
+        });
+        // Short names differ in few bits. The mix spreads them over the five hues.
+        let hash = (hash ^ (hash >> 16)).wrapping_mul(0x85eb_ca6b);
+        let hash = (hash ^ (hash >> 13)).wrapping_mul(0xc2b2_ae35);
+        match (hash ^ (hash >> 16)) % 5 {
+            0 => self.blue,
+            1 => self.violet,
+            2 => self.rose,
+            3 => self.amber,
+            _ => self.sage,
+        }
+    }
+
+    /// The background of a mark in this hue.
+    pub fn behind(&self, hue: Hsla) -> Hsla {
+        hue.opacity(self.back)
+    }
 }
 
 fn hex(value: u32) -> Hsla {
@@ -88,6 +131,21 @@ fn clear(value: u32, alpha: f32) -> Hsla {
 }
 
 impl Palette {
+    /// The veil over the page under a layer that takes the focus.
+    pub fn veil(&self) -> Hsla {
+        self.shadow.opacity(0.35)
+    }
+
+    /// The words that a search finds in a text.
+    pub fn found(&self) -> Hsla {
+        self.link.opacity(0.22)
+    }
+
+    /// The word that the search shows now.
+    pub fn found_here(&self) -> Hsla {
+        self.link.opacity(0.5)
+    }
+
     pub fn dark() -> Self {
         Self {
             window: hex(0x101113),
@@ -113,6 +171,14 @@ impl Palette {
             link: hex(0x7DB2F5),
             selection: clear(0x7DB2F5, 0.24),
             shadow: clear(0x000000, 0.6),
+            hues: Hues {
+                blue: hex(0x6FA6E8),
+                violet: hex(0xA893E8),
+                rose: hex(0xE08AB5),
+                amber: hex(0xD6B25A),
+                sage: hex(0x79BE9A),
+                back: 0.16,
+            },
             keyword: hex(0xD291B7),
             string: hex(0xA3C98A),
             function: hex(0x86B5F2),
@@ -148,6 +214,14 @@ impl Palette {
             link: hex(0x1F62B8),
             selection: clear(0x1F62B8, 0.18),
             shadow: clear(0x14181C, 0.28),
+            hues: Hues {
+                blue: hex(0x2A64AD),
+                violet: hex(0x6247BA),
+                rose: hex(0xA53C72),
+                amber: hex(0x7D600F),
+                sage: hex(0x2A714C),
+                back: 0.1,
+            },
             keyword: hex(0x9A2F70),
             string: hex(0x3A6F1D),
             function: hex(0x1F58AD),
@@ -228,9 +302,29 @@ impl Palette {
             ] {
                 *text = readable(*text, pane, 4.5);
             }
+            let back = self.hues.back;
+            for hue in self.hues.all_mut() {
+                *hue = readable_mark(*hue, pane, back);
+            }
         }
         self
     }
+}
+
+/// Moves a hue away from the pane until it reads on its own mark, whose background moves with it.
+fn readable_mark(mut hue: Hsla, pane: Hsla, back: f32) -> Hsla {
+    let step = if luminance(pane) < 0.18 { 0.01 } else { -0.01 };
+    while ratio(hue, over(hue.opacity(back), pane)) < 4.5 && (0.0..=1.).contains(&(hue.l + step)) {
+        hue.l += step;
+    }
+    hue
+}
+
+/// The color that the eye sees: `front`, with its opacity, over `back`.
+fn over(front: Hsla, back: Hsla) -> Hsla {
+    let (f, b): (Rgba, Rgba) = (front.into(), back.into());
+    let mix = |f: f32, b: f32| f * front.a + b * (1. - front.a);
+    Rgba { r: mix(f.r, b.r), g: mix(f.g, b.g), b: mix(f.b, b.b), a: 1. }.into()
 }
 
 /// `#rrggbb`, with or without the first character.
@@ -451,6 +545,11 @@ mod tests {
                     let found = ratio(color, p.pane);
                     assert!(found >= 4.5, "{text} in {name} at {contrast} has a ratio of {found}");
                 }
+                for hue in [p.hues.blue, p.hues.violet, p.hues.rose, p.hues.amber, p.hues.sage] {
+                    let found = ratio(hue, over(p.hues.behind(hue), p.pane));
+                    assert!(found >= 4.5, "a hue in {name} at {contrast} has a ratio of {found} on its mark");
+                    assert!(ratio(hue, p.raised) >= 4.5, "a hue in {name} on a card");
+                }
                 assert!(ratio(p.text_faint, p.window) >= 4.5 && ratio(p.text_faint, p.raised) >= 4.5, "{name}");
                 assert!(ratio(p.on_inverse, p.inverse) >= 7.);
                 for (mark, color) in [("claude", p.claude), ("dev", p.dev_build)] {
@@ -475,9 +574,22 @@ mod tests {
                 for mark in [p.signal, p.claude, p.dev_build] {
                     assert!(ratio(mark, p.pane) >= 3., "{base} and {accent}");
                 }
+                for hue in [p.hues.blue, p.hues.violet, p.hues.rose, p.hues.amber, p.hues.sage] {
+                    assert!(ratio(hue, over(p.hues.behind(hue), p.pane)) >= 4.5, "{base} and {accent}");
+                }
             }
         }
         assert_eq!(Palette::dark().tinted(None, None), Palette::dark());
+    }
+
+    #[test]
+    fn a_name_keeps_its_hue_and_the_names_use_each_hue() {
+        let hues = Palette::dark().hues;
+        assert_eq!(hues.of("sacha"), hues.of("Sacha"));
+        let used: Vec<String> = (0..40).map(|at| format!("{:?}", hues.of(&format!("name{at}")))).collect();
+        for hue in [hues.blue, hues.violet, hues.rose, hues.amber, hues.sage] {
+            assert!(used.contains(&format!("{hue:?}")), "{hue:?} is never used");
+        }
     }
 
     #[test]

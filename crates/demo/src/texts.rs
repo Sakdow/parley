@@ -102,18 +102,39 @@ impl Demo {
             .with("objectives", objectives.join("\n"))
             .with("language", if settings.language == "fr" { "French" } else { "English" })
             .flag("short", settings.short);
-        let write = |text: &str, values: &template::Values| {
-            template::render(text, values)
-                .map_err(|problem| Refusal::new(RefusalCode::Invalid, format!("The text has an error at {problem}")))
-        };
         if let Some(text) = &launch.prompt {
-            return write(text, &values);
+            return render(text, &values);
         }
         let own = |repo: Option<String>| self.texts.get(&("review".to_string(), repo)).map(String::as_str);
-        let general = write(own(None).unwrap_or(prompts::REVIEW.text), &values)?;
+        let general = render(own(None).unwrap_or(prompts::REVIEW.text), &values)?;
         match own(Some(pull.slug.clone())) {
-            Some(text) => write(text, &values.with("general", general)),
+            Some(text) => render(text, &values.with("general", general)),
             None => Ok(general),
         }
     }
+
+    /// The message that asks Claude to correct the checks of a pull request that failed.
+    pub(crate) fn checks_text(&self, pull: &PullId) -> Result<String, Refusal> {
+        let missing = || Refusal::new(RefusalCode::NotFound, "this pull request does not exist");
+        let pull = self.state.pulls.get(pull).ok_or_else(missing)?;
+        let all = pull.checks.iter().flat_map(|checks| &checks.all);
+        let failed: Vec<String> = all
+            .filter(|check| check.state == CheckState::Failure)
+            .map(|check| format!("- `{}`: {}\n  Log: {}", check.name, check.detail, check.url))
+            .collect();
+        if failed.is_empty() {
+            return Err(Refusal::new(RefusalCode::Invalid, "no check of this pull request failed"));
+        }
+        let values = template::Values::default()
+            .with("pull", format!("{}#{}", pull.slug, pull.number))
+            .with("branch", &pull.head.branch)
+            .with("failed", failed.join("\n"));
+        let own = self.texts.get(&("checks".to_string(), None)).map(String::as_str);
+        render(own.unwrap_or(prompts::CHECKS.text), &values)
+    }
+}
+
+fn render(text: &str, values: &template::Values) -> Result<String, Refusal> {
+    template::render(text, values)
+        .map_err(|problem| Refusal::new(RefusalCode::Invalid, format!("The text has an error at {problem}")))
 }

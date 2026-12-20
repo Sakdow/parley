@@ -6,6 +6,8 @@ use std::{collections::HashMap, fs};
 pub(crate) struct Options {
     pub session: Option<String>,
     pub resumed: bool,
+    /// The resumed conversation goes on under a new session.
+    pub fork: bool,
     pub model: String,
     pub mode: String,
     pub hooks: Map<String, Value>,
@@ -43,6 +45,7 @@ impl Options {
         let resumed = one("resume");
         Self {
             resumed: resumed.is_some(),
+            fork: flags.contains_key("fork-session"),
             session: resumed.or_else(|| one("session-id")),
             model: one("model").unwrap_or_else(|| "claude-fake".into()),
             mode: one("permission-mode").unwrap_or_else(|| "default".into()),
@@ -112,6 +115,13 @@ mod tests {
         assert_eq!(options.servers.len(), 2);
         assert_eq!(options.allowed, ["mcp__app", "Bash(git *)"]);
         assert_eq!(options.denied, ["WebFetch"]);
+    }
+
+    #[test]
+    fn a_fork_resumes_at_a_message_under_a_new_session() {
+        let options = parse(&["-p", "--resume", "s1", "--resume-session-at", "m3", "--fork-session", "--verbose"]);
+        assert!(options.resumed && options.fork);
+        assert_eq!(options.session.as_deref(), Some("s1"));
     }
 
     #[test]

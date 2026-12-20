@@ -39,6 +39,26 @@ engine, so a crash of a window stops no thread. When the user closes the last wi
 
 If the same command arrives two times, the engine finds the receipt and answers without a second effect.
 
+## Going back in a conversation
+
+The menu of a message cuts the conversation of Claude at a point: the message changes and leaves again, the
+conversation goes back to it, or a new thread continues from it.
+
+1. The window sends `Command::Rewind` or `Command::Branch`. The core refuses a rewind while a turn runs.
+2. The end of each turn records `reply`: the identifier of the last message of Claude in the main conversation.
+3. The engine reads the turns of the thread in the database, because the core keeps only the last one. It finds the
+   last `reply` before the point.
+4. For a rewind, the engine can put back the files of the checkpoint of the first turn that goes. No note tells Claude
+   of these files, because the conversation resumes before the changes.
+5. The core deletes the turns after the point and records `resume_at` on the thread. The next start of Claude Code
+   adds `--resume-session-at`, and `--fork-session` for a new thread. The first message of the process clears
+   `resume_at`.
+
+A new thread does not copy the turns of the old one. Its first line opens the old thread.
+
+CAUTION: the help of Claude Code does not show `--resume-session-at` and `--fork-session`. The app uses them as
+version 2.1.348 reads them. If a version removes them, Claude Code refuses the unknown option at the start of the turn.
+
 ## The start of a window
 
 1. `main` loads the fonts and the colors, then starts the link on its own thread.
@@ -125,6 +145,7 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | `hub` | Sends the changes to the windows. A slow window gets a snapshot |
 | `queries` | Answers what does not change the state |
 | `services` | Runs the commands that change files or programs and not the state |
+| `setup` | Looks at what the app needs on the computer: Claude Code, Git, the name for the commits, the forge and the programs of the languages. It looks at start, after a change of the settings or of the folders, and when a window asks. The windows get the list when it changes |
 | `memory` | Gives each program its group and its limit. Tells the windows which program the memory stopped |
 | `config` | Keeps the settings file and the settings equal. Reads and writes the texts of the user |
 

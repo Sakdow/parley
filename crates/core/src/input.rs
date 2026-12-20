@@ -9,7 +9,7 @@ use std::path::PathBuf;
 pub enum Input {
     /// The user asks for something.
     Command(Command),
-    /// Something happened: in Claude Code, on the forge, in Git or in the engine.
+    /// Something happened: in the agent program, on the forge, in Git or in the engine.
     Fact(Fact),
 }
 
@@ -17,9 +17,9 @@ pub enum Input {
 #[expect(clippy::large_enum_variant, reason = "an input lives only for its decision")]
 pub enum Fact {
     EngineStarted,
-    Claude {
+    Agent {
         thread: ThreadId,
-        fact: ClaudeFact,
+        fact: AgentFact,
     },
     Tool {
         thread: ThreadId,
@@ -44,14 +44,34 @@ pub enum Fact {
     Restored {
         checkpoint: CheckpointId,
         files: u32,
+        block: Option<RevertedBlock>,
     },
     Summarized {
         thread: ThreadId,
         summary: String,
     },
+    /// The conversation goes back to `at`, a message of Claude. `None` starts a new conversation. The turns in
+    /// `dropped` go, then `text` leaves as a new message.
+    Rewound {
+        thread: ThreadId,
+        at: Option<String>,
+        dropped: Vec<TurnId>,
+        text: Option<String>,
+    },
+    /// The thread `id` continues the conversation of `thread` from `at`, the last message of Claude in its turn `turn`.
+    Branched {
+        id: ThreadId,
+        thread: ThreadId,
+        turn: u32,
+        at: String,
+    },
 
     RepoOpened {
         workspace: WorkspaceId,
+        repo: Repo,
+    },
+    /// Git says new things about a repository that the app knows: its folder, its name, its remote or its first commit.
+    RepoRead {
         repo: Repo,
     },
     /// The local clone of a pull request, found on the disk. No workspace holds it.
@@ -120,9 +140,10 @@ pub enum PullNotice {
     Arrived,
 }
 
-/// What the stream of a `claude` process says, in the words of the app.
+/// What the agent program of a thread says, in the words of the app. The `claude` crate reads it in the stream of
+/// Claude Code.
 #[derive(Debug, Clone)]
-pub enum ClaudeFact {
+pub enum AgentFact {
     Ready(SessionFacts),
     /// The process reads the message of this turn now: at the start of its work, or between two steps.
     Took {
@@ -187,6 +208,8 @@ pub enum ClaudeFact {
         error: Option<String>,
         /// No message took part in the work.
         alone: bool,
+        /// The last message of Claude in the turn.
+        reply: Option<String>,
     },
     /// The engine did not send the message of this turn.
     NotSent {
@@ -265,12 +288,37 @@ pub enum Effect {
     Restore {
         checkpoint: CheckpointId,
     },
+    /// `paths` are the two names of a renamed file.
+    RevertBlock {
+        thread: ThreadId,
+        checkpoint: CheckpointId,
+        paths: Vec<String>,
+        block: RevertedBlock,
+    },
     Summarize {
         thread: ThreadId,
+    },
+    /// Finds in the stored turns where the conversation parts, puts the files back if `files`, and tells
+    /// `Fact::Rewound` with `text`.
+    Rewind {
+        thread: ThreadId,
+        turn: TurnId,
+        files: bool,
+        text: Option<String>,
+    },
+    /// Finds the last message of Claude in `turn`, and tells `Fact::Branched`.
+    Branch {
+        id: ThreadId,
+        thread: ThreadId,
+        turn: TurnId,
     },
 
     OpenRepo {
         workspace: WorkspaceId,
+        path: PathBuf,
+    },
+    MoveRepo {
+        repo: RepoId,
         path: PathBuf,
     },
     PollPulls,
@@ -330,6 +378,10 @@ pub enum Effect {
     Notify {
         decision: DecisionId,
     },
+    /// The work that the user asked for in a thread is over.
+    NotifyEnd {
+        turn: TurnId,
+    },
 }
 
 impl Effect {
@@ -342,6 +394,7 @@ impl Effect {
                 | Self::AnswerTool { .. }
                 | Self::Show { .. }
                 | Self::Notify { .. }
+                | Self::NotifyEnd { .. }
         )
     }
 

@@ -31,6 +31,11 @@ pub fn all() -> Vec<Screen> {
     };
     vec![
         screen("code", Vec::new(), |stage| stage.wait(LOAD)),
+        screen("code-thread", Vec::new(), |stage| {
+            stage.wait(LOAD);
+            stage.click(ElementId::NamedInteger("changes-since".into(), 1));
+            stage.wait(LOAD);
+        }),
         screen("file-card", vec![file("search/db.ts", Some(133))], |stage| {
             stage.wait(LOAD);
             right(stage, 17);

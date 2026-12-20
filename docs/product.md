@@ -44,14 +44,28 @@ from the panel.
 |---|---|---|
 | Limits | Use of the 5-hour limit and of the week limit | Always visible. Orange from 75 % |
 | Reviews | The pull requests that wait, and the pull requests of the user | A page of its own, not a filter of the threads |
-| Threads | Three groups: for you, Claude works, recent | A thread goes up when it waits for a decision |
+| Threads | Three groups: for you, Claude works, recent | A thread goes up when it waits for a decision. It goes up too when the checks of the pull request that it delivered fail. Its second line then says « PR #n, CI en échec ». When the window is too narrow for the list, the thread and the panel, the list goes. Its button opens it above the page |
 | Thread | Messages, the texts of Claude, and each tool on its line | Three levels of detail. The tools can group in one line |
-| Decision banner | The next question, above the message box | One at a time. Enter accepts, Escape refuses |
+| Decision banner | The next question, above the message box | One at a time. Enter accepts. Escape does nothing in a thread: it only closes a menu or a window |
+| Plan card | The plan that Claude proposes, in the thread | Its buttons are under it. Enter runs it in Auto. A text in the message box corrects it |
+| Changes card | The files that the last turn changed, their blocks, and the blocks that the user took out | Each block goes out of its file and comes back. A click on a line adds a remark, and the remarks leave in one message. Claude hears of the blocks that went out at the next message. A block that went out before a restart of the app does not come back |
+| Message menu | Change a message and send it again, go back to it, put the files back alone, or continue from it in a new thread | On the button ⋯ of a message, or on a right click. The letters E, R and N choose. It waits while Claude works. Claude forgets what follows the point, and those turns leave the thread. A switch puts the files back too. Escape closes the text area only while its text did not change |
+| Thread from a message | A new thread that continues the conversation of another one until a message | Its first line names the old thread and opens it. The old thread does not change. In the lists and the title bar, its title starts with « Suite : » |
+| Live strip | What Claude does now, since when, the time of the turn and the progress of its plan | Above the message box while a turn runs. The plan opens from it |
+| Draft | The text of the message box that the user did not send | The thread keeps it, also after a restart and in another window. In the list, a thread that is not open shows « Brouillon : » and its first line. The message takes it when it leaves. Up in an empty box gives back the last message of the user |
+| Checks card | The checks of a pull request that a delivery of the thread opened | Under the delivery, while the pull request lives. The failed checks come first. « Corriger avec Claude » sends their names, their text and the address of their log. Claude corrects them without a commit and without a push |
+| Code block | The code that a text of Claude shows, with its language | A button in its corner copies the code without the fence |
+| Search in a thread | The words of the messages of the user and of the texts of Claude | Ctrl F opens a bar above the thread. The bar counts the hits in the whole thread, and the thread marks them. Enter goes to the next hit and Shift Enter to the hit before. Escape in the bar closes it. The lines of the tools are not in the search |
+| Messages that wait | The messages that start after the turn, in their order | Above the message box, not in the thread. Each one changes, goes, or leaves now until Claude Code has it |
+| Failed command | The end of the output of a command that failed, and its exit code | Opens by itself. One click puts its error in the message box |
+| End notification | The thread is over, with the files to read and what Claude did not do | Only when no window of the app is in front of the user. A click opens the thread |
 | Context line | Skills, rules, MCP servers and how full the context is | Always visible. Orange from 80 % |
 | Tray | What Claude knows, why, and its weight | Opens above the message box |
 | Right panel | One tab for each subject | Claude can open it at the right place. It takes the whole width when the thread folds |
+| Changes of the thread | Above the tree of the code, the files that the thread changed | A switch shows what is not committed, or all that changed since the thread started. The mark of Claude is on the files that a turn changed. The other files are changes of the user |
 | Drawer | Problems, references, terminal, debugger | Closed by default, under the code |
 | Faults | The errors of the app, and the correction that Claude proposes | Only for a user who links the source |
+| Setup | What the app needs on the computer, and what does not work without it | At each start, the app looks again. If something is missing, a notification names it and opens the page « Mise en route ». Claude Code, Git and a workspace are required. The other needs can wait, and then the app does not ask for them at start. The page follows the first workspace. The list of threads shows it while something is not ready. The settings and the palette open it too |
 
 ## Reviews
 
@@ -83,20 +97,19 @@ The discussion shows what people wrote on the pull request, from the oldest text
 The user answers a line under its discussion, and the conversation in the box at the end. An answer to a general text
 starts with the name of its author, because the conversation of the forge has no threads. An answer goes to the forge
 at once and does not wait for the review. If the engine stops before the forge has it, the engine does not send it
-again, so the forge never shows it twice. The Infos view of the panel shows the same discussion.
+again, so the forge never shows it twice. The Commentaires view of the panel shows the same discussion, with the drafts.
 
 The map shows the modules and their links before and after the pull request. It also shows the names that the pull
 request removes and that another repository still reads.
 
-The panel of a review opens on the Infos view. The diff lists all the files of the pull request in one list, in the
-order of the forge. The Infos view shows what the forge knows:
+The panel of a review has four views: Infos, Fichiers, Commentaires and Carte. It opens on Infos.
 
-- the state, the branches, the author and the dates
-- each reviewer and their last verdict, also a verdict on an older commit
-- the assignees, the labels and the milestone
-- the checks of the head commit
-- the description
-- the discussion
+| View | What it shows |
+|---|---|
+| Infos | The state, the branch, the size, each reviewer and their last verdict, the checks of the head commit, the labels and the description. The assignees and the milestone show only when they exist. One line counts the comments that wait for an answer and the drafts to read, with a button to the comments |
+| Fichiers | The files in the tree of their folders, the folders first. A folder that holds only one folder shares its line. A click on a folder closes it. Each file shows its change letter, its comments, and a check when the user read it |
+| Commentaires | The general comments, then the comments on a line in the order of the files. A filter keeps all of them, the drafts, the comments of the user, or the comments of the other people. The tab shows an orange dot when a comment waits for the user |
+| Carte | The map |
 
 The overview and the Infos view put the facts on the right of the text. When the place is narrow, the facts go above
 the text.
@@ -113,8 +126,12 @@ missing file or a missing command. It reads the ignore files of the repository o
 
 ## Maintainer mode
 
-The user links the source folder of the app. A session of Claude then reads each error of the app, looks for its cause
-and proposes a correction. A notification tells the user. Nothing changes in the source before the user accepts it.
+The user links the source folder of the app. A session of Claude then reads each error of the app and says where it
+comes from: the code of the app, or a cause outside it, such as a folder that moved or the network. For an error of the
+app, it proposes a correction. A notification tells the user. Nothing changes in the source before the user accepts it.
+
+The Faults page has a group for each case: corrections to read, errors of the app, errors not sorted yet, and errors
+from outside the app with what the user can do. The user can say the opposite of the study, and the next study keeps it.
 
 The user can mark an error as fixed. If a newer version of the app still has it, it comes back in the list.
 

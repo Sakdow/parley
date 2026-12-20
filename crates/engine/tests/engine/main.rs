@@ -14,4 +14,6 @@ mod process;
 mod release;
 mod remote;
 mod reviews;
+mod rewind;
+mod setup;
 mod threads;

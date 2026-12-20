@@ -31,6 +31,10 @@ pub enum Error {
     IncompleteCheckpoint { id: String, output: String },
     #[error("`{path}` is in the way of the restore. Move it, then try again. No file was changed.")]
     Blocked { path: String },
+    #[error("The block at line {line} of `{path}` changed since. Refresh the changes, then try again.")]
+    NoHunk { path: String, line: u32 },
+    #[error("The block does not fit `{path}` any more, because the file changed. No file was changed.\n{output}")]
+    HunkDoesNotFit { path: String, output: String },
 
     #[error("The message of the commit is empty. Write a message.")]
     NoMessage,

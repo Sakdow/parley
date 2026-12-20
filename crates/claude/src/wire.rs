@@ -27,6 +27,8 @@ pub enum Wire {
     Context { tokens: u32 },
     /// The process stops before the first turn.
     Refused { cause: String, text: String },
+    /// A message of Claude in the main conversation. The conversation can start again from its `uuid`.
+    Said { uuid: String },
 }
 
 /// Never fails. A line that is not JSON, or a message that is not known, gives `Event::Unknown`.
@@ -40,7 +42,12 @@ pub fn decode(line: &str, cwd: &Path) -> Vec<Wire> {
     let parent = string(&message, "parent_tool_use_id");
     match message["type"].as_str().unwrap_or_default() {
         "stream_event" => partial(&message["event"], parent),
-        "assistant" => blocks(&message, parent, cwd),
+        "assistant" => {
+            let said = string(&message, "uuid").filter(|_| parent.is_none()).map(|uuid| Wire::Said { uuid });
+            let mut found = blocks(&message, parent, cwd);
+            found.extend(said);
+            found
+        }
         "user" => results(&message, parent),
         "result" => vec![result(&message)],
         "system" => system(message),
@@ -195,6 +202,7 @@ fn result(message: &Value) -> Wire {
         duration: Duration::from_millis(message["duration_ms"].as_u64().unwrap_or_default()),
         messages: strings(message, "user_message_uuids"),
         alone: message["origin"]["kind"].as_str().is_some_and(|kind| kind != "human"),
+        reply: None,
     })))
 }
 

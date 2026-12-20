@@ -77,6 +77,9 @@ pub struct Remark {
     pub url: String,
     /// The decision of the review that has this text, for the text at the top of a review.
     pub verdict: Option<Verdict>,
+    /// The user wrote it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mine: bool,
 }
 
 /// Where one person stands on a pull request.

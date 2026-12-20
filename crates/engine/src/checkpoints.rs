@@ -6,11 +6,13 @@ use protocol::*;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 const REFERENCES: &str = "refs/app-checkpoints";
 /// A restore saves the files first, under the name of the checkpoint with this start.
 const UNDO: &str = "undo_";
+const GONE: &str = "The app forgot this block when it started again. Ask Claude to write it again.";
 
 /// Only a thread that writes files needs a way back.
 fn writes(thread: &Thread) -> bool {
@@ -96,6 +98,12 @@ async fn diffs(engine: &Shared, checkpoint: &Checkpoint) -> Result<Vec<(Repo, Ve
 }
 
 pub async fn restore(engine: &Shared, id: &CheckpointId) -> Result<(), Refusal> {
+    let files = put_back(engine, id).await?;
+    engine.brain.told(Fact::Restored { checkpoint: id.clone(), files, block: None }).await
+}
+
+/// Puts back the files of the checkpoint and keeps the current files under an undo reference. Gives the count of files.
+pub async fn put_back(engine: &Shared, id: &CheckpointId) -> Result<u32, Refusal> {
     let checkpoint = find(engine, id)?;
     let (git, name, places) = (engine.git.clone(), id.to_string(), places(engine, &checkpoint)?);
     let files = blocking(move || {
@@ -108,8 +116,68 @@ pub async fn restore(engine: &Shared, id: &CheckpointId) -> Result<(), Refusal> 
         }
         Ok::<_, git::Error>(files as u32)
     });
-    let files = files.await.map_err(failed)?;
-    engine.brain.told(Fact::Restored { checkpoint: id.clone(), files }).await
+    files.await.map_err(failed)
+}
+
+/// A block of a turn: the checkpoint before the turn, the repository, the file, and the first line of the block.
+type Block = (CheckpointId, RepoId, String, u32);
+
+/// The blocks that the user took out, with their patch, so that a click puts one back. They live until the engine
+/// stops.
+#[derive(Default)]
+pub struct Taken(Mutex<HashMap<Block, Vec<u8>>>);
+
+impl Taken {
+    fn lock(&self) -> MutexGuard<'_, HashMap<Block, Vec<u8>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The files on the disk against the checkpoint, with the name that each repository has in the thread.
+pub async fn since(engine: &Shared, id: &CheckpointId) -> Result<Vec<RepoChanges>, Refusal> {
+    let checkpoint = find(engine, id)?;
+    let thread = engine.thread(&checkpoint.thread)?;
+    let diffs = diffs(engine, &checkpoint).await?;
+    let changes =
+        |(repo, files)| RepoChanges { repo: thread.place_of(&repo), branch: None, files, by_claude: Vec::new() };
+    Ok(diffs.into_iter().map(changes).collect())
+}
+
+/// Takes one block of the changes since the checkpoint out of its file, or puts back one that the engine took out.
+pub async fn revert_block(
+    engine: &Shared,
+    id: &CheckpointId,
+    paths: Vec<String>,
+    block: RevertedBlock,
+) -> Result<(), Refusal> {
+    let checkpoint = find(engine, id)?;
+    let thread = engine.thread(&checkpoint.thread)?;
+    let (_, folder) = places(engine, &checkpoint)?
+        .into_iter()
+        .find(|(repo, _)| thread.place_of(repo) == block.repo)
+        .ok_or_else(|| not_found("this repository has no checkpoint"))?;
+    let key = (id.clone(), block.repo.clone(), block.path.clone(), block.line);
+    let kept = match block.back {
+        true => Some(engine.taken.lock().get(&key).cloned().ok_or_else(|| not_found(GONE))?),
+        false => None,
+    };
+    let (git, name, line, back) = (engine.git.clone(), id.to_string(), block.line, block.back);
+    let patch = blocking(move || {
+        let repo = git.repo(folder);
+        let patch = match kept {
+            Some(patch) => patch,
+            None => repo.checkpoints(REFERENCES).hunk(&name, &paths, line)?,
+        };
+        repo.apply(&patch, !back)?;
+        Ok::<_, git::Error>(patch)
+    });
+    let patch = patch.await.map_err(failed)?;
+    if back {
+        engine.taken.lock().remove(&key);
+    } else {
+        engine.taken.lock().insert(key, patch);
+    }
+    engine.brain.told(Fact::Restored { checkpoint: id.clone(), files: 1, block: Some(block) }).await
 }
 
 pub async fn plan(engine: &Shared, id: &CheckpointId) -> Result<Vec<RestorePlan>, Refusal> {
@@ -151,20 +219,46 @@ fn reason(reason: git::SkipReason) -> &'static str {
     }
 }
 
-/// The changes of a thread: from its first checkpoint, or from the last commit if it has none.
+/// What is not committed in the repositories of a thread, with the files that its turns changed.
 pub async fn changes(engine: &Shared, thread: &ThreadId) -> Result<Vec<RepoChanges>, Refusal> {
+    let id = thread.clone();
     let thread = engine.thread(thread)?;
     let (git, folders) = (engine.git.clone(), engine.folders(&thread));
-    blocking(move || {
+    let repos = blocking(move || {
         let read = |(repo, folder): (Repo, PathBuf)| {
             let place = thread.place_of(&repo);
             let repo = git.repo(folder);
             let branch = repo.status()?.branch;
-            Ok(RepoChanges { repo: place, branch, files: repo.working_diff(None, None)? })
+            Ok(RepoChanges { repo: place, branch, files: repo.working_diff(None, None)?, by_claude: Vec::new() })
         };
         folders.into_iter().map(read).collect::<git::Result<Vec<_>>>().map_err(failed)
     })
-    .await
+    .await?;
+    Ok(mark_claude(engine, &id, repos))
+}
+
+/// All that changed since the first checkpoint of the thread, committed or not. A thread without a checkpoint
+/// has only what is not committed.
+pub async fn all_changes(engine: &Shared, thread: &ThreadId) -> Result<Vec<RepoChanges>, Refusal> {
+    let first = engine.state().checkpoints.values().filter(|c| &c.thread == thread).min_by_key(|c| c.at).cloned();
+    let Some(first) = first else { return changes(engine, thread).await };
+    let repos = since(engine, &first.id).await?;
+    Ok(mark_claude(engine, thread, repos))
+}
+
+fn mark_claude(engine: &Engine, thread: &ThreadId, mut repos: Vec<RepoChanges>) -> Vec<RepoChanges> {
+    let state = engine.state();
+    let changed: HashSet<(&RepoId, &str)> = state
+        .turns
+        .values()
+        .filter(|turn| &turn.thread == thread)
+        .flat_map(|turn| turn.changed.iter().map(|file| (&file.repo, file.path.as_str())))
+        .collect();
+    for repo in &mut repos {
+        let of_claude = repo.files.iter().filter(|file| changed.contains(&(&repo.repo, file.path.as_str())));
+        repo.by_claude = of_claude.map(|file| file.path.clone()).collect();
+    }
+    repos
 }
 
 /// Deletes the checkpoints that are too old or too many, then the ones that the state does not know.

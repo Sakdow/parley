@@ -181,6 +181,17 @@ fn write(tx: &Connection, build: &str, change: &Change) -> Result<()> {
             .execute(params![t.id.as_str(), t.thread.as_str(), t.index, t.state.is_open(), data, by])?;
             index_text(tx, t.id.as_str(), t.thread.as_str(), &t.text)
         }
+        Change::TurnGone(_, id) => {
+            for sql in [
+                "DELETE FROM step WHERE turn = ?1",
+                "DELETE FROM turn WHERE id = ?1",
+                "DELETE FROM words WHERE rowid IN (SELECT rowid FROM wording WHERE object = ?1)",
+                "DELETE FROM wording WHERE object = ?1",
+            ] {
+                tx.prepare_cached(sql)?.execute([id.as_str()])?;
+            }
+            Ok(())
+        }
         Change::Step(s) => {
             let open = matches!(&s.body, StepBody::Tool(t) if t.state == ToolState::Running);
             let old = foreign_data(tx, "step", "id = ?2", params![build, s.id.as_str()])?;

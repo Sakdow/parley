@@ -257,13 +257,7 @@ impl ReviewsPage {
             .when(!on, |el| el.hover(move |s| s.bg(c.hover.opacity(0.5))))
             .cursor_pointer()
             .child(div().w(px(DOT)).flex_none().pl(px(14.)).child(mark))
-            .child(
-                div()
-                    .fill()
-                    .pr(px(16.))
-                    .child(div().truncate().child(pull.title.clone()))
-                    .child(small(about_of(pull), cx)),
-            )
+            .child(two_lines(pull.title.clone(), where_from(pull), cx).pr(px(16.)))
             .child(
                 div()
                     .w(px(SIZE))
@@ -291,9 +285,12 @@ fn is_wide(window: &Window) -> bool {
     f32::from(window.viewport_size().width) - size::SIDEBAR - 2. * size::PAGE_MARGIN >= NARROW
 }
 
-fn about_of(pull: &Pull) -> String {
-    let place = format!("{} #{}", say::repo_name(&pull.slug), pull.number);
-    if pull.mine { place } else { words::join([place, pull.author.clone()]) }
+/// Where the pull request is, and who wrote it. The mark gives each repository its hue.
+fn where_from(pull: &Pull) -> Div {
+    let repo = say::repo_name(&pull.slug);
+    let place = format!("{repo} #{}", pull.number);
+    let text = if pull.mine { place } else { words::join([place, pull.author.clone()]) };
+    div().row().gap(px(6.)).child(RepoMark::new(repo.to_string()).size(14.)).child(text)
 }
 
 fn small(text: impl Into<SharedString>, cx: &App) -> Div {

@@ -1,7 +1,6 @@
 use crate::*;
 
-/// The tool that Claude calls when its plan is ready. To accept the plan is to let Claude do it.
-pub const PLAN_DONE: &str = "ExitPlanMode";
+pub use protocol::PLAN_DONE;
 
 impl Draft<'_> {
     pub fn ask(

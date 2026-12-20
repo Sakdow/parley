@@ -8,3 +8,7 @@ Since the last message:
 {{#restored}}
 - The user put back {{restored}} files as they were before an earlier message. Read a file again before you change it.
 {{/restored}}
+{{#blocks}}
+- The user took these blocks of your changes out of their files: {{blocks}}. The other changes stay. Read a file again
+  before you change it.
+{{/blocks}}

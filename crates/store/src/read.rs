@@ -125,6 +125,18 @@ impl Reader {
         })
     }
 
+    /// The turns of a thread from the turn `from` on, in their order, without their steps.
+    pub fn turns_from(&self, thread: &ThreadId, from: u32) -> Result<Vec<Turn>> {
+        let sql = "SELECT data FROM turn WHERE thread = ?1 AND idx >= ?2 ORDER BY idx";
+        self.read(sql, params![thread.as_str(), from], |turn| turn)
+    }
+
+    /// At most `limit` turns of a thread before the turn `before`, the last one first, without their steps.
+    pub fn turns_before(&self, thread: &ThreadId, before: u32, limit: u32) -> Result<Vec<Turn>> {
+        let sql = "SELECT data FROM turn WHERE thread = ?1 AND idx < ?2 ORDER BY idx DESC LIMIT ?3";
+        self.read(sql, params![thread.as_str(), before, limit], |turn| turn)
+    }
+
     pub fn turn(&self, id: &TurnId) -> Result<Option<Turn>> {
         Ok(self.read("SELECT data FROM turn WHERE id = ?1", [id.as_str()], |turn| turn)?.pop())
     }

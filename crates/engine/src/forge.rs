@@ -5,7 +5,7 @@ use core_logic::{Fact, PullNotice};
 use graph::{Folder, MapInput, Other};
 use protocol::*;
 use review::{
-    Forge, ForgeError, Gitea, PullAt, anchor,
+    Forge, ForgeError, PullAt, anchor,
     send::{self, Attempt, Payload, SendError},
     token::{Token, TokenStore},
     watch::{self, NoticeKind, PollOptions},
@@ -36,7 +36,7 @@ pub struct Desk {
     folder: PathBuf,
     tokens: TokenStore,
     /// The base address and its client. A change of the settings or of the token removes it.
-    client: tokio::sync::Mutex<Option<(String, Arc<Gitea>)>>,
+    client: tokio::sync::Mutex<Option<(String, Arc<dyn Forge>)>>,
     wake: Notify,
     cache: Arc<graph::Cache>,
     inner: Mutex<Inner>,
@@ -113,7 +113,7 @@ fn not_configured(detail: &str) -> Refusal {
 }
 
 /// The client of the forge of the settings.
-pub async fn client(engine: &Shared) -> Result<Arc<Gitea>, Refusal> {
+pub async fn client(engine: &Shared) -> Result<Arc<dyn Forge>, Refusal> {
     let url = engine.state().settings.forge.url.clone().filter(|url| !url.trim().is_empty());
     let url = url.ok_or_else(|| not_configured("write the address of the forge in the settings"))?;
     let mut client = engine.forge.client.lock().await;
@@ -125,7 +125,7 @@ pub async fn client(engine: &Shared) -> Result<Arc<Gitea>, Refusal> {
     let (engine, account) = (engine.clone(), url.clone());
     let token = blocking(move || engine.forge.tokens.read(&account)).await.map_err(failed)?;
     let (token, _) = token.ok_or_else(|| not_configured("add the token of the forge in the settings"))?;
-    let new = Arc::new(Gitea::new(&url, &token).map_err(refused)?);
+    let new = review::connect(&url, &token).map_err(refused)?;
     *client = Some((url, new.clone()));
     Ok(new)
 }
@@ -137,7 +137,7 @@ pub async fn store_token(engine: &Shared, token: &str) -> Result<(), Refusal> {
     let token = Token::new(token);
     let present = !token.is_empty();
     if present {
-        let forge = Gitea::new(&url, &token).map_err(refused)?;
+        let forge = review::connect(&url, &token).map_err(refused)?;
         match forge.me().await {
             // The computer can be offline. The next poll says it if the token is wrong.
             Ok(_) | Err(ForgeError::Offline(_)) => {}
@@ -176,6 +176,8 @@ pub async fn watch(engine: Shared) {
                     // A computer without a network is usual. The other errors need the user, one time.
                     if refusal.code != RefusalCode::Offline && told != Some(refusal.code) {
                         told = Some(refusal.code);
+                        let part = refusal.code.name();
+                        tracing::error!(code = "forge.poll", part, error = %refusal, "The forge did not answer");
                         engine.trouble(None, refusal);
                     }
                 }
@@ -567,8 +569,17 @@ pub async fn open(engine: &Shared, slug: &str, new: &review::NewPull) -> Result<
     Ok(pull)
 }
 
+/// The checks of a commit. The open pull request of the commit keeps them, so the thread shows each one as it ends.
 pub async fn checks(engine: &Shared, slug: &str, sha: &str) -> Result<review::Checks, Refusal> {
-    client(engine).await?.checks(slug, sha).await.map_err(refused)
+    let checks = client(engine).await?.checks(slug, sha).await.map_err(refused)?;
+    let of_commit =
+        |pull: &&Pull| pull.state == PullState::Open && pull.head.sha == sha && pull.slug.eq_ignore_ascii_case(slug);
+    let pull = engine.state().pulls.values().find(of_commit).cloned();
+    if let Some(pull) = pull.filter(|pull| pull.checks.as_ref() != Some(&checks)) {
+        let pull = Pull { checks: Some(checks.clone()), ..pull };
+        engine.brain.told(Fact::PullSeen { pull, notice: None, workspace: None }).await?;
+    }
+    Ok(checks)
 }
 
 #[cfg(test)]

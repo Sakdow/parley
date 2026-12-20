@@ -57,7 +57,10 @@ fn about(watch: Watch) -> String {
                 words::count(count as usize, "étude")
             )
         }
-        Watch::On => "Claude étudie chaque erreur et propose une correction. Rien ne change sans ton accord.".into(),
+        Watch::On => {
+            "Claude classe chaque erreur, puis propose une correction pour celles de l’app. Rien ne change sans ton accord."
+                .into()
+        }
     }
 }
 
@@ -236,7 +239,7 @@ impl FaultsPage {
                 let button = Button::new(key, "Relire").small().tip("Lire la correction avant de l’accepter");
                 (if first { button.primary() } else { button }).on_click(read)
             }
-            Group::Open if fault.state == FaultState::Fixing => {
+            Group::App if fault.state == FaultState::Fixing => {
                 let thread = fault.thread.clone().filter(|thread| cx.replica().threads.contains_key(thread))?;
                 let open = go(Target::Thread(thread));
                 Button::new(key, "Ouvrir le fil").small().on_click(move |event, window, cx| {
@@ -244,7 +247,7 @@ impl FaultsPage {
                     open(event, window, cx);
                 })
             }
-            Group::Open if fault.state != FaultState::Studying && self.watch.can_study() => {
+            Group::App | Group::Unsorted if fault.state != FaultState::Studying && self.watch.can_study() => {
                 let study = cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.study(&id, cx);
@@ -264,7 +267,7 @@ impl FaultsPage {
         let on = self.picked.as_ref() == Some(id);
         let ago = words::ago(cx.now(), last.at, cx.zone());
         let (version, commit) = facts::build(&last.build);
-        let name = words::join([title.into(), facts::times(fault.count), ago.clone(), state.into()]);
+        let name = words::join([title.into(), facts::times(fault.count), ago.clone(), state.to_string()]);
         let about = words::join([last.code.clone(), facts::process(last.process).into(), facts::place(last)]);
         let open = {
             let id = id.clone();
@@ -289,7 +292,13 @@ impl FaultsPage {
                 div()
                     .fill()
                     .pr(px(16.))
-                    .child(div().truncate().child(SharedString::from(title.to_string())))
+                    .child(
+                        div()
+                            .row()
+                            .gap(px(8.))
+                            .child(div().min_w_0().truncate().child(SharedString::from(title.to_string())))
+                            .when(fault.is_new() && fault.state.is_open(), |el| el.child(new_tag())),
+                    )
                     .child(small(about, cx)),
             )
             .child(div().w(px(COUNT)).flex_none().child(facts::times(fault.count)))
@@ -317,4 +326,9 @@ impl FaultsPage {
             .on_click(open);
         page_line(row).into_any_element()
     }
+}
+
+/// No build before the last one showed this error, so the last change of the code made it.
+fn new_tag() -> impl IntoElement {
+    div().flex_none().child(Tag::new("Nouvelle").tone(Tone::Signal))
 }

@@ -2,10 +2,11 @@ use super::{DAY, HOUR, MINUTE, ago};
 use crate::Demo;
 use protocol::*;
 
-pub fn fill(demo: &mut Demo) {
-    maintain(demo);
+/// A build before the one of the reports.
+const OLDER: &str = "0.0.9+1c4e8b0";
 
-    let report = |code: &str, message: &str, file: &str, line: u32, at: i64| FaultReport {
+fn report(code: &str, message: &str, file: &str, line: u32, at: i64) -> FaultReport {
+    FaultReport {
         code: code.into(),
         message: message.into(),
         crash: false,
@@ -19,18 +20,36 @@ pub fn fill(demo: &mut Demo) {
         thread: None,
         count: 1,
         at: ago(at),
-    };
-    let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    }
+}
+
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| name.to_string()).collect()
+}
+
+/// What the study says, a minute after the last report.
+fn verdict(app: bool, label: &str, cause: &str, advice: &str, at: Timestamp) -> FaultVerdict {
+    let (label, cause, advice) = (label.into(), cause.into(), advice.into());
+    FaultVerdict { app, label, cause, advice, by_user: false, at: Timestamp(at.0 + MINUTE) }
+}
+
+pub fn fill(demo: &mut Demo) {
+    maintain(demo);
+
     let put = |demo: &mut Demo, last: FaultReport, count: u64, state: FaultState, cure: Option<Cure>| {
+        let verdict = (state == FaultState::Studied).then(|| verdict(true, "", "", "", last.at));
         demo.put(Change::Fault(Fault {
             id: last.id(),
             count,
             first_at: if count == 1 { last.at } else { Timestamp(last.at.0 - DAY - 37 * MINUTE) },
+            // An error seen many times comes from an older build.
+            first_build: if count == 1 { last.build.clone() } else { OLDER.into() },
             studied_at: (state == FaultState::Studied).then(|| Timestamp(last.at.0 + 2 * MINUTE)),
             thread: None,
             last,
             state,
             cure,
+            verdict,
         }));
     };
 
@@ -119,6 +138,60 @@ pub fn fill(demo: &mut Demo) {
         2 * DAY,
     );
     put(demo, wait, 3, FaultState::Fixed, None);
+
+    sorted(demo);
+}
+
+/// An error from outside the app, and one that the study could not sort.
+fn sorted(demo: &mut Demo) {
+    let moved = FaultReport {
+        thread: Some("th_moved".into()),
+        spans: names(&["effect", "session.prompt"]),
+        trail: names(&["send", "effect.prompt"]),
+        ..report(
+            "session.not_sent.not_found",
+            "A message did not leave. the folder /home/you/dev/pages does not exist",
+            "crates/engine/src/effects.rs",
+            122,
+            3 * HOUR,
+        )
+    };
+    let cause = "Le dossier du dépôt « pages » n’existe plus. Il a sans doute été déplacé ou renommé.";
+    let advice = "Ouvre le fil « Pagination de la recherche » et choisis le nouveau dossier du dépôt.";
+    let moved_verdict = verdict(false, "Dossier déplacé", cause, advice, moved.at);
+    demo.put(Change::Fault(Fault {
+        id: moved.id(),
+        count: 2,
+        first_at: Timestamp(moved.at.0 - 3 * MINUTE),
+        first_build: moved.build.clone(),
+        studied_at: Some(Timestamp(moved.at.0 + MINUTE)),
+        thread: None,
+        last: moved,
+        state: FaultState::Studied,
+        cure: None,
+        verdict: Some(moved_verdict),
+    }));
+
+    // A study that found no cause gives no verdict.
+    let refused = report(
+        "window.refused.wrong_state",
+        "The engine refused a command. the thread works already",
+        "crates/window/src/client.rs",
+        278,
+        2 * HOUR,
+    );
+    demo.put(Change::Fault(Fault {
+        id: refused.id(),
+        count: 1,
+        first_at: refused.at,
+        first_build: refused.build.clone(),
+        studied_at: Some(Timestamp(refused.at.0 + MINUTE)),
+        thread: None,
+        last: refused,
+        state: FaultState::Studied,
+        cure: None,
+        verdict: None,
+    }));
 }
 
 const CURE: &str = "\
@@ -169,6 +242,10 @@ fn maintain(demo: &mut Demo) {
         created_at: ago(2 * DAY),
         updated_at: ago(HOUR),
         archived: false,
+        branched_from: None,
+        draft: None,
+        resume_at: None,
+        delivered: None,
     };
     demo.put(Change::Thread(thread));
 }

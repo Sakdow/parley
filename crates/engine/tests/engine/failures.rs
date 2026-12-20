@@ -220,3 +220,52 @@ fn two_windows_of_two_workspaces_see_the_same_engine() {
     assert!(right.replica.threads_in(&home, ThreadGroup::Recent).is_empty(), "a window shows its workspace");
     assert_eq!(left.replica.workspaces.len(), 2);
 }
+
+#[test]
+fn a_repository_that_moved_takes_its_threads_and_sends_the_message_again() {
+    let app = App::new(Scenario::new().turn(Plays::new().say("Here.")));
+    let old = app.repo("shop", &[("a.txt", "1")]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&old]);
+    let repo = window.repo("shop");
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: repo.clone() }]);
+    let new = old.with_file_name("shop-renamed");
+    fs::rename(&old, &new).unwrap();
+    let turn = window.send(&thread, "Go");
+    let failed = window.end(&thread, &turn);
+    assert!(matches!(failed.failure, Some(TurnFailure::NotSent(_))), "{:?}", failed.failure);
+    let fault = window.until("the error of the app", |window| {
+        window.replica.faults.values().find(|fault| fault.last.code == "session.not_sent.not_found").cloned()
+    });
+    assert!(fault.last.message.starts_with("A message did not leave"), "{}", fault.last.message);
+
+    let Reply::Moved(moved) = window.ask(Query::MovedRepo { repo: repo.clone() }).unwrap() else { panic!("no answer") };
+    let new = fs::canonicalize(&new).unwrap();
+    assert!(moved.missing);
+    assert_eq!(moved.candidates.iter().map(|found| &found.path).collect::<Vec<_>>(), [&new], "the same history");
+
+    window.command(Command::MoveRepo { repo: repo.clone(), path: new.clone() }).unwrap();
+    window.until("the message leaves again", |window| {
+        (window.turn(&thread, &turn)?.state == TurnState::Done).then_some(())
+    });
+    assert_eq!(window.replica.repos[&repo].path, new);
+    assert_eq!(window.story(&thread, &turn), ["say Here."]);
+    let Reply::Moved(moved) = window.ask(Query::MovedRepo { repo }).unwrap() else { panic!("no answer") };
+    assert!(!moved.missing);
+}
+
+#[test]
+fn a_draft_stays_after_a_restart() {
+    let mut app = App::new(Scenario::new());
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    window.command(Command::Draft { thread: thread.clone(), text: "Corrige la page 2".into() }).unwrap();
+    drop(window);
+    app.kill();
+
+    app.start();
+    let window = app.window();
+    let draft = window.replica.threads[&thread].draft.clone().map(|draft| draft.text);
+    assert_eq!(draft.as_deref(), Some("Corrige la page 2"));
+}

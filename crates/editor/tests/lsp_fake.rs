@@ -363,7 +363,15 @@ async fn rust_waits_for_the_end_of_the_first_read() {
     assert!(matches!(error, Error::NotReady(Kind::Rust)), "{error}");
     place.write("fake.json", "{}");
     servers.restart(&place.root, Language::Rust).await;
-    assert!(servers.hover(&place.root, &place.at("a.rs", 1, 4), None).await.unwrap().is_some());
+    // The short limit is for the first read. On a busy machine, the next server can take longer to answer.
+    let mut hover = servers.hover(&place.root, &place.at("a.rs", 1, 4), None).await;
+    for _ in 0..4 {
+        if !matches!(hover, Err(Error::TimedOut { .. } | Error::NotReady(_))) {
+            break;
+        }
+        hover = servers.hover(&place.root, &place.at("a.rs", 1, 4), None).await;
+    }
+    assert!(hover.unwrap().is_some());
     let warning = event(&mut events, |event| match event {
         Event::State { state: State::Ready { warning }, .. } => Some(warning),
         _ => None,

@@ -273,6 +273,11 @@ impl Client {
             }
             FromEngine::Ack { id, result } => {
                 if let (Err(refusal), false) = (&result, self.quiet.remove(&id)) {
+                    // The editor shows both texts of a change and asks which one to keep. It is no failure.
+                    if refusal.code != RefusalCode::Changed {
+                        let part = refusal.code.name();
+                        tracing::error!(code = "window.refused", part, error = %refusal, "The engine refused a command");
+                    }
                     cx.emit(News::Refused(refusal.clone()));
                 }
                 if let Some(waiting) = self.results.remove(&id) {
@@ -467,6 +472,7 @@ impl Client {
                 changed: Vec::new(),
                 checkpoint: None,
                 failure: None,
+                reply: None,
             },
         );
         cx.emit(News::Touch(Touch::Thread(message.thread.clone())));

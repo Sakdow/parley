@@ -4,6 +4,7 @@ use crate::{
     client::{Ask as _, News},
     go::{self, Overlay, Target},
     reviews::arrived::{self, Arrived},
+    setup,
     shell::NOTICE,
     words,
 };
@@ -23,6 +24,8 @@ pub struct Toasts {
     /// The user closed them in this window. The question stays open in its thread.
     later: HashSet<DecisionId>,
     arrived: HashMap<DecisionId, Entity<Arrived>>,
+    /// This window asks for what the app misses.
+    setup: bool,
     _news: Subscription,
 }
 
@@ -36,9 +39,11 @@ impl Toasts {
                 last: 0,
                 later: HashSet::new(),
                 arrived: HashMap::new(),
+                setup: false,
                 _news: cx.subscribe_in(&client, window, |this: &mut Self, _, news, _, cx| this.hear(news, cx)),
             };
             this.welcome(cx);
+            this.setup = setup::ask_now(cx);
             this
         })
     }
@@ -46,6 +51,26 @@ impl Toasts {
     pub fn set_thread(&mut self, thread: Option<ThreadId>, cx: &mut Context<Self>) {
         self.thread = thread;
         cx.notify();
+    }
+
+    /// The setup page is open: the toast that leads to it goes.
+    pub fn setup_seen(&mut self, cx: &mut Context<Self>) {
+        self.setup = false;
+        cx.notify();
+    }
+
+    fn setup(&self, cx: &mut Context<Self>) -> Option<Toast> {
+        let missing = setup::to_ask(cx.replica());
+        if !self.setup || missing.is_empty() {
+            return None;
+        }
+        let detail = format!("Il manque {}.", setup::names(&missing));
+        let later = cx.listener(|this, _: &ClickEvent, _, cx| this.setup_seen(cx));
+        Some(
+            Toast::new("toast-setup", Tone::Signal, "La mise en route n’est pas finie", detail)
+                .child(Button::new("setup-later", "Plus tard").small().quiet().on_click(later))
+                .child(Button::new("setup-open", "Voir").small().on_click(go::go(Target::Setup))),
+        )
     }
 
     fn hear(&mut self, news: &News, cx: &mut Context<Self>) {
@@ -60,6 +85,7 @@ impl Toasts {
             }
             News::Loaded | News::Touch(Touch::Shell) => {
                 self.welcome(cx);
+                self.setup |= setup::ask_now(cx);
                 cx.notify();
             }
             _ => {}
@@ -218,7 +244,9 @@ impl Render for Toasts {
             .cloned()
             .collect();
         decisions.sort_by_key(|decision| std::cmp::Reverse(decision.created_at));
-        let toasts: Vec<_> = decisions.iter().filter_map(|decision| self.card(decision, cx)).take(MAX).collect();
+        let setup = self.setup(cx).map(IntoElement::into_any_element);
+        let cards = decisions.iter().filter_map(|decision| self.card(decision, cx));
+        let toasts: Vec<_> = setup.into_iter().chain(cards).take(MAX).collect();
         let notices: Vec<_> = self
             .notices
             .iter()

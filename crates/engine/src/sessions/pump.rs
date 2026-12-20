@@ -4,7 +4,7 @@ use super::{Slot, alone};
 use crate::{Shared, blocking};
 use claude::{Answer, Event, MessageState};
 use context::{Session as Started, SessionServer};
-use core_logic::{ClaudeFact, SessionFacts};
+use core_logic::{AgentFact, SessionFacts};
 use protocol::*;
 use std::{
     pin::Pin,
@@ -90,12 +90,12 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
                 inner.lost = false;
             }
             let model = Some(ready.model).filter(|model| !model.is_empty());
-            tell(ClaudeFact::Ready(SessionFacts { session: ready.session, model }));
+            tell(AgentFact::Ready(SessionFacts { session: ready.session, model }));
         }
         Event::TurnStart { messages } => {
             slot.inner().working = true;
             if messages.is_empty() {
-                tell(ClaudeFact::Woke);
+                tell(AgentFact::Woke);
             }
             for id in messages {
                 slot.take(engine, &id);
@@ -111,14 +111,14 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
         }
         Event::Text { text, parent: None } => {
             let turn = turn_now(engine, slot);
-            tell(ClaudeFact::Text { text, parent: None });
+            tell(AgentFact::Text { text, parent: None });
             if let Some(turn) = turn {
                 engine.brain.live(Live::TextDone { thread: slot.thread.clone(), turn });
             }
         }
-        Event::Thinking { text, parent } if !text.trim().is_empty() => tell(ClaudeFact::Thinking { text, parent }),
+        Event::Thinking { text, parent } if !text.trim().is_empty() => tell(AgentFact::Thinking { text, parent }),
         // A subagent has no live text: its finished blocks are enough to read it.
-        Event::Text { text, parent: Some(parent) } => tell(ClaudeFact::Text { text, parent: Some(parent) }),
+        Event::Text { text, parent: Some(parent) } => tell(AgentFact::Text { text, parent: Some(parent) }),
         Event::TextDelta { .. } | Event::Thinking { .. } => {}
         Event::ToolStart(start) => {
             let cause = {
@@ -127,7 +127,7 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
                 (start.verb == ToolVerb::Skill).then(|| inner.tracker.skill(&start.target))
             };
             let call = start.call.clone();
-            tell(ClaudeFact::ToolStart {
+            tell(AgentFact::ToolStart {
                 call: start.call,
                 name: start.name,
                 verb: start.verb,
@@ -136,20 +136,20 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
                 parent: start.parent,
             });
             if let Some(Cause::Named { by }) = cause {
-                tell(ClaudeFact::SkillCause { call, cause: by });
+                tell(AgentFact::SkillCause { call, cause: by });
             }
         }
         Event::ToolEnd(end) => {
             let output = keep(engine, end.output).await;
-            tell(ClaudeFact::ToolEnd { call: end.call, output, state: end.state });
+            tell(AgentFact::ToolEnd { call: end.call, output, state: end.state });
         }
-        Event::Backgrounded { call } => tell(ClaudeFact::Backgrounded { call }),
+        Event::Backgrounded { call } => tell(AgentFact::Backgrounded { call }),
         Event::TaskEnd { call, state, summary } => {
-            tell(ClaudeFact::TaskEnd { call, state, summary: Blob::inline(summary) });
+            tell(AgentFact::TaskEnd { call, state, summary: Blob::inline(summary) });
         }
         Event::Permission(permission) => {
             slot.inner().asks.insert(permission.call.clone(), permission.id);
-            tell(ClaudeFact::Permission {
+            tell(AgentFact::Permission {
                 call: permission.call,
                 tool: permission.tool,
                 verb: permission.verb,
@@ -163,7 +163,7 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
             let call = inner.asks.iter().find(|(_, ask)| **ask == id).map(|(call, _)| call.clone());
             if let Some(call) = call {
                 inner.asks.remove(&call);
-                tell(ClaudeFact::PermissionWithdrawn { call });
+                tell(AgentFact::PermissionWithdrawn { call });
             }
         }
         Event::TurnEnd(end) => {
@@ -176,19 +176,20 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
                 inner.sent.retain(|sent| !end.messages.contains(&sent.id));
             }
             let alone = end.alone && end.messages.is_empty();
-            tell(ClaudeFact::TurnEnd { usage: end.usage, stopped: end.interrupted, error: end.error, alone });
+            let (usage, stopped, error, reply) = (end.usage, end.interrupted, end.error, end.reply);
+            tell(AgentFact::TurnEnd { usage, stopped, error, alone, reply });
             slot.save_tracker();
             tokio::spawn(alone::refresh_limits(engine.clone()));
         }
         Event::Limits(limits) => engine.show_limits(limits),
-        Event::ContextFill(fill) => tell(ClaudeFact::Fill(fill)),
+        Event::ContextFill(fill) => tell(AgentFact::Fill(fill)),
         Event::Background { tasks } => {
             let mut inner = slot.inner();
             inner.background = !tasks.is_empty();
             inner.last_used = Instant::now();
         }
         Event::Notice { kind, text } => notice(engine, slot, &kind, text),
-        Event::Unknown { kind, json } => tell(ClaudeFact::Unknown { kind, json }),
+        Event::Unknown { kind, json } => tell(AgentFact::Unknown { kind, json }),
         Event::Exited(exited) => ended(engine, slot, exited),
     }
 }
@@ -217,12 +218,16 @@ fn notice(engine: &Shared, slot: &Slot, kind: &str, text: String) {
     match kind {
         "compact_boundary" => slot.inner().tracker.compacted(),
         // The answer to a command such as `/cost`.
-        "local_command_output" | "informational" => slot.tell(engine, ClaudeFact::Text { text, parent: None }),
+        "local_command_output" | "informational" => slot.tell(engine, AgentFact::Text { text, parent: None }),
         "api_retry" => tracing::info!(text, "Claude Code tries again"),
         "auth_status" => {
+            tracing::error!(code = "session.auth", part = kind, "Claude Code asks for a login");
             engine.trouble(Some(slot.thread.clone()), Refusal::new(RefusalCode::NotConfigured, text));
         }
-        _ => engine.trouble(Some(slot.thread.clone()), Refusal::new(RefusalCode::Failed, text)),
+        _ => {
+            tracing::error!(code = "session.notice", part = kind, "Claude Code tells a problem");
+            engine.trouble(Some(slot.thread.clone()), Refusal::new(RefusalCode::Failed, text));
+        }
     }
 }
 
@@ -239,6 +244,7 @@ fn ended(engine: &Shared, slot: &Arc<Slot>, exited: claude::Exited) {
     if exited.cause.as_deref() == Some(NO_CONVERSATION) {
         slot.inner().lost = true;
         let detail = "Claude Code does not have this conversation any more. It starts a new one";
+        tracing::error!(code = "session.lost", "Claude Code lost the conversation of a thread");
         engine.trouble(Some(slot.thread.clone()), Refusal::new(RefusalCode::NotFound, detail));
         for sent in sent {
             tokio::spawn(again(engine.clone(), slot.thread.clone(), sent.turn));
@@ -250,7 +256,7 @@ fn ended(engine: &Shared, slot: &Arc<Slot>, exited: claude::Exited) {
     }
     let code = exited.code.filter(|_| !stopping);
     let detail = [exited.cause.unwrap_or_default(), exited.stderr].join("\n").trim().to_string();
-    slot.tell(engine, ClaudeFact::Exited { code, detail, memory: exited.memory });
+    slot.tell(engine, AgentFact::Exited { code, detail, memory: exited.memory });
 }
 
 /// The type is written here because `prompt` starts a pump and a pump can call `prompt`.

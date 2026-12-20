@@ -1,43 +1,52 @@
-//! The files of a pull request, in the order of the diff.
+//! The files of a pull request in the tree of their folders. A folder with one folder in it shares its line.
 
-use crate::{panel::diff::File, words};
+use crate::{
+    panel::diff::{File, change_of},
+    words,
+};
 use gpui_kit::accesskit::Role;
+use protocol::{FileDiff, FileStatus};
 use std::{
-    collections::{HashMap, HashSet},
+    cmp::Ordering,
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 use ui::prelude::*;
 
+const INDENT: f32 = 12.;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub path: SharedString,
-    /// The name, with its folder if another file has the same one.
     pub name: SharedString,
-    /// The folder that the name leaves out.
-    pub folder: SharedString,
+    pub status: FileStatus,
     pub added: u32,
     pub removed: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Row {
-    Messages,
-    File(usize),
+    /// The path of the folder, and the part of it that the line shows.
+    Folder {
+        path: SharedString,
+        name: SharedString,
+        depth: usize,
+    },
+    File {
+        entry: usize,
+        depth: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Pick {
-    Messages,
-    File(SharedString),
-}
+pub struct Pick(pub SharedString);
 
 pub struct FilesView {
     entries: Vec<Entry>,
-    /// The number of messages that wait. `None` without a review.
-    messages: Option<usize>,
     notes: HashMap<SharedString, usize>,
     read: HashSet<SharedString>,
-    picked: Pick,
+    closed: HashSet<SharedString>,
+    picked: Option<SharedString>,
     rows: Vec<Row>,
     list: ListState,
     focus: FocusHandle,
@@ -46,50 +55,88 @@ pub struct FilesView {
 impl EventEmitter<Pick> for FilesView {}
 
 pub fn entries(files: &[Arc<File>]) -> Vec<Entry> {
-    let names = names(&files.iter().map(|file| file.path.as_ref()).collect::<Vec<_>>());
-    let entry = |(file, name): (&Arc<File>, String)| Entry {
+    let entry = |file: &Arc<File>| Entry {
         path: file.path.clone(),
-        folder: file.path[..file.path.len() - name.len()].trim_end_matches('/').to_string().into(),
-        name: name.into(),
+        name: file.path.rsplit('/').next().unwrap_or_default().to_string().into(),
+        status: file.status,
         added: file.added,
         removed: file.removed,
     };
-    files.iter().zip(names).map(entry).collect()
+    files.iter().map(entry).collect()
 }
 
-/// The shortest name of each file that no other file has.
-fn names(paths: &[&str]) -> Vec<String> {
-    let end = |path: &str, parts: usize| {
-        let start = path.rmatch_indices('/').nth(parts - 1).map_or(0, |(at, _)| at + 1);
-        path[start..].to_string()
-    };
-    let mut names: Vec<_> = paths.iter().map(|path| end(path, 1)).collect();
-    for parts in 2..=4 {
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        for name in &names {
-            *counts.entry(name.clone()).or_default() += 1;
-        }
-        for (name, path) in names.iter_mut().zip(paths) {
-            if counts.get(name).is_some_and(|count| *count > 1) {
-                *name = end(path, parts);
+/// The order of the tree: in each folder, the folders first, then the files, each by name.
+pub fn tree_order(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.split('/').peekable(), b.split('/').peekable());
+    loop {
+        match (a.next(), b.next()) {
+            (Some(x), Some(y)) => {
+                let (x_dir, y_dir) = (a.peek().is_some(), b.peek().is_some());
+                let order = y_dir.cmp(&x_dir).then_with(|| x.cmp(y));
+                if order != Ordering::Equal {
+                    return order;
+                }
             }
+            (x, y) => return x.is_some().cmp(&y.is_some()),
         }
     }
-    names
 }
 
-fn rows(entries: &[Entry], has_messages: bool) -> Vec<Row> {
-    has_messages.then_some(Row::Messages).into_iter().chain((0..entries.len()).map(Row::File)).collect()
+/// The files of a diff in the order of the tree, so the list and the tree read the same way.
+pub fn sorted(mut files: Vec<FileDiff>) -> Vec<FileDiff> {
+    files.sort_by(|a, b| tree_order(&a.path, &b.path));
+    files
+}
+
+#[derive(Default)]
+struct Folder<'a> {
+    folders: BTreeMap<&'a str, Folder<'a>>,
+    files: Vec<usize>,
+}
+
+/// The lines of the tree. The entries come in the order of the tree.
+fn rows(entries: &[Entry], closed: &HashSet<SharedString>) -> Vec<Row> {
+    let mut root = Folder::default();
+    for (index, entry) in entries.iter().enumerate() {
+        let mut folder = &mut root;
+        let mut parts: Vec<&str> = entry.path.split('/').collect();
+        parts.pop();
+        for part in parts {
+            folder = folder.folders.entry(part).or_default();
+        }
+        folder.files.push(index);
+    }
+    let mut rows = Vec::new();
+    walk(&root, "", 0, closed, &mut rows);
+    rows
+}
+
+fn walk(folder: &Folder, path: &str, depth: usize, closed: &HashSet<SharedString>, rows: &mut Vec<Row>) {
+    for (name, mut inner) in &folder.folders {
+        let mut name = name.to_string();
+        while inner.files.is_empty() && inner.folders.len() == 1 {
+            let Some((next, below)) = inner.folders.iter().next() else { break };
+            name = format!("{name}/{next}");
+            inner = below;
+        }
+        let full = if path.is_empty() { name.clone() } else { format!("{path}/{name}") };
+        let full = SharedString::from(full);
+        rows.push(Row::Folder { path: full.clone(), name: name.into(), depth });
+        if !closed.contains(&full) {
+            walk(inner, &full, depth + 1, closed, rows);
+        }
+    }
+    rows.extend(folder.files.iter().map(|entry| Row::File { entry: *entry, depth }));
 }
 
 impl FilesView {
     pub fn new(cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
             entries: Vec::new(),
-            messages: None,
             notes: HashMap::new(),
             read: HashSet::new(),
-            picked: Pick::Messages,
+            closed: HashSet::new(),
+            picked: None,
             rows: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             focus: cx.focus_handle(),
@@ -103,23 +150,22 @@ impl FilesView {
 
     pub fn set_marks(
         &mut self,
-        messages: Option<usize>,
         notes: HashMap<SharedString, usize>,
         read: HashSet<SharedString>,
         cx: &mut Context<Self>,
     ) {
-        if (self.messages, &self.notes, &self.read) != (messages, &notes, &read) {
-            (self.messages, self.notes, self.read) = (messages, notes, read);
-            self.refresh(cx);
+        if (&self.notes, &self.read) != (&notes, &read) {
+            (self.notes, self.read) = (notes, read);
+            cx.notify();
         }
     }
 
-    /// Shows which part of the diff is on screen.
-    pub fn set_picked(&mut self, picked: Pick, cx: &mut Context<Self>) {
-        if self.picked == picked {
+    /// Shows which file of the diff is on screen.
+    pub fn set_picked(&mut self, path: SharedString, cx: &mut Context<Self>) {
+        if self.picked.as_ref() == Some(&path) {
             return;
         }
-        self.picked = picked;
+        self.picked = Some(path);
         if let Some(row) = self.picked_row() {
             self.list.scroll_to_reveal_item(row);
         }
@@ -127,7 +173,7 @@ impl FilesView {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let rows = rows(&self.entries, self.messages.is_some());
+        let rows = rows(&self.entries, &self.closed);
         if rows != self.rows {
             let same = self.rows.iter().zip(&rows).take_while(|(a, b)| a == b).count();
             self.list.splice(same..self.rows.len(), rows.len() - same);
@@ -136,111 +182,116 @@ impl FilesView {
         cx.notify();
     }
 
-    fn pick_of(&self, row: Row) -> Option<Pick> {
+    fn path_of(&self, row: &Row) -> Option<SharedString> {
         match row {
-            Row::Messages => Some(Pick::Messages),
-            Row::File(index) => self.entries.get(index).map(|entry| Pick::File(entry.path.clone())),
+            Row::File { entry, .. } => self.entries.get(*entry).map(|entry| entry.path.clone()),
+            Row::Folder { .. } => None,
         }
     }
 
     fn picked_row(&self) -> Option<usize> {
-        self.rows.iter().position(|row| self.pick_of(*row).as_ref() == Some(&self.picked))
+        self.rows.iter().position(|row| self.path_of(row).is_some() && self.path_of(row) == self.picked)
     }
 
-    fn pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
-        self.set_picked(pick.clone(), cx);
-        cx.emit(pick);
+    fn pick(&mut self, path: SharedString, cx: &mut Context<Self>) {
+        self.set_picked(path.clone(), cx);
+        cx.emit(Pick(path));
     }
 
+    fn toggle(&mut self, path: SharedString, cx: &mut Context<Self>) {
+        if !self.closed.remove(&path) {
+            self.closed.insert(path);
+        }
+        self.refresh(cx);
+    }
+
+    /// The keyboard goes from file to file. A click opens or closes a folder.
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let here = self.picked_row();
-        let row = match event.keystroke.key.as_str() {
-            "down" => self.rows.get(here.map_or(0, |row| row + 1)),
-            "up" => here.and_then(|row| row.checked_sub(1)).and_then(|row| self.rows.get(row)),
-            "home" => self.rows.first(),
-            "end" => self.rows.last(),
+        let files: Vec<SharedString> = self.rows.iter().filter_map(|row| self.path_of(row)).collect();
+        let here = self.picked.as_ref().and_then(|picked| files.iter().position(|path| path == picked));
+        let path = match event.keystroke.key.as_str() {
+            "down" => files.get(here.map_or(0, |at| at + 1)),
+            "up" => here.and_then(|at| at.checked_sub(1)).and_then(|at| files.get(at)),
+            "home" => files.first(),
+            "end" => files.last(),
             _ => return,
         };
         cx.stop_propagation();
-        if let Some(pick) = row.and_then(|row| self.pick_of(*row)) {
-            self.pick(pick, cx);
+        if let Some(path) = path.cloned() {
+            self.pick(path, cx);
         }
     }
 
     fn row(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(row) = self.rows.get(index).copied() else { return div().into_any_element() };
-        div().w_full().px(px(6.)).child(self.content(index, row, cx)).into_any_element()
+        let Some(row) = self.rows.get(index).cloned() else { return gpui_kit::Empty.into_any_element() };
+        let content = match row {
+            Row::Folder { path, name, depth } => self.folder(index, path, name, depth, cx),
+            Row::File { entry, depth } => self.file(index, entry, depth, cx),
+        };
+        div().w_full().px(px(6.)).child(content).into_any_element()
     }
 
-    fn content(&self, index: usize, row: Row, cx: &mut Context<Self>) -> AnyElement {
-        match row {
-            Row::Messages => {
-                let c = *cx.colors();
-                let on = self.picked == Pick::Messages;
-                let count = self.messages.unwrap_or_default();
-                self.line(index, on, "Messages".into(), cx)
-                    .text_color(c.text)
-                    .child(icon(Icon::Message).size(px(size::ICON_SMALL)).flex_none())
-                    .child(div().fill().truncate().child("Messages"))
-                    .child(div().flex_none().type_small().text_color(c.text_faint).child(count.to_string()))
-                    .test_support()
-                    .into_any_element()
-            }
-            Row::File(file) => self.file(index, file, cx),
-        }
-    }
-
-    fn line(&self, index: usize, on: bool, name: SharedString, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn line(&self, index: usize, depth: usize, cx: &App) -> Stateful<Div> {
         let c = *cx.colors();
-        let pick = self.rows.get(index).and_then(|row| self.pick_of(*row));
         div()
-            .id(("file", index))
-            .role(Role::ListItem)
-            .aria_label(name)
-            .aria_selected(on)
+            .id(("tree", index))
+            .role(Role::TreeItem)
             .row()
-            .gap(px(8.))
+            .gap(px(6.))
             .h(px(size::NAV_ROW))
-            .px(px(8.))
+            .pl(px(8. + INDENT * depth as f32))
+            .pr(px(8.))
             .rounded(px(size::RADIUS))
             .cursor_pointer()
-            .when_else(on, |el| el.bg(c.active), |el| el.hover(move |s| s.bg(c.hover)))
-            .when_some(pick, |el, pick| {
-                el.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick(pick.clone(), cx)))
-            })
+            .hover(move |s| s.bg(c.hover))
     }
 
-    fn file(&self, index: usize, file: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(entry) = self.entries.get(file) else { return div().into_any_element() };
+    fn folder(
+        &self,
+        index: usize,
+        path: SharedString,
+        name: SharedString,
+        depth: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = *cx.colors();
-        let on = self.picked == Pick::File(entry.path.clone());
+        let open = !self.closed.contains(&path);
+        let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
+        self.line(index, depth, cx)
+            .aria_label(format!("{name}, {}", if open { "ouvert" } else { "fermé" }))
+            .text_color(c.text_soft)
+            .child(icon(chevron).size(px(size::ICON_SMALL)).text_color(c.text_faint))
+            .child(div().fill().truncate().child(name))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle(path.clone(), cx)))
+            .test_support()
+            .into_any_element()
+    }
+
+    fn file(&self, index: usize, entry: usize, depth: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(entry) = self.entries.get(entry) else { return gpui_kit::Empty.into_any_element() };
+        let c = *cx.colors();
+        let on = self.picked.as_ref() == Some(&entry.path);
         let notes = self.notes.get(&entry.path).copied().unwrap_or_default();
         let is_read = self.read.contains(&entry.path);
-        let color = match (on || notes > 0, is_read) {
+        let color = match (on, is_read) {
             (true, _) => c.text,
             (false, false) => c.text_soft,
             (false, true) => c.text_faint,
         };
-        self.line(index, on, entry.path.clone(), cx)
+        let path = entry.path.clone();
+        self.line(index, depth, cx)
+            .aria_label(entry.path.clone())
+            .aria_selected(on)
+            .when(on, |el| el.bg(c.active))
             .text_color(color)
+            .child(ChangeLetter::new(change_of(entry.status)))
             .child(
                 div()
-                    .row()
                     .fill()
-                    .gap(px(5.))
-                    .child(div().flex_none().max_w_full().truncate().child(entry.name.clone()))
-                    .when(!entry.folder.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .type_small()
-                                .text_color(c.text_faint)
-                                .child(entry.folder.clone()),
-                        )
-                    }),
+                    .truncate()
+                    .when(entry.status == FileStatus::Deleted, |el| el.line_through())
+                    .child(entry.name.clone()),
             )
-            .when(is_read, |el| el.child(icon(Icon::Check).size(px(12.)).flex_none().text_color(c.text_faint)))
             .when(notes > 0, |el| {
                 el.child(
                     div()
@@ -253,8 +304,10 @@ impl FilesView {
                         .child(notes.to_string()),
                 )
             })
+            .when(is_read, |el| el.child(icon(Icon::Check).size(px(12.)).flex_none().text_color(c.text_faint)))
             .child(lines(entry.added, entry.removed, cx))
             .tooltip(tip(entry.path.clone()))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick(path.clone(), cx)))
             .test_support()
             .into_any_element()
     }
@@ -286,7 +339,7 @@ impl Render for FilesView {
         div()
             .id("files")
             .test_support()
-            .role(Role::List)
+            .role(Role::Tree)
             .aria_label("Fichiers de la PR")
             .track_focus(&self.focus)
             .tab_index(0)
@@ -295,7 +348,7 @@ impl Render for FilesView {
             .border_1()
             .border_color(c.line.opacity(0.))
             .focus_visible(move |s| s.border_color(c.link))
-            .child(list(self.list.clone(), item).size_full().pt(px(7.)).pb(px(8.)))
+            .child(list(self.list.clone(), item).size_full().pt(px(8.)).pb(px(8.)))
     }
 }
 
@@ -305,20 +358,36 @@ mod tests {
     use std::prelude::v1::test;
 
     fn entry(path: &str) -> Entry {
-        Entry { path: path.to_string().into(), name: path.to_string().into(), folder: "".into(), added: 1, removed: 0 }
+        let name = path.rsplit('/').next().unwrap_or_default().to_string();
+        Entry { path: path.to_string().into(), name: name.into(), status: FileStatus::Modified, added: 1, removed: 0 }
+    }
+
+    fn shown(rows: &[Row], entries: &[Entry]) -> Vec<String> {
+        let line = |row: &Row| match row {
+            Row::Folder { name, depth, .. } => format!("{}{name}/", "  ".repeat(*depth)),
+            Row::File { entry, depth } => format!("{}{}", "  ".repeat(*depth), entries[*entry].name),
+        };
+        rows.iter().map(line).collect()
     }
 
     #[test]
-    fn two_files_with_the_same_name_show_their_folder() {
-        let paths = ["a/index.ts", "b/index.ts", "c/x/mod.rs", "d/x/mod.rs", "lib.rs"];
-        assert_eq!(names(&paths), ["a/index.ts", "b/index.ts", "c/x/mod.rs", "d/x/mod.rs", "lib.rs"]);
-        assert_eq!(names(&["src/a.py", "src/b.py"]), ["a.py", "b.py"]);
+    fn the_folders_come_before_the_files_and_a_lone_folder_shares_its_line() {
+        let mut paths =
+            vec!["README.md", "pages/store.py", "crates/window/src/main.rs", "pages/split/a.py", "pages/b.py"];
+        paths.sort_by(|a, b| tree_order(a, b));
+        let order = ["crates/window/src/main.rs", "pages/split/a.py", "pages/b.py", "pages/store.py", "README.md"];
+        assert_eq!(paths, order);
+        let entries: Vec<Entry> = paths.iter().map(|path| entry(path)).collect();
+        let tree = shown(&rows(&entries, &HashSet::new()), &entries);
+        let lines =
+            ["crates/window/src/", "  main.rs", "pages/", "  split/", "    a.py", "  b.py", "  store.py", "README.md"];
+        assert_eq!(tree, lines);
     }
 
     #[test]
-    fn every_file_shows_in_the_order_of_the_diff() {
-        let entries = [entry("a.py"), entry("tests/test_a.py"), entry("README.md")];
-        assert_eq!(rows(&entries, true), [Row::Messages, Row::File(0), Row::File(1), Row::File(2)]);
-        assert_eq!(rows(&entries, false), [Row::File(0), Row::File(1), Row::File(2)]);
+    fn a_closed_folder_hides_what_it_holds() {
+        let entries = [entry("pages/split.py"), entry("pages/store.py"), entry("tests/test_split.py")];
+        let closed = HashSet::from([SharedString::from("pages")]);
+        assert_eq!(shown(&rows(&entries, &closed), &entries), ["pages/", "tests/", "  test_split.py"]);
     }
 }

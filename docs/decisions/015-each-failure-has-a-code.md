@@ -1,7 +1,8 @@
 # Each failure has a code
 
-Decided on 2026-12-17. Built: a message that the engine does not send keeps its refusal and its code. Not built
-yet: the other failures.
+Decided on 2026-12-17. Built: each failure that the user sees logs an error with a code. The `part` field adds the
+case, such as the kind of the effect or the code of the refusal. The study of a fault says if the code of the app is
+wrong.
 
 ## Context
 
@@ -25,4 +26,5 @@ language server call never reaches the Faults page or the maintainer.
 
 ## Result
 
-The maintainer sees each failed effect with its code and its place in the code.
+The maintainer sees each failed effect with its code and its place in the code. A failure with its cause outside the app,
+such as a folder that moved, goes to its own group on the Faults page, with what the user can do.

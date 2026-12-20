@@ -1,6 +1,6 @@
 //! The bar at the bottom: what is ready, the verdict and the only button that sends all.
 
-use super::{PullPanel, is_ready};
+use super::{PullPanel, View, comments::Filter, is_ready};
 use crate::client::Ask as _;
 use protocol::{Command, MessageKind, MessageState, Pull, SendState, Verdict};
 use ui::prelude::*;
@@ -86,9 +86,9 @@ impl PullPanel {
             (ready, _) => format!("{ready} messages prêts"),
         };
         let write = cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.chosen = true;
-            this.show_messages(cx);
-            this.mark_files(cx.replica().pulls[&this.pull].review.read.iter().map(|p| p.clone().into()).collect(), cx);
+            this.general_open = true;
+            this.filter = Filter::All;
+            this.set_view(View::Comments, window, cx);
             this.general.focus_handle(cx).focus(window, cx);
         });
         let can_write = ready == 0 && sent == 0 && !has_general;

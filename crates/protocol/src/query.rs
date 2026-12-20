@@ -31,6 +31,10 @@ pub enum Query {
     RepoStatus {
         repo: RepoId,
     },
+    /// Whether the folder of the repository is gone, and the folders that hold the same repository.
+    MovedRepo {
+        repo: RepoId,
+    },
 
     Tree {
         repo: RepoId,
@@ -42,6 +46,15 @@ pub enum Query {
         rev: Option<String>,
     },
     Changes {
+        thread: ThreadId,
+    },
+    /// The files on the disk against a checkpoint: what its turn changed, and what came after it.
+    ChangesSince {
+        checkpoint: CheckpointId,
+    },
+    /// The files on the disk against the first checkpoint of the thread: all that changed since it started,
+    /// committed or not.
+    AllChanges {
         thread: ThreadId,
     },
     FindFile {
@@ -174,6 +187,7 @@ pub enum Reply {
     Repos(Vec<FoundRepo>),
     Sessions(Vec<PastSession>),
     RepoStatus(RepoStatus),
+    Moved(MovedRepo),
     Tree(Vec<TreeEntry>),
     File(FileText),
     Changes(Vec<RepoChanges>),
@@ -272,6 +286,13 @@ pub struct FoundRepo {
     pub name: String,
     pub path: PathBuf,
     pub last_commit: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MovedRepo {
+    pub missing: bool,
+    /// The folders that hold the same history, found where the app looks for repositories.
+    pub candidates: Vec<FoundRepo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

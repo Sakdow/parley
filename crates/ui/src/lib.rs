@@ -19,7 +19,7 @@ mod tokens;
 pub use assets::{Assets, Icon};
 pub use parts::*;
 pub use style::{Fonts, Layout, Type};
-pub use tokens::{Design, Look, Palette, Tokens, parse_color, size};
+pub use tokens::{Design, Hues, Look, Palette, Tokens, parse_color, size};
 
 /// The name that the user sees.
 pub const PRODUCT: &str = "Parley";
@@ -52,11 +52,13 @@ impl Edition {
 /// All that a screen needs. The names of the design system win over those of the toolkit.
 pub mod prelude {
     pub use crate::{
-        Banner, Button, CopyButton, Dot, Edition, Empty, Field, Icon, Layout, Look, Mark, Menu, Meter, Place, Row,
-        Segmented, Switch, Tab, Tabs, Toast, Tokens, Tone, Type, Waves, Wordmark, card_rows, code_editor, command_line,
-        detail_area, dev_badge, fact, fact_group, fact_line, floating, floating_at, icon, key_hint, markdown, motion,
-        page_body, page_column, page_line, page_link, page_marks, page_section, page_title, prose, section_title, size,
-        text_area, tip, two_lines,
+        Avatar, Banner, Button, ChangeBlock, ChangeLetter, ChangedFile, CopyButton, Dot, Edition, Empty, Field,
+        FileChange, Icon, Layout, LiveStrip, Look, Mark, Menu, Meter, OutputBlock, Place, PlanList, PlanMark,
+        QueuedMessage, RepoMark, Row, Segmented, StatusLine, StepCard, Switch, Tab, Tabs, Tag, Toast, Tokens, Tone,
+        Type, Waves, Wordmark, card_rows, code_editor, command_line, detail_area, dev_badge, fact, fact_group,
+        fact_line, floating, floating_at, icon, key_hint, line_counts, markdown, motion, page_body, page_column,
+        page_line, page_link, page_marks, page_section, page_title, prose, section_title, shown_lines, size, text_area,
+        tip, two_lines,
     };
     pub use gpui_kit::prelude::FluentBuilder;
     // The toolkit has a `test` attribute too, and it hides the usual one.
@@ -69,6 +71,7 @@ use gpui_kit::App;
 /// Installs the fonts, the components and the colors. Each process and each test calls it one time.
 pub fn init(look: Look, cx: &mut App) -> anyhow::Result<()> {
     gpui_kit::init(cx);
+    code::context::install(cx);
     gpui_kit::component::set_locale("fr");
     cx.text_system().add_fonts(assets::fonts())?;
     look.apply(cx);

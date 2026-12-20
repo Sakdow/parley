@@ -108,6 +108,7 @@ struct Item {
     key: Option<SharedString>,
     checked: bool,
     is_apart: bool,
+    is_disabled: bool,
     on_click: OnClick,
 }
 
@@ -149,6 +150,7 @@ impl Menu {
             key: None,
             checked: false,
             is_apart: false,
+            is_disabled: false,
             on_click: Rc::new(on_click),
         });
         self
@@ -176,6 +178,11 @@ impl Menu {
 
     pub fn checked(self, checked: bool) -> Self {
         self.last(|item| item.checked = checked)
+    }
+
+    /// The last item shows and does nothing. Its detail says why.
+    pub fn disabled(self, disabled: bool) -> Self {
+        self.last(|item| item.is_disabled = disabled)
     }
 
     /// The last item starts a group.
@@ -239,6 +246,7 @@ impl RenderOnce for Menu {
                 }),
             )
             .children(self.items.into_iter().enumerate().map(|(index, item)| {
+                let off = item.is_disabled;
                 let row = div()
                     .id(ElementId::NamedInteger(self.id.clone(), index as u64))
                     .test_support()
@@ -252,8 +260,11 @@ impl RenderOnce for Menu {
                     .px(px(8.))
                     .py(px(5.))
                     .rounded(px(size::RADIUS))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(c.hover))
+                    .when_else(
+                        off,
+                        |el| el.text_color(c.text_faint),
+                        |el| el.cursor_pointer().hover(move |s| s.bg(c.hover)),
+                    )
                     .focus_visible(move |s| s.bg(c.hover))
                     .children(item.icon.map(|i| icon(i).mt(px(2.)).text_color(c.text_faint)))
                     .child(
@@ -269,7 +280,7 @@ impl RenderOnce for Menu {
                             div().size(px(size::ICON)).mt(px(2.)).when(item.checked, |el| el.child(icon(Icon::Check))),
                         )
                     })
-                    .on_click(move |event, window, cx| (item.on_click)(event, window, cx));
+                    .when(!off, |el| el.on_click(move |event, window, cx| (item.on_click)(event, window, cx)));
                 div().when(item.is_apart, |el| el.mt(px(4.)).pt(px(4.)).border_t_1().border_color(c.line)).child(row)
             }))
             .children(self.footer.map(|f| div().mt(px(4.)).pt(px(4.)).border_t_1().border_color(c.line).child(f)))

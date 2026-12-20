@@ -1,5 +1,5 @@
 use crate::sandbox::{Sandbox, strings};
-use git::Error;
+use git::{Error, Git};
 
 #[test]
 fn a_commit_takes_only_the_given_files() {
@@ -110,6 +110,27 @@ fn a_commit_without_a_message_a_change_or_an_author_is_refused() {
     work.run(&["config", "user.name", ""]);
     let error = work.repo.commit(&strings(&["a.txt"]), "fix").unwrap_err();
     assert!(matches!(error, Error::NoIdentity), "{error}");
+}
+
+#[test]
+fn the_identity_of_the_user_serves_the_repositories_without_their_own() {
+    let home = tempfile::tempdir().unwrap();
+    let env = [
+        ("HOME", home.path().to_path_buf()),
+        ("XDG_CONFIG_HOME", home.path().join("xdg")),
+        ("GIT_CONFIG_GLOBAL", home.path().join("config")),
+        ("GIT_CONFIG_NOSYSTEM", "1".into()),
+    ];
+    let git = Git::with_env(env);
+    assert!(git.version().is_some_and(|version| version.starts_with('2')));
+    assert_eq!(git.identity().unwrap(), None);
+    git.set_identity("Ada Lovelace", "ada@forge.test").unwrap();
+    assert_eq!(git.identity().unwrap().as_deref(), Some("Ada Lovelace <ada@forge.test>"));
+
+    let sandbox = Sandbox::new();
+    let work = sandbox.repo("work");
+    work.run(&["config", "user.name", "Own Name"]);
+    assert_eq!(work.repo.identity().unwrap().as_deref(), Some("Own Name <test@forge.test>"));
 }
 
 #[test]

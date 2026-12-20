@@ -105,19 +105,20 @@ impl Deliver {
                 .child(Button::new("again", "Livrer à nouveau").quiet().on_click(again))
                 .children(open_pull.map(Button::primary));
         };
-        let (title, reason) = words::step(step, cx.replica());
-        let checks = step.kind == DeliveryKind::Follow;
-        let text = if checks {
-            format!("La CI de la PR échoue : {reason}. Trouve la cause et corrige-la, sans commit.")
-        } else {
-            format!("La livraison s’est arrêtée à l’étape « {title} ». Trouve la cause, sans push : {reason}")
-        };
-        let ask = cx.listener(move |this, _: &ClickEvent, _, cx| this.ask_claude(text.clone(), cx));
-        if checks {
-            return footer("La PR est ouverte", cx)
-                .children(open_pull)
-                .child(Button::new("ask", "Corriger").primary().on_click(ask));
+        if step.kind == DeliveryKind::Follow {
+            let replica = cx.replica();
+            let opened = delivery.steps.iter().find(|one| one.kind == DeliveryKind::Pull && one.repo == step.repo);
+            let known = opened.and_then(|opened| replica.pulls.values().find(|pull| pull.url == opened.detail));
+            let fix = known.map(|known| {
+                let pull = known.id.clone();
+                let fix = cx.listener(move |this, _: &ClickEvent, _, cx| this.fix_checks(pull.clone(), cx));
+                Button::new("ask", "Corriger").primary().on_click(fix)
+            });
+            return footer("La PR est ouverte", cx).children(open_pull).children(fix);
         }
+        let (title, reason) = words::step(step, cx.replica());
+        let text = format!("La livraison s’est arrêtée à l’étape « {title} ». Trouve la cause, sans push : {reason}");
+        let ask = cx.listener(move |this, _: &ClickEvent, _, cx| this.ask_claude(text.clone(), cx));
         footer("Le reste n’est pas parti", cx)
             .child(Button::new("ask", "Demander à Claude").on_click(ask))
             .child(Button::new("again", "Reprendre").primary().on_click(again))

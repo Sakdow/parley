@@ -112,11 +112,16 @@ impl WelcomePage {
         let new = cx.replica().workspaces.keys().find(|id| !self.known.contains(id)).cloned();
         let Some(workspace) = new.filter(|_| self.waiting) else { return cx.notify() };
         self.waiting = false;
+        let first = cx.replica().workspaces.len() == 1;
         self.known.insert(workspace.clone());
         for path in std::mem::take(&mut self.picked) {
             cx.command(Command::AddRepo { workspace: workspace.clone(), path });
         }
         window.dispatch_action(Box::new(go::Go(Target::Workspace(Some(workspace)))), cx);
+        // The first start goes on with the rest of what the app needs.
+        if first {
+            window.dispatch_action(Box::new(go::Go(Target::Setup)), cx);
+        }
     }
 
     fn repos(&self, cx: &mut Context<Self>) -> AnyElement {

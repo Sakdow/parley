@@ -3,6 +3,8 @@ use protocol::*;
 
 const CHANGES: &str = include_str!("../assets/changes.diff");
 const PULL: &str = include_str!("../assets/pull.diff");
+/// The test that a turn of the bug committed.
+const COMMITTED: &str = "--- a/search/db.test.ts\n+++ b/search/db.test.ts\n@@ -12,3 +12,8 @@ describe('fetchPages', () => {\n   it('reads the pages', async () => {\n     expect(await fetchPages(client, ['a'])).toHaveLength(1);\n   });\n+\n+  it('keeps the whole text of a page', async () => {\n+    const pages = await fetchPages(client, ['long']);\n+    expect(pages.get('long')).toHaveLength(4200);\n+  });\n });\n";
 
 impl Demo {
     /// The one of the settings first, then the most used, then those that the app has, then those of the user.
@@ -37,15 +39,55 @@ impl Demo {
         context
     }
 
+    /// The changes of the demo, without the blocks that the user took out.
+    /// Claude changed two files of the bug, and the user one. A commit of the thread holds its first test.
+    fn thread_changes(&self, thread: &ThreadId, all: bool) -> Vec<RepoChanges> {
+        let repo = self.state.threads.get(thread).and_then(|t| t.repos().next()).cloned();
+        let Some(repo) = repo.filter(|_| thread.as_str() == "th_bug") else { return Vec::new() };
+        let mut files = diff::parse(CHANGES);
+        let mut by_claude = vec!["search/db.ts".to_string(), "search/page.ts".to_string()];
+        if all {
+            files.extend(diff::parse(COMMITTED));
+            by_claude.push("search/db.test.ts".into());
+        }
+        vec![RepoChanges { repo, branch: Some("feat/whole-page".into()), files, by_claude }]
+    }
+
+    fn changes_since(&self, id: &CheckpointId) -> Vec<RepoChanges> {
+        let Some(thread) = self.state.checkpoints.get(id).map(|checkpoint| &checkpoint.thread) else {
+            return Vec::new();
+        };
+        let mut notes: Vec<&Turn> = self.state.turns.values().filter(|note| &note.thread == thread).collect();
+        notes.sort_by_key(|note| note.index);
+        let mut out = std::collections::HashMap::new();
+        for note in notes {
+            if let Origin::Restored { checkpoint, block: Some(block), .. } = &note.origin
+                && checkpoint == id
+            {
+                out.insert((block.path.clone(), block.line), !block.back);
+            }
+        }
+        let mut files = diff::parse(CHANGES);
+        for file in &mut files {
+            file.hunks.retain(|hunk| out.get(&(file.path.clone(), hunk.new_start)) != Some(&true));
+            let lines = || file.hunks.iter().flat_map(|hunk| &hunk.lines);
+            let count = |lines: usize| u32::try_from(lines).unwrap_or(u32::MAX);
+            file.added = count(lines().filter(|line| line.old.is_none()).count());
+            file.removed = count(lines().filter(|line| line.new.is_none()).count());
+        }
+        files.retain(|file| !file.hunks.is_empty());
+        vec![RepoChanges { repo: "repo_nodes".into(), branch: None, files, by_claude: Vec::new() }]
+    }
+
     #[expect(clippy::too_many_lines, reason = "one arm for each query")]
     pub(crate) fn answer(&mut self, query: Query) -> Result<Reply, Refusal> {
         Ok(match query {
             Query::Snapshot => Reply::Snapshot(Box::new(self.snapshot())),
-            Query::Thread { thread, .. } => {
+            Query::Thread { thread, before, limit } => {
                 let page = self.pages.get(&thread);
-                let mut page = page
-                    .cloned()
-                    .ok_or_else(|| Refusal::new(RefusalCode::NotFound, format!("thread {thread} does not exist")))?;
+                let page =
+                    page.ok_or_else(|| Refusal::new(RefusalCode::NotFound, format!("thread {thread} does not exist")));
+                let mut page = turns_before(page?, before, limit);
                 page.decisions =
                     self.state.decisions.values().filter(|d| d.thread.as_ref() == Some(&thread)).cloned().collect();
                 let pulls: Vec<_> = page.thread.pulls().cloned().collect();
@@ -60,20 +102,9 @@ impl Demo {
                 let thread = thread.ok_or_else(|| Refusal::new(RefusalCode::NotFound, "no thread opens first"))?;
                 return self.answer(Query::Thread { thread: thread.id.clone(), before: None, limit });
             }
-            Query::Changes { thread } => {
-                let repo = self.state.threads.get(&thread).and_then(|t| t.repos().next()).cloned();
-                let changed = matches!(thread.as_str(), "th_bug");
-                Reply::Changes(
-                    repo.filter(|_| changed)
-                        .map(|repo| RepoChanges {
-                            repo,
-                            branch: Some("feat/whole-page".into()),
-                            files: diff::parse(CHANGES),
-                        })
-                        .into_iter()
-                        .collect(),
-                )
-            }
+            Query::Changes { thread } => Reply::Changes(self.thread_changes(&thread, false)),
+            Query::AllChanges { thread } => Reply::Changes(self.thread_changes(&thread, true)),
+            Query::ChangesSince { checkpoint } => Reply::Changes(self.changes_since(&checkpoint)),
             Query::PullDiff { .. } => match &self.twist.no_diff {
                 Some(refusal) => return Err(refusal.clone()),
                 None => Reply::Diff(self.twist.diff.clone().unwrap_or_else(|| diff::parse(PULL))),
@@ -162,6 +193,16 @@ impl Demo {
                 at: Timestamp(NOW.0 - 26 * 3_600_000),
                 turns: 12,
             }]),
+            Query::MovedRepo { repo } => Reply::Moved(match &self.twist.moved {
+                Some((gone, found)) if *gone == repo => MovedRepo {
+                    missing: true,
+                    candidates: found
+                        .iter()
+                        .map(|path| FoundRepo { name: path_name(path), path: path.clone(), last_commit: None })
+                        .collect(),
+                },
+                _ => MovedRepo::default(),
+            }),
             Query::RepoStatus { .. } => Reply::RepoStatus(RepoStatus {
                 branch: Some("feat/whole-page".into()),
                 default_branch: Some("main".into()),
@@ -169,7 +210,9 @@ impl Demo {
                 behind: 0,
                 dirty: 3,
             }),
-            Query::Blob { .. } => Reply::Text("The whole output.\n".repeat(40)),
+            Query::Blob { hash } => {
+                Reply::Text(self.twist.blobs.get(&hash).cloned().unwrap_or_else(|| "The whole output.\n".repeat(40)))
+            }
             Query::EngineStats => Reply::Stats(EngineStats {
                 pid: 4_182,
                 uptime_secs: 11_700,
@@ -299,5 +342,32 @@ fn memory() -> MemoryReport {
             program(Heavy::Terminal { terminal: "tt_1".into() }, 12, 30, Some(16_384)),
         ],
         history: history.collect(),
+    }
+}
+
+fn path_name(path: &std::path::Path) -> String {
+    path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// The last `limit` turns before the turn `before`, with their steps, as the store of the engine gives them.
+fn turns_before(page: &ThreadPage, before: Option<u32>, limit: u32) -> ThreadPage {
+    let mut turns: Vec<&Turn> =
+        page.turns.iter().filter(|turn| before.is_none_or(|before| turn.index < before)).collect();
+    turns.sort_by_key(|turn| turn.index);
+    let more = turns.len() > limit as usize;
+    let turns: Vec<Turn> = turns.split_off(turns.len().saturating_sub(limit as usize)).into_iter().cloned().collect();
+    let kept: std::collections::BTreeSet<&TurnId> = turns.iter().map(|turn| &turn.id).collect();
+    let steps = page.steps.iter().filter(|step| kept.contains(&step.turn)).cloned().collect();
+    ThreadPage {
+        thread: page.thread.clone(),
+        turns,
+        steps,
+        decisions: page.decisions.clone(),
+        checkpoints: page.checkpoints.clone(),
+        deliveries: page.deliveries.clone(),
+        objectives: page.objectives.clone(),
+        messages: page.messages.clone(),
+        live: page.live.clone(),
+        more,
     }
 }

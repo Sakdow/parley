@@ -23,6 +23,7 @@ impl Shell {
             Target::New => self.show(Page::New, window, cx),
             Target::Files => self.show(Page::Files, window, cx),
             Target::Settings(section) => self.show(Page::Settings(section), window, cx),
+            Target::Setup => self.show(Page::Setup, window, cx),
             Target::Faults(fault) => {
                 self.show(Page::Faults, window, cx);
                 if let Some(page) = &self.faults {

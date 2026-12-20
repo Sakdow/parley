@@ -80,6 +80,14 @@ impl SettingsPage {
                     self.set(|s, lines| s.output_lines = lines, cx),
                 ),
             ),
+            Line::new("Lignes d’un bloc de changements", "Un bloc plus long s’ouvre en entier d’un clic.").control(
+                choice(
+                    "block-lines",
+                    &OUTPUT_LINES,
+                    nearest(&OUTPUT_LINES.map(|(value, _)| value), settings.block_lines),
+                    self.set(|s, lines| s.block_lines = lines, cx),
+                ),
+            ),
             Line::new("Textes envoyés à Claude", "Les reviews, les commits, les PR et les règles des outils.").control(
                 Button::new("texts", "Modifier les textes")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_texts(window, cx))),

@@ -27,6 +27,8 @@ pub struct Replica {
     pub settings_file: SettingsFile,
     pub limits: Option<Limits>,
     pub claude: ClaudeHealth,
+    /// Empty until the engine looked.
+    pub setup: Vec<SetupItem>,
     pub status: HashMap<RepoId, RepoStatus>,
     /// Only the threads that a window asked for.
     pub open: HashMap<ThreadId, OpenThread>,
@@ -187,6 +189,12 @@ impl Replica {
                 }
                 return Touch::Thread(thread);
             }
+            Change::TurnGone(thread, turn) => {
+                if let Some(open) = self.open.get_mut(&thread) {
+                    open.turns.retain(|_, t| t.id != turn);
+                }
+                return Touch::Thread(thread);
+            }
             Change::Step(s) => {
                 let thread = s.thread.clone();
                 if let Some(open) = self.open.get_mut(&thread) {
@@ -249,6 +257,10 @@ impl Replica {
                 self.claude = health.clone();
                 Some(Touch::Shell)
             }
+            Live::Setup(items) => {
+                self.setup = items.clone();
+                Some(Touch::Shell)
+            }
             _ => None,
         }
     }
@@ -274,8 +286,16 @@ impl Replica {
             _ if self.next_decision(&thread.id).is_some() => ThreadGroup::Yours,
             ThreadStatus::Working => ThreadGroup::Working,
             ThreadStatus::Idle if matches!(thread.activity, Activity::ReadyToShip { .. }) => ThreadGroup::Yours,
+            ThreadStatus::Idle if self.failing_delivery(thread).is_some() => ThreadGroup::Yours,
             ThreadStatus::Idle => ThreadGroup::Recent,
         }
+    }
+
+    /// The pull request that the thread delivered, while it is open and its checks fail.
+    pub fn failing_delivery(&self, thread: &Thread) -> Option<&Pull> {
+        let pull = self.pulls.get(thread.delivered.as_ref()?)?;
+        let fails = pull.checks.as_ref().is_some_and(|checks| checks.state == Some(CheckState::Failure));
+        (pull.state == PullState::Open && fails).then_some(pull)
     }
 
     pub fn last_workspace(&self) -> Option<&Workspace> {
@@ -359,6 +379,22 @@ pub fn group_of_pull(pull: &Pull) -> Option<PullGroup> {
 mod tests {
     use super::*;
     use crate::fixtures::*;
+
+    #[test]
+    fn a_thread_whose_pull_request_fails_its_checks_goes_to_the_user() {
+        let mut replica = Replica::default();
+        let thread = Thread { delivered: Some("p".into()), ..thread("a") };
+        let failed = Checks { state: Some(CheckState::Failure), all: Vec::new() };
+        replica.apply(Change::Thread(thread.clone()));
+        replica.apply(Change::Pull(Box::new(Pull { checks: Some(failed.clone()), ..pull("p") })));
+        assert_eq!(replica.group_of(&thread), ThreadGroup::Yours);
+        let passed = Checks { state: Some(CheckState::Success), ..failed.clone() };
+        replica.apply(Change::Pull(Box::new(Pull { checks: Some(passed), ..pull("p") })));
+        assert_eq!(replica.group_of(&thread), ThreadGroup::Recent);
+        let merged = Pull { checks: Some(failed), state: PullState::Merged, ..pull("p") };
+        replica.apply(Change::Pull(Box::new(merged)));
+        assert_eq!(replica.group_of(&thread), ThreadGroup::Recent, "a merged pull request needs nothing");
+    }
 
     #[test]
     fn a_thread_with_an_open_decision_goes_to_the_user() {

@@ -182,7 +182,7 @@ impl Code {
     }
 }
 
-fn root_of(repo: &Repo) -> Root {
+pub(crate) fn root_of(repo: &Repo) -> Root {
     Root::new(repo.id.clone(), &repo.path)
 }
 

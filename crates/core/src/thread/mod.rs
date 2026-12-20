@@ -1,6 +1,9 @@
 use crate::*;
 
 mod facts;
+mod notice;
+mod queue;
+mod rewind;
 
 const TITLE_LENGTH: usize = 60;
 
@@ -35,6 +38,10 @@ impl Draft<'_> {
             created_at: self.now,
             updated_at: self.now,
             archived: false,
+            branched_from: None,
+            draft: None,
+            resume_at: None,
+            delivered: None,
         }
     }
 
@@ -71,7 +78,19 @@ impl Draft<'_> {
         if outgoing.text.trim().is_empty() && outgoing.attachments.is_empty() {
             return Err(Refusal::new(RefusalCode::Invalid, "the message is empty"));
         }
+        // The message leaves the message box, so its draft goes.
+        let thread = Thread { draft: None, ..thread };
         self.start_turn(thread, outgoing.turn, Origin::You, outgoing.text, outgoing.attachments, outgoing.when)
+    }
+
+    /// The text of the message box of a thread. The thread keeps its place in the lists.
+    pub fn keep_draft(&mut self, thread: &ThreadId, text: String) -> Result<(), Refusal> {
+        let thread = self.thread(thread)?;
+        let draft = (!text.trim().is_empty()).then_some(protocol::Draft { text, at: self.now });
+        if thread.draft.as_ref().map(|old| &old.text) != draft.as_ref().map(|new| &new.text) {
+            self.put(Change::Thread(Thread { draft, ..thread }));
+        }
+        Ok(())
     }
 
     /// Adds a turn that calls Claude. It waits if another turn runs.
@@ -104,6 +123,7 @@ impl Draft<'_> {
             changed: Vec::new(),
             checkpoint: None,
             failure: None,
+            reply: None,
         };
         if !busy {
             self.settle_folder(&mut thread);
@@ -214,6 +234,27 @@ impl Draft<'_> {
         Ok(())
     }
 
+    /// The block must still be in the changes since the checkpoint. Git checks it, so no state does.
+    pub fn revert_block(
+        &mut self,
+        id: &CheckpointId,
+        block: RevertedBlock,
+        old_path: Option<String>,
+    ) -> Result<(), Refusal> {
+        let checkpoint = self
+            .state
+            .checkpoints
+            .get(id)
+            .ok_or_else(|| Refusal::new(RefusalCode::NotFound, "the checkpoint is gone"))?;
+        let thread = checkpoint.thread.clone();
+        if self.running_turn(&thread).is_some() {
+            return Err(wrong_state("stop the turn before you change its files"));
+        }
+        let paths = old_path.into_iter().chain([block.path.clone()]).collect();
+        self.run(Effect::RevertBlock { thread, checkpoint: id.clone(), paths, block });
+        Ok(())
+    }
+
     /// Adds a turn that only shows an event in the thread.
     pub fn note(&mut self, thread: &ThreadId, origin: Origin) {
         let turn = self.new_turn(thread, origin);
@@ -238,6 +279,7 @@ impl Draft<'_> {
             changed: Vec::new(),
             checkpoint: None,
             failure: None,
+            reply: None,
         }
     }
 
@@ -248,7 +290,7 @@ impl Draft<'_> {
     pub fn fact(&mut self, fact: Fact) -> Result<(), Refusal> {
         match fact {
             Fact::EngineStarted => self.recover(),
-            Fact::Claude { thread, fact } => self.claude(&thread, fact)?,
+            Fact::Agent { thread, fact } => self.agent(&thread, fact)?,
             Fact::Tool { thread, call, tool } => self.tool(&thread, call, tool)?,
             Fact::WorktreeReady { thread, cwd } => {
                 let thread = self.thread(&thread)?;
@@ -262,13 +304,15 @@ impl Draft<'_> {
             }
             Fact::CheckpointPruned { checkpoint } => self.put(Change::CheckpointGone(checkpoint)),
             Fact::Measured { turn, changed } => self.measured(&turn, changed)?,
-            Fact::Restored { checkpoint, files } => {
+            Fact::Restored { checkpoint, files, block } => {
                 let thread = self.state.checkpoints.get(&checkpoint).map(|c| c.thread.clone());
                 if let Some(thread) = thread {
-                    self.note(&thread, Origin::Restored { checkpoint, files });
+                    self.note(&thread, Origin::Restored { checkpoint, files, block });
                 }
             }
             Fact::Summarized { thread, summary } => self.fresh(&thread, summary)?,
+            Fact::Rewound { thread, at, dropped, text } => self.rewound(&thread, at, dropped, text)?,
+            Fact::Branched { id, thread, turn, at } => self.branched(id, thread, turn, at)?,
 
             Fact::RepoOpened { workspace, repo } => {
                 let mut workspace = self.workspace(&workspace)?;
@@ -282,6 +326,7 @@ impl Draft<'_> {
                 self.put(Change::Repo(repo.clone()));
                 self.clone_opened(&repo)?;
             }
+            Fact::RepoRead { repo } => self.repo_read(repo)?,
             Fact::CloneFound { repo } => {
                 let known = self.state.repos.values().find(|r| r.path == repo.path);
                 let repo = Repo { id: known.map_or(repo.id, |r| r.id.clone()), ..repo };
@@ -410,7 +455,12 @@ impl Draft<'_> {
         }
         self.review_turn_ended(&id, finished)?;
         self.study_ended(&id)?;
-        self.settle_status(&id)
+        self.settle_status(&id)?;
+        // Without a checkpoint, no file count comes later.
+        if turn.checkpoint.is_none() {
+            self.tell_end(&turn.id)?;
+        }
+        Ok(())
     }
 
     /// Claude reads the message of `next` in the middle of its work. What it does from now on belongs to `next`.
@@ -436,15 +486,21 @@ impl Draft<'_> {
     /// Starts the oldest turn of the queue. A message that Claude Code has already goes first, and it starts alone.
     pub fn start_next(&mut self, id: &ThreadId) -> Result<(), Refusal> {
         let queue = self.open_turns(id);
-        let mut thread = self.thread(id)?;
+        let thread = self.thread(id)?;
         if queue.iter().any(|turn| turn.sent) {
             self.put(Change::Thread(at_work(thread)));
             return Ok(());
         }
         let Some(next) = queue.into_iter().next() else { return Ok(()) };
+        self.begin(thread, next)
+    }
+
+    /// Starts a turn of the queue in a thread where no turn runs.
+    fn begin(&mut self, mut thread: Thread, next: Turn) -> Result<(), Refusal> {
+        let id = thread.id.clone();
         self.settle_folder(&mut thread);
         self.run(Effect::Checkpoint { thread: id.clone(), turn: next.id.clone() });
-        self.run(Effect::Prompt { thread: id.clone(), turn: next.id.clone() });
+        self.run(Effect::Prompt { thread: id, turn: next.id.clone() });
         self.objective_started(&next.origin)?;
         self.put(Change::Turn(Turn { state: TurnState::Running, sent: true, started_at: self.now, ..next }));
         self.put(Change::Thread(at_work(thread)));
@@ -490,7 +546,7 @@ impl Draft<'_> {
             self.put(Change::Thread(Thread { activity: Activity::ReadyToShip { files }, ..thread }));
         }
         self.put(Change::Turn(Turn { changed, report, ..turn }));
-        Ok(())
+        self.tell_end(id)
     }
 
     fn fresh(&mut self, from: &ThreadId, summary: String) -> Result<(), Refusal> {

@@ -85,7 +85,7 @@ impl Repo {
         }
         let call = self.hooked("commit").index(&index).args(["--quiet", "--cleanup=whitespace", "--file=-"]);
         match run_with_hooks(call.input(message)) {
-            Err(Error::Failed { .. }) if !self.has_identity()? => return Err(Error::NoIdentity),
+            Err(Error::Failed { .. }) if self.identity()?.is_none() => return Err(Error::NoIdentity),
             other => other?,
         };
         let commit = self.read("rev-parse").arg("HEAD").text()?;
@@ -139,11 +139,6 @@ impl Repo {
         }
         // It reads the dates of the files again, so the next status is fast. It exits with 1 if a file is changed.
         self.write("update-index").args(["-q", "--refresh"]).check().map(drop)
-    }
-
-    fn has_identity(&self) -> Result<bool> {
-        let mut call = self.read("var").config("user.useConfigOnly=true").arg("GIT_COMMITTER_IDENT");
-        Ok(call.run()?.code == Some(0))
     }
 
     /// A commit during a merge takes the other branch as a parent, with only a part of its files.

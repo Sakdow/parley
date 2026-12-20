@@ -6,15 +6,18 @@ use gpui_kit::{TestSupportExt as _, accesskit::Role};
 use protocol::{Check, CheckState, Checks, Pull, PullState, Reviewer, ReviewerState};
 use ui::prelude::*;
 
-/// The panel head shows the title, so the page starts with what is under it.
-pub fn info(pull: &Pull, talks: Option<AnyView>, cx: &App) -> AnyElement {
+/// The panel head shows the title, so the page starts with what is under it. What waits for the user comes
+/// first. The comments have their own tab.
+pub fn info(pull: &Pull, waits: Option<AnyElement>, cx: &App) -> AnyElement {
     let head = div().col().child(story(pull, cx)).child(marks(pull, cx));
+    let waits = waits.map(|waits| div().mt(px(20.)).child(waits));
+    let page = page_column().pt(px(20.)).pb(px(48.)).child(head).children(waits);
     div()
         .id("pull-info")
         .test_support()
         .size_full()
         .overflow_y_scroll()
-        .child(page_column().pt(px(18.)).pb(px(48.)).child(head).child(div().mt(px(28.)).child(body(pull, talks, cx))))
+        .child(page.child(div().mt(px(32.)).child(body(pull, None::<Div>, cx))))
         .into_any_element()
 }
 
@@ -45,7 +48,7 @@ pub fn marks(pull: &Pull, cx: &App) -> Div {
     let (state, dot) = match pull.state {
         PullState::Open if pull.draft => ("Brouillon", Dot::new(Tone::Plain).hollow()),
         PullState::Open => ("Ouverte", Dot::new(Tone::Good)),
-        PullState::Merged => ("Fusionnée", Dot::new(Tone::Text)),
+        PullState::Merged => ("Fusionnée", Dot::hue(c.hues.violet)),
         PullState::Closed => ("Fermée", Dot::new(Tone::Bad)),
     };
     let state = div()
@@ -75,14 +78,16 @@ pub fn marks(pull: &Pull, cx: &App) -> Div {
     page_marks().child(state).child(open).children(conflict)
 }
 
+/// The facts that a reviewer needs first. The others show only when they have a value.
 fn facts(pull: &Pull, cx: &App) -> Div {
     let c = *cx.colors();
     let faint = |text: &'static str| div().text_color(c.text_faint).child(text);
-    let code = |text: &str| div().min_w_0().truncate().type_code().child(text.to_string());
-    let assignees = match pull.assignees.is_empty() {
-        true => fact_line("Assignée à", faint("Personne"), cx),
-        false => fact("Assignée à", pull.assignees.join(", "), cx),
-    };
+    let branch = format!("{} → {}", pull.head.branch, pull.base.branch);
+    let branch = div().min_w_0().truncate().type_code().child(branch);
+    let size =
+        format!("{}, {}", words::count(pull.files as usize, "fichier"), words::count(pull.commits as usize, "commit"));
+    let size = div().row().gap(px(8.)).child(div().truncate().child(size)).child(lines(pull.added, pull.removed, cx));
+    let assignees = (!pull.assignees.is_empty()).then(|| fact("Assignée à", pull.assignees.join(", "), cx));
     let reviewers = fact_group("Relecteurs", cx).map(|group| match pull.reviewers.is_empty() {
         true => group.child(faint("Personne")),
         false => group.children(pull.reviewers.iter().enumerate().map(|(at, one)| reviewer(at, one, cx))),
@@ -102,22 +107,17 @@ fn facts(pull: &Pull, cx: &App) -> Div {
     });
     div()
         .col()
-        .gap(px(6.))
-        .child(page_section("Faits", cx).mb(px(6.)))
-        .child(fact("Auteur", pull.author.clone(), cx))
-        .child(assignees)
-        .child(fact_line("Branche", code(&pull.head.branch), cx))
-        .child(fact_line("Vers", code(&pull.base.branch), cx))
+        .gap(px(10.))
+        .child(fact_line("Branche", branch, cx))
+        .child(fact_line("Taille", size, cx))
+        .children(assignees)
         .children(pull.milestone.clone().map(|milestone| fact("Jalon", milestone, cx)))
-        .child(fact("Commits", pull.commits.to_string(), cx))
-        .child(fact("Fichiers", pull.files.to_string(), cx))
-        .child(fact_line("Lignes", lines(pull.added, pull.removed, cx), cx))
         .child(reviewers)
         .child(fact_group("CI", cx).child(checks(pull.checks.as_ref(), cx)))
         .children(tags)
 }
 
-/// What the reviewer said goes under the name, so the narrow column shows all of it.
+/// The person, then the state of the review in a mark and a short word. The date goes to the tooltip.
 fn reviewer(at: usize, reviewer: &Reviewer, cx: &App) -> impl IntoElement {
     let c = *cx.colors();
     let (mark, color, said) = match reviewer.state {
@@ -126,26 +126,28 @@ fn reviewer(at: usize, reviewer: &Reviewer, cx: &App) -> impl IntoElement {
         ReviewerState::Commented => (Icon::Message, c.text_faint, "a commenté"),
         ReviewerState::Asked => (Icon::Clock, c.text_faint, "doit relire"),
     };
-    let when = reviewer.at.map(|at| words::ago(cx.now(), at, cx.zone()));
     let said = match reviewer.old {
         true => format!("{said}, avant le dernier push"),
         false => said.to_string(),
     };
     let label = format!("{} {said}", reviewer.login);
-    let when = when.map(|when| div().flex_none().type_small().text_color(c.text_faint).child(when));
-    let line = div()
-        .row()
-        .gap(px(8.))
-        .child(icon(mark).size(px(size::ICON_SMALL)).flex_none().text_color(color))
-        .child(div().fill().truncate().child(reviewer.login.clone()))
-        .children(when);
+    let when = reviewer.at.map(|at| words::ago(cx.now(), at, cx.zone()));
+    let tooltip = match &when {
+        Some(when) => format!("{label}, {when}"),
+        None => label.clone(),
+    };
     div()
         .id(("reviewer", at))
         .test_support()
         .aria_label(label)
-        .col()
-        .child(line)
-        .child(div().pl(px(size::ICON_SMALL + 8.)).type_small().text_color(c.text_faint).child(said))
+        .tooltip(tip(tooltip))
+        .row()
+        .gap(px(8.))
+        .h(px(size::TREE_ROW))
+        .child(Avatar::new(reviewer.login.clone()))
+        .child(div().fill().truncate().child(reviewer.login.clone()))
+        .child(icon(mark).size(px(size::ICON_SMALL)).flex_none().text_color(color))
+        .when(reviewer.old, |el| el.opacity(0.6))
 }
 
 fn checks(checks: Option<&Checks>, cx: &App) -> AnyElement {
@@ -162,13 +164,7 @@ fn checks(checks: Option<&Checks>, cx: &App) -> AnyElement {
 /// The detail of the check goes to its tooltip: the column has no room for it.
 fn check(at: usize, check: &Check, cx: &App) -> AnyElement {
     let c = *cx.colors();
-    let (mark, color) = match check.state {
-        CheckState::Failure => (Icon::Close, c.removed),
-        CheckState::Pending => (Icon::Clock, c.text_faint),
-        CheckState::Warning => (Icon::Warning, c.text_soft),
-        CheckState::Success => (Icon::Check, c.added),
-        CheckState::Skipped => (Icon::StepOver, c.text_faint),
-    };
+    let (mark, color) = check_mark(check.state, cx);
     let url = check.url.clone();
     let detail = check.detail.clone();
     div()
@@ -192,6 +188,17 @@ fn check(at: usize, check: &Check, cx: &App) -> AnyElement {
                 .on_click(move |_, _, cx| cx.open_url(&url))
         })
         .into_any_element()
+}
+
+pub fn check_mark(state: CheckState, cx: &App) -> (Icon, Hsla) {
+    let c = cx.colors();
+    match state {
+        CheckState::Failure => (Icon::Close, c.removed),
+        CheckState::Pending => (Icon::Clock, c.text_faint),
+        CheckState::Warning => (Icon::Warning, c.text_soft),
+        CheckState::Success => (Icon::Check, c.added),
+        CheckState::Skipped => (Icon::StepOver, c.text_faint),
+    }
 }
 
 fn description(pull: &Pull, cx: &App) -> Div {

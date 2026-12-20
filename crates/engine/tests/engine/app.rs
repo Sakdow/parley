@@ -76,6 +76,10 @@ impl App {
             .env("APP_TOKEN_FILE", "1")
             .env("APP_QUIET", "1")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            // Git reads the identity of the test in its home folder, never the one of the computer.
+            .env_remove("GIT_CONFIG_GLOBAL")
+            .env_remove("GIT_COMMITTER_NAME")
+            .env_remove("GIT_COMMITTER_EMAIL")
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_DATA_HOME")
             .env_remove("XDG_STATE_HOME")

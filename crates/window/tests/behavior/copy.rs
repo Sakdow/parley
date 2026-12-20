@@ -1,0 +1,75 @@
+//! A message of the user and a text of Claude copy as they were written.
+#![allow(clippy::unwrap_used, reason = "a test stops at the first surprise")]
+
+use crate::common::{clipboard, label, open, replica, text};
+use protocol::StepBody;
+use std::time::Duration;
+use ui::prelude::ElementId;
+
+/// The thread of the screen.
+const SHOWN: &str = "Bot support, pages coupées";
+
+/// A text and the ids of the part that shows it and of its copy button, which shows under the mouse.
+type Copyable = (ElementId, ElementId, String);
+
+/// The last message of the user and the last text of Claude, which the screen shows.
+fn texts(stage: &mut stage::Stage) -> (Copyable, Copyable) {
+    replica(stage, |replica| {
+        let shown = replica.threads.values().find(|thread| thread.title == SHOWN).unwrap();
+        let open = &replica.open[&shown.id];
+        let (at, turn) = open.turns.iter().rev().find(|(_, turn)| !turn.text.is_empty()).unwrap();
+        let you = (("you", *at as usize).into(), text(format!("copy-{at}-{}", u32::MAX)), turn.text.clone());
+        let say = open.turns.iter().rev().find_map(|(at, turn)| {
+            open.steps.get(&turn.id)?.iter().rev().find_map(|(step, found)| match &found.body {
+                StepBody::Say { text: said, .. } => {
+                    Some((text(format!("say-{at}-{step}")), text(format!("copy-{at}-{step}")), said.clone()))
+                }
+                _ => None,
+            })
+        });
+        (you, say.unwrap())
+    })
+}
+
+/// The list draws only what the screen shows, so the thread goes up until the part is there.
+fn into_view(stage: &mut stage::Stage, id: &ElementId) {
+    for _ in 0..60 {
+        if stage.find(id.clone()).is_some_and(|found| found.visible()) {
+            return;
+        }
+        stage.scroll("log", -5.);
+    }
+    panic!("{id} never shows");
+}
+
+#[test]
+fn a_message_copies_as_it_was_written() {
+    let mut stage = open("thread");
+    let ((message, you, typed), (answer, say, written)) = texts(&mut stage);
+
+    into_view(&mut stage, &message);
+    stage.hover(message);
+    stage.click(you.clone());
+    assert_eq!(clipboard(&mut stage), typed);
+    assert_eq!(label(&mut stage, you.clone()), "Copié");
+
+    into_view(&mut stage, &answer);
+    stage.hover(answer);
+    stage.click(say.clone());
+    assert_eq!(clipboard(&mut stage), written, "the Markdown of Claude stays");
+    assert_eq!(label(&mut stage, say.clone()), "Copié");
+
+    stage.wait(Duration::from_secs(3));
+    assert_eq!(label(&mut stage, say), "Copier");
+    assert_eq!(label(&mut stage, you), "Copier");
+}
+
+#[test]
+fn a_code_block_copies_its_code() {
+    let mut stage = open("chat-code");
+    let copy = ElementId::from("copy-code");
+    into_view(&mut stage, &copy);
+    stage.click(copy.clone());
+    assert_eq!(clipboard(&mut stage), "type Card = {\n  path: string;\n  added: number;\n  removed: number;\n};");
+    assert_eq!(label(&mut stage, copy), "Copié");
+}

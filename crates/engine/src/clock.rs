@@ -1,10 +1,11 @@
 //! What happens with the time and after a change of the state: old data leaves, the folders to follow change, an engine
 //! without work stops, and the engine stops after the user closes the last window.
 
-use crate::{Shared, Stop, blocking, checkpoints, config, days, repos, rules, sessions};
+use crate::{Shared, Stop, blocking, checkpoints, config, days, repos, rules, sessions, setup};
 use core_logic::Fact;
 use protocol::*;
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -16,12 +17,14 @@ const MINUTE: Duration = Duration::from_secs(60);
 const RULES_AFTER: Duration = Duration::from_secs(5 * 60);
 /// An engine without a window or a turn has nothing to do after this time. It happens after a window crashes.
 const LONELY: Duration = Duration::from_secs(30 * 60);
+const TIMINGS_EVERY: Duration = Duration::from_secs(10 * 60);
 /// How often the engine looks if the user closed the last window.
 const SECOND: Duration = Duration::from_secs(1);
 
 pub async fn run(engine: Shared) {
     let mut purge = Instant::now();
     let mut rules = Instant::now() + RULES_AFTER;
+    let mut timings = Instant::now() + TIMINGS_EVERY;
     let mut lonely = None;
     loop {
         tokio::time::sleep(MINUTE).await;
@@ -45,6 +48,10 @@ pub async fn run(engine: Shared) {
             rules = now + Duration::from_secs(u64::from(engine.state().settings.rules.check_hours) * 3600);
             rules::check(&engine).await;
         }
+        if now >= timings {
+            timings = now + TIMINGS_EVERY;
+            keep_timings(&engine).await;
+        }
         if has_work(&engine) {
             lonely = None;
         } else if *lonely.get_or_insert(now) + LONELY <= now {
@@ -52,6 +59,12 @@ pub async fn run(engine: Shared) {
             engine.ask_stop(Stop::WhenIdle);
         }
     }
+}
+
+/// The timings of this run join those of its version on the disk.
+pub async fn keep_timings(engine: &Shared) {
+    let percent = engine.state().settings.slow.slower_percent;
+    blocking(move || trace::keep_timings(percent)).await;
 }
 
 fn has_work(engine: &Shared) -> bool {
@@ -75,9 +88,10 @@ pub async fn stop_when_closed(engine: Shared) {
 /// Reacts to the changes that the services must know.
 pub async fn follow(engine: Shared, mut changes: UnboundedReceiver<Vec<Change>>, config: config::File) {
     let mut binary: Option<PathBuf> = engine.state().settings.claude.binary.clone();
+    let mut needs = setup_part(&engine.state().settings);
     apply(&engine, &engine.state().settings);
     while let Some(changes) = changes.recv().await {
-        let mut folders = false;
+        let (mut folders, mut setup) = (false, false);
         for change in changes {
             match change {
                 Change::Workspace(_) | Change::WorkspaceGone(_) | Change::Repo(_) | Change::RepoGone(_) => {
@@ -87,10 +101,16 @@ pub async fn follow(engine: Shared, mut changes: UnboundedReceiver<Vec<Change>>,
                 Change::Settings(settings) => {
                     apply(&engine, &settings);
                     config.settings_changed();
+                    let part = setup_part(&settings);
+                    setup |= part != needs;
+                    needs = part;
                     if settings.claude.binary != binary {
                         binary = settings.claude.binary;
                         let engine = engine.clone();
-                        tokio::spawn(async move { sessions::check(&engine).await });
+                        tokio::spawn(async move {
+                            sessions::check(&engine).await;
+                            setup::check(&engine).await;
+                        });
                     }
                 }
                 _ => {}
@@ -99,7 +119,16 @@ pub async fn follow(engine: Shared, mut changes: UnboundedReceiver<Vec<Change>>,
         if folders {
             repos::sync(&engine).await;
         }
+        if folders || setup {
+            let engine = engine.clone();
+            tokio::spawn(async move { setup::check(&engine).await });
+        }
     }
+}
+
+/// The settings that change what the setup finds.
+fn setup_part(settings: &Settings) -> (Option<String>, bool, BTreeMap<String, String>) {
+    (settings.forge.url.clone(), settings.forge.has_token, settings.code.programs.clone())
 }
 
 /// The settings that a service keeps in its own form.

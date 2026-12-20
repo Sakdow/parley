@@ -3,7 +3,8 @@
 //! - no argument: the app, with its engine.
 //! - `--demo`: the app with the false engine, so nothing on the computer changes.
 //! - `--startup <runs>`: opens the app many times and prints the time of each step until its first page.
-//! - `--shot <screen> <file>`: draws one screen in a file, without a display. Needs the `stage` feature.
+//! - `--shot <screen> <file> [--light] [--small]`: draws one screen in a file, without a display. `--small` gives the
+//!   smallest size of a window. Needs the `stage` feature.
 //! - `--pilot <socket>`: the app with its engine and without a display. Needs the `stage` feature.
 //! - `--tell <socket> <command>…`: sends commands to this app. Needs the `stage` feature.
 
@@ -34,14 +35,12 @@ fn main() -> Result<()> {
         }
         ["--demo"] => run(true),
         #[cfg(feature = "stage")]
-        ["--shot", name, file] => shot(name, file.into(), true),
-        #[cfg(feature = "stage")]
-        ["--shot", name, file, "--light"] => shot(name, file.into(), false),
+        ["--shot", name, file, options @ ..] => shot(name, file.into(), options),
         #[cfg(all(feature = "stage", unix))]
         ["--pilot", socket] => pilot::run(socket.as_ref(), ::link::state_folder(), engine_program()?),
         #[cfg(all(feature = "stage", unix))]
         ["--tell", socket, commands @ ..] => pilot::tell(socket.as_ref(), commands),
-        _ => anyhow::bail!("unknown arguments. Use --demo, or --shot <screen> <file> [--light]"),
+        _ => anyhow::bail!("unknown arguments. Use --demo, or --shot <screen> <file> [--light] [--small]"),
     }
 }
 
@@ -67,9 +66,10 @@ fn run(demo: bool) -> Result<()> {
             return cx.quit();
         }
         // The engine keeps the faults of all the processes, so the maintainer session sees one list.
+        // A refused report stays quiet: as a fault of its own it would come back here without end.
         cx.spawn(async move |cx| {
             while let Ok(report) = faults.recv().await {
-                cx.update(|cx| cx.command(protocol::Command::ReportFault(report)));
+                cx.update(|cx| cx.attempt(protocol::Command::ReportFault(report)).detach());
             }
         })
         .detach();
@@ -104,13 +104,22 @@ fn engine_program() -> Result<PathBuf> {
 }
 
 #[cfg(feature = "stage")]
-fn shot(name: &str, file: PathBuf, dark: bool) -> Result<()> {
+fn shot(name: &str, file: PathBuf, options: &[&str]) -> Result<()> {
+    if let Some(unknown) = options.iter().find(|option| !matches!(**option, "--light" | "--small")) {
+        anyhow::bail!("unknown option {unknown}. Use --light or --small");
+    }
+    let dark = !options.contains(&"--light");
+    let size = if options.contains(&"--small") {
+        (f32::from(window::MIN_SIZE.width), f32::from(window::MIN_SIZE.height))
+    } else {
+        stage::SIZE
+    };
     let screens = screens::all();
     let screen = screens.iter().find(|screen| screen.name == name).with_context(|| {
         let names: Vec<_> = screens.iter().map(|screen| screen.name).collect();
         format!("no screen has the name {name}. The names are {}", names.join(", "))
     })?;
-    screen.open(Look { dark, ..Look::default() })?.save(&file)?;
+    screen.open_at(Look { dark, ..Look::default() }, size)?.save(&file)?;
     // rules: allow(print) a command of the terminal gives its result there
     println!("{}", file.display());
     Ok(())

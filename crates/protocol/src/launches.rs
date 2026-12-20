@@ -199,6 +199,11 @@ impl OpenThread {
 
         Launches { plan: plan(steps.iter().map(|(_, step)| *step)), running, ended }
     }
+
+    /// The plan alone, without the walk through the launches.
+    pub fn plan(&self) -> Vec<PlanItem> {
+        plan(self.turns.values().flat_map(|turn| self.steps_of(&turn.id)))
+    }
 }
 
 fn text(input: &Value, key: &str) -> String {

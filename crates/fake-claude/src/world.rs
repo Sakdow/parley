@@ -93,7 +93,7 @@ impl World {
             stubborn,
             log,
         };
-        if world.session.is_empty() {
+        if world.session.is_empty() || world.options.fork {
             world.session = world.uuid();
         }
         world

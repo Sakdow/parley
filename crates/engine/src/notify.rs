@@ -37,6 +37,20 @@ fn target(decision: &Decision) -> Option<(ThreadId, ShowTarget)> {
     }
 }
 
+/// A thread finished the work that the user asked for. A click opens it.
+pub fn turn_ended(engine: &Shared, id: &TurnId) {
+    if !engine.options.notify || engine.hub.is_watched() {
+        return;
+    }
+    let (text, thread) = {
+        let state = engine.state();
+        let Some(turn) = state.turns.get(id).filter(|_| state.settings.notify.turns) else { return };
+        let Some(thread) = state.threads.get(&turn.thread) else { return };
+        (end_words(&thread.title, turn), thread.id.clone())
+    };
+    show_with_target(engine, text, thread, ShowTarget::Thread);
+}
+
 /// Someone wrote on a pull request of the user.
 pub async fn remarks(engine: &Shared, id: &PullId, count: u32) {
     if !engine.options.notify || engine.hub.is_watched() {
@@ -126,6 +140,33 @@ fn words<'a>(
     (title.into(), short(body.trim()))
 }
 
+/// « « Copier un message » est fini » and what waits for the user: the files to read and what Claude did not do.
+fn end_words(title: &str, turn: &Turn) -> (String, String) {
+    let title = if title.is_empty() { "Le fil" } else { title };
+    let title = match turn.state {
+        TurnState::Failed { .. } => format!("« {title} » s’est arrêté"),
+        _ => format!("« {title} » est fini"),
+    };
+    let not_done = turn.report.iter().filter(|item| item.kind == ReportKind::NotDone).count();
+    let parts: Vec<String> = [
+        count(turn.changed.len(), "fichier à relire", "fichiers à relire"),
+        count(not_done, "chose pas faite", "choses pas faites"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let body = if parts.is_empty() { "Claude a répondu.".to_string() } else { format!("{}.", parts.join(". ")) };
+    (short(&title), body)
+}
+
+fn count(count: usize, one: &str, many: &str) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        count => Some(format!("{count} {many}")),
+    }
+}
+
 fn short(text: &str) -> String {
     match text.char_indices().nth(MAX_TEXT) {
         Some((end, _)) => format!("{}…", text[..end].trim_end()),
@@ -144,6 +185,32 @@ mod tests {
         let fault = ShowTarget::Fault { fault: "fa".into() };
         let studied = decision(DecisionKind::FaultStudied { fault: "fa".into() });
         assert_eq!(target(&studied), Some(("watcher".into(), fault)));
+    }
+
+    #[test]
+    fn the_end_of_a_turn_says_what_waits_for_the_user() {
+        let thread = fixtures::thread("t");
+        let turn = Turn { state: TurnState::Done, ..fixtures::turn("u", &thread, 0) };
+        let file = |path: &str| FileStat { repo: "r".into(), path: path.into(), added: 1, removed: 0 };
+        let item = |kind| ReportItem {
+            kind,
+            title: String::new(),
+            detail: String::new(),
+            ask: None,
+            files: Vec::new(),
+            found: false,
+            settled: false,
+        };
+        let worked = Turn {
+            changed: vec![file("a.rs"), file("b.rs"), file("c.rs")],
+            report: vec![item(ReportKind::Done), item(ReportKind::NotDone)],
+            ..turn.clone()
+        };
+        let said = ("« Copier » est fini".to_string(), "3 fichiers à relire. 1 chose pas faite.".to_string());
+        assert_eq!(end_words("Copier", &worked), said);
+        assert_eq!(end_words("", &turn), ("« Le fil » est fini".into(), "Claude a répondu.".into()));
+        let failed = Turn { state: TurnState::Failed { reason: "x".into() }, ..turn };
+        assert_eq!(end_words("Copier", &failed).0, "« Copier » s’est arrêté");
     }
 
     #[test]

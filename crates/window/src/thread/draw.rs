@@ -1,4 +1,4 @@
-use super::{Piece, ThreadView};
+use super::{Piece, ThreadView, ci};
 use crate::{
     client::Ask as _,
     go::{self, Target},
@@ -6,6 +6,7 @@ use crate::{
 };
 use gpui_kit::component::text::TextViewState;
 use protocol::*;
+use std::rc::Rc;
 use ui::{Place, prelude::*};
 
 /// A message of the user can be a long log. The rest shows after a click.
@@ -20,6 +21,7 @@ impl ThreadView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match piece {
+            Piece::Branched => self.branched(cx),
             Piece::You { turn, .. } => self.you(index, *turn, cx),
             Piece::Event { turn } => self.event(*turn, cx),
             Piece::Work { turn, from, until, running } => self.work(index, *turn, *from..*until + 1, *running, cx),
@@ -27,10 +29,13 @@ impl ThreadView {
             Piece::Say { turn, step } => self.text(*turn, *step, cx),
             Piece::Raw { turn, step } => self.raw(index, *turn, *step, cx),
             Piece::Tool { turn, step } => self.tool(index, *turn, *step, cx),
+            Piece::Plan { turn, step, .. } => self.proposed_plan(*turn, *step, cx),
             Piece::Live { .. } => self.live_text(cx),
             Piece::Ended { turn } => self.ended(*turn, cx),
             Piece::Report { turn, .. } => self.report(*turn, cx),
+            Piece::Changes { turn } => self.changes(*turn, cx),
             Piece::Delivery { id, .. } => self.delivery(id, cx),
+            Piece::Checks { pull } => self.checks_card(pull, cx),
             Piece::Joined { pull, .. } => self.joined(index, pull, cx),
             Piece::Messages { pull, .. } => self.messages(pull, window, cx),
             Piece::AgentHead { turn, step } => self.agent_head(*turn, *step, cx),
@@ -49,6 +54,9 @@ impl ThreadView {
 
     fn you(&mut self, index: usize, at: u32, cx: &mut Context<Self>) -> AnyElement {
         let Some(turn) = self.turn(at, cx).cloned() else { return div().into_any_element() };
+        if let Some(editor) = self.edit_box(at, cx) {
+            return editor;
+        }
         let c = *cx.colors();
         let caption = match &turn.origin {
             Origin::Objective { .. } => Some((Icon::Goal, String::from("Review lancée"))),
@@ -59,17 +67,27 @@ impl ThreadView {
             _ if turn.state == TurnState::Queued && turn.sent => {
                 Some((Icon::Clock, "Claude le lit à la prochaine étape".into()))
             }
-            _ if turn.state == TurnState::Queued => Some((Icon::Clock, "Part à la fin du tour".into())),
             _ => None,
         };
         let long = turn.text.lines().count() > LINES || turn.text.len() > 1_600;
         let opened = self.opened.contains(&(at, u32::MAX));
         let more = cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle((at, u32::MAX), index, cx));
-        let restore = turn.checkpoint.clone().map(|checkpoint| self.restore_button(at, checkpoint, cx));
-        div()
+        let menu = self.menu_button(at, cx);
+        let actions = self.you_actions(at, turn.text.clone(), menu, c);
+        let right_click = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            this.open_menu(at, Some(event.position), window, cx);
+        });
+        let text = self.sent.take(turn.id.clone(), at, || {
+            let markdown = words::literal(&turn.text);
+            cx.new(|cx| TextViewState::markdown(&markdown, cx))
+        });
+        self.watch_drawn(super::find::Place::You(turn.id.clone()), &text, cx);
+        let message = div()
             .id(("you", at as usize))
+            .test_support()
             .group("you")
             .relative()
+            .on_mouse_down(MouseButton::Right, right_click)
             .col()
             .gap(px(6.))
             .bg(c.raised)
@@ -90,7 +108,7 @@ impl ThreadView {
                 div()
                     .type_message()
                     .when(long && !opened, |el| el.max_h(px(22. * LINES as f32)).overflow_hidden())
-                    .child(turn.text.clone()),
+                    .child(prose(&text, cx)),
             )
             .when(long, |el| {
                 let label = if opened { "Réduire" } else { "Tout afficher" };
@@ -106,55 +124,57 @@ impl ThreadView {
                     ),
                 )
             })
-            .children(restore)
+            .child(actions)
+            .children(self.menu_at(at, cx));
+        div().col().child(message).children(self.resume_card(at, cx)).into_any_element()
+    }
+
+    /// The buttons of a message of the user, over its top right corner. They show under the mouse, and stay while its
+    /// menu is open.
+    fn you_actions(&self, at: u32, text: String, menu: AnyElement, c: ui::Palette) -> AnyElement {
+        let held = self.menu == Some((at, None));
+        div()
+            .absolute()
+            .top(px(5.))
+            .right(px(5.))
+            .row()
+            .gap(px(2.))
+            .p(px(1.))
+            .rounded(px(size::RADIUS))
+            .border_1()
+            .border_color(c.line)
+            .bg(c.pane)
+            .when(!held, |el| el.invisible().group_hover("you", |s| s.visible()))
+            .child(CopyButton::new(SharedString::from(format!("copy-{at}-{}", u32::MAX)), text, "Copier"))
+            .child(menu)
             .into_any_element()
     }
 
-    fn restore_button(&self, at: u32, checkpoint: CheckpointId, cx: &mut Context<Self>) -> AnyElement {
-        let opened = self.restore == Some(at);
-        let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.restore = (this.restore != Some(at)).then_some(at);
-            cx.notify();
-        });
+    /// Puts the files back as they were at the checkpoint. `close` runs after the choice, or after a click outside.
+    pub(super) fn restore_menu(
+        &self,
+        checkpoint: CheckpointId,
+        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let this = cx.weak_entity();
+        let close = Rc::new(close);
         let menu = Menu::new("restore-menu")
             .width(330.)
             .title("Les fichiers reviennent comme avant ce message")
             .item("Restaurer les fichiers", {
-                let this = this.clone();
+                let (this, close) = (this.clone(), close.clone());
                 move |_, _, cx| {
                     cx.command(Command::Restore { checkpoint: checkpoint.clone() });
-                    let _ = this.update(cx, |this, cx| {
-                        this.restore = None;
-                        cx.notify();
-                    });
+                    let _ = this.update(cx, |this, cx| close(this, cx));
                 }
             })
             .icon(Icon::Restore)
             .detail("La conversation reste. Claude reçoit la liste des fichiers.");
-        div()
-            .absolute()
-            .top(px(6.))
-            .right(px(6.))
-            .when(!opened, |el| el.invisible().group_hover("you", |s| s.visible()))
-            .child(
-                div()
-                    .relative()
-                    .child(
-                        Button::icon(("restore", at as usize), Icon::Restore, "Revenir avant ce message")
-                            .small()
-                            .on_click(toggle),
-                    )
-                    .when(opened, |el| {
-                        el.child(floating(Place::BelowRight, menu, move |_, cx| {
-                            let _ = this.update(cx, |this, cx| {
-                                this.restore = None;
-                                cx.notify();
-                            });
-                        }))
-                    }),
-            )
-            .into_any_element()
+        floating(Place::BelowRight, menu, move |_, cx| {
+            let _ = this.update(cx, |this, cx| close(this, cx));
+        })
+        .into_any_element()
     }
 
     fn event(&self, at: u32, cx: &mut Context<Self>) -> AnyElement {
@@ -176,8 +196,34 @@ impl ThreadView {
         let Some(Step { id, body: StepBody::Say { text, .. }, .. }) = self.step(at, step, cx).cloned() else {
             return div().into_any_element();
         };
-        let state = self.prose.entry(id).or_insert_with(|| cx.new(|cx| TextViewState::markdown(&text, cx))).clone();
-        div().type_message().child(prose(&state, cx)).into_any_element()
+        let state = self.prose.take(id.clone(), at, || cx.new(|cx| TextViewState::markdown(&text, cx)));
+        self.watch_drawn(super::find::Place::Say(id), &state, cx);
+        let c = *cx.colors();
+        div()
+            .id(SharedString::from(format!("say-{at}-{step}")))
+            .test_support()
+            .group("say")
+            .relative()
+            .type_message()
+            .child(prose(&state, cx))
+            .child(
+                div()
+                    .id(SharedString::from(format!("copy-over-{at}-{step}")))
+                    .test_support()
+                    .absolute()
+                    .top(px(-20.))
+                    .right(px(0.))
+                    .rounded(px(size::RADIUS_SMALL))
+                    .border_1()
+                    .border_color(c.line)
+                    .bg(c.pane)
+                    // It stands above the text, out of its box: the mouse on its way to it leaves the text.
+                    .opacity(0.)
+                    .hover(|s| s.opacity(1.))
+                    .group_hover("say", |s| s.opacity(1.))
+                    .child(CopyButton::new(SharedString::from(format!("copy-{at}-{step}")), text, "Copier")),
+            )
+            .into_any_element()
     }
 
     fn live_text(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -227,8 +273,13 @@ impl ThreadView {
             .into_any_element()
     }
 
-    fn ended(&self, at: u32, cx: &mut Context<Self>) -> AnyElement {
-        let Some(turn) = self.turn(at, cx) else { return div().into_any_element() };
+    fn ended(&mut self, at: u32, cx: &mut Context<Self>) -> AnyElement {
+        let Some(turn) = self.turn(at, cx).cloned() else { return div().into_any_element() };
+        if let Some(TurnFailure::NotSent(refusal)) = &turn.failure
+            && let Some(card) = self.moved_card(at, refusal, cx)
+        {
+            return card;
+        }
         let c = *cx.colors();
         match &turn.state {
             TurnState::Failed { reason } => {
@@ -268,9 +319,11 @@ impl ThreadView {
                 settled: false,
             });
         }
+        // The card of the changes under the report gives the files and their size.
+        let card = cx.replica().open.get(&self.id).and_then(super::pieces::changes_turn) == Some(at);
         let rows = items.into_iter().enumerate().map(|(index, item)| {
             let shows_files = item.kind != ReportKind::NotDone && !item.files.is_empty() && repo.is_some();
-            let detail = if shows_files && index == 0 && !turn.changed.is_empty() {
+            let detail = if shows_files && index == 0 && !turn.changed.is_empty() && !card {
                 words::size_of(turn.changed.len(), added, removed)
             } else {
                 item.detail.clone()
@@ -326,7 +379,10 @@ impl ThreadView {
             return div().into_any_element();
         };
         let c = *cx.colors();
-        let rows = delivery.steps.iter().enumerate().map(|(index, step)| {
+        let carded: Vec<&RepoId> = ci::opened(delivery, replica).map(|(repo, _)| repo).collect();
+        // The card of the pull request shows each check, so the line that follows them goes.
+        let followed = |step: &&DeliveryStep| step.kind != DeliveryKind::Follow || !carded.contains(&&step.repo);
+        let rows = delivery.steps.iter().filter(followed).enumerate().map(|(index, step)| {
             let (title, detail) = words::step(step, replica);
             let start = match &step.state {
                 DeliveryState::Waiting => Dot::new(Tone::Faint).hollow().into_any_element(),
@@ -355,59 +411,4 @@ pub fn quiet_line(glyph: Icon, text: String, cx: &App) -> Div {
         .text_color(cx.colors().text_faint)
         .child(icon(glyph).size(px(size::ICON_SMALL)))
         .child(div().fill().truncate().child(text))
-}
-
-/// The result of a command, or a message as it is. The chat is the only part that scrolls: a long output shows its
-/// first lines and opens in place.
-pub fn output_block(
-    text: impl Into<SharedString>,
-    whole: bool,
-    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Div {
-    let c = *cx.colors();
-    let text = text.into();
-    let lines = cx.replica().settings.output_lines as usize;
-    let count = text.lines().count();
-    let long = shown_lines(&text) > lines;
-    let label = match (whole, count) {
-        (true, _) => "Réduire".to_string(),
-        (false, 0 | 1) => "Voir tout".to_string(),
-        (false, count) => format!("Voir les {count} lignes"),
-    };
-    div()
-        .col()
-        .bg(c.window)
-        .rounded(px(8.))
-        .p(px(10.))
-        .gap(px(6.))
-        .child(
-            div()
-                .type_code()
-                .text_color(c.text_soft)
-                .when(long && !whole, |el| el.max_h(px(lines as f32 * size::CODE_LINE)).overflow_hidden())
-                .child(text),
-        )
-        .when(long, |el| {
-            el.child(
-                div()
-                    .id("whole")
-                    .role(gpui_kit::accesskit::Role::Button)
-                    .aria_expanded(whole)
-                    .tab_index(0)
-                    .type_small()
-                    .text_color(c.text_faint)
-                    .cursor_pointer()
-                    .hover(move |s| s.text_color(c.text))
-                    .focus_visible(move |s| s.text_color(c.link))
-                    .on_click(toggle)
-                    .child(label),
-            )
-        })
-}
-
-/// The lines that a text takes once wrapped, counted with a narrow line so that a cut never hides its button.
-pub(super) fn shown_lines(text: &str) -> usize {
-    const NARROW: usize = 80;
-    text.lines().map(|line| line.chars().count().div_ceil(NARROW).max(1)).sum()
 }

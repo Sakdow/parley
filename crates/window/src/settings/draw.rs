@@ -1,5 +1,15 @@
-use super::{Part, SettingsPage, fields::Slot, row::chip};
-use crate::texts::Texts;
+use super::{
+    Part, SettingsPage,
+    fields::Slot,
+    row::{Line, chip},
+};
+use crate::{
+    client::Ask as _,
+    go::{self, Target},
+    setup,
+    texts::Texts,
+    words,
+};
 use gpui_kit::TestSupportExt as _;
 use ui::prelude::*;
 
@@ -7,6 +17,17 @@ const WIDTH: f32 = 680.;
 /// The names of the parts need this width on the left.
 const INDEX: f32 = 150.;
 const INDEX_FROM: f32 = 1_300.;
+
+/// The way back to the setup page, with what is not ready.
+fn setup_line(cx: &App) -> impl IntoElement {
+    let replica = cx.replica();
+    let detail = match setup::not_ready(replica) {
+        0 => "Tout est prêt.".to_string(),
+        count => format!("{} à régler.", words::count(count, "point")),
+    };
+    let open = Button::new("open-setup", "Ouvrir").on_click(go::go(Target::Setup));
+    div().pt(px(16.)).child(Line::new("Mise en route", detail).control(open))
+}
 
 impl SettingsPage {
     fn part(&self, at: usize, cx: &mut Context<Self>) -> Div {
@@ -28,7 +49,7 @@ impl SettingsPage {
                 .col()
                 .w_full()
                 .max_w(px(WIDTH))
-                .when(at == 0, |el| el.pt(px(28.)).child(div().type_page().child("Réglages")))
+                .when(at == 0, |el| el.pt(px(28.)).child(div().type_page().child("Réglages")).child(setup_line(cx)))
                 .pb(px(if at + 1 == Part::ALL.len() { 48. } else { 0. }))
                 .child(div().strong().pt(px(25.)).pb(px(7.)).child(title))
                 .children(rows),

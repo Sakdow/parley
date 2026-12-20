@@ -4,7 +4,7 @@ use crate::{
     client::{Ask as _, Connection},
     go::{self, CloseWindow, Overlay, Target, TogglePanel, ToggleSidebar},
     keys,
-    shell::{Page, Shell, other_name},
+    shell::{Page, Shell, Side, other_name},
 };
 use protocol::Gauge;
 use ui::prelude::*;
@@ -19,7 +19,7 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
     let mac = cfg!(target_os = "macos");
     let moving = window.use_state(cx, |_, _| false);
     // These pages write their own title.
-    let titled = matches!(shell.page(), Page::Reviews | Page::Settings(_) | Page::Faults);
+    let titled = matches!(shell.page(), Page::Reviews | Page::Settings(_) | Page::Faults | Page::Setup);
     let (title, subject) = if titled { Default::default() } else { shell.heading(cx) };
     let client = cx.client().read(cx);
     let broken: Option<SharedString> = match (client.connection, client.handover) {
@@ -29,7 +29,8 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
         }
         _ => None,
     };
-    let toggle = if shell.sidebar_open { "Masquer les fils" } else { "Montrer les fils" };
+    let side = shell.side();
+    let toggle = if side == Side::Hidden { "Montrer les fils" } else { "Masquer les fils" };
     div()
         .id("top-bar")
         .row()
@@ -63,7 +64,7 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
                 .row()
                 .flex_none()
                 .gap(px(4.))
-                .when(shell.sidebar_open, |el| el.min_w(px(if mac { LEFT - TRAFFIC_LIGHTS } else { LEFT })))
+                .when(side == Side::Beside, |el| el.min_w(px(if mac { LEFT - TRAFFIC_LIGHTS } else { LEFT })))
                 .child(brand(cx))
                 .child(
                     Button::icon("toggle-sidebar", Icon::Sidebar, toggle)
@@ -147,9 +148,15 @@ fn controls(window: &Window) -> Div {
         .row()
         .flex_none()
         .ml(px(2.))
-        .child(Button::icon("minimize", Icon::Minimize, "Réduire").on_click(|_, window, _| window.minimize_window()))
-        .child(Button::icon("maximize", glyph, name).on_click(|_, window, _| window.zoom_window()))
-        .child(Button::icon("close-window", Icon::Close, "Fermer la fenêtre").on_click(go::run(CloseWindow)))
+        .child(
+            Button::icon("minimize", Icon::Minimize, "Réduire")
+                .no_tab_stop()
+                .on_click(|_, window, _| window.minimize_window()),
+        )
+        .child(Button::icon("maximize", glyph, name).no_tab_stop().on_click(|_, window, _| window.zoom_window()))
+        .child(
+            Button::icon("close-window", Icon::Close, "Fermer la fenêtre").no_tab_stop().on_click(go::run(CloseWindow)),
+        )
 }
 
 /// The two limits that stop the work of the user. A limit that is not known shows nothing.

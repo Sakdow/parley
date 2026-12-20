@@ -28,6 +28,7 @@ impl Lane {
             | Effect::Checkpoint { thread, .. }
             | Effect::Measure { thread, .. }
             | Effect::Summarize { thread }
+            | Effect::Rewind { thread, .. }
             | Effect::Show { thread, .. } => Self::Thread(thread.clone()),
             Effect::Deliver { plan, .. } => Self::Thread(plan.thread.clone()),
             Effect::FetchPull { pull }
@@ -47,6 +48,7 @@ fn is_alone(effect: &Effect) -> bool {
         Effect::Hold { .. }
             | Effect::Shorten { .. }
             | Effect::OpenRepo { .. }
+            | Effect::MoveRepo { .. }
             | Effect::FindPull { .. }
             | Effect::PollPulls
     )

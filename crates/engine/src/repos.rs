@@ -16,6 +16,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// Many events can come together, for example during a build.
 const SETTLE: Duration = Duration::from_millis(120);
+/// The folders that a moved repository proposes. More would only be copies of the same clone.
+const MOVED_CANDIDATES: usize = 4;
 
 pub struct Repos {
     watcher: Option<Watcher>,
@@ -248,9 +250,20 @@ pub async fn find(
     text: String,
     limit: usize,
 ) -> Result<Vec<FoundFile>, Refusal> {
-    let repos = engine.state().workspaces.get(workspace).map(|workspace| workspace.repos.clone()).unwrap_or_default();
-    let known: Vec<(RepoId, Followed)> =
-        repos.into_iter().filter_map(|id| engine.repos.get(&id).map(|known| (id, known))).collect();
+    let (known, unfollowed) = {
+        let state = engine.state();
+        let repos = state.workspaces.get(workspace).map(|workspace| workspace.repos.clone()).unwrap_or_default();
+        let mut known: Vec<(RepoId, Followed)> = Vec::new();
+        let mut unfollowed: Vec<(RepoId, PathBuf)> = Vec::new();
+        for id in repos {
+            match engine.repos.get(&id) {
+                Some(followed) => known.push((id, followed)),
+                // The engine follows a repository a moment after it opens. Its files are on the disk already.
+                None => unfollowed.extend(state.repos.get(&id).map(|repo| (id, repo.path.clone()))),
+            }
+        }
+        (known, unfollowed)
+    };
     let recent = engine.files.recent();
     blocking(move || {
         for (id, known) in &known {
@@ -262,9 +275,11 @@ pub async fn find(
                 Err(error) => tracing::warn!(%error, "the files of a repository are not readable"),
             }
         }
+        let read = |(id, path): (RepoId, PathBuf)| FileIndex::read(id, &path).ok();
+        let fresh: Vec<FileIndex> = unfollowed.into_iter().filter_map(read).collect();
         let guards: Vec<_> =
             known.iter().map(|(_, known)| known.index.read().unwrap_or_else(PoisonError::into_inner)).collect();
-        let indexes: Vec<&FileIndex> = guards.iter().filter_map(|guard| guard.as_ref()).collect();
+        let indexes: Vec<&FileIndex> = guards.iter().filter_map(|guard| guard.as_ref()).chain(&fresh).collect();
         Ok(search::find_files(&indexes, &text, &recent, limit))
     })
     .await
@@ -306,6 +321,70 @@ async fn opened(engine: &Shared, workspace: WorkspaceId, info: git::RepoInfo) ->
         .and_then(|parent| engine.state().repos.values().find(|repo| &repo.path == parent).map(|repo| repo.id.clone()));
     let repo = info.into_repo(RepoId::new(), parent);
     engine.brain.told(core_logic::Fact::RepoOpened { workspace, repo }).await
+}
+
+/// The repository is now in `path`. Its worktrees learn the new folder before the threads go there.
+pub async fn move_to(engine: &Shared, repo: &RepoId, path: PathBuf) -> Result<(), Refusal> {
+    let old = engine.repo(repo)?;
+    let git = engine.git.clone();
+    let shown = path.display().to_string();
+    let info = blocking(move || git.open(&path)).await.map_err(|error| {
+        Refusal::new(RefusalCode::NotFound, format!("{shown} is not a Git repository that the app can read. {error}"))
+    })?;
+    let worktrees: Vec<PathBuf> = {
+        let state = engine.state();
+        let threads = state.threads.values().filter(|thread| !thread.archived && thread.repos().next() == Some(repo));
+        threads.filter(|thread| thread.place_of(&old).worktree().is_some()).filter_map(|t| t.cwd.clone()).collect()
+    };
+    if !worktrees.is_empty() {
+        let (git, top) = (engine.git.clone(), info.path.clone());
+        if let Err(error) = blocking(move || git.repo(&top).repair_worktrees(&worktrees)).await {
+            tracing::warn!(%error, "the worktrees of a moved repository do not find it");
+        }
+    }
+    let repo = info.into_repo(old.id, old.parent);
+    engine.brain.told(core_logic::Fact::RepoRead { repo }).await
+}
+
+/// The repositories that the app knew before it kept their first commit learn it, so a move finds them later.
+pub async fn read_roots(engine: Shared) {
+    let unread: Vec<Repo> =
+        engine.state().repos.values().filter(|repo| repo.root.is_none() && repo.path.is_dir()).cloned().collect();
+    for old in unread {
+        let (git, path) = (engine.git.clone(), old.path.clone());
+        let Some(root) = blocking(move || git.first_commit(&path)).await else { continue };
+        let repo = Repo { root: Some(root), ..old };
+        if let Err(refusal) = engine.brain.told(core_logic::Fact::RepoRead { repo }).await {
+            tracing::warn!(%refusal, "the first commit of a repository is not kept");
+        }
+    }
+}
+
+/// Whether the folder of the repository is gone, and where the same history is now.
+pub async fn moved(engine: &Shared, repo: &RepoId) -> Result<MovedRepo, Refusal> {
+    let repo = engine.repo(repo)?;
+    if repo.path.is_dir() {
+        return Ok(MovedRepo::default());
+    }
+    let known: HashSet<PathBuf> = engine.state().repos.values().map(|repo| repo.path.clone()).collect();
+    let mut roots = crate::queries::search_roots(engine);
+    roots.extend(repo.path.parent().filter(|parent| parent.is_dir()).map(Path::to_path_buf));
+    roots.sort();
+    roots.dedup();
+    let git = engine.git.clone();
+    let found = blocking(move || match (&repo.root, &repo.slug) {
+        (Some(root), _) => git.copies_of(&roots, root),
+        (None, Some(slug)) => git.clones_of(&roots, slug),
+        (None, None) => Vec::new(),
+    })
+    .await;
+    let candidates = found
+        .into_iter()
+        .filter(|path| !known.contains(path))
+        .take(MOVED_CANDIDATES)
+        .map(|path| FoundRepo { name: git::folder_name(&path), path, last_commit: None })
+        .collect();
+    Ok(MovedRepo { missing: true, candidates })
 }
 
 /// A folder of its own for a thread, because another thread writes in the repository.

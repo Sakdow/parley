@@ -1,6 +1,7 @@
 //! What the engine does with the disk and with other programs: here, with a false disk and false programs.
 
 use crate::{Demo, Later, NOW, shell::Shell};
+use core_logic::Input;
 use protocol::{wire::FromEngine, *};
 use std::time::Duration;
 
@@ -68,6 +69,21 @@ impl Demo {
                 self.claude = health.clone();
                 (vec![FromEngine::Live(Live::Claude(health))], Ok(()))
             }
+            Command::CheckSetup => (vec![FromEngine::Live(Live::Setup(self.setup.clone()))], Ok(())),
+            Command::FixChecks { thread, turn, pull } => match self.checks_text(pull) {
+                Ok(text) => {
+                    let (thread, turn, attachments) = (thread.clone(), turn.clone(), Vec::new());
+                    let outgoing = Outgoing { thread, turn, text, attachments, when: SendWhen::default() };
+                    return Some(self.decide(Input::Command(Command::Send(outgoing))));
+                }
+                Err(refusal) => (Vec::new(), Err(refusal)),
+            },
+            Command::SetIdentity { name, email } => match commit_identity(name, email) {
+                Some((name, email)) => {
+                    self.set_need(&Need::Identity, SetupState::Ready { found: format!("{name} <{email}>") })
+                }
+                None => (Vec::new(), Err(Refusal::new(RefusalCode::Invalid, "write a name and an email"))),
+            },
             Command::Reload { thread } => match &self.twist.no_reload {
                 Some(refusal) => (Vec::new(), Err(refusal.clone())),
                 None => {
@@ -129,7 +145,24 @@ impl Demo {
             self.after(Duration::from_millis(ms), Later::Live(Box::new(Live::Language(server))));
         }
         self.twist.server = None;
-        (vec![language(repo, name, first)], Ok(()))
+        let need = self
+            .setup
+            .iter()
+            .map(|item| &item.need)
+            .find(|need| matches!(need, Need::Language { language, .. } if language == name))
+            .cloned();
+        let mut frames = vec![language(repo, name, first)];
+        if let Some(need) = need {
+            frames.extend(self.set_need(&need, SetupState::Ready { found: String::new() }).0);
+        }
+        (frames, Ok(()))
+    }
+
+    fn set_need(&mut self, need: &Need, state: SetupState) -> Answer {
+        for item in self.setup.iter_mut().filter(|item| item.need == *need) {
+            item.state = state.clone();
+        }
+        (vec![FromEngine::Live(Live::Setup(self.setup.clone()))], Ok(()))
     }
 
     /// The message that starts the process of Claude starts its servers too.

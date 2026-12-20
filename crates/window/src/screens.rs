@@ -13,6 +13,8 @@ use ui::prelude::*;
 #[cfg(feature = "stage")]
 mod broken;
 #[cfg(feature = "stage")]
+mod chat;
+#[cfg(feature = "stage")]
 mod code;
 #[cfg(feature = "stage")]
 mod faults;
@@ -23,7 +25,11 @@ mod overlays;
 #[cfg(feature = "stage")]
 mod reviews;
 #[cfg(feature = "stage")]
+pub use reviews::bring;
+#[cfg(feature = "stage")]
 mod settings;
+#[cfg(feature = "stage")]
+mod setup;
 #[cfg(feature = "stage")]
 mod texts;
 
@@ -94,8 +100,10 @@ pub fn all() -> Vec<Screen> {
         broken::all(),
         overlays::all(),
         settings::all(),
+        setup::all(),
         texts::all(),
         faults::all(),
+        chat::all(),
     ];
     #[cfg(feature = "stage")]
     let screens = screens.into_iter().chain(groups.into_iter().flatten()).collect();
@@ -137,6 +145,11 @@ const LOAD: std::time::Duration = std::time::Duration::from_millis(40);
 impl Screen {
     /// Opens the screen on a stage and waits for its content.
     pub fn open(&self, look: Look) -> anyhow::Result<stage::Stage> {
+        self.open_at(look, stage::SIZE)
+    }
+
+    /// Opens the screen in a window of this size, in points.
+    pub fn open_at(&self, look: Look, size: (f32, f32)) -> anyhow::Result<stage::Stage> {
         use crate::client::Ask as _;
         use protocol::{Command, Settings, ThemeChoice};
 
@@ -144,7 +157,7 @@ impl Screen {
         let scene = (self.scene)();
         stage.update(|cx| install(scene, cx));
         let page = (self.page)();
-        stage.open(stage::SIZE, |window, cx| crate::shell::Shell::new(None, Some(page), window, cx))?;
+        stage.open(size, |window, cx| crate::shell::Shell::new(None, Some(page), window, cx))?;
         stage.wait(LOAD);
         stage.update(|cx| {
             let theme = if look.dark { ThemeChoice::Dark } else { ThemeChoice::Light };

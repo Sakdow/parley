@@ -1,6 +1,6 @@
 use crate::{Demo, Later};
 use core_logic::{
-    ClaudeFact, Fact,
+    AgentFact, Fact,
     tools::{AppTool, ProposeFix},
 };
 use protocol::*;
@@ -10,7 +10,10 @@ const ANSWER: &str = "Je regarde le fichier, puis je réponds.\n\nLe node lit ma
 
 pub fn end(thread: &ThreadId, stopped: bool) -> Fact {
     let usage = Usage { input: 1_200, output: 640, cache_read: 41_000, cache_write: 900 };
-    Fact::Claude { thread: thread.clone(), fact: ClaudeFact::TurnEnd { usage, stopped, error: None, alone: false } }
+    Fact::Agent {
+        thread: thread.clone(),
+        fact: AgentFact::TurnEnd { usage, stopped, error: None, alone: false, reply: Some(format!("said_{thread}")) },
+    }
 }
 
 impl Demo {
@@ -21,17 +24,17 @@ impl Demo {
             return self.study(thread, turn, &fault);
         }
         let mut at = 200;
-        let mut fact = |demo: &mut Self, wait: u64, fact: ClaudeFact| {
+        let mut fact = |demo: &mut Self, wait: u64, fact: AgentFact| {
             at += wait;
-            let fact = Fact::Claude { thread: thread.clone(), fact };
+            let fact = Fact::Agent { thread: thread.clone(), fact };
             demo.after(Duration::from_millis(at), Later::Fact(Box::new(fact)));
         };
-        fact(self, 0, ClaudeFact::Took { turn: turn.clone() });
+        fact(self, 0, AgentFact::Took { turn: turn.clone() });
         let call = format!("call_{turn}");
         fact(
             self,
             200,
-            ClaudeFact::ToolStart {
+            AgentFact::ToolStart {
                 call: call.clone(),
                 name: "Read".into(),
                 verb: ToolVerb::Read,
@@ -40,7 +43,7 @@ impl Demo {
                 parent: None,
             },
         );
-        fact(self, 600, ClaudeFact::ToolEnd { call, output: Blob::inline("96 lines"), state: ToolState::Done });
+        fact(self, 600, AgentFact::ToolEnd { call, output: Blob::inline("96 lines"), state: ToolState::Done });
 
         let mut live = Duration::from_millis(at);
         for word in ANSWER.split_inclusive(' ') {
@@ -50,8 +53,7 @@ impl Demo {
         }
         live += Duration::from_millis(40);
         self.after(live, Later::Live(Box::new(Live::TextDone { thread: thread.clone(), turn })));
-        let said =
-            Fact::Claude { thread: thread.clone(), fact: ClaudeFact::Text { text: ANSWER.into(), parent: None } };
+        let said = Fact::Agent { thread: thread.clone(), fact: AgentFact::Text { text: ANSWER.into(), parent: None } };
         self.after(live, Later::Fact(Box::new(said)));
         self.after(live + Duration::from_millis(40), Later::Fact(Box::new(end(&thread, false))));
     }
@@ -60,8 +62,8 @@ impl Demo {
     fn study(&mut self, thread: ThreadId, turn: TurnId, fault: &FaultId) {
         let Some(report) = self.state.faults.get(fault).map(|fault| fault.last.clone()) else { return };
         let call = format!("call_{turn}");
-        let claude = |fact| Fact::Claude { thread: thread.clone(), fact };
-        let read = ClaudeFact::ToolStart {
+        let claude = |fact| Fact::Agent { thread: thread.clone(), fact };
+        let read = AgentFact::ToolStart {
             call: call.clone(),
             name: "Read".into(),
             verb: ToolVerb::Read,
@@ -81,9 +83,9 @@ impl Demo {
             sure: Sure::Likely,
         };
         let mut facts = vec![
-            (200, claude(ClaudeFact::Took { turn })),
+            (200, claude(AgentFact::Took { turn })),
             (400, claude(read)),
-            (2_000, claude(ClaudeFact::ToolEnd { call, output: Blob::inline("240 lines"), state: ToolState::Done })),
+            (2_000, claude(AgentFact::ToolEnd { call, output: Blob::inline("240 lines"), state: ToolState::Done })),
         ];
         if !self.twist.no_cure {
             let tool = AppTool::ProposeFix(cure);

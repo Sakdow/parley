@@ -27,8 +27,14 @@ pub fn from_event(
         Some(error) => format!("{message}. {}", scrub(error)),
         None => scrub(message),
     };
+    let code = fields.get("code").map_or_else(|| meta.target().replace("::", "."), str::to_string);
+    // `part` is one case of the code, such as the kind of an effect. It is a name from the code, never a value.
+    let code = match fields.get("part") {
+        Some(part) => format!("{code}.{part}"),
+        None => code,
+    };
     FaultReport {
-        code: fields.get("code").map_or_else(|| meta.target().replace("::", "."), str::to_string),
+        code,
         message,
         crash: false,
         process: trace.process,

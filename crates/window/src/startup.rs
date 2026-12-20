@@ -1,6 +1,7 @@
 //! The time from the launch of the app to its first images. Each start keeps it in the log and in the timings, and
 //! `window --startup <runs>` prints it.
 
+use crate::client::Ask as _;
 use gpui_kit::{App, Window};
 use std::{
     // rules: allow(frame) `--startup` launches the app before any window, outside the frames
@@ -104,6 +105,11 @@ fn finish(cx: &mut App) {
     let at = |step: Step| steps.iter().find(|(known, _)| *known == step).map(|(_, at)| at.as_millis() as u64);
     trace::measure("startup", start.main, Instant::now());
     tracing::info!(image_ms = at(Step::Image), content_ms = at(Step::Content), "the first page is on the screen");
+    let limit = u64::from(cx.replica().settings.slow.start_ms);
+    // A debug build is slow everywhere, so its starts say nothing.
+    if !cfg!(debug_assertions) && is_slow(at(Step::Image), limit) && !ONE_RUN.load(Ordering::Relaxed) {
+        tracing::error!(code = "window.slow_start", image_ms = at(Step::Image), limit, "The first image came late");
+    }
     if ONE_RUN.load(Ordering::Relaxed) {
         if let Some(file) = std::env::var_os(TRACE_FILE)
             && let Err(error) = trace::dump(std::path::Path::new(&file))
@@ -116,6 +122,11 @@ fn finish(cx: &mut App) {
         }
         cx.quit();
     }
+}
+
+/// A limit of zero turns the check off.
+fn is_slow(image_ms: Option<u64>, limit: u64) -> bool {
+    limit > 0 && image_ms.is_some_and(|ms| ms > limit)
 }
 
 /// Starts the app many times and gives a table: the median of each step, then the best and the worst run.
@@ -161,5 +172,13 @@ mod tests {
         let lines: Vec<Vec<&str>> = text.lines().map(|line| line.split_whitespace().collect()).collect();
         assert_eq!(lines[1], ["Main", "4.5", "ms", "4.0", "ms", "5.0", "ms"]);
         assert_eq!(lines[2], ["Image", "90.0", "ms", "80.0", "ms", "100.0", "ms"]);
+    }
+
+    #[test]
+    fn a_start_is_slow_only_past_a_limit_that_is_not_zero() {
+        assert!(is_slow(Some(1200), 1000));
+        assert!(!is_slow(Some(800), 1000));
+        assert!(!is_slow(Some(1200), 0), "zero turns the check off");
+        assert!(!is_slow(None, 1000), "a start without an image is not measured");
     }
 }

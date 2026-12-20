@@ -1,6 +1,7 @@
-//! A pull request: its diff with the messages of the review, and the map of its architecture.
+//! A pull request: what the forge says of it, its files, all its comments, and the map of its architecture.
 
 mod card;
+mod comments;
 mod draw;
 mod files;
 pub mod info;
@@ -15,14 +16,15 @@ pub use join::{other_repos, treat, workspace_of};
 
 use super::{
     PanelTab,
-    diff::{DiffEvent, DiffView, Item, Note, Spot},
+    diff::{DiffEvent, DiffView, Note, Spot},
 };
 use crate::{
     client::{Ask as _, News},
-    reviews::talks::Talks,
+    reviews::talks::{Heard, Talks},
     words,
 };
 use card::Card;
+use comments::{COMPOSER, Filter, talk_id, talk_key};
 use files::{FilesView, Pick};
 use map::{MapEvent, MapView, Version};
 use protocol::{
@@ -44,9 +46,10 @@ const PATIENCE: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {
-    Diff,
-    Map,
     Info,
+    Files,
+    Comments,
+    Map,
 }
 
 #[derive(Clone, PartialEq)]
@@ -65,8 +68,9 @@ pub struct PullPanel {
     load: Load,
     /// The commit that the diff shows.
     sha: String,
-    /// The user chose what the diff shows.
-    chosen: bool,
+    filter: Filter,
+    /// The user asked to write the general message of the review.
+    general_open: bool,
     joining: bool,
     /// When the messages on hold leave. The clock of the app can be fixed, this one is not.
     leaves: Option<Instant>,
@@ -74,8 +78,7 @@ pub struct PullPanel {
     files: Entity<FilesView>,
     /// Made the first time that the user opens it.
     map: Option<Entity<MapView>>,
-    /// Made the first time that the user opens the information.
-    talks: Option<Entity<Talks>>,
+    talks: Entity<Talks>,
     /// The focus of the information, which has no input.
     focus: FocusHandle,
     cards: HashMap<MessageId, Entity<Card>>,
@@ -86,9 +89,10 @@ pub struct PullPanel {
 }
 
 impl PullPanel {
-    /// The page of a review opens on the information. A work thread opens on the diff.
+    /// The panel opens on the information.
     pub fn new(pull: PullId, host: Option<ThreadId>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let general = cx.replica().pulls.get(&pull).map(|pull| pull.review.general.clone()).unwrap_or_default();
+        let talks = Talks::new(pull.clone(), window, cx);
         cx.new(|cx| {
             let diff = DiffView::new(draw_note(cx.weak_entity()), cx);
             diff.update(cx, |diff, _| diff.can_write(true));
@@ -106,6 +110,13 @@ impl PullPanel {
                 }),
                 cx.subscribe_in(&diff, window, Self::hear_diff),
                 cx.subscribe(&files, |this: &mut Self, _, pick, cx| this.pick(pick, cx)),
+                cx.subscribe(&talks, |this: &mut Self, _, _: &Heard, cx| {
+                    this.place_notes(cx);
+                    this.mark_files(cx);
+                    cx.notify();
+                }),
+                // The discussions draw inside the diff, so a change in one draws the diff again.
+                cx.observe(&talks, |this: &mut Self, _, cx| this.diff.update(cx, |_, cx| cx.notify())),
                 cx.subscribe(&general, |this: &mut Self, _, Save(text), cx| {
                     let general = Some(text.clone());
                     cx.command(Command::EditReview { pull: this.pull.clone(), general, verdict: None });
@@ -114,16 +125,17 @@ impl PullPanel {
             let mut this = Self {
                 pull,
                 host,
-                view: View::Diff,
+                view: View::Files,
                 load: Load::Started,
                 sha: String::new(),
-                chosen: false,
+                filter: Filter::All,
+                general_open: false,
                 joining: false,
                 leaves: None,
                 diff,
                 files,
                 map: None,
-                talks: None,
+                talks,
                 focus: cx.focus_handle(),
                 cards: HashMap::new(),
                 writing: Vec::new(),
@@ -131,9 +143,7 @@ impl PullPanel {
                 _tick: Task::ready(()),
                 _subscriptions: subscriptions,
             };
-            if this.host.is_none() {
-                this.set_view(View::Info, window, cx);
-            }
+            this.set_view(View::Info, window, cx);
             this.ask_review(cx);
             this.refresh(window, cx);
             this
@@ -167,7 +177,7 @@ impl PullPanel {
                 match answer {
                     Ok(Reply::Diff(files)) => {
                         this.load = Load::Ready;
-                        this.diff.update(cx, |diff, cx| diff.set_files(files, cx));
+                        this.diff.update(cx, |diff, cx| diff.set_files(files::sorted(files), cx));
                     }
                     Ok(_) => {}
                     Err(refusal) if this.load != Load::Ready => this.load = Load::Failed(words::refusal_line(&refusal)),
@@ -192,13 +202,9 @@ impl PullPanel {
         }
         self.watch_hold(&pull.review.send, cx);
         self.place_notes(cx);
-        let has_review = self.has_review(cx);
-        if !self.chosen && has_review && !self.diff.read(cx).is_short() {
-            self.show_messages(cx);
-        }
         let read = pull.review.read.iter().map(|path| SharedString::from(path.clone())).collect::<HashSet<_>>();
-        self.diff.update(cx, |diff, cx| diff.set_read(Some(read.clone()), cx));
-        self.mark_files(read, cx);
+        self.diff.update(cx, |diff, cx| diff.set_read(Some(read), cx));
+        self.mark_files(cx);
         if let Some(map) = &self.map {
             map.update(cx, |map, cx| map.refresh(cx));
         }
@@ -217,10 +223,25 @@ impl PullPanel {
         !self.messages(cx).is_empty() || !self.general.read(cx).value(cx).is_empty()
     }
 
+    /// A message that the forge already shows comes from the forge, so it does not show twice.
     fn place_notes(&mut self, cx: &mut Context<Self>) {
+        let talks = self.talks.read(cx).all();
+        let published: HashSet<u64> =
+            talks.iter().flat_map(|talk| talk.remarks.iter().map(|remark| remark.id)).collect();
+        let is_shown = |message: &&ReviewMessage| match message.state {
+            MessageState::Sent { remote, .. } => !published.contains(&remote),
+            _ => true,
+        };
+        let on_lines = talks.iter().filter_map(|talk| {
+            let place = talk.place.as_ref()?;
+            let spot = Spot { path: place.path.clone().into(), side: place.side, line: place.line };
+            Some(Note { key: talk_key(talk)?, spot: Some(spot) })
+        });
+        let on_lines: Vec<Note> = on_lines.collect();
         let mut notes: Vec<_> = self
             .messages(cx)
             .into_iter()
+            .filter(is_shown)
             .map(|message| {
                 let anchor = &message.anchor;
                 let spot = Spot { path: anchor.path.clone().into(), side: anchor.side, line: anchor.line };
@@ -228,8 +249,9 @@ impl PullPanel {
                 Note { key: key_of(message), spot: (!is_lost).then_some(spot) }
             })
             .collect();
+        notes.extend(on_lines);
         notes.extend(self.writing.iter().map(|(spot, _)| Note { key: key_of_spot(spot), spot: Some(spot.clone()) }));
-        let items = self.diff.read(cx).is_short().then(|| self.items(cx));
+        let items = (self.view == View::Comments).then(|| self.comment_items(cx));
         self.diff.update(cx, |diff, cx| {
             diff.set_notes(notes, cx);
             if items.is_some() {
@@ -238,67 +260,37 @@ impl PullPanel {
         });
     }
 
-    /// The messages alone: the general one, those of the objectives in the order of the diff, then the rest.
-    fn items(&self, cx: &App) -> Vec<Item> {
-        let order: HashMap<_, _> =
-            self.diff.read(cx).files().iter().enumerate().map(|(index, file)| (file.path.clone(), index)).collect();
-        let mut messages = self.messages(cx);
-        messages.sort_by_key(|message| {
-            (order.get(message.anchor.path.as_str()).copied().unwrap_or(usize::MAX), message.anchor.line)
-        });
-        let is_lost = |message: &&&ReviewMessage| message.state == MessageState::Lost;
-        let is_aside = |message: &&&ReviewMessage| message.aside && !is_lost(message);
-        let mut items = vec![Item::Note(GENERAL.into())];
-        let main = messages.iter().filter(|message| !is_lost(message) && !is_aside(message));
-        items.extend(main.map(|message| Item::Excerpt(key_of(message))));
-        let mut group = |title: &'static str, group: Vec<SharedString>| {
-            if !group.is_empty() {
-                items.push(Item::Title(title.into()));
-                items.extend(group.into_iter().map(Item::Note));
-            }
-        };
-        group("Hors objectif", messages.iter().filter(is_aside).map(|message| key_of(message)).collect());
-        group("La ligne a disparu de la PR", messages.iter().filter(is_lost).map(|message| key_of(message)).collect());
-        items
+    fn mark_files(&self, cx: &mut Context<Self>) {
+        let notes = self.file_notes(cx);
+        let read = cx.replica().pulls.get(&self.pull).map(|pull| pull.review.read.clone()).unwrap_or_default();
+        let read = read.into_iter().map(SharedString::from).collect();
+        self.files.update(cx, |files, cx| files.set_marks(notes, read, cx));
     }
 
-    fn mark_files(&self, read: HashSet<SharedString>, cx: &mut Context<Self>) {
-        let mut notes: HashMap<SharedString, usize> = HashMap::new();
-        for message in self.messages(cx).into_iter().filter(|message| is_ready(message)) {
-            *notes.entry(message.anchor.path.clone().into()).or_default() += 1;
-        }
-        let messages = (self.has_review(cx) || self.diff.read(cx).is_short()).then(|| self.ready(cx));
-        self.files.update(cx, |files, cx| files.set_marks(messages, notes, read, cx));
-    }
-
-    fn show_messages(&mut self, cx: &mut Context<Self>) {
-        let items = self.items(cx);
+    /// Shows the comments that the filter keeps.
+    fn filter_comments(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        self.filter = filter;
+        let items = self.comment_items(cx);
         self.diff.update(cx, |diff, cx| diff.set_short(Some(items), cx));
-        self.files.update(cx, |files, cx| files.set_picked(Pick::Messages, cx));
+        cx.notify();
     }
 
-    fn pick(&mut self, pick: &Pick, cx: &mut Context<Self>) {
-        self.chosen = true;
-        match pick {
-            Pick::Messages => self.show_messages(cx),
-            Pick::File(path) => self.diff.update(cx, |diff, cx| diff.reveal(path, None, cx)),
-        }
+    fn pick(&mut self, Pick(path): &Pick, cx: &mut Context<Self>) {
+        self.diff.update(cx, |diff, cx| diff.reveal(path, None, cx));
     }
 
-    /// Shows the diff, at a line if one is given. A message on this line shows where the user reads the messages.
+    /// Shows a line of a file. Without a line, shows where the work is: the drafts to read, or the files.
     pub fn show(&mut self, path: Option<String>, line: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_view(View::Diff, window, cx);
-        let Some(path) = path else { return };
-        let is_here = |message: &&ReviewMessage| message.anchor.path == path && Some(message.anchor.line) == line;
-        let message = self.messages(cx).into_iter().find(is_here).map(key_of);
-        match message {
-            Some(key) if self.diff.read(cx).is_short() => {
-                self.diff.update(cx, |diff, cx| diff.reveal_note(&key, cx));
-            }
-            _ => {
-                self.chosen = true;
+        match path {
+            Some(path) => {
+                self.set_view(View::Files, window, cx);
                 self.diff.update(cx, |diff, cx| diff.reveal(&path, line, cx));
             }
+            None if self.ready(cx) > 0 => {
+                self.filter = Filter::Drafts;
+                self.set_view(View::Comments, window, cx);
+            }
+            None => self.set_view(View::Files, window, cx),
         }
         cx.notify();
     }
@@ -328,14 +320,13 @@ impl PullPanel {
                         .map(|path| path.to_string().into()),
                 };
                 let Some(path) = path else { return };
-                self.view = View::Diff;
-                self.pick(&Pick::File(path), cx);
+                self.set_view(View::Files, window, cx);
+                self.pick(&Pick(path), cx);
                 self.diff.focus_handle(cx).focus(window, cx);
                 cx.notify();
             }
             MapEvent::Write(spot) => {
-                self.view = View::Diff;
-                self.chosen = true;
+                self.set_view(View::Files, window, cx);
                 self.diff.update(cx, |diff, cx| diff.reveal(&spot.path, Some(spot.line), cx));
                 self.write(spot, window, cx);
                 cx.notify();
@@ -347,14 +338,12 @@ impl PullPanel {
         match event {
             DiffEvent::Write(spot) => self.write(spot, window, cx),
             DiffEvent::Read { path, read } => {
-                self.chosen = true;
                 cx.command(Command::MarkRead { pull: self.pull.clone(), path: path.to_string(), read: *read });
             }
             DiffEvent::Unfold { path, block } => self.unfold(path.clone(), *block, cx),
             DiffEvent::Top(path) => {
-                if !self.diff.read(cx).is_short() {
-                    let pick = Pick::File(path.clone());
-                    self.files.update(cx, |files, cx| files.set_picked(pick, cx));
+                if self.view == View::Files {
+                    self.files.update(cx, |files, cx| files.set_picked(path.clone(), cx));
                 }
             }
             DiffEvent::Loaded => {
@@ -363,7 +352,10 @@ impl PullPanel {
                 self.place_notes(cx);
                 cx.notify();
             }
-            DiffEvent::Left => self.chosen = true,
+            DiffEvent::Left => {
+                self.view = View::Files;
+                cx.notify();
+            }
         }
     }
 
@@ -401,6 +393,13 @@ impl PullPanel {
     fn note(&mut self, key: &SharedString, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if key.as_ref() == GENERAL {
             return self.general_card(cx).into_any_element();
+        }
+        if key.as_ref() == COMPOSER {
+            return self.talks.update(cx, |talks, cx| talks.composer(cx));
+        }
+        if let Some(id) = talk_id(key) {
+            let talk = self.talks.update(cx, |talks, cx| talks.note(id, cx));
+            return talk.unwrap_or_else(|| gpui_kit::Empty.into_any_element());
         }
         if let Some((_, writing)) = self.writing.iter().find(|(spot, _)| key_of_spot(spot) == *key) {
             return writing.clone().into_any_element();
@@ -464,8 +463,8 @@ impl Focusable for PullPanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match (&self.map, self.view) {
             (Some(map), View::Map) => map.focus_handle(cx),
-            (_, View::Info) => self.focus.clone(),
-            _ => self.diff.focus_handle(cx),
+            (_, View::Info | View::Map) => self.focus.clone(),
+            (_, View::Files | View::Comments) => self.diff.focus_handle(cx),
         }
     }
 }

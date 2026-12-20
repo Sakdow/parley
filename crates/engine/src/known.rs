@@ -1,6 +1,6 @@
 //! What the engine knows and never writes in the database.
 
-use protocol::{ClaudeHealth, Gauge, Limits, SettingsFile, Share};
+use protocol::{ClaudeHealth, Gauge, Limits, SettingsFile, SetupItem, Share};
 use std::{
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -22,6 +22,7 @@ struct Inner {
     limits: Option<Limits>,
     claude: ClaudeHealth,
     settings_file: SettingsFile,
+    setup: Vec<SetupItem>,
 }
 
 impl Known {
@@ -52,6 +53,17 @@ impl Known {
         let mut inner = self.inner();
         let changed = inner.settings_file != file;
         inner.settings_file = file;
+        changed
+    }
+
+    pub fn setup(&self) -> Vec<SetupItem> {
+        self.inner().setup.clone()
+    }
+
+    pub fn set_setup(&self, items: Vec<SetupItem>) -> bool {
+        let mut inner = self.inner();
+        let changed = inner.setup != items;
+        inner.setup = items;
         changed
     }
 

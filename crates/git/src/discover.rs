@@ -39,11 +39,13 @@ pub struct RepoInfo {
     pub slug: Option<String>,
     /// The top folder of the repository that holds this one as a submodule.
     pub parent: Option<PathBuf>,
+    /// The first commit. `None` before the first commit.
+    pub root: Option<String>,
 }
 
 impl RepoInfo {
     pub fn into_repo(self, id: RepoId, parent: Option<RepoId>) -> protocol::Repo {
-        protocol::Repo { id, name: self.name, path: self.path, slug: self.slug, parent }
+        protocol::Repo { id, name: self.name, path: self.path, slug: self.slug, parent, root: self.root }
     }
 }
 
@@ -63,7 +65,14 @@ impl Git {
         let mut origin = self.read(&path, "remote").args(["get-url", "origin"]);
         let origin = origin.run()?;
         let slug = (origin.code == Some(0)).then(|| slug::parse(&String::from_utf8_lossy(&origin.stdout))).flatten();
-        Ok(RepoInfo { name: folder_name(&path), path, slug, parent: lines.next() })
+        let root = self.first_commit(&path);
+        Ok(RepoInfo { name: folder_name(&path), path, slug, parent: lines.next(), root })
+    }
+
+    /// The oldest commit of `HEAD`. A history with many first commits gives the smallest one, so the answer is stable.
+    pub fn first_commit(&self, path: &Path) -> Option<String> {
+        let roots = self.read(path, "rev-list").args(["--max-parents=0", "HEAD"]).text().ok()?;
+        roots.lines().map(str::trim).filter(|root| !root.is_empty()).min().map(String::from)
     }
 
     /// The repositories under `roots`, the most recent commit first. Submodules are in the list. Linked worktrees
@@ -94,6 +103,18 @@ impl Git {
         clones.sort();
         tracing::Span::current().record("found", clones.len());
         clones
+    }
+
+    /// The repositories under `roots` whose first commit is `root`, in path order. A folder that moved is one of them.
+    #[tracing::instrument(skip_all, fields(roots = roots.len(), found))]
+    pub fn copies_of(&self, roots: &[PathBuf], root: &str) -> Vec<PathBuf> {
+        let paths = find(roots);
+        let mut copies = in_parallel(&paths, |path| {
+            if self.first_commit(path).as_deref() == Some(root) { vec![path.clone()] } else { Vec::new() }
+        });
+        copies.sort();
+        tracing::Span::current().record("found", copies.len());
+        copies
     }
 }
 

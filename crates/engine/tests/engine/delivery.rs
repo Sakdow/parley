@@ -2,9 +2,10 @@
 
 use crate::{
     app::{App, Window},
-    remote::{Remote, SLUG},
+    remote::{ME, Remote, SLUG},
 };
 use fake_claude::{Scenario, Turn as Plays};
+use fake_gitea::PullSpec;
 use protocol::*;
 use serde_json::json;
 use std::fs;
@@ -83,6 +84,25 @@ fn the_work_becomes_a_pull_request() {
     });
     assert_eq!((pull.title.as_str(), pull.mine, pull.slug.as_str()), ("fix: correct the total", true, SLUG));
     assert_eq!(delivery.steps[2].detail, pull.url);
+}
+
+#[test]
+fn claude_receives_the_checks_that_failed() {
+    let app = App::new(Scenario::new().turn(Plays::new().say("The tests pass now.")));
+    let remote = Remote::new(&app, &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&remote.clone]);
+    let spec = PullSpec::new(SLUG, 3, "fix: correct the total", ME).branches("fix/total", "main");
+    remote.gitea.add_pull(spec.check("lint", "success", "").check("tests", "failure", "2 tests fail in total.test.ts"));
+    remote.connect(&mut window, 1);
+    let failed = |pull: &&Pull| pull.checks.as_ref().is_some_and(|checks| checks.state == Some(CheckState::Failure));
+    let pull = window.until("the checks", |window| window.replica.pulls.values().find(failed).map(|p| p.id.clone()));
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: window.repo("app") }]);
+    let turn = TurnId::new();
+    window.command(Command::FixChecks { thread: thread.clone(), turn: turn.clone(), pull }).unwrap();
+    let said = window.until("the message", |window| window.turn(&thread, &turn).map(|turn| turn.text.clone()));
+    assert!(said.contains("- `tests`: 2 tests fail in total.test.ts") && said.contains("`fix/total`"), "{said}");
+    assert!(!said.contains("lint"), "only the failed checks go: {said}");
 }
 
 #[test]

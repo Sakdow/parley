@@ -1,14 +1,16 @@
 //! Runs the effects of the decisions. An effect that fails tells the state or the windows, and never both in silence.
 
-use crate::{Shared, brain::Job, checkpoints, delivery, files, forge, notify, repos, rules, sessions};
-use core_logic::{ClaudeFact, Effect, Fact};
+use crate::{Shared, brain::Job, checkpoints, delivery, files, forge, notify, repos, rewind, rules, sessions};
+use core_logic::{AgentFact, Effect, Fact};
 use protocol::*;
 use std::time::Duration;
 
 pub async fn run(engine: Shared, job: Job) {
     let Job { effect, stored, again } = job;
     let thread = thread_of(&effect);
+    let part = kind(&effect);
     if let Err(refusal) = execute(&engine, effect, again).await {
+        tracing::error!(code = "effect.failed", part, error = %refusal, "An effect failed");
         engine.trouble(thread, refusal);
     }
     if let Some(stored) = stored {
@@ -50,11 +52,17 @@ async fn execute(engine: &Shared, effect: Effect, again: bool) -> Result<(), Ref
         Effect::Checkpoint { thread, turn } => checkpoints::save(engine, &thread, &turn).await,
         Effect::Measure { turn, .. } => checkpoints::measure(engine, &turn).await,
         Effect::Restore { checkpoint } => checkpoints::restore(engine, &checkpoint).await,
+        Effect::RevertBlock { checkpoint, paths, block, .. } => {
+            checkpoints::revert_block(engine, &checkpoint, paths, block).await
+        }
+        Effect::Rewind { thread, turn, files, text } => rewind::rewind(engine, thread, turn, files, text).await,
+        Effect::Branch { id, thread, turn } => rewind::branch(engine, id, thread, turn).await,
         Effect::Summarize { thread } => {
             let summary = engine.sessions.summarize(engine, &thread).await?;
             engine.brain.told(Fact::Summarized { thread, summary }).await
         }
         Effect::OpenRepo { workspace, path } => repos::open(engine, workspace, path).await,
+        Effect::MoveRepo { repo, path } => repos::move_to(engine, &repo, path).await,
         Effect::PollPulls => {
             engine.forge.wake();
             Ok(())
@@ -110,15 +118,20 @@ async fn execute(engine: &Shared, effect: Effect, again: bool) -> Result<(), Ref
             notify::decision(engine, &decision).await;
             Ok(())
         }
+        Effect::NotifyEnd { turn } => {
+            notify::turn_ended(engine, &turn);
+            Ok(())
+        }
     }
 }
 
 /// A turn whose message did not leave ends, so the thread does not stay at work.
 pub async fn prompt_failed(engine: &Shared, thread: &ThreadId, turn: &TurnId, refusal: &Refusal) {
-    tracing::warn!(%refusal, "a message did not leave");
+    let part = refusal.code.name();
+    tracing::error!(code = "session.not_sent", part, error = %refusal, "A message did not leave");
     let running = engine.running_turn(thread).is_some_and(|running| &running.id == turn);
-    let fact = ClaudeFact::NotSent { turn: turn.clone(), refusal: refusal.clone() };
-    let _ = engine.brain.told(Fact::Claude { thread: thread.clone(), fact }).await;
+    let fact = AgentFact::NotSent { turn: turn.clone(), refusal: refusal.clone() };
+    let _ = engine.brain.told(Fact::Agent { thread: thread.clone(), fact }).await;
     if !running {
         engine.trouble(Some(thread.clone()), refusal.clone());
     }
@@ -132,6 +145,9 @@ fn thread_of(effect: &Effect) -> Option<ThreadId> {
         | Effect::SetModel { thread, .. }
         | Effect::Worktree { thread, .. }
         | Effect::Checkpoint { thread, .. }
+        | Effect::RevertBlock { thread, .. }
+        | Effect::Rewind { thread, .. }
+        | Effect::Branch { thread, .. }
         | Effect::Summarize { thread } => Some(thread.clone()),
         _ => None,
     }
@@ -151,8 +167,12 @@ fn kind(effect: &Effect) -> &'static str {
         Effect::Checkpoint { .. } => "checkpoint",
         Effect::Measure { .. } => "measure",
         Effect::Restore { .. } => "restore",
+        Effect::RevertBlock { .. } => "revert_block",
+        Effect::Rewind { .. } => "rewind",
+        Effect::Branch { .. } => "branch",
         Effect::Summarize { .. } => "summarize",
         Effect::OpenRepo { .. } => "open_repo",
+        Effect::MoveRepo { .. } => "move_repo",
         Effect::PollPulls => "poll_pulls",
         Effect::FindPull { .. } => "find_pull",
         Effect::FetchPull { .. } => "fetch_pull",
@@ -168,5 +188,6 @@ fn kind(effect: &Effect) -> &'static str {
         Effect::Deliver { .. } => "deliver",
         Effect::Show { .. } => "show",
         Effect::Notify { .. } => "notify",
+        Effect::NotifyEnd { .. } => "notify_end",
     }
 }

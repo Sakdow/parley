@@ -1,11 +1,14 @@
 //! The lines of a conversation, computed from the replica. No drawing here, so the tests are simple.
 
 use protocol::{replica::OpenThread, *};
+use std::collections::HashMap;
 
 /// One element of the list. Two equal pieces have the same content and the same height, so the list
 /// measures again only the pieces that change.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Piece {
+    /// The line at the top of a thread that continues the conversation of another one.
+    Branched,
     /// What the user asks. `settled` counts what changes the height.
     You {
         turn: u32,
@@ -39,6 +42,12 @@ pub enum Piece {
         turn: u32,
         step: u32,
     },
+    /// The plan that Claude proposes, with the buttons that accept it while it waits.
+    Plan {
+        turn: u32,
+        step: u32,
+        state: ToolState,
+    },
     /// The text that Claude writes now.
     Live {
         turn: u32,
@@ -51,9 +60,17 @@ pub enum Piece {
         settled: usize,
         items: usize,
     },
+    /// The files and the blocks of the last turn that changed files.
+    Changes {
+        turn: u32,
+    },
     Delivery {
         id: DeliveryId,
         done: usize,
+    },
+    /// The checks of a pull request that the delivery above opened.
+    Checks {
+        pull: PullId,
     },
     /// The card of a review in a work thread.
     Joined {
@@ -92,24 +109,44 @@ pub struct Show {
     pub group_tools: bool,
 }
 
-pub fn build(thread: &Thread, open: &OpenThread, show: Show, objectives: usize, messages: usize) -> Vec<Piece> {
+/// What the thread shows from outside its page.
+#[derive(Debug, Default)]
+pub struct Around {
+    /// The objectives and the messages of the review of the thread.
+    pub objectives: usize,
+    pub messages: usize,
+    /// The pull requests that each delivery opened, among those that the state knows.
+    pub opened: HashMap<DeliveryId, Vec<PullId>>,
+}
+
+pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) -> Vec<Piece> {
     let mut pieces = Vec::with_capacity(open.turns.len() * 4);
     let mut deliveries: Vec<&Delivery> = open.deliveries.values().collect();
     deliveries.sort_by_key(|delivery| std::cmp::Reverse(delivery.at));
+    let card = changes_turn(open);
+    if thread.branched_from.is_some() && !open.more {
+        pieces.push(Piece::Branched);
+    }
     for (&index, turn) in &open.turns {
-        while deliveries.last().is_some_and(|delivery| delivery.at < turn.started_at) {
-            pieces.extend(deliveries.pop().map(delivered));
+        // A message that waits shows above the message box.
+        if super::queue::waits(turn) {
+            continue;
+        }
+        while let Some(delivery) = deliveries.pop_if(|delivery| delivery.at < turn.started_at) {
+            delivered(&mut pieces, delivery, around);
         }
         match &turn.origin {
             Origin::Joined { pull } => {
                 let here = thread.pulls().any(|p| p == pull);
                 pieces.push(if here {
-                    Piece::Joined { pull: pull.clone(), objectives }
+                    Piece::Joined { pull: pull.clone(), objectives: around.objectives }
                 } else {
                     Piece::Event { turn: index }
                 });
                 continue;
             }
+            // The card of the changes shows the blocks that the user took out.
+            Origin::Restored { block: Some(_), .. } => continue,
             origin if !origin.calls_claude() => {
                 pieces.push(Piece::Event { turn: index });
                 continue;
@@ -128,23 +165,37 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, objectives: usize, 
         if matches!(turn.state, TurnState::Stopped | TurnState::Interrupted | TurnState::Failed { .. }) {
             pieces.push(Piece::Ended { turn: index });
         }
-        if !turn.state.is_open() && (!turn.report.is_empty() || !turn.changed.is_empty()) {
+        let has_card = card == Some(index);
+        if !turn.state.is_open() && (!turn.report.is_empty() || (!turn.changed.is_empty() && !has_card)) {
             let settled = turn.report.iter().filter(|item| item.settled).count();
             pieces.push(Piece::Report { turn: index, settled, items: turn.report.len() });
         }
+        if has_card {
+            pieces.push(Piece::Changes { turn: index });
+        }
     }
-    pieces.extend(deliveries.into_iter().rev().map(delivered));
+    for delivery in deliveries.into_iter().rev() {
+        delivered(&mut pieces, delivery, around);
+    }
     if let ThreadKind::Review { pull } = &thread.kind
-        && messages > 0
+        && around.messages > 0
     {
-        pieces.push(Piece::Messages { pull: pull.clone(), count: messages });
+        pieces.push(Piece::Messages { pull: pull.clone(), count: around.messages });
     }
     pieces
 }
 
-fn delivered(delivery: &Delivery) -> Piece {
+/// The last finished turn that changed files, if it has a checkpoint. The older ones keep a line in their report.
+pub fn changes_turn(open: &OpenThread) -> Option<u32> {
+    let mut ended = open.turns.iter().rev().filter(|(_, turn)| turn.origin.calls_claude() && !turn.state.is_open());
+    ended.find(|(_, turn)| !turn.changed.is_empty()).filter(|(_, turn)| turn.checkpoint.is_some()).map(|(at, _)| *at)
+}
+
+fn delivered(pieces: &mut Vec<Piece>, delivery: &Delivery, around: &Around) {
     let done = delivery.steps.iter().filter(|step| step.state == DeliveryState::Done).count();
-    Piece::Delivery { id: delivery.id.clone(), done }
+    pieces.push(Piece::Delivery { id: delivery.id.clone(), done });
+    let opened = around.opened.get(&delivery.id).into_iter().flatten();
+    pieces.extend(opened.map(|pull| Piece::Checks { pull: pull.clone() }));
 }
 
 /// The steps of the main conversation. Those of a subagent show in its own view.
@@ -182,6 +233,10 @@ fn steps(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail
             StepBody::Tool(tool) if tool.verb == ToolVerb::Agent => {
                 close(&mut work, pieces, false);
                 pieces.push(Piece::Tool { turn: at.0, step: at.1 });
+            }
+            StepBody::Tool(tool) if tool.name == PLAN_DONE => {
+                close(&mut work, pieces, false);
+                pieces.push(Piece::Plan { turn: at.0, step: at.1, state: tool.state });
             }
             _ => work = Some((work.map_or(at.1, |(from, _)| from), at.1)),
         }
@@ -245,6 +300,7 @@ fn lines<'a>(
             StepBody::Raw { .. } => Piece::Raw { turn, step: step.index },
             StepBody::Think { .. } if detail == Detail::Full => Piece::Think { turn, step: step.index },
             StepBody::Think { .. } => continue,
+            StepBody::Tool(tool) if tool.name == PLAN_DONE => Piece::Plan { turn, step: step.index, state: tool.state },
             StepBody::Tool(_) => Piece::Tool { turn, step: step.index },
         });
     }
@@ -389,7 +445,7 @@ mod tests {
         page.turns = vec![turn];
         let mut replica = Replica::default();
         replica.load_thread(page);
-        build(&thread, &replica.open[&thread.id], show, 0, 0)
+        build(&thread, &replica.open[&thread.id], show, &Around::default())
     }
 
     fn turn_of_work() -> Vec<StepBody> {
@@ -536,5 +592,68 @@ mod tests {
             .map(|(index, path)| step(&turn, index as u32, tool(ToolVerb::Read, path)))
             .collect();
         assert_eq!(Tally::of(steps.iter()), Tally { read: 2, ..Tally::default() });
+    }
+
+    #[test]
+    fn the_last_turn_that_changed_files_has_the_card_and_a_taken_block_shows_only_there() {
+        let thread = thread("a");
+        let stat = FileStat { repo: "repo".into(), path: "a.rs".into(), added: 3, removed: 1 };
+        let changed = |id: &str, index: u32| Turn {
+            changed: vec![stat.clone()],
+            checkpoint: Some(format!("c{index}").into()),
+            ..turn(id, &thread, index)
+        };
+        let block =
+            RevertedBlock { repo: "repo".into(), path: "a.rs".into(), line: 4, context: String::new(), back: false };
+        let restored = |id: &str, index: u32, block| Turn {
+            origin: Origin::Restored { checkpoint: "c1".into(), files: 1, block },
+            ..turn(id, &thread, index)
+        };
+        let mut page = page(thread.clone());
+        page.turns = vec![changed("t0", 0), changed("t1", 1), restored("t2", 2, Some(block)), restored("t3", 3, None)];
+        let mut replica = Replica::default();
+        replica.load_thread(page);
+        let open = &replica.open[&thread.id];
+        assert_eq!(changes_turn(open), Some(1));
+        assert_eq!(
+            build(&thread, open, Show { detail: Detail::Normal, group_tools: true }, &Around::default()),
+            [
+                Piece::You { turn: 0, queued: false },
+                Piece::Report { turn: 0, settled: 0, items: 0 },
+                Piece::You { turn: 1, queued: false },
+                Piece::Changes { turn: 1 },
+                Piece::Event { turn: 3 },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_checks_of_a_pull_request_come_under_its_delivery() {
+        let thread = thread("a");
+        let mut page = page(thread.clone());
+        page.turns = vec![turn("t", &thread, 0)];
+        let at = page.turns[0].started_at;
+        let delivery = |id: &str, after| Delivery {
+            id: id.into(),
+            thread: thread.id.clone(),
+            steps: Vec::new(),
+            at: Timestamp(at.0 + after),
+        };
+        page.deliveries = vec![delivery("d1", 1), delivery("d2", 2)];
+        let mut replica = Replica::default();
+        replica.load_thread(page);
+        let around = Around { opened: [("d1".into(), vec!["pr_1".into()])].into(), ..Around::default() };
+        let show = Show { detail: Detail::Normal, group_tools: true };
+        let pieces = build(&thread, &replica.open[&thread.id], show, &around);
+        let delivered: Vec<&Piece> =
+            pieces.iter().filter(|piece| matches!(piece, Piece::Delivery { .. } | Piece::Checks { .. })).collect();
+        assert_eq!(
+            delivered,
+            [
+                &Piece::Delivery { id: "d1".into(), done: 0 },
+                &Piece::Checks { pull: "pr_1".into() },
+                &Piece::Delivery { id: "d2".into(), done: 0 },
+            ]
+        );
     }
 }

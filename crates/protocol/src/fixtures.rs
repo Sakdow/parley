@@ -22,6 +22,10 @@ pub fn thread(id: &str) -> Thread {
         created_at: Timestamp(0),
         updated_at: Timestamp(0),
         archived: false,
+        branched_from: None,
+        draft: None,
+        resume_at: None,
+        delivered: None,
     }
 }
 
@@ -42,6 +46,7 @@ pub fn turn(id: &str, thread: &Thread, index: u32) -> Turn {
         changed: Vec::new(),
         checkpoint: None,
         failure: None,
+        reply: None,
     }
 }
 
@@ -60,7 +65,14 @@ pub fn decision(id: &str, thread: &Thread) -> Decision {
 }
 
 pub fn repo(id: &str, path: impl Into<std::path::PathBuf>) -> Repo {
-    Repo { id: id.into(), name: id.into(), path: path.into(), slug: Some(format!("team/{id}")), parent: None }
+    Repo {
+        id: id.into(),
+        name: id.into(),
+        path: path.into(),
+        slug: Some(format!("team/{id}")),
+        parent: None,
+        root: None,
+    }
 }
 
 pub fn pull(id: &str) -> Pull {

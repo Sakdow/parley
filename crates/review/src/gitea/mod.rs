@@ -50,10 +50,6 @@ impl Gitea {
         Ok(Self { http: Http::new(token, timeouts)?, base, me: OnceCell::new() })
     }
 
-    pub fn base(&self) -> &str {
-        &self.base
-    }
-
     fn api(&self, parts: &[&str]) -> Result<Url> {
         let mut url = link::parse_base(&self.base)?;
         url.path_segments_mut()
@@ -113,6 +109,10 @@ impl Gitea {
 
 #[async_trait]
 impl Forge for Gitea {
+    fn base(&self) -> &str {
+        &self.base
+    }
+
     async fn me(&self) -> Result<String> {
         let read = || async { Ok(self.http.get(self.api(&["user"])?).await?.json::<json::User>()?.login) };
         self.me.get_or_try_init(read).await.cloned()

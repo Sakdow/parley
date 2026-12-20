@@ -1,5 +1,14 @@
-use super::{super::waiting, Explorer, Found, Key, Kind, Making, Node, Stop, Wish};
-use crate::{client::Ask as _, go::FindFile, keys, panel::code::keys::files, words};
+use super::{
+    super::{changes::Since, waiting},
+    Explorer, Found, Key, Kind, Making, Node, Stop, Wish,
+};
+use crate::{
+    client::Ask as _,
+    go::FindFile,
+    keys,
+    panel::{code::keys::files, diff::change_of},
+    words,
+};
 use gpui_kit::component::input::{Escape, MoveDown, MoveUp};
 use protocol::{FileStatus, FoundFile, RuleMark};
 use std::ops::Range;
@@ -7,6 +16,10 @@ use ui::prelude::*;
 
 /// The height of a row of the changes.
 const CHANGE: f32 = 28.;
+/// The mark of the files that Claude changed. The other rows keep its place, so the counts stay in line.
+const CLAUDE: f32 = 15.;
+/// The scopes of the list of changes, in the order of the switch.
+const SCOPES: [(Since, &str); 2] = [(Since::Commit, "À commiter"), (Since::Start, "Tout le fil")];
 /// More changed files than this scroll in their own area, so the tree stays on the screen.
 const CHANGES: usize = 9;
 const INDENT: f32 = 12.;
@@ -18,6 +31,7 @@ struct Changed {
     status: FileStatus,
     added: u32,
     removed: u32,
+    by_claude: bool,
 }
 
 impl Explorer {
@@ -69,20 +83,14 @@ impl Explorer {
         let c = *cx.colors();
         let path = &file.key.1;
         let gone = file.status == FileStatus::Deleted;
-        let count = |sign: &str, count: u32, color: Hsla| {
-            (count > 0).then(|| div().text_color(color).child(format!("{sign}{count}")))
-        };
-        let size = div().row().flex_none().gap(px(6.)).type_small().map(|el| {
-            if gone {
-                return el.text_color(c.text_faint).child("supprimé");
-            }
-            el.children(count("+", file.added, c.added)).children(count("−", file.removed, c.removed))
-        });
+        let size = line_counts(file.added, file.removed, cx);
+        let who = if file.by_claude { ", Claude l’a changé" } else { "" };
         self.frame(("change", index).into(), Stop::Change(file.key.clone()), CHANGE, window, cx)
-            .aria_label(format!("{path}, +{} −{}", file.added, file.removed))
+            .aria_label(format!("{path}, +{} −{}{who}", file.added, file.removed))
             .gap(px(8.))
-            .px(px(5.))
-            .tooltip(tip(path.clone()))
+            .px(px(6.))
+            .tooltip(tip(format!("{path}{who}")))
+            .child(ChangeLetter::new(change_of(file.status)))
             .child(
                 div()
                     .fill()
@@ -91,40 +99,67 @@ impl Explorer {
                     .child(words::file_name(path).to_string()),
             )
             .child(size)
+            .child(match file.by_claude {
+                true => Avatar::claude().size(CLAUDE).into_any_element(),
+                false => div().size(px(CLAUDE)).flex_none().into_any_element(),
+            })
             .test_support()
             .into_any_element()
     }
 
+    /// What the thread changed, with a switch between what is not committed and the whole thread.
     fn changes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let c = *cx.colors();
-        let count = self.changes.read(cx).files().count();
-        if count == 0 {
+        let changes = self.changes.read(cx);
+        if self.scope.thread.is_none() || !changes.loaded {
             return None;
         }
+        let since = changes.since;
+        let count = changes.files().count();
         let rows = cx.processor(|this: &mut Self, range: Range<usize>, window, cx| {
-            let files = this.changes.read(cx).files().skip(range.start).take(range.len());
-            let files = files.map(|(repo, file)| Changed {
+            let changes = this.changes.read(cx);
+            let files = changes.files().skip(range.start).take(range.len()).map(|(repo, file)| Changed {
                 key: (repo.clone(), file.path.clone()),
                 status: file.status,
                 added: file.added,
                 removed: file.removed,
+                by_claude: changes.by_claude(repo, &file.path),
             });
             let files: Vec<Changed> = files.collect();
             files.iter().zip(range).map(|(file, index)| this.change(index, file, window, cx)).collect::<Vec<_>>()
         });
-        let title = section_title("Modifiés par Claude", div().pr(px(6.)).child(count.to_string()), cx);
-        let list = uniform_list("changed", count, rows).track_scroll(&self.changes_scroll);
-        Some(
-            div()
-                .col()
-                .flex_none()
-                .px(px(6.))
-                .pt(px(6.))
-                .child(title.h(px(CHANGE)).pl(px(6.)))
-                .child(list.h(px(CHANGE * count.min(CHANGES) as f32)))
-                .child(div().mt(px(6.)).border_b_1().border_color(c.line))
-                .into_any_element(),
-        )
+        let current = SCOPES.iter().position(|(scope, _)| *scope == since).unwrap_or(0);
+        let model = self.changes.clone();
+        let switch = SCOPES.iter().fold(Segmented::new("changes-since", current), |all, (_, name)| all.option(*name));
+        let switch = switch.on_pick(move |index, _, cx| {
+            if let Some((scope, _)) = SCOPES.get(index) {
+                model.update(cx, |changes, cx| changes.set_since(*scope, cx));
+            }
+        });
+        let head = div()
+            .row()
+            .justify_between()
+            .pl(px(2.))
+            .pr(px(6.))
+            .type_small()
+            .text_color(c.text_faint)
+            .child(switch)
+            .child(count.to_string());
+        let empty = match since {
+            Since::Commit => "Tout est commité",
+            Since::Start => "Le fil n’a rien changé",
+        };
+        let column =
+            div().col().flex_none().gap(px(6.)).px(px(6.)).py(px(10.)).border_b_1().border_color(c.line).child(head);
+        let column = match count {
+            0 => column.child(div().h(px(CHANGE)).row().px(px(6.)).type_small().text_color(c.text_faint).child(empty)),
+            _ => column.child(
+                uniform_list("changed", count, rows)
+                    .track_scroll(&self.changes_scroll)
+                    .h(px(CHANGE * count.min(CHANGES) as f32)),
+            ),
+        };
+        Some(column.into_any_element())
     }
 
     /// The line of a folder that has nothing to list.

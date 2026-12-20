@@ -26,6 +26,7 @@ pub struct Button {
     selected: bool,
     disabled: bool,
     busy: bool,
+    tab_stop: bool,
     on_click: Option<OnClick>,
 }
 
@@ -45,6 +46,7 @@ impl Button {
             selected: false,
             disabled: false,
             busy: false,
+            tab_stop: true,
             on_click: None,
         }
     }
@@ -107,6 +109,12 @@ impl Button {
         self
     }
 
+    /// The Tab key passes over the button, as over the buttons that the system puts on a window.
+    pub fn no_tab_stop(mut self) -> Self {
+        self.tab_stop = false;
+        self
+    }
+
     /// The action runs. The button keeps its width and ignores a second click.
     pub fn busy(mut self, busy: bool) -> Self {
         self.busy = busy;
@@ -158,7 +166,7 @@ impl RenderOnce for Button {
             .when(self.selected, |el| el.bg(c.active).text_color(c.text))
             .when(self.disabled, |el| el.opacity(0.45))
             .when(!stopped, |el| el.cursor_pointer().hover(move |s| s.bg(hover)).active(|s| s.opacity(0.75)))
-            .tab_index(0)
+            .when(self.tab_stop, |el| el.tab_index(0))
             .focus_visible(move |s| s.border_color(c.link))
             .when(self.busy, |el| el.child(Waves::new()))
             .when(!self.busy, |el| el.children(self.icon.map(icon)))

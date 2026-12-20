@@ -10,7 +10,7 @@ pub use launch::THREAD_VARIABLE;
 use crate::{Shared, failed, forge, prompt};
 use claude::{Answer, ContextUsage, Session, Stopped};
 use context::Tracker;
-use core_logic::{ClaudeFact, Fact};
+use core_logic::{AgentFact, Fact};
 use prompts::Values;
 use protocol::*;
 use serde_json::Value;
@@ -92,12 +92,15 @@ impl Slot {
         self.inner().running.as_ref().map(|running| running.session.clone())
     }
 
-    fn tell(&self, engine: &Shared, fact: ClaudeFact) {
-        engine.brain.tell(Fact::Claude { thread: self.thread.clone(), fact });
+    fn tell(&self, engine: &Shared, fact: AgentFact) {
+        engine.brain.tell(Fact::Agent { thread: self.thread.clone(), fact });
     }
 
     fn end_stopped(&self, engine: &Shared) {
-        self.tell(engine, ClaudeFact::TurnEnd { usage: Usage::default(), stopped: true, error: None, alone: false });
+        self.tell(
+            engine,
+            AgentFact::TurnEnd { usage: Usage::default(), stopped: true, error: None, alone: false, reply: None },
+        );
     }
 
     /// A turn reads this message now.
@@ -110,7 +113,7 @@ impl Slot {
             inner.current = Some(turn.clone());
             turn
         };
-        self.tell(engine, ClaudeFact::Took { turn });
+        self.tell(engine, AgentFact::Took { turn });
     }
 
     /// Claude Code drops a message. If no turn read it, nothing else ends the turn of the app.
@@ -127,7 +130,7 @@ impl Slot {
         if runs {
             self.end_stopped(engine);
         } else {
-            self.tell(engine, ClaudeFact::Dropped { turn: sent.turn });
+            self.tell(engine, AgentFact::Dropped { turn: sent.turn });
         }
     }
 
@@ -209,7 +212,9 @@ impl Sessions {
                 Err(refusal) => tracing::info!(%refusal, "the turn reads the pull request without its worktree"),
             }
         }
-        let message = prompt::compose(engine, &thread, &turn).await?;
+        // A new conversation in place of a lost one receives the last exchanges of the thread.
+        let recap = slot.inner().lost && thread.session.is_some() && thread.kind == ThreadKind::Work;
+        let message = prompt::compose(engine, &thread, &turn, recap).await?;
         let session = start(engine, &slot, &thread).await?;
         let mut inner = slot.inner();
         if inner.stopped.remove(&turn.id) {

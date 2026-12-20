@@ -245,6 +245,13 @@ impl Checkpoints<'_> {
         Ok(files)
     }
 
+    /// One hunk of the changes since the checkpoint, as [`Repo::hunk_patch`] gives it. A rename needs both its paths.
+    #[tracing::instrument(skip_all, fields(repo = %self.repo.name()))]
+    pub fn hunk(&self, id: &str, paths: &[String], new_start: u32) -> Result<Vec<u8>> {
+        let saved = self.find(id)?.ok_or_else(|| Error::NoCheckpoint { id: id.into() })?;
+        self.repo.hunk_patch(&saved.commit, paths, new_start)
+    }
+
     /// The identifiers and the dates, the oldest first.
     #[tracing::instrument(skip_all, fields(repo = %self.repo.name()))]
     pub fn list(&self) -> Result<Vec<(String, Timestamp)>> {

@@ -1,6 +1,6 @@
 //! What the shell draws: the top bar, the sidebar, the page and what is above it.
 
-use super::{Page, Shell, THREAD_MIN, open_window};
+use super::{Page, Shell, Side, THREAD_MIN, open_window};
 use crate::{client::Ask as _, go::*, keys, startup, top_bar, words};
 use gpui_kit::TestSupportExt as _;
 use protocol::ThreadStatus;
@@ -11,7 +11,41 @@ const RAIL: f32 = 44.;
 
 impl Shell {
     pub(super) fn sidebar_width(&self) -> f32 {
-        if self.sidebar_open { size::SIDEBAR + 8. } else { 0. }
+        if self.side() == Side::Beside { size::SIDEBAR + 8. } else { 0. }
+    }
+
+    /// The list of threads above the page. A click beside it closes it.
+    fn sidebar_over(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = *cx.colors();
+        let close = cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            this.sidebar_over = false;
+            cx.stop_propagation();
+            cx.notify();
+        });
+        let width = StyleRefinement::default().w(px(size::SIDEBAR + 8.)).h_full().flex_none();
+        div()
+            .id("sidebar-over")
+            .test_support()
+            .absolute()
+            .top(px(size::TOP_BAR))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .occlude()
+            .bg(c.veil())
+            .on_mouse_down(MouseButton::Left, close)
+            .child(
+                div()
+                    .h_full()
+                    .w(px(size::SIDEBAR + 8.))
+                    .bg(c.window)
+                    .border_r_1()
+                    .border_color(c.line)
+                    .shadow_lg()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(AnyView::from(self.sidebar.clone()).cached(width)),
+            )
     }
 
     fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -23,6 +57,7 @@ impl Shell {
             Page::New => self.new.clone().map(AnyView::from),
             Page::Settings(_) => self.settings.clone().map(AnyView::from),
             Page::Faults => self.faults.clone().map(AnyView::from),
+            Page::Setup => self.setup.clone().map(AnyView::from),
             Page::Welcome => self.welcome.clone().map(AnyView::from),
         };
         div().size_full().children(view.map(|view| view.cached(full()))).into_any_element()
@@ -100,7 +135,8 @@ impl Shell {
         let place = div().absolute();
         let (place, dim) = match &opened.overlay {
             Overlay::Limits => (place.left(px(8.)).top(px(size::TOP_BAR)), false),
-            Overlay::Tray | Overlay::Launch(_) => (place.left(px(left + 24.)).bottom(px(46.)), false),
+            // The right edge bounds a dialog that is wider than a narrow window.
+            Overlay::Tray | Overlay::Launch(_) => (place.left(px(left + 24.)).right(px(16.)).bottom(px(46.)), false),
             Overlay::Deliver => (place.right(px(16.)).top(px(size::TOP_BAR + size::TAB_BAR - 1.)), false),
             Overlay::Palette(_) | Overlay::Rule(_) | Overlay::Unsaved => {
                 (place.left_0().right_0().top(px(120.)).flex().justify_center(), true)
@@ -123,7 +159,7 @@ impl Shell {
                     .left_0()
                     .size_full()
                     .occlude()
-                    .when(dim, |el| el.bg(c.shadow.opacity(0.35)))
+                    .when(dim, |el| el.bg(c.veil()))
                     .on_mouse_down(MouseButton::Left, close)
                     .child(place.child(view)),
             )
@@ -142,7 +178,7 @@ impl Shell {
         };
         match &self.page {
             Page::Thread(thread) => match replica.threads.get(thread) {
-                Some(thread) => (thread.title.clone(), names(thread)),
+                Some(thread) => (words::thread_title(thread), names(thread)),
                 None => Default::default(),
             },
             Page::Review(pull) => match replica.pulls.get(pull) {
@@ -153,6 +189,7 @@ impl Shell {
             Page::New => ("Nouveau fil".into(), String::new()),
             Page::Settings(_) => ("Réglages".into(), String::new()),
             Page::Faults => ("Erreurs de l’app".into(), String::new()),
+            Page::Setup => ("Mise en route".into(), String::new()),
             Page::Files => ("Fichiers".into(), String::new()),
             Page::Welcome => ("Nouvel espace de travail".into(), String::new()),
         }
@@ -174,6 +211,8 @@ impl Render for Shell {
         startup::drawn(window);
         let c = *cx.colors();
         self.update_title(window, cx);
+        self.place_sidebar(window);
+        let side = self.side();
         let content = self.content(window, cx);
         let overlay = self.overlay(cx);
         div()
@@ -211,10 +250,7 @@ impl Render for Shell {
                 this.open(&Open(Overlay::Palette(PaletteMode::Text)), window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleTray, window, cx| this.open(&Open(Overlay::Tray), window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.sidebar_open = !this.sidebar_open;
-                cx.notify();
-            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, window, cx| this.toggle_panel(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleThread, window, cx| this.toggle_thread(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleFrames, _, cx| {
@@ -244,7 +280,7 @@ impl Render for Shell {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .when(self.sidebar_open, |el| {
+                    .when(side == Side::Beside, |el| {
                         let width = StyleRefinement::default().w(px(self.sidebar_width())).h_full().flex_none();
                         el.child(AnyView::from(self.sidebar.clone()).cached(width))
                     })
@@ -255,11 +291,12 @@ impl Render for Shell {
                             .overflow_hidden()
                             .bg(c.pane)
                             .border_t_1()
-                            .when(self.sidebar_open, |el| el.border_l_1().rounded_tl(px(size::RADIUS_CARD)))
+                            .when(side == Side::Beside, |el| el.border_l_1().rounded_tl(px(size::RADIUS_CARD)))
                             .border_color(c.line)
                             .child(content),
                     ),
             )
+            .when(side == Side::Over, |el| el.child(self.sidebar_over(cx)))
             .children(super::elsewhere::cover(cx))
             .child(self.toasts.clone())
             .when(Edition::of(cx) == Edition::Dev, |el| {
@@ -267,6 +304,7 @@ impl Render for Shell {
             })
             .children(overlay)
             .when(self.frames, |el| el.child(crate::meter::meter(start, window, cx)))
+            .child(crate::slow::watch(start, self.page()))
     }
 }
 

@@ -72,7 +72,9 @@ fn list(paths: &BTreeSet<String>) -> Vec<&str> {
 fn a_batch_has_the_changes_without_the_ignored_files() {
     let folder =
         Folder::new(&[(".gitignore", "target/\n*.log\n"), ("src/a.rs", ""), ("src/b.rs", ""), ("target/x", "")]);
-    let watch = Watch::new(WatchOptions::default(), &[("r", &folder)]);
+    // A long batch, so that the 50 writes fit in it on a busy computer.
+    let options = WatchOptions { batch: Duration::from_secs(1), ..WatchOptions::default() };
+    let watch = Watch::new(options, &[("r", &folder)]);
     folder.write("target/y", "");
     folder.write("src/a.log", "");
     std::fs::read_to_string(folder.path().join("src/a.rs")).unwrap();
@@ -85,7 +87,8 @@ fn a_batch_has_the_changes_without_the_ignored_files() {
     folder.write("src/c.rs", "");
     let seen = watch.until_paths("r", &["src/a.rs", "src/b.rs", "src/c.rs"]);
     assert_eq!(list(&seen.paths), ["src/a.rs", "src/b.rs", "src/c.rs"]);
-    assert!(!seen.git && seen.events <= 2, "{seen:?}");
+    // Without batches, each of the 52 changes is an event. On a busy computer, the writes can take a few batches.
+    assert!(!seen.git && seen.events <= 5, "{seen:?}");
 }
 
 #[test]

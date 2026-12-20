@@ -134,6 +134,21 @@ fn a_page_has_the_last_turns_and_says_if_there_are_more() {
 }
 
 #[test]
+fn the_turns_around_a_point_skip_the_gaps_and_the_other_threads() {
+    let (_folder, mut store) = open();
+    let (a, b) = (thread("a"), thread("b"));
+    let mut changes = vec![Change::Thread(a.clone()), Change::Thread(b.clone())];
+    changes.extend([0, 1, 3, 4, 6].map(|i| Change::Turn(turn(&format!("a{i}"), &a, i))));
+    changes.push(Change::Turn(turn("b2", &b, 2)));
+    store.commit(Timestamp(1), None, &changes, &[]).unwrap();
+    let reader = store.reader().unwrap();
+    let indexes = |turns: Vec<Turn>| turns.iter().map(|turn| turn.index).collect::<Vec<_>>();
+    assert_eq!(indexes(reader.turns_from(&a.id, 2).unwrap()), [3, 4, 6]);
+    assert_eq!(indexes(reader.turns_before(&a.id, 4, 2).unwrap()), [3, 1], "the last one first");
+    assert_eq!(indexes(reader.turns_before(&a.id, 0, 8).unwrap()), Vec::<u32>::new());
+}
+
+#[test]
 fn a_thread_that_goes_takes_its_rows() {
     let (_folder, mut store) = open();
     let thread = thread("a");
@@ -144,6 +159,20 @@ fn a_thread_that_goes_takes_its_rows() {
     let reader = store.reader().unwrap();
     assert_eq!(reader.count("turn").unwrap() + reader.count("step").unwrap(), 0);
     assert!(reader.search("secret", 10).unwrap().is_empty());
+}
+
+#[test]
+fn a_message_that_never_left_goes_with_its_words() {
+    let (_folder, mut store) = open();
+    let thread = thread("a");
+    let kept = turn("t1", &thread, 0);
+    let queued = Turn { text: "rename the column".into(), ..turn("t2", &thread, 1) };
+    let changes = [Change::Thread(thread.clone()), Change::Turn(kept), Change::Turn(queued.clone())];
+    store.commit(Timestamp(1), None, &changes, &[]).unwrap();
+    store.commit(Timestamp(2), None, &[Change::TurnGone(thread.id, queued.id)], &[]).unwrap();
+    let reader = store.reader().unwrap();
+    assert_eq!(reader.count("turn").unwrap(), 1);
+    assert!(reader.search("column", 10).unwrap().is_empty());
 }
 
 #[test]

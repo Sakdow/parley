@@ -128,7 +128,7 @@ impl ThreadView {
         }
         let c = *cx.colors();
         let full = cx.replica().settings.detail == Detail::Full;
-        let opened = full || self.steps.contains(&step.id);
+        let opened = full || self.steps.contains(&step.id) != super::command::opens_alone(tool);
         let place = self.place_of(&tool.target, cx);
         let is_file = matches!(tool.verb, ToolVerb::Read | ToolVerb::Edit | ToolVerb::Write);
         let toggle = {
@@ -141,7 +141,11 @@ impl ThreadView {
             })
         };
         let end = match (&tool.state, &tool.cause) {
-            (ToolState::Failed, _) => div().text_color(c.removed).child("échec").into_any_element(),
+            (ToolState::Failed, _) => {
+                let code = tool.output.as_ref().and_then(|blob| super::command::exit_code(&blob.head).0);
+                let failed = code.map_or_else(|| "échec".to_string(), |code| format!("échec, code {code}"));
+                div().text_color(c.removed).child(failed).into_any_element()
+            }
             (ToolState::Refused, _) => div().text_color(c.signal_text).child("refusé").into_any_element(),
             (ToolState::Running, _) => Waves::new().into_any_element(),
             (_, Some(cause)) => div().child(format!("cité par {cause}")).into_any_element(),
@@ -170,7 +174,10 @@ impl ThreadView {
             _ => row.on_click(toggle),
         };
         let output = tool.output.as_ref().filter(|output| opened && !output.head.trim().is_empty());
-        let output = output.map(|o| self.output(index, step.id.clone(), o.head.clone(), cx));
+        let output = output.map(|blob| match super::command::opens_alone(tool) {
+            true => self.failed_output(index, step, tool, blob, cx),
+            false => self.output(index, step.id.clone(), blob.head.clone(), cx),
+        });
         div().col().child(row).children(output).into_any_element()
     }
 
@@ -239,7 +246,7 @@ fn glyph(verb: ToolVerb) -> Icon {
     }
 }
 
-fn verb(tool: &ToolStep) -> String {
+pub(super) fn verb(tool: &ToolStep) -> String {
     match tool.verb {
         ToolVerb::Read => "Lit".into(),
         ToolVerb::Edit => "Modifie".into(),
@@ -258,6 +265,10 @@ fn verb(tool: &ToolStep) -> String {
 }
 
 fn target(tool: &ToolStep) -> String {
+    if let Some(todos) = tool.input.get("todos").and_then(|todos| todos.as_array()).filter(|_| tool.name == "TodoWrite")
+    {
+        return words::count(todos.len(), "étape");
+    }
     let own = tool.verb == ToolVerb::App && own_tool(&tool.name).is_some();
     if own { String::new() } else { first_line(&tool.target) }
 }
@@ -272,6 +283,7 @@ fn own_tool(name: &str) -> Option<&'static str> {
         "answer_objective" => "Répond à un objectif",
         "add_review_message" => "Écrit un message de review",
         "read_review" => "Relit la review",
+        "classify_error" => "Classe l’erreur",
         "propose_fix" => "Propose une correction",
         _ => return None,
     })

@@ -131,6 +131,7 @@ impl Task {
             });
             // The services that start after the first read see the settings of the file.
             if let Ok(Err(refusal)) = applied.await {
+                tracing::error!(code = "config.apply", error = %refusal, "The settings of the file do not apply");
                 engine.trouble(None, refusal);
             }
         }
@@ -152,7 +153,10 @@ impl Task {
         let text = format!("{value:#}\n");
         match replace(path, text.as_bytes()) {
             Ok(()) => self.text = text,
-            Err(error) => engine.trouble(None, failed(error)),
+            Err(error) => {
+                tracing::error!(code = "config.write", %error, "The settings file is not written");
+                engine.trouble(None, failed(error));
+            }
         }
     }
 }

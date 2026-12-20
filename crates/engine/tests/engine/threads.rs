@@ -53,6 +53,87 @@ fn a_message_changes_a_file_and_the_files_come_back() {
 }
 
 #[test]
+fn the_thread_shows_what_is_not_committed_and_all_that_it_changed() {
+    let app = App::new(Scenario::new().turn(Plays::new().edit_file("src/a.ts", "a = 1", "a = 2")));
+    let folder = app.repo("nodes", &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&folder]);
+    let repo = window.repo("nodes");
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo }]);
+    let turn = window.send(&thread, "Put 2 in a");
+    window.end(&thread, &turn);
+    window.status(&thread, ThreadStatus::Idle);
+    window.until("the files of the turn", |window| (!window.turn(&thread, &turn)?.changed.is_empty()).then_some(()));
+    app.git(&folder, &["commit", "-q", "-a", "-m", "feat: put 2 in a"]);
+    fs::write(folder.join("src/b.ts"), "export const b = 1;\n").unwrap();
+
+    let mut files = |query| {
+        let Reply::Changes(changes) = window.ask(query).unwrap() else { panic!() };
+        let mut files: Vec<(String, bool)> = changes
+            .iter()
+            .flat_map(|repo| repo.files.iter().map(|file| (file.path.clone(), repo.by_claude.contains(&file.path))))
+            .collect();
+        files.sort();
+        files
+    };
+    let b = ("src/b.ts".to_string(), false);
+    assert_eq!(files(Query::Changes { thread: thread.clone() }), std::slice::from_ref(&b));
+    assert_eq!(files(Query::AllChanges { thread }), [("src/a.ts".to_string(), true), b]);
+}
+
+#[test]
+fn one_block_of_a_turn_goes_out_and_comes_back_and_claude_hears_of_it() {
+    let lines: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+    let plays = Plays::new().edit_file("src/a.ts", "line 2\n", "line 2\nfirst\n").edit_file(
+        "src/a.ts",
+        "line 25\n",
+        "second\n",
+    );
+    let app = App::new(Scenario::new().turn(plays).turn(Plays::new().say("Read again.")));
+    let folder = app.repo("nodes", &[("src/a.ts", &lines)]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&folder]);
+    let repo = window.repo("nodes");
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: repo.clone() }]);
+    let turn = window.send(&thread, "Change a");
+    window.end(&thread, &turn);
+    window.status(&thread, ThreadStatus::Idle);
+    let checkpoint = window.turn(&thread, &turn).unwrap().checkpoint.clone().unwrap();
+
+    let since = Query::ChangesSince { checkpoint: checkpoint.clone() };
+    let Reply::Changes(changes) = window.ask(since).unwrap() else { panic!() };
+    let starts: Vec<u32> = changes[0].files[0].hunks.iter().map(|hunk| hunk.new_start).collect();
+    assert_eq!((changes[0].repo.clone(), starts), (repo.clone(), vec![1, 23]));
+    let block = RevertedBlock { repo, path: "src/a.ts".into(), line: 23, context: String::new(), back: false };
+    let revert = |back| Command::RevertBlock {
+        checkpoint: checkpoint.clone(),
+        block: RevertedBlock { back, ..block.clone() },
+        old_path: None,
+    };
+    let read = || fs::read_to_string(folder.join("src/a.ts")).unwrap();
+    window.command(revert(false)).unwrap();
+    crate::app::until("the second block out", || {
+        (read() == lines.replace("line 2\n", "line 2\nfirst\n")).then_some(())
+    });
+    window.command(revert(true)).unwrap();
+    crate::app::until("the second block back", || read().contains("second\n").then_some(()));
+    window.command(revert(false)).unwrap();
+    crate::app::until("the second block out again", || (!read().contains("second\n")).then_some(()));
+    // The file changes before the engine records the change, and Claude hears only of what it recorded.
+    window.until("the three changes of the block", |window| {
+        let open = window.replica.open.get(&thread)?;
+        let restored = open.turns.values().filter(|turn| matches!(turn.origin, Origin::Restored { .. })).count();
+        (restored == 3).then_some(())
+    });
+
+    let next = window.send(&thread, "Go on");
+    window.end(&thread, &next);
+    let mut users = app.claude.received().into_iter().filter(|message| message["type"] == "user");
+    let message = users.next_back().unwrap().to_string();
+    assert!(message.contains("`src/a.ts:23`"), "{message}");
+}
+
+#[test]
 fn the_second_message_continues_the_same_session() {
     let app = App::new(Scenario::new());
     let mut window = app.window();
@@ -265,6 +346,32 @@ fn a_message_joins_the_work_or_waits_for_its_end() {
     );
     assert_eq!(window.story(&thread, &later), ["say Second."]);
     assert_eq!(app.claude.starts().len(), 1);
+}
+
+#[test]
+fn a_message_taken_out_of_the_queue_never_leaves() {
+    let app = App::new(
+        Scenario::new()
+            .turn(Plays::new().run("sleep 1").say("First."))
+            .turn(Plays::on("dropped").say("Wrong."))
+            .turn(Plays::on("kept, with the tests").say("Second.")),
+    );
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let first = window.send(&thread, "Go");
+    window.until("the first command", |window| (!window.story(&thread, &first).is_empty()).then_some(()));
+    let dropped = window.send_when(&thread, "dropped", SendWhen::AfterTurn);
+    let kept = window.send_when(&thread, "kept", SendWhen::AfterTurn);
+    window.command(Command::Queued { turn: dropped.clone(), action: QueuedAction::Remove }).unwrap();
+    let edit = QueuedAction::Edit { text: "kept, with the tests".into() };
+    window.command(Command::Queued { turn: kept.clone(), action: edit }).unwrap();
+    window.until("the message goes", |window| window.turn(&thread, &dropped).is_none().then_some(()));
+
+    assert_eq!(window.end(&thread, &first).state, TurnState::Done);
+    assert_eq!(window.end(&thread, &kept).state, TurnState::Done);
+    assert_eq!(window.story(&thread, &kept), ["say Second."]);
+    assert!(window.turn(&thread, &dropped).is_none(), "Claude never read it");
 }
 
 #[test]

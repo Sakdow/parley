@@ -9,6 +9,7 @@ use crate::{
         code::keys::{self as code, files},
         terminal::input as terminal,
     },
+    thread::{composer, find, rewind as message},
 };
 pub use choice::{Problem, Shortcuts};
 use gpui_kit::{Action, App, KeyBinding, NoAction, SharedString};
@@ -112,6 +113,29 @@ pub const ALL: &[Group] = &[
             "entry.rename" "f2" files::Rename, "Renommer un fichier ou un dossier";
             "entry.remove" "delete" / "cmd-backspace" files::Remove, "Mettre à la corbeille";
             "entry.menu" "shift-f10" files::OpenMenu, "Ouvrir le menu";
+        ],
+    },
+    Group {
+        context: Some(find::CONTEXT),
+        title: "Dans un fil",
+        keys: keys![
+            "thread.find" "secondary-f" find::FindInThread, "Chercher dans le fil";
+        ],
+    },
+    Group {
+        context: Some(composer::TEXT),
+        title: "Dans la zone de message",
+        keys: keys![
+            "message.recall" "up" composer::RecallMessage, "Reprendre le dernier message";
+        ],
+    },
+    Group {
+        context: Some(message::CONTEXT),
+        title: "Dans le menu d’un message",
+        keys: keys![
+            "message.edit" "e" message::EditMessage, "Modifier et relancer";
+            "message.resume" "r" message::ResumeHere, "Reprendre d’ici";
+            "message.branch" "n" message::BranchHere, "Nouveau fil d’ici";
         ],
     },
     Group {

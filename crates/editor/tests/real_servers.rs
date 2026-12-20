@@ -6,7 +6,7 @@ mod support;
 
 use editor::{
     Language,
-    lsp::{Event, Servers},
+    lsp::{Event, Servers, Timing},
 };
 use protocol::{Level, Place as At, Problem};
 use support::{Place, event, real, real_tools};
@@ -64,7 +64,10 @@ async fn gopls_answers_every_question() {
     }
     let place = Place::new(GO);
     let root = &place.root;
-    let (servers, mut events) = Servers::new(real_tools(&place.base().join("private")));
+    // A cold gopls loads the standard library first.
+    // Under the load of the whole suite, it needs more than a quick query.
+    let timing = Timing { quick: Timing::default().slow, ..Timing::default() };
+    let (servers, mut events) = Servers::with_timing(real_tools(&place.base().join("private")), timing);
     let call = place.find("main.go", "Total");
 
     let card = servers.hover(root, &call, None).await.unwrap().unwrap();

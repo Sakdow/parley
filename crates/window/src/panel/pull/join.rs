@@ -1,7 +1,6 @@
 //! What the panel puts beside the tabs: the thread that the review is joined to, and a new review.
 
 use super::{PullPanel, View};
-use crate::reviews::talks::Talks;
 use crate::{
     client::Ask as _,
     go::{self, Go, Overlay, Target},
@@ -190,6 +189,7 @@ impl PullPanel {
         )
     }
 
+    /// The files and the comments share one diff: the comments show only the parts around them.
     pub(super) fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         match view {
             View::Map => self.open_map(window, cx),
@@ -198,11 +198,13 @@ impl PullPanel {
                 if let Some(url) = cx.replica().pulls.get(&self.pull).map(|pull| pull.url.clone()) {
                     cx.command(Command::WatchPull { url });
                 }
-                if self.talks.is_none() {
-                    self.talks = Some(Talks::new(self.pull.clone(), window, cx));
-                }
             }
-            View::Diff | View::Info => {}
+            View::Files if self.view != View::Files => self.diff.update(cx, |diff, cx| diff.set_short(None, cx)),
+            View::Comments => {
+                let items = self.comment_items(cx);
+                self.diff.update(cx, |diff, cx| diff.set_short(Some(items), cx));
+            }
+            View::Info | View::Files => {}
         }
         self.view = view;
         cx.notify();

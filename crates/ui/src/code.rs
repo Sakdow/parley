@@ -2,6 +2,7 @@
 //! thousand lines costs the same as a short one.
 
 pub mod block;
+pub(crate) mod context;
 mod folds;
 mod grammar;
 mod ink;

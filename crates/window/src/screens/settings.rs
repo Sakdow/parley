@@ -19,14 +19,7 @@ pub fn all() -> Vec<Screen> {
         screen("settings-workspaces", || Page::Settings(Section::Workspaces), |stage| stage.click(("remove", 0usize))),
         screen("settings-appearance", || Page::Settings(Section::Appearance), |_| {}),
         screen("settings-maintainer", || Page::Settings(Section::Maintainer), |_| {}),
-        screen(
-            "settings-engine",
-            || Page::Settings(Section::Notifications),
-            |stage| {
-                stage.click(("part", 7usize));
-                stage.wait(ANSWER);
-            },
-        ),
+        screen("settings-engine", || Page::Settings(Section::Engine), |stage| stage.wait(ANSWER)),
         screen("settings-memory", || Page::Settings(Section::Memory), |stage| stage.wait(ANSWER)),
         screen("settings-about", || Page::Settings(Section::About), |_| {}),
         screen(

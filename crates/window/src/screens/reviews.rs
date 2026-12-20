@@ -82,11 +82,11 @@ pub fn all() -> Vec<Screen> {
         ),
         screen("review-ready", || Page::Thread("th_bug".into()), ready, |stage| stage.wait(LOAD)),
         screen("review-file", review, Demo::new, |stage| {
-            open_diff(stage);
-            pick(stage, 1);
+            open_files(stage);
+            pick(stage, 3);
         }),
         screen("review-edit", review, Demo::new, |stage| {
-            open_diff(stage);
+            open_drafts(stage);
             command(
                 stage,
                 Command::EditMessage {
@@ -95,27 +95,29 @@ pub fn all() -> Vec<Screen> {
                     kind: None,
                 },
             );
+            bring(stage, "kind-rm_text");
             stage.click("kind-rm_text");
         }),
         screen("review-held", review, Demo::new, |stage| {
-            open_diff(stage);
+            open_drafts(stage);
             stage.click("send-all");
         }),
         screen("review-failed", review, refused, |stage| {
-            open_diff(stage);
+            open_drafts(stage);
             stage.click("send-all");
             stage.wait(Duration::from_secs(6));
             stage.wait(Duration::from_secs(1));
         }),
         screen("review-sent", review, Demo::new, |stage| {
-            open_diff(stage);
+            open_drafts(stage);
             command(stage, Command::Discard { message: "rm_cut".into() });
+            bring(stage, "send-rm_text");
             stage.click("send-rm_text");
             stage.wait(Duration::from_secs(6));
             stage.wait(Duration::from_secs(1));
         }),
         screen("review-lost", review, lost, |stage| {
-            open_diff(stage);
+            open_drafts(stage);
             // The lines that left the pull request close the list.
             for _ in 0..4 {
                 stage.scroll("diff", 1000.);
@@ -123,11 +125,17 @@ pub fn all() -> Vec<Screen> {
             stage.click("line-rm_commit");
         }),
         screen("review-write", review, Demo::new, |stage| {
-            open_diff(stage);
-            pick(stage, 1);
-            stage.hover(("line", 10usize));
-            stage.click(("write", 10usize));
+            open_files(stage);
+            pick(stage, 3);
+            let line = first_line(stage) + 2;
+            stage.hover(("line", line));
+            stage.click(("write", line));
             stage.write("Pourquoi garder cette ligne ?");
+        }),
+        screen("review-comments", review, Demo::new, open_comments),
+        screen("review-comments-mine", mine, Demo::new, |stage| {
+            see_diff(stage);
+            open_comments(stage);
         }),
         screen("review-join", review, Demo::new, |stage| stage.click("join")),
         screen("review-joined", || Page::Thread("th_bug".into()), joined, |stage| stage.click(tab(1))),
@@ -165,7 +173,7 @@ pub fn all() -> Vec<Screen> {
         screen("review-map-large", review, large, open_map),
         screen("review-map-empty", review, no_map, open_map),
         screen("review-large", review, large, |stage| {
-            open_diff(stage);
+            open_files(stage);
             pick(stage, 3);
             stage.scroll("diff", 400.);
         }),
@@ -177,18 +185,47 @@ fn tab(index: u64) -> ElementId {
 }
 
 fn pick(stage: &mut Stage, row: usize) {
-    stage.click(("file", row));
+    stage.click(("tree", row));
     stage.wait(PAUSE);
 }
 
+/// Scrolls the list of the pull request until the middle of the element is in the list, where a click reaches it.
+pub fn bring(stage: &mut Stage, id: &'static str) {
+    for _ in 0..20 {
+        let list = stage.find("diff").map(|list| list.bounds());
+        let found = stage.find(id).filter(|found| found.visible());
+        if found.zip(list).is_some_and(|(found, list)| list.contains(&found.bounds().center())) {
+            return;
+        }
+        stage.scroll("diff", 3.);
+    }
+}
+
+/// The first line of the diff on the screen.
+fn first_line(stage: &mut Stage) -> usize {
+    (1..80usize).find(|row| stage.find(("line", *row)).is_some_and(|found| found.visible())).unwrap_or(1)
+}
+
 /// The panel of a review opens on the information.
-fn open_diff(stage: &mut Stage) {
-    stage.click(ElementId::NamedInteger("pull-view".into(), 0));
+fn open_files(stage: &mut Stage) {
+    stage.click(ElementId::NamedInteger("pull-view".into(), 1));
+    stage.wait(PAUSE);
+}
+
+fn open_comments(stage: &mut Stage) {
+    stage.click(ElementId::NamedInteger("pull-view".into(), 2));
+    stage.wait(PAUSE);
+}
+
+/// The drafts of the review, without what people wrote on the forge.
+fn open_drafts(stage: &mut Stage) {
+    open_comments(stage);
+    stage.click(ElementId::NamedInteger("comments-filter".into(), 1));
     stage.wait(PAUSE);
 }
 
 fn open_map(stage: &mut Stage) {
-    stage.click(ElementId::NamedInteger("pull-view".into(), 1));
+    stage.click(ElementId::NamedInteger("pull-view".into(), 3));
     stage.wait(PAUSE);
 }
 

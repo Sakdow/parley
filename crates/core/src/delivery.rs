@@ -60,11 +60,22 @@ impl Draft<'_> {
         }
         let sent =
             delivery.steps.iter().filter(|s| s.kind != DeliveryKind::Follow).all(|s| s.state == DeliveryState::Done);
-        if sent
-            && let Ok(thread) = self.thread(&delivery.thread)
-            && matches!(thread.activity, Activity::ReadyToShip { .. })
-        {
-            self.put(Change::Thread(Thread { activity: Activity::Shipped, updated_at: self.now, ..thread }));
+        let opened = delivery
+            .steps
+            .get(step as usize)
+            .filter(|s| s.kind == DeliveryKind::Pull && s.state == DeliveryState::Done);
+        let opened = opened
+            .and_then(|s| self.state.pulls.values().find(|pull| pull.url == s.detail))
+            .map(|pull| pull.id.clone());
+        if let Ok(mut thread) = self.thread(&delivery.thread) {
+            let shipped = sent && matches!(thread.activity, Activity::ReadyToShip { .. });
+            if shipped {
+                (thread.activity, thread.updated_at) = (Activity::Shipped, self.now);
+            }
+            if shipped || opened.is_some() {
+                thread.delivered = opened.or(thread.delivered);
+                self.put(Change::Thread(thread));
+            }
         }
         self.put(Change::Delivery(delivery));
         Ok(())

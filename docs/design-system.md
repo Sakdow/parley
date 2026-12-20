@@ -15,6 +15,9 @@ A quiet tool for long days. Greys make the structure and the text makes the orde
 - **Nothing moves** when a text arrives. The live text grows at the end only.
 - **The mark.** Two voices send waves to each other. Your voice is on the left, in the color of the text. The voice of
   Claude is on the right, in teal. Their far waves cross in the middle. The teal is only in the mark and in a wait.
+- **Five mark hues.** Blue, violet, rose, amber and sage tell people and repositories apart. A name always gets the
+  same hue. A hue is never the only sign: the name or the letter stays beside it. Only the orange says that something
+  waits.
 
 ## Colors
 
@@ -35,6 +38,7 @@ A quiet tool for long days. Greys make the structure and the text makes the orde
 | `added`, `removed` and their `_back` | A diff |
 | `link`, `selection` | A link, a selected text |
 | `keyword`, `string`, `function`, `number`, `type_name`, `comment`, `punctuation` | Code |
+| `hues` | The five mark hues. `hues.of(name)` gives the hue of a name, `hues.behind(hue)` its background |
 
 A theme is three values: a base, an accent and a contrast. The user can change all three. The app moves a text color
 until its contrast ratio is 4.5 on its background, so each choice stays readable. Tests measure these ratios.
@@ -64,6 +68,7 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `TOP_BAR`, `TAB_BAR` | 40 |
 | `NAV_ROW`, `TREE_ROW`, `CODE_LINE` | 30, 26, 20 |
 | `BUTTON`, `BUTTON_SMALL` | 28, 26 |
+| `ICON`, `ICON_SMALL`, `TAG` | 16, 14, 20 |
 | `RADIUS_SMALL`, `RADIUS`, `RADIUS_CARD`, `RADIUS_FLOATING` | 5, 6, 10, 12 |
 | `PAGE`, `PAGE_MARGIN`, `PAGE_SIDE` | 1000, 24, 236 |
 
@@ -76,21 +81,30 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `Row` | A line of a list that you can click |
 | `two_lines`, `card_rows` | A title with its detail, rows in one card |
 | `Tabs`, `Tab` | The tabs of the panel |
-| `Segmented` | A choice between two to four values |
+| `Segmented` | A choice between two to four values. `counted` adds a number to a value, `waiting` an orange dot |
 | `Switch` | A setting that is on or off |
 | `Field`, `text_area` | A text of one line, a text of several lines |
 | `code_editor` | The code editor |
 | `markdown`, `prose` | A text of Claude |
-| `Menu`, `floating`, `floating_at`, `tip` | What opens above the page. `Menu::keyboard` moves in the menu with the arrows |
+| `Menu`, `floating`, `floating_at`, `tip` | What opens above the page. `Menu::keyboard` moves in the menu with the arrows. A `disabled` item shows the reason in its detail |
 | `Toast`, `Banner` | A news that goes away, a news that stays |
 | `Empty` | A page with nothing: the reason and what to do |
 | `Meter`, `Dot`, `Waves` | A gauge, a state, a wait |
+| `Avatar`, `RepoMark`, `ChangeLetter` | A person or Claude in a disc, a repository in a square, the letter of a changed file. The first two take the hue of the name |
 | `Mark`, `Wordmark`, `dev_badge` | The mark of the app, the mark with the name, the badge of a build for development |
 | `icon`, `key_hint`, `section_title` | Small parts |
 | `page_column`, `page_line` | The column of a page in the middle of the window, a line of a list in this column |
 | `page_title`, `page_marks`, `page_link` | The head of a page: the title and its actions, the marks under the title, a link that opens elsewhere |
 | `page_body`, `page_section` | The text of a page with its facts on the right, the title of a part of the text |
 | `fact`, `fact_line`, `fact_group` | A fact in words, a fact with a part as its value, a group of facts with a small title |
+| `StepCard` | A card in the thread. Its buttons are right under what they act on. Its rows go from edge to edge |
+| `ChangedFile`, `line_counts` | A file that a turn changed, with its added and removed lines. A click opens its blocks |
+| `ChangeBlock` | A block of a diff, with its place and its action. A long block opens with a click, a line takes a click, and a remark shows under its line |
+| `LiveStrip` | What Claude does now, with the time of the step and of the turn |
+| `PlanList`, `PlanMark` | The numbered steps of a plan, with the one that runs |
+| `QueuedMessage` | A message that waits for the end of the turn. A dashed edge at rest, a solid edge in its editor |
+| `OutputBlock`, `shown_lines` | What a command printed. A long text opens in place, a failed command shows its end |
+| `Tag` | A short label with an optional dot of its tone |
 
 A page that the user reads uses one model: an error, a pull request. The head has the title, a line under it and
 the marks of the state. The actions are on the right of the title. The text is on the left, and the facts are in a

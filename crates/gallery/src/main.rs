@@ -20,6 +20,7 @@ struct Gallery {
     menu: bool,
     field: Entity<InputState>,
     area: Entity<TextareaState>,
+    queued: Entity<TextareaState>,
 }
 
 impl Gallery {
@@ -33,6 +34,9 @@ impl Gallery {
             field: cx.new(|cx| InputState::new(window, cx).placeholder("Aller à un fichier")),
             area: cx
                 .new(|cx| TextareaState::new(window, cx).placeholder("Demander, / pour un skill, @ pour un fichier")),
+            queued: cx.new(|cx| {
+                TextareaState::new(window, cx).default_value("Fais pareil pour les réponses de Claude, en markdown.")
+            }),
         })
     }
 
@@ -45,6 +49,198 @@ impl Gallery {
             .border_color(cx.colors().line)
             .child(div().type_small().text_color(cx.colors().text_faint).child(title))
             .child(content)
+    }
+
+    /// The parts of a thread, in the order where the user meets them: the card, the plan, the changes, what Claude
+    /// does now, what waits, what a command printed.
+    fn chat(&self, cx: &App) -> Div {
+        let plan = [
+            ("Rendre tes messages sélectionnables", PlanMark::Done),
+            ("Bouton Copier sur tes messages", PlanMark::Done),
+            ("Tester la copie dans la fenêtre de test", PlanMark::Doing),
+            ("Bouton Copier sur les textes de Claude", PlanMark::Todo),
+        ];
+        let card = StepCard::new("step-card", Icon::Goal, Tone::Signal, "Plan proposé")
+            .detail("Claude attend ton accord")
+            .body(markdown("plan-text", "1. Lire le dossier déplacé\n2. Proposer le nouveau chemin", cx))
+            .actions([
+                Button::new("plan-run", "Lancer en Auto").primary().small().key("Entrée").into_any_element(),
+                Button::new("plan-fix", "Corriger le plan").small().into_any_element(),
+            ])
+            .note("Pour corriger, écris dans la saisie ce qu’il faut changer.");
+        let strip = LiveStrip::new("live", "Lance")
+            .target("cargo test -p window --test copy")
+            .since("41 s")
+            .turn("2 min 14 s")
+            .end(Button::new("plan-toggle", "2 / 4").small().quiet().before(Icon::Goal));
+        let queued = div()
+            .col()
+            .gap(px(6.))
+            .child(
+                QueuedMessage::new("queued-edit", "Part à la fin du tour, en premier", "")
+                    .editor(text_area(&self.queued, "Message en attente"))
+                    .hint("Entrée enregistre")
+                    .actions([
+                        Button::new("queued-remove", "Retirer").small().quiet(),
+                        Button::new("queued-now", "Envoyer maintenant").small(),
+                        Button::new("queued-save", "Enregistrer").small().primary(),
+                    ]),
+            )
+            .child(QueuedMessage::new("queued", "Puis :", "Lance clippy et tous les tests.").actions([
+                Button::icon("queued-edit-1", Icon::Edit, "Modifier").small().quiet(),
+                Button::icon("queued-now-1", Icon::ArrowUp, "Envoyer maintenant").small().quiet(),
+                Button::icon("queued-remove-1", Icon::Close, "Retirer de l’attente").small().quiet(),
+            ]));
+        let printed: String = (1..=12).map(|n| format!("    Checking crate-{n:02} v0.1.0\n")).collect();
+        let printed = format!("{printed}error: could not compile `window` (lib) due to 2 previous errors");
+        let output = OutputBlock::new("output", printed, 4).tail().whole(false, |_, _, _| {}).actions([
+            Button::new("join-output", "Joindre à la saisie").small().quiet().into_any_element(),
+            CopyButton::new("copy-output", "", "Copier la sortie").into_any_element(),
+        ]);
+        let tags = Self::line()
+            .gap(px(8.))
+            .child(Tag::new("Erreur de l’app").tone(Tone::Bad))
+            .child(Tag::new("Dossier déplacé"))
+            .child(Tag::new("Corrigée").tone(Tone::Good));
+        let column = || div().col().fill();
+        div()
+            .flex()
+            .gap(px(40.))
+            .child(
+                column()
+                    .child(Self::part("Carte dans le fil", card, cx))
+                    .child(Self::part("Plan", PlanList::new("plan", plan.map(|(text, mark)| (text.into(), mark))), cx))
+                    .child(Self::part("Changements du tour", Self::changes(cx), cx))
+                    .child(Self::part("Checks d’une PR", Self::checks(cx), cx))
+                    .child(Self::part("Étiquettes", tags, cx)),
+            )
+            .child(
+                column()
+                    .child(Self::part("Ce que Claude fait", strip, cx))
+                    .child(Self::part("Messages en attente", queued, cx))
+                    .child(Self::part("Sortie d’une commande en échec", output, cx)),
+            )
+    }
+
+    /// The hues tell people, repositories and changes apart. Each one comes with its word.
+    fn hues(cx: &App) -> impl IntoElement {
+        let c = *cx.colors();
+        let person = |name: &'static str| div().row().gap(px(6.)).child(Avatar::new(name)).child(name);
+        let people = div()
+            .row()
+            .gap(px(16.))
+            .children(["sacha", "camille", "robin"].map(person))
+            .child(div().row().gap(px(6.)).child(Avatar::claude()).child("Claude"));
+        let repo = |name: &'static str| div().row().gap(px(6.)).child(RepoMark::new(name)).child(name);
+        let repos = div().row().gap(px(16.)).children(["nodes", "pages", "stack"].map(repo));
+        let change = |change: FileChange, name: &'static str| {
+            div().row().gap(px(4.)).child(ChangeLetter::new(change)).child(name)
+        };
+        let changes = div()
+            .row()
+            .gap(px(16.))
+            .type_code()
+            .child(change(FileChange::Added, "split.py"))
+            .child(change(FileChange::Modified, "store.py"))
+            .child(change(FileChange::Deleted, "old.py"))
+            .child(change(FileChange::Renamed, "query.py"));
+        let state = |dot: Dot, name: &'static str| div().row().gap(px(7.)).child(dot).child(name);
+        let states = div()
+            .row()
+            .gap(px(16.))
+            .child(state(Dot::new(Tone::Good), "Ouverte"))
+            .child(state(Dot::hue(c.hues.violet), "Fusionnée"))
+            .child(state(Dot::new(Tone::Bad), "Fermée"))
+            .child(state(Dot::new(Tone::Plain).hollow(), "Brouillon"));
+        let tabs = Segmented::new("pull-tabs", 0)
+            .option("Infos")
+            .counted("Fichiers", 5)
+            .counted("Commentaires", 11)
+            .waiting(true)
+            .option("Carte");
+        div().col().gap(px(14.)).child(people).child(repos).child(changes).child(states).child(div().row().child(tabs))
+    }
+
+    /// The checks of a pull request in a thread, one line for each state.
+    fn checks(cx: &App) -> impl IntoElement {
+        let c = *cx.colors();
+        let rows = [
+            StatusLine::new("check-failed", icon(Icon::Close).text_color(c.removed), "integration / postgres")
+                .detail("FAILED tests/test_split.py::test_whole_page - AssertionError: 3 != 4")
+                .state("Échec", Tone::Bad)
+                .failed(true),
+            StatusLine::new("check-running", Waves::new(), "image").state("En cours", Tone::Faint),
+            StatusLine::new("check-passed", icon(Icon::Check).text_color(c.added), "lint")
+                .detail("Ruff and mypy pass")
+                .state("Réussi", Tone::Good),
+            StatusLine::new("check-skipped", icon(Icon::StepOver).text_color(c.text_faint), "deploy")
+                .detail("Waits for the tests")
+                .state("Ignoré", Tone::Faint),
+        ];
+        StepCard::new("checks", Icon::Pull, Tone::Bad, "PR #42")
+            .detail("fix(pages): keep the whole text of a page")
+            .end(Button::new("checks-open", "Ouvrir la PR").small().quiet().after(Icon::External))
+            .rows(rows)
+            .actions([
+                Button::new("checks-fix", "Corriger avec Claude").small().primary().into_any_element(),
+                Button::new("checks-log", "Voir le log").small().after(Icon::External).into_any_element(),
+            ])
+            .note("Suivie jusqu’au merge")
+    }
+
+    /// The card of a turn that changed files: a file open on its block, a remark under a line, a block taken out.
+    fn changes(cx: &App) -> impl IntoElement {
+        let lines = [
+            (Some(3), Some(3), "import { Client } from 'pg';"),
+            (None, Some(4), "import { rebuildPage } from './page';"),
+            (Some(4), None, "import { join } from './join';"),
+            (Some(5), Some(5), ""),
+        ];
+        let lines = lines.map(|(old, new, text)| code::Line {
+            old,
+            new: new.or(old),
+            kind: match (old, new) {
+                (None, _) => LineKind::Added,
+                (_, None) => LineKind::Removed,
+                _ => LineKind::Same,
+            },
+            text: text.into(),
+            runs: None,
+            both: false,
+            lit: false,
+        });
+        let remark = Self::line()
+            .gap(px(8.))
+            .type_small()
+            .child(icon(Icon::Message).size(px(size::ICON_SMALL)).text_color(cx.colors().text_faint))
+            .child("Importe seulement ce qu’il faut.");
+        let revert = || Button::new("revert", "Annuler ce bloc").small().quiet();
+        let rows = [
+            ChangedFile::new("file-open", "search/db.ts", 32, 1).detail("2 blocs").open(true).into_any_element(),
+            ChangeBlock::new("block", "", "ligne 3").action(revert()).lines(lines).under(1, remark).into_any_element(),
+            ChangeBlock::new("folded", "export async function fetchPagesText(", "ligne 104")
+                .action(revert())
+                .folded("30 lignes ajoutées", |_, _, _| {})
+                .into_any_element(),
+            ChangeBlock::new("taken", "export function readModel(", "ligne 140")
+                .taken("Bloc annulé")
+                .action(Button::new("back", "Rétablir").small().quiet())
+                .into_any_element(),
+            ChangedFile::new("file-closed", "search/page.ts", 31, 0).detail("1 bloc").into_any_element(),
+        ];
+        StepCard::new("changes", Icon::Changes, Tone::Plain, "Changements du tour")
+            .detail("2 fichiers")
+            .end(line_counts(63, 1, cx))
+            .rows(rows)
+            .actions([
+                Button::new("send-remarks", "Envoyer les remarques").small().primary().into_any_element(),
+                Button::new("changes-panel", "Ouvrir dans le panneau")
+                    .small()
+                    .quiet()
+                    .before(Icon::Panel)
+                    .into_any_element(),
+            ])
+            .note("1 remarque prête. Les suivantes partent avec elle, en un seul message.")
     }
 
     /// The mark at the sizes of the app, the name beside it and under it, and the waits.
@@ -254,6 +450,7 @@ impl Render for Gallery {
                     ),
                 cx,
             ))
+            .child(Self::part("Repères de couleur", Self::hues(cx), cx))
             .child(Self::part(
                 "Onglets et code",
                 div()
@@ -314,6 +511,16 @@ impl Render for Gallery {
                             .item("Copier", |_, _, _| {}).icon(Icon::Copy).key("Ctrl C").apart(),
                     )
                     .child(
+                        Menu::new("message-actions")
+                            .width(300.)
+                            .item("Modifier et relancer", |_, _, _| {}).icon(Icon::Edit).key("E")
+                            .detail("Le nouveau texte remplace celui-ci")
+                            .item("Reprendre d’ici", |_, _, _| {}).icon(Icon::Restore).key("R")
+                            .detail("Arrête d’abord le travail de Claude").disabled(true)
+                            .item("Nouveau fil d’ici", |_, _, _| {}).icon(Icon::Branch).key("N")
+                            .detail("Ce fil reste tel quel"),
+                    )
+                    .child(
                         Toast::new("toast", Tone::Signal, "PR #12 à relire", "nodes, 4 fichiers, +63 −2")
                             .child(Button::new("later", "Plus tard").quiet().small())
                             .child(Button::new("go", "Lancer une review").small()),
@@ -338,6 +545,7 @@ impl Render for Gallery {
                 ),
             )
             .child(div().flex().gap(px(40.)).child(left).child(right))
+            .child(self.chat(cx))
             .when(window.viewport_size().width < px(900.), |el| el.child("Élargir la fenêtre"))
     }
 }
@@ -348,7 +556,7 @@ fn main() -> Result<()> {
     if let Some(at) = args.iter().position(|arg| arg == "--image") {
         let path = args.get(at + 1).map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("give a file after --image"))?;
         let mut stage = stage::Stage::new(look)?;
-        stage.open((1440., 1180.), |window, cx| Gallery::new(look, window, cx))?;
+        stage.open((1440., 2800.), |window, cx| Gallery::new(look, window, cx))?;
         return stage.save(&path);
     }
     gpui_kit::application().with_assets(ui::Assets).run(move |cx| {

@@ -13,7 +13,8 @@ use crate::{
 use choice::{Choice, RepoChoice};
 use gpui_kit::component::input::InputEvent;
 use protocol::{
-    Command, Delivery, DeliveryPlan, DeliveryRisk, Outgoing, Query, Reply, SendWhen, ThreadId, ThreadStatus, TurnId,
+    Command, Delivery, DeliveryPlan, DeliveryRisk, Outgoing, PullId, Query, Reply, SendWhen, ThreadId, ThreadStatus,
+    TurnId,
 };
 use std::time::Duration;
 use ui::prelude::*;
@@ -222,6 +223,11 @@ impl Deliver {
             attachments: Vec::new(),
             when: SendWhen::Now,
         }));
+        cx.emit(DismissEvent);
+    }
+
+    fn fix_checks(&mut self, pull: PullId, cx: &mut Context<Self>) {
+        cx.command(Command::FixChecks { thread: self.thread.clone(), turn: TurnId::new(), pull });
         cx.emit(DismissEvent);
     }
 

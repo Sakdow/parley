@@ -1,5 +1,6 @@
 use super::{
     CodePanel, Wish,
+    changes::Since,
     drawer::Tab,
     keys::{self, *},
     nav::Spot,
@@ -60,7 +61,11 @@ impl CodePanel {
             Spot::Folder(_) => None,
             Spot::Diff(_) => {
                 let (files, added, removed) = self.changes.read(cx).size();
-                let title = if self.scope.thread.is_some() { "Ce que Claude a changé" } else { "Les changements" };
+                let title = match (&self.scope.thread, self.changes.read(cx).since) {
+                    (None, _) => "Les changements",
+                    (Some(_), Since::Commit) => "Pas encore commité",
+                    (Some(_), Since::Start) => "Tout ce que le fil a changé",
+                };
                 let counts = (files > 0).then(|| Self::counts(added, removed, cx));
                 let switch = (files > 0).then(|| self.switch(0, cx));
                 Some(

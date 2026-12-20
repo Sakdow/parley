@@ -59,12 +59,18 @@ originals! {
 
     NOTE "note" Threads
     "Ce qui a changé entre deux messages"
-    "Placé avant ton message quand une review rejoint le fil, le quitte, ou quand tu restaures des fichiers."
+    "Placé avant ton message quand une review rejoint le fil, le quitte, ou quand tu restaures des fichiers ou des blocs."
     [
         value("joined", "La PR qui rejoint le fil"),
         value("detached", "La PR qui quitte le fil"),
         value("restored", "Le nombre de fichiers restaurés"),
+        value("blocks", "Les blocs de changements que tu as annulés, avec leur fichier et leur ligne"),
     ]
+
+    RECAP "recap" Threads
+    "Reprendre un fil sans sa conversation"
+    "Placé avant ton message quand Claude Code n’a plus la conversation du fil, par exemple après le déplacement de son dépôt."
+    [needed("turns", "Les derniers échanges du fil")]
 
     SUMMARIZE "summarize" Threads
     "Résumer un fil trop long"
@@ -167,6 +173,15 @@ originals! {
         value("commit", "Le début du commit"),
     ]
 
+    CHECKS "checks" Delivery
+    "Corriger la CI"
+    "Envoyé par le bouton « Corriger avec Claude » d’une PR dont la CI échoue."
+    [
+        needed("failed", "Les checks en échec, ce qu’en dit la forge et l’adresse de leur log"),
+        value("pull", "Le repo et le numéro"),
+        value("branch", "La branche de la PR"),
+    ]
+
     STUDY "study" Maintainer
     "Étudier une erreur de l’app"
     "Envoyé à la session qui surveille les erreurs."
@@ -174,6 +189,7 @@ originals! {
         needed("report", "Le rapport de l’erreur"),
         value("crash", "Présent si l’app s’est arrêtée"),
         value("memory", "Présent si la mémoire de l’app n’est pas normale"),
+        value("slow", "Présent si l’app a fait attendre l’utilisateur"),
     ]
 
     CURE "cure" Maintainer

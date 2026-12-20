@@ -1,0 +1,41 @@
+//! The parts of the top bar never cover each other.
+
+use crate::common::{ANSWER, open};
+use std::panic::{self, AssertUnwindSafe};
+use ui::Edition;
+
+/// A window without a display cannot shrink or grow, so a key on these buttons stops the test.
+#[test]
+fn the_tab_key_passes_over_the_buttons_of_the_window() {
+    for tabs in 1..12 {
+        let run = panic::catch_unwind(AssertUnwindSafe(|| {
+            let mut stage = open("thread");
+            stage.click("limits");
+            for _ in 0..tabs {
+                stage.press("tab");
+            }
+            stage.press("enter");
+            stage.wait(ANSWER);
+            assert!(!stage.windows().is_empty(), "the window stays open");
+        }));
+        assert!(run.is_ok(), "{tabs} tabs from the limits, then enter");
+    }
+}
+
+#[test]
+fn the_title_starts_after_the_limits() {
+    let mut stage = open("review");
+    stage.update(|cx| {
+        cx.set_global(Edition::Dev);
+        cx.refresh_windows();
+    });
+    stage.settle();
+    let limits = stage.find("limits").unwrap().bounds();
+    let crumb = stage.find("to-reviews").unwrap().bounds();
+    assert!(
+        limits.right() <= crumb.left(),
+        "the limits end at {:?}, the title starts at {:?}",
+        limits.right(),
+        crumb.left()
+    );
+}

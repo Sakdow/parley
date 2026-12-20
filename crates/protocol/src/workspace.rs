@@ -20,6 +20,9 @@ pub struct Repo {
     pub slug: Option<String>,
     /// The repository that holds this one as a submodule.
     pub parent: Option<RepoId>,
+    /// The first commit. It stays when the folder moves, so the app finds the repository again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
 }
 
 /// Where a repository stands now. The engine reads it from Git and never stores it.

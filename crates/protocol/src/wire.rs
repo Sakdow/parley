@@ -175,6 +175,7 @@ mod tests {
                 Change::Decision(fixtures::decision("d", &thread)),
                 Change::Pull(Box::new(fixtures::pull("p"))),
                 Change::ThreadGone("z".into()),
+                Change::TurnGone("z".into(), "t".into()),
                 Change::Template(
                     "k".into(),
                     ObjectiveTemplate {

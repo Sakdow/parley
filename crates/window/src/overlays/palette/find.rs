@@ -151,6 +151,7 @@ pub fn actions(scope: &Scope, cx: &App) -> Vec<Row> {
         row(Icon::Panel, "Masquer ou montrer le panneau", act(Box::new(go::TogglePanel))).key::<go::TogglePanel>(cx),
         row(Icon::Window, "Nouvelle fenêtre", act(Box::new(go::NewWindow))).key::<go::NewWindow>(cx),
         row(Icon::Bug, "Voir les erreurs de l’app", Act::Go(Target::Faults(None))),
+        row(Icon::Setup, "Reprendre la mise en route", Act::Go(Target::Setup)),
     ]);
     let thread = scope.thread.as_ref().and_then(|thread| cx.replica().threads.get(thread));
     if thread.is_some_and(|thread| thread.kind == ThreadKind::Work) {
@@ -162,7 +163,9 @@ pub fn actions(scope: &Scope, cx: &App) -> Vec<Row> {
         ("Réglages, Claude", Section::Claude),
         ("Réglages, espaces et repos", Section::Workspaces),
         ("Réglages, apparence", Section::Appearance),
+        ("Réglages, raccourcis", Section::Keys),
         ("Réglages, erreurs de l’app", Section::Maintainer),
+        ("Réglages, moteur", Section::Engine),
         ("Réglages, mémoire de l’app", Section::Memory),
     ];
     rows.extend(sections.map(|(label, section)| row(Icon::Settings, label, Act::Go(Target::Settings(section)))));

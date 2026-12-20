@@ -21,7 +21,7 @@ pub use scrub::scrub;
 
 use protocol::{FaultReport, Process, Timestamp};
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, PoisonError},
@@ -36,6 +36,7 @@ pub const LEVEL_VARIABLE: &str = "APP_LOG";
 const DETAILED_LEVEL: &str = "debug,gpui=info,gpui_component=info,wgpu=warn,naga=warn,blade_graphics=warn,hyper=info,reqwest=info,tokio=info,notify=info";
 const DEFAULT_LEVEL: &str = "info,gpui=warn,gpui_component=warn,wgpu=warn,naga=warn,blade_graphics=warn";
 const TRAIL: usize = 20;
+const TIMINGS: &str = "timings";
 
 pub struct Options {
     pub process: Process,
@@ -56,6 +57,8 @@ struct Trace {
     recorder: record::Recorder,
     timings: timing::Timings,
     trail: Mutex<VecDeque<&'static str>>,
+    /// The operations that this run reported as slower.
+    slower: Mutex<HashSet<String>>,
     worker: log::Worker,
     level: OnceLock<Box<dyn Fn(bool) + Send + Sync>>,
 }
@@ -88,6 +91,7 @@ pub fn start(options: Options) -> io::Result<Guard> {
         recorder: record::Recorder::default(),
         timings: timing::Timings::default(),
         trail: Mutex::default(),
+        slower: Mutex::default(),
         level: OnceLock::new(),
     });
     let chosen = EnvFilter::try_from_env(LEVEL_VARIABLE);
@@ -127,6 +131,25 @@ pub fn action(name: &'static str) {
 /// Name, count, median and 99th percentile in microseconds of each span.
 pub fn timings() -> Vec<(String, u64, u64, u64)> {
     TRACE.get().map(|t| t.timings.read()).unwrap_or_default()
+}
+
+/// Keeps the timings of this run with those of its version, then compares them with the version before. An operation
+/// that became slower by more than `percent` is an error of the app, one time in each run. A debug build is slow
+/// everywhere, so it keeps nothing.
+pub fn keep_timings(percent: u32) {
+    let Some(trace) = TRACE.get().filter(|_| !cfg!(debug_assertions) && percent > 0) else { return };
+    let folder = trace.folder.join(TIMINGS).join(format!("{:?}", trace.process).to_lowercase());
+    match timing::keep(&trace.timings, &folder, &trace.build, trace.started.0, percent) {
+        Ok(slower) => {
+            for timing::Slower { name, before_us, now_us } in slower {
+                if lock(&trace.slower).insert(name.clone()) {
+                    let part = name.as_str();
+                    tracing::error!(code = "trace.slower", part, before_us, now_us, "This version is slower");
+                }
+            }
+        }
+        Err(error) => tracing::warn!(%error, "the timings were not kept"),
+    }
 }
 
 /// Adds a duration that no span measured, for example a frame.

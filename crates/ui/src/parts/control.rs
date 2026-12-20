@@ -110,11 +110,17 @@ impl Tone {
 pub struct Dot {
     tone: Tone,
     hollow: bool,
+    /// A hue of the palette in place of the tone.
+    hue: Option<Hsla>,
 }
 
 impl Dot {
     pub fn new(tone: Tone) -> Self {
-        Self { tone, hollow: false }
+        Self { tone, hollow: false, hue: None }
+    }
+
+    pub fn hue(hue: Hsla) -> Self {
+        Self { tone: Tone::Plain, hollow: false, hue: Some(hue) }
     }
 
     pub fn hollow(mut self) -> Self {
@@ -125,12 +131,49 @@ impl Dot {
 
 impl RenderOnce for Dot {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let color = self.tone.color(cx);
+        let color = self.hue.unwrap_or_else(|| self.tone.color(cx));
         div().size(px(7.)).flex_none().rounded_full().when_else(
             self.hollow,
             |el| el.border(px(1.5)).border_color(color),
             |el| el.bg(color),
         )
+    }
+}
+
+/// A short word that sorts a thing, such as the kind of an error. A dot gives its tone, except a plain one.
+#[derive(IntoElement)]
+pub struct Tag {
+    text: SharedString,
+    tone: Tone,
+}
+
+impl Tag {
+    pub fn new(text: impl Into<SharedString>) -> Self {
+        Self { text: text.into(), tone: Tone::Plain }
+    }
+
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.tone = tone;
+        self
+    }
+}
+
+impl RenderOnce for Tag {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = cx.colors();
+        div()
+            .row()
+            .flex_none()
+            .gap(px(6.))
+            .h(px(size::TAG))
+            .px(px(8.))
+            .rounded_full()
+            .border_1()
+            .border_color(c.line_strong)
+            .type_small()
+            .text_color(c.text_soft)
+            .when(!matches!(self.tone, Tone::Plain | Tone::Faint), |el| el.child(Dot::new(self.tone)))
+            .child(div().whitespace_nowrap().child(self.text))
     }
 }
 
@@ -185,13 +228,15 @@ pub struct Segmented {
     options: Vec<(SharedString, Option<SharedString>)>,
     /// The options that the user cannot pick, with the reason.
     off: Vec<(usize, SharedString)>,
+    /// The options where something waits for the user.
+    waiting: Vec<usize>,
     selected: usize,
     on_pick: Option<On<usize>>,
 }
 
 impl Segmented {
     pub fn new(id: impl Into<SharedString>, selected: usize) -> Self {
-        Self { id: id.into(), options: Vec::new(), off: Vec::new(), selected, on_pick: None }
+        Self { id: id.into(), options: Vec::new(), off: Vec::new(), waiting: Vec::new(), selected, on_pick: None }
     }
 
     pub fn option(mut self, label: impl Into<SharedString>) -> Self {
@@ -207,6 +252,14 @@ impl Segmented {
     /// The user cannot pick the last option, and the tooltip says why.
     pub fn off(mut self, why: impl Into<SharedString>) -> Self {
         self.off.push((self.options.len().saturating_sub(1), why.into()));
+        self
+    }
+
+    /// Something behind the last option waits for the user.
+    pub fn waiting(mut self, waiting: bool) -> Self {
+        if waiting {
+            self.waiting.push(self.options.len().saturating_sub(1));
+        }
         self
     }
 
@@ -232,6 +285,7 @@ impl RenderOnce for Segmented {
                 let on = index == self.selected;
                 let why = self.off.iter().find(|(off, _)| *off == index).map(|(_, why)| why.clone());
                 let is_off = why.is_some();
+                let waits = self.waiting.contains(&index);
                 let action = self.on_pick.clone().filter(|_| !is_off);
                 div()
                     .id(ElementId::NamedInteger(self.id.clone(), index as u64))
@@ -256,6 +310,7 @@ impl RenderOnce for Segmented {
                     .when_some(why, |el, why| el.opacity(0.45).tooltip(super::tip(why)))
                     .child(label)
                     .children(count.map(|n| div().text_color(c.text_faint).child(n)))
+                    .when(waits, |el| el.child(Dot::new(Tone::Signal)))
                     .when_some(action, |el, action| el.on_click(move |_, window, cx| action(index, window, cx)))
             }))
     }

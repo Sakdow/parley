@@ -4,6 +4,15 @@ use jiff::{ZonedDateTime, tz::TimeZone};
 use protocol::{replica::Replica, *};
 use std::{path::Path, time::Duration};
 
+/// The name of a thread in the lists and the title bar. A thread that continues another one starts with a mark that
+/// stays when a list cuts the end of a long title.
+pub fn thread_title(thread: &Thread) -> String {
+    match thread.branched_from {
+        Some(_) => format!("Suite : {}", thread.title),
+        None => thread.title.clone(),
+    }
+}
+
 pub fn count(number: usize, one: &str) -> String {
     let plural = number > 1 && !one.ends_with(['s', 'x']);
     format!("{} {one}{}", thousands(number as u64), if plural { "s" } else { "" })
@@ -47,6 +56,20 @@ pub fn duration(time: Duration) -> String {
             (hours, minutes) => format!("{hours} h {minutes:02}"),
         },
     }
+}
+
+/// A short time that runs: `41 s`, `2 min 14 s`, `1 h 03`.
+pub fn elapsed(time: Duration) -> String {
+    match time.as_secs() {
+        secs @ 0..=59 => format!("{secs} s"),
+        secs @ 60..=3599 => format!("{} min {} s", secs / 60, secs % 60),
+        secs => format!("{} h {:02}", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// The time from `at` to `now`, never below zero.
+pub fn between(at: Timestamp, now: Timestamp) -> Duration {
+    Duration::from_millis(u64::try_from(now.0 - at.0).unwrap_or(0))
 }
 
 pub fn ago(now: Timestamp, at: Timestamp, zone: &TimeZone) -> String {
@@ -266,19 +289,39 @@ pub fn step(step: &DeliveryStep, replica: &Replica) -> (String, String) {
 /// What the engine says if the forge has no check for a commit.
 const NO_CHECK: &str = "no_check";
 
+pub fn check_state(state: CheckState) -> &'static str {
+    match state {
+        CheckState::Failure => "Échec",
+        CheckState::Pending => "En cours",
+        CheckState::Warning => "Avertissement",
+        CheckState::Success => "Réussi",
+        CheckState::Skipped => "Ignoré",
+    }
+}
+
+/// Where a pull request is in its life, under its checks.
+pub fn pull_life(pull: &Pull) -> String {
+    match (pull.state, &pull.merged_by) {
+        (PullState::Open, _) => "Suivie jusqu’au merge".into(),
+        (PullState::Merged, Some(by)) => format!("Mergée par {by}"),
+        (PullState::Merged, None) => "Mergée".into(),
+        (PullState::Closed, _) => "Fermée sans merge".into(),
+    }
+}
+
 /// `#4` from the address of a pull request.
 fn pull_name(url: &str) -> String {
     let number = url.trim_end_matches('/').rsplit('/').next().filter(|part| part.parse::<u32>().is_ok());
     number.map(|number| format!("#{number}")).unwrap_or_default()
 }
 
-/// The last part of a path.
 /// A path on the computer, with `~` for the home folder.
 pub fn path(path: &Path) -> String {
     let short = std::env::home_dir().and_then(|home| Some(Path::new("~").join(path.strip_prefix(home).ok()?)));
     short.as_deref().unwrap_or(path).display().to_string()
 }
 
+/// The last part of a path.
 pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -290,6 +333,44 @@ pub fn size_of(files: usize, added: u32, removed: u32) -> String {
 
 pub fn join(items: impl IntoIterator<Item = String>) -> String {
     items.into_iter().filter(|item| !item.is_empty()).collect::<Vec<_>>().join(", ")
+}
+
+/// `la forge, Git et Claude Code`
+pub fn and(items: impl IntoIterator<Item = String>) -> String {
+    let mut items: Vec<String> = items.into_iter().filter(|item| !item.is_empty()).collect();
+    match items.pop() {
+        Some(last) if !items.is_empty() => format!("{} et {last}", items.join(", ")),
+        last => last.unwrap_or_default(),
+    }
+}
+
+/// Markdown that shows a text as the user typed it. No sign takes a meaning, each line stays a line, and the spaces at
+/// the start of a line stay, because four of them would make a block of code.
+pub fn literal(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(literal_line).collect();
+    let mut markdown = String::with_capacity(text.len() * 5 / 4);
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            let both = !line.is_empty() && !lines[index - 1].is_empty();
+            markdown.push_str(if both { "\\\n" } else { "\n" });
+        }
+        markdown.push_str(line);
+    }
+    markdown
+}
+
+fn literal_line(line: &str) -> String {
+    let line = line.trim_end();
+    let body = line.trim_start_matches([' ', '\t']);
+    let indent = line[..line.len() - body.len()].chars().map(|sign| if sign == '\t' { 4 } else { 1 }).sum();
+    let mut out = "\u{a0}".repeat(indent);
+    for sign in body.chars() {
+        if sign.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        out.push(sign);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -313,6 +394,15 @@ mod tests {
     }
 
     #[test]
+    fn a_list_ends_with_and() {
+        let list = |items: &[&str]| and(items.iter().map(|item| item.to_string()));
+        assert_eq!(list(&[]), "");
+        assert_eq!(list(&["Git"]), "Git");
+        assert_eq!(list(&["Git", "", "la forge"]), "Git et la forge");
+        assert_eq!(list(&["Git", "la forge", "Go"]), "Git, la forge et Go");
+    }
+
+    #[test]
     fn a_time_is_relative_then_a_date() {
         let zone = TimeZone::UTC;
         let now = Timestamp(20_000 * 24 * 60 * MINUTE + 15 * 60 * MINUTE);
@@ -333,6 +423,15 @@ mod tests {
             reset(now, Timestamp(now.0 + 2 * 24 * 60 * MINUTE), &zone),
             "Remise à zéro dimanche 6 octobre à 15:00"
         );
+    }
+
+    #[test]
+    fn a_message_of_the_user_shows_as_typed() {
+        assert_eq!(literal("Lis __init__.py"), "Lis \\_\\_init\\_\\_\\.py");
+        assert_eq!(literal("# pas un titre\n- pas une liste"), "\\# pas un titre\\\n\\- pas une liste");
+        assert_eq!(literal("un\n\ndeux"), "un\n\ndeux", "a blank line stays a new paragraph");
+        assert_eq!(literal("    code\n\tfin"), "\u{a0}\u{a0}\u{a0}\u{a0}code\\\n\u{a0}\u{a0}\u{a0}\u{a0}fin");
+        assert_eq!(literal("é ✓ 42"), "é ✓ 42");
     }
 
     #[test]

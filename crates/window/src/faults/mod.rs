@@ -5,6 +5,7 @@ mod detail;
 mod facts;
 pub mod link;
 mod list;
+mod verdict;
 
 use crate::{
     client::{Ask as _, News},

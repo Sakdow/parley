@@ -80,7 +80,10 @@ fn tools_of(engine: &Engine, thread: &Thread) -> Vec<Value> {
         match engine.prompts.render_text(&key, original, scope.as_deref(), &Values::default()) {
             Ok(text) => tool["description"] = text.into(),
             // A thread without its tools is worse than a thread with the original text.
-            Err(error) => engine.trouble(Some(thread.id.clone()), prompt::refused(&error)),
+            Err(error) => {
+                tracing::error!(code = "bridge.tool_text", %error, "The text of a tool is not readable");
+                engine.trouble(Some(thread.id.clone()), prompt::refused(&error));
+            }
         }
     }
     tools

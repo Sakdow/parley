@@ -72,17 +72,29 @@ impl Draft<'_> {
                 id,
                 count,
                 first_at: report.at,
+                first_build: report.build.clone(),
                 last: report,
                 state: FaultState::New,
                 cure: None,
                 studied_at: None,
                 thread: None,
+                verdict: None,
             },
             Ok(old) => {
                 let corrected = matches!(old.state, FaultState::Fixing | FaultState::Fixed);
                 let came_back = corrected && old.last.build != report.build;
                 let old = if came_back {
-                    Fault { state: FaultState::New, cure: None, studied_at: None, thread: None, ..old }
+                    let verdict = old.verdict.filter(|verdict| verdict.by_user);
+                    let first_build = report.build.clone();
+                    Fault {
+                        state: FaultState::New,
+                        cure: None,
+                        studied_at: None,
+                        thread: None,
+                        verdict,
+                        first_build,
+                        ..old
+                    }
                 } else {
                     old
                 };
@@ -109,7 +121,7 @@ impl Draft<'_> {
         let next = faults
             .iter()
             .filter(|f| f.state == FaultState::New && !is_own(f, &maintainer))
-            .max_by_key(|f| (f.last.crash, f.count, f.last.at))
+            .max_by_key(|f| (f.last.crash, f.is_new(), f.count, f.last.at))
             .map(|f| f.id.clone());
         match next {
             Some(fault) => self.study(&fault),
@@ -148,7 +160,9 @@ impl Draft<'_> {
             }
         };
         let text = format!("{} · {}:{}", fault.last.code, fault.last.file, fault.last.line);
-        self.put(Change::Fault(Fault { state: FaultState::Studying, studied_at: Some(self.now), cure: None, ..fault }));
+        let verdict = fault.verdict.clone().filter(|verdict| verdict.by_user);
+        let studying = FaultState::Studying;
+        self.put(Change::Fault(Fault { state: studying, studied_at: Some(self.now), cure: None, verdict, ..fault }));
         let turn = self.id();
         self.start_turn(thread, turn, Origin::Fault { fault: id.clone() }, text, Vec::new(), SendWhen::AfterTurn)
     }
@@ -196,6 +210,17 @@ impl Draft<'_> {
         let state = if ignored { FaultState::Ignored } else { FaultState::New };
         self.close_fault_notices(id);
         self.put(Change::Fault(Fault { state, ..fault }));
+        self.study_next()
+    }
+
+    /// The verdict of the user. An error of the app that has no study yet waits for one.
+    pub fn classify_fault(&mut self, id: &FaultId, app: bool) -> Result<(), Refusal> {
+        let fault = self.fault(id)?;
+        let (cause, advice) = fault.verdict.clone().map(|v| (v.cause, v.advice)).unwrap_or_default();
+        let verdict = FaultVerdict { app, label: String::new(), cause, advice, by_user: true, at: self.now };
+        let studied_without_cure = fault.state == FaultState::Studied && fault.cure.is_none();
+        let state = if app && studied_without_cure { FaultState::New } else { fault.state };
+        self.put(Change::Fault(Fault { verdict: Some(verdict), state, ..fault }));
         self.study_next()
     }
 

@@ -14,6 +14,7 @@ use crate::{
     panel::{Owner, Panel},
     reviews::{Overview, ReviewsPage},
     settings::SettingsPage,
+    setup::{self, SetupPage},
     sidebar::Sidebar,
     startup,
     thread::ThreadView,
@@ -35,6 +36,15 @@ const THREAD_MIN: f32 = 340.;
 const PANEL_MIN: f32 = 420.;
 pub const MIN_SIZE: Size<Pixels> = Size { width: px(960.), height: px(600.) };
 
+/// Where the list of threads stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Side {
+    Beside,
+    /// Above the page, in a window too narrow for the list, the thread and the panel.
+    Over,
+    Hidden,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
     Thread(ThreadId),
@@ -43,6 +53,8 @@ pub enum Page {
     New,
     Settings(Section),
     Faults,
+    /// What the app needs on this computer.
+    Setup,
     /// The files of the workspace, without a thread.
     Files,
     /// Makes a workspace.
@@ -83,10 +95,15 @@ pub struct Shell {
     new: Option<Entity<NewThreadPage>>,
     settings: Option<Entity<SettingsPage>>,
     faults: Option<Entity<FaultsPage>>,
+    setup: Option<Entity<SetupPage>>,
     welcome: Option<Entity<WelcomePage>>,
     toasts: Entity<Toasts>,
     overlay: Option<Opened>,
-    pub(crate) sidebar_open: bool,
+    sidebar_open: bool,
+    /// The window is too narrow for the list, the thread and the panel. The thread keeps its width, so the list goes.
+    narrow: bool,
+    /// In a narrow window, the user opened the list above the page.
+    sidebar_over: bool,
     panel_open: bool,
     split: f32,
     resizing: bool,
@@ -146,10 +163,13 @@ impl Shell {
                 new: None,
                 settings: None,
                 faults: None,
+                setup: None,
                 welcome: None,
                 toasts: Toasts::new(window, cx),
                 overlay: None,
                 sidebar_open: true,
+                narrow: false,
+                sidebar_over: false,
                 panel_open: true,
                 split: SPLIT,
                 resizing: false,
@@ -195,6 +215,30 @@ impl Shell {
 
     pub(crate) fn page(&self) -> &Page {
         &self.page
+    }
+
+    pub(crate) fn side(&self) -> Side {
+        match (self.narrow, self.sidebar_over, self.sidebar_open) {
+            (true, true, _) => Side::Over,
+            (false, _, true) => Side::Beside,
+            _ => Side::Hidden,
+        }
+    }
+
+    /// The list of threads, the thread and the panel need this width side by side.
+    fn place_sidebar(&mut self, window: &Window) {
+        let needed = size::SIDEBAR + 8. + THREAD_MIN + PANEL_MIN;
+        self.narrow = self.panel_state() == Some(false) && f32::from(window.viewport_size().width) < needed;
+        self.sidebar_over &= self.narrow;
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.narrow {
+            self.sidebar_over = !self.sidebar_over;
+        } else {
+            self.sidebar_open = !self.sidebar_open;
+        }
+        cx.notify();
     }
 
     pub(crate) fn has_panel(&self) -> bool {
@@ -286,6 +330,13 @@ impl Shell {
                         }
                         return;
                     }
+                    ShowTarget::Thread => {
+                        if cx.windows().first() == Some(&window.window_handle()) {
+                            window.activate_window();
+                            self.go(&Go(Target::Thread(thread.clone())), window, cx);
+                        }
+                        return;
+                    }
                     ShowTarget::File { repo, path, line, .. } => Target::File { repo, path, line: Some(line) },
                     ShowTarget::Pull { pull, path, line } => Target::Pull { pull, path, line },
                 };
@@ -356,6 +407,7 @@ impl Shell {
 
     /// Opens a page and gives it the keyboard.
     fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_over = false;
         let old = std::mem::replace(&mut self.page, page.clone());
         if old != page {
             self.back.push(old);
@@ -384,6 +436,11 @@ impl Shell {
                 settings.focus_handle(cx)
             }
             Page::Faults => self.faults.get_or_insert_with(|| FaultsPage::new(window, cx)).focus_handle(cx),
+            Page::Setup => {
+                let setup = self.setup.get_or_insert_with(|| SetupPage::new(window, cx));
+                setup.update(cx, SetupPage::check);
+                setup.focus_handle(cx)
+            }
             Page::Welcome => self.welcome.insert(WelcomePage::new(window, cx)).focus_handle(cx),
         };
         focus.focus(window, cx);
@@ -391,6 +448,10 @@ impl Shell {
         self.sidebar.update(cx, |sidebar, cx| sidebar.select(&page, cx));
         let thread = self.thread(cx);
         self.toasts.update(cx, |toasts, cx| toasts.set_thread(thread, cx));
+        if page == Page::Setup {
+            setup::seen(cx);
+            self.toasts.update(cx, Toasts::setup_seen);
+        }
         cx.notify();
     }
 

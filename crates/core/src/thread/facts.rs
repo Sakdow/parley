@@ -4,43 +4,49 @@ use super::at_work;
 use crate::*;
 
 impl Draft<'_> {
-    pub(super) fn claude(&mut self, id: &ThreadId, fact: ClaudeFact) -> Result<(), Refusal> {
+    pub(super) fn agent(&mut self, id: &ThreadId, fact: AgentFact) -> Result<(), Refusal> {
         let launches = matches!(
             fact,
-            ClaudeFact::ToolStart { verb: ToolVerb::Agent, .. }
-                | ClaudeFact::ToolEnd { .. }
-                | ClaudeFact::Backgrounded { .. }
-                | ClaudeFact::TaskEnd { .. }
-                | ClaudeFact::TurnEnd { .. }
-                | ClaudeFact::Exited { .. }
+            AgentFact::ToolStart { verb: ToolVerb::Agent, .. }
+                | AgentFact::ToolEnd { .. }
+                | AgentFact::Backgrounded { .. }
+                | AgentFact::TaskEnd { .. }
+                | AgentFact::TurnEnd { .. }
+                | AgentFact::Exited { .. }
         );
-        self.claude_fact(id, fact)?;
+        self.agent_fact(id, fact)?;
         if launches { self.settle_launched(id) } else { Ok(()) }
     }
 
+    /// The session of a thread speaks only of the turns of its thread.
+    fn own_turn(&self, thread: &ThreadId, turn: &TurnId) -> Option<Turn> {
+        self.turn(turn).ok().filter(|turn| &turn.thread == thread)
+    }
+
     #[expect(clippy::too_many_lines, reason = "one arm for each fact")]
-    fn claude_fact(&mut self, id: &ThreadId, fact: ClaudeFact) -> Result<(), Refusal> {
+    fn agent_fact(&mut self, id: &ThreadId, fact: AgentFact) -> Result<(), Refusal> {
         let thread = self.thread(id)?;
         let turn = self.running_turn(id);
         match fact {
-            ClaudeFact::Ready(session) => {
-                if thread.session.as_deref() != Some(&session.session) {
-                    self.put(Change::Thread(Thread { session: Some(session.session), ..thread }));
+            AgentFact::Ready(session) => {
+                // The process took the point where the conversation resumes, so the next start does not cut again.
+                if thread.session.as_deref() != Some(&session.session) || thread.resume_at.is_some() {
+                    self.put(Change::Thread(Thread { session: Some(session.session), resume_at: None, ..thread }));
                 }
             }
-            ClaudeFact::Took { turn: next } => {
-                let Ok(next) = self.turn(&next) else { return Ok(()) };
+            AgentFact::Took { turn: next } => {
+                let Some(next) = self.own_turn(id, &next) else { return Ok(()) };
                 if next.state == TurnState::Queued {
                     self.join(thread, turn, next);
                 }
             }
-            ClaudeFact::Dropped { turn } => {
-                let Ok(turn) = self.turn(&turn) else { return Ok(()) };
+            AgentFact::Dropped { turn } => {
+                let Some(turn) = self.own_turn(id, &turn) else { return Ok(()) };
                 if turn.state == TurnState::Queued {
                     self.put(Change::Turn(Turn { state: TurnState::Stopped, ended_at: Some(self.now), ..turn }));
                 }
             }
-            ClaudeFact::Woke => {
+            AgentFact::Woke => {
                 if self.open_turns(id).iter().all(|turn| !turn.sent) {
                     let turn = self.new_turn(id, Origin::Background);
                     self.run(Effect::Checkpoint { thread: id.clone(), turn: turn.id.clone() });
@@ -49,17 +55,17 @@ impl Draft<'_> {
                     self.settle_status(id)?;
                 }
             }
-            ClaudeFact::Text { text, parent } => {
+            AgentFact::Text { text, parent } => {
                 if let Some(turn) = turn.or_else(|| self.last_turn(id).filter(|_| parent.is_some())) {
                     self.add_step(&turn, StepBody::Say { text, parent });
                 }
             }
-            ClaudeFact::Thinking { text, parent } => {
+            AgentFact::Thinking { text, parent } => {
                 if let Some(turn) = turn.or_else(|| self.last_turn(id).filter(|_| parent.is_some())) {
                     self.add_step(&turn, StepBody::Think { text, parent });
                 }
             }
-            ClaudeFact::ToolStart { call, name, verb, target, input, parent } => {
+            AgentFact::ToolStart { call, name, verb, target, input, parent } => {
                 let Some(turn) = turn.or_else(|| self.last_turn(id).filter(|_| parent.is_some())) else {
                     return Ok(());
                 };
@@ -84,12 +90,12 @@ impl Draft<'_> {
                     self.put(Change::Thread(Thread { activity, ..thread }));
                 }
             }
-            ClaudeFact::ToolEnd { call, output, state } => {
+            AgentFact::ToolEnd { call, output, state } => {
                 if let Some(step) = self.open_call(id, &call) {
                     self.end_call(step, Some(output), state);
                 }
             }
-            ClaudeFact::Backgrounded { call } => {
+            AgentFact::Backgrounded { call } => {
                 if let Some(step) = self.open_call(id, &call)
                     && let StepBody::Tool(tool) = &step.body
                 {
@@ -98,14 +104,14 @@ impl Draft<'_> {
                 }
             }
             // Claude Code also tells the end of the calls that do not go on in the background. Their result ends them.
-            ClaudeFact::TaskEnd { call, state, summary } => {
+            AgentFact::TaskEnd { call, state, summary } => {
                 if let Some(step) = self.open_call(id, &call)
                     && matches!(&step.body, StepBody::Tool(tool) if tool.background)
                 {
                     self.end_call(step, Some(summary), state);
                 }
             }
-            ClaudeFact::SkillCause { call, cause } => {
+            AgentFact::SkillCause { call, cause } => {
                 if let Some(step) = self.open_call(id, &call)
                     && let StepBody::Tool(tool) = &step.body
                 {
@@ -113,11 +119,11 @@ impl Draft<'_> {
                     self.put(Change::Step(Step { body: StepBody::Tool(tool), ..step }));
                 }
             }
-            ClaudeFact::Permission { call, tool, verb, target, input, rule } => {
+            AgentFact::Permission { call, tool, verb, target, input, rule } => {
                 let kind = DecisionKind::Permission { call, tool, verb, target, input, rule };
                 self.ask(thread.workspace.clone(), Some(id.clone()), turn.map(|t| t.id), kind);
             }
-            ClaudeFact::PermissionWithdrawn { call } => {
+            AgentFact::PermissionWithdrawn { call } => {
                 let open = self.open_decisions(id);
                 for decision in open {
                     if matches!(&decision.kind, DecisionKind::Permission { call: c, .. } if *c == call) {
@@ -126,10 +132,11 @@ impl Draft<'_> {
                 }
                 self.settle_status(id)?;
             }
-            ClaudeFact::TurnEnd { usage, stopped, error, alone } => {
+            AgentFact::TurnEnd { usage, stopped, error, alone, reply } => {
                 let Some(turn) = turn.filter(|turn| !alone || turn.origin == Origin::Background) else {
                     return Ok(());
                 };
+                let turn = Turn { reply: reply.or(turn.reply), ..turn };
                 let state = match error {
                     Some(reason) => TurnState::Failed { reason },
                     None if stopped => TurnState::Stopped,
@@ -137,8 +144,8 @@ impl Draft<'_> {
                 };
                 self.end_turn(thread, turn, state, Some(usage))?;
             }
-            ClaudeFact::NotSent { turn, refusal } => {
-                let Ok(turn) = self.turn(&turn) else { return Ok(()) };
+            AgentFact::NotSent { turn, refusal } => {
+                let Some(turn) = self.own_turn(id, &turn) else { return Ok(()) };
                 match turn.state {
                     TurnState::Running => {
                         let state = TurnState::Failed { reason: TurnFailure::NotSent(refusal.clone()).to_string() };
@@ -151,17 +158,17 @@ impl Draft<'_> {
                     _ => {}
                 }
             }
-            ClaudeFact::Fill(fill) => {
+            AgentFact::Fill(fill) => {
                 if thread.fill != Some(fill) {
                     self.put(Change::Thread(Thread { fill: Some(fill), ..thread }));
                 }
             }
-            ClaudeFact::Unknown { kind, json } => {
+            AgentFact::Unknown { kind, json } => {
                 if let Some(turn) = turn {
                     self.add_step(&turn, StepBody::Raw { kind, json });
                 }
             }
-            ClaudeFact::Exited { code, detail, memory } => {
+            AgentFact::Exited { code, detail, memory } => {
                 for turn in self.open_turns(id).into_iter().filter(|t| t.sent && t.state == TurnState::Queued) {
                     self.put(Change::Turn(Turn { sent: false, ..turn }));
                 }

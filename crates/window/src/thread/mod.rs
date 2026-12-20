@@ -1,11 +1,21 @@
 //! A conversation: the messages, the work of Claude, the question that waits and the message to write.
 
 mod agents;
+mod changes;
+mod ci;
+mod command;
 pub mod composer;
 mod decision;
 mod draw;
+pub(crate) mod find;
+mod live;
+mod moved;
 mod pieces;
+mod plan;
+mod queue;
 mod review;
+pub(crate) mod rewind;
+mod texts;
 mod work;
 
 pub use decision::finding;
@@ -25,6 +35,7 @@ use protocol::{
     ThreadStatus, TurnId,
 };
 use std::collections::{HashMap, HashSet};
+use texts::Texts;
 use ui::prelude::*;
 
 /// The pixels that the list draws above and below the visible part.
@@ -34,13 +45,19 @@ pub struct ThreadView {
     id: ThreadId,
     list: ListState,
     pieces: Vec<Piece>,
-    prose: HashMap<StepId, Entity<TextViewState>>,
+    prose: Texts<StepId, Entity<TextViewState>>,
+    /// The messages of the user, as texts that the mouse can select.
+    sent: Texts<TurnId, Entity<TextViewState>>,
     live: Option<(TurnId, Entity<TextViewState>)>,
+    live_strip: live::Live,
+    editing: Option<queue::Editing>,
     /// The groups of steps and the cards that the user opened.
     opened: HashSet<(u32, u32)>,
     steps: HashSet<StepId>,
     /// The outputs that show all their lines.
     whole: HashSet<StepId>,
+    /// The whole outputs of the commands that failed. `None` while the engine reads one.
+    outputs: HashMap<StepId, Option<String>>,
     /// The call of the subagent whose conversation shows in place of the thread.
     agent: Option<String>,
     /// The task of the open subagent shows all its lines.
@@ -48,13 +65,23 @@ pub struct ThreadView {
     /// Where the thread was, and whether it followed its end, before a subagent opened.
     main_top: Option<(ListOffset, bool)>,
     joined_open: bool,
-    restore: Option<u32>,
+    /// The message whose menu is open, and the point of the right click that opened it.
+    menu: Option<(u32, Option<Point<Pixels>>)>,
+    menu_focus: FocusHandle,
+    back: Option<rewind::Back>,
+    back_focus: FocusHandle,
+    /// The thread that the engine makes from a message of this one. It opens once it exists.
+    branch: Option<ThreadId>,
+    card: changes::Card,
+    /// What the engine said about a repository whose folder is gone. `None` while it looks.
+    moved: HashMap<protocol::RepoId, Option<protocol::MovedRepo>>,
     pub composer: Entity<Composer>,
     health: Entity<Health>,
     picked: Vec<u32>,
     asked: Option<protocol::DecisionId>,
     knows: Option<Knows>,
     loading: bool,
+    find: Option<find::Find>,
     _news: Subscription,
     _composer: Subscription,
     _shown: Subscription,
@@ -82,22 +109,34 @@ impl ThreadView {
             let mut this = Self {
                 list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
                 pieces: Vec::new(),
-                prose: HashMap::new(),
+                prose: Texts::default(),
+                sent: Texts::default(),
                 live: None,
+                live_strip: live::Live::default(),
+                editing: None,
                 opened: HashSet::new(),
                 steps: HashSet::new(),
                 whole: HashSet::new(),
+                outputs: HashMap::new(),
                 agent: None,
                 whole_task: false,
                 main_top: None,
                 joined_open: true,
-                restore: None,
+                menu: None,
+                menu_focus: cx.focus_handle(),
+                back: None,
+                back_focus: cx.focus_handle(),
+                branch: None,
+                card: changes::Card::default(),
+                moved: HashMap::new(),
                 health: Health::new(cx),
                 picked: Vec::new(),
                 asked: None,
                 knows: None,
                 loading: false,
-                _news: cx.subscribe(&client, |this: &mut Self, _, news, cx| this.hear(news, cx)),
+                find: None,
+                _news: cx
+                    .subscribe_in(&client, window, |this: &mut Self, _, news, window, cx| this.hear(news, window, cx)),
                 _composer: cx
                     .subscribe_in(&composer, window, |this, _, event, window, cx| this.send(event, window, cx)),
                 composer,
@@ -155,16 +194,21 @@ impl ThreadView {
         .detach();
     }
 
-    fn hear(&mut self, news: &News, cx: &mut Context<Self>) {
+    fn hear(&mut self, news: &News, window: &mut Window, cx: &mut Context<Self>) {
+        if self.branch.is_some() && matches!(news, News::Touch(_) | News::Loaded) {
+            self.open_branch(window, cx);
+        }
         match news {
             News::Live(live) => match &**live {
                 Live::Text { thread, turn, text } if *thread == self.id => self.hear_text(turn, text, cx),
+                Live::FilesChanged { repo, .. } => self.files_changed(repo, cx),
                 _ => {}
             },
             News::Loaded => {
                 self.loading = false;
                 self.load(None, cx);
             }
+            News::Touch(protocol::replica::Touch::Pull(pull)) => self.pull_moved(pull, cx),
             news if about(news, &self.id) => self.refresh(cx),
             _ => {}
         }
@@ -189,13 +233,17 @@ impl ThreadView {
             Some(pull) => (replica.objectives_of(pull).len(), replica.messages_of(pull).len()),
             None => (0, 0),
         };
+        let around = pieces::Around { objectives, messages, opened: ci::opened_by(open, replica) };
         let show = pieces::Show { detail: replica.settings.detail, group_tools: replica.settings.group_tools };
         let new = match &self.agent {
             Some(call) => pieces::agent(open, call, show.detail),
-            None => pieces::build(thread, open, show, objectives, messages),
+            None => pieces::build(thread, open, show, &around),
         };
         let ended = open.last_turn().is_some_and(|turn| !turn.state.is_open());
+        let running = open.last_turn().is_some_and(|turn| turn.state == protocol::TurnState::Running);
+        let plan = open.plan();
         self.take_live(&new, cx);
+        self.follow(plan, running, cx);
         let was_open =
             self.pieces.iter().any(|piece| matches!(piece, Piece::Work { running: true, .. } | Piece::Live { .. }));
         if let Some((range, count)) = pieces::changed(&self.pieces, &new) {
@@ -206,6 +254,11 @@ impl ThreadView {
         }
         if was_open && ended {
             self.learn(cx);
+        }
+        self.follow_changes(cx);
+        if self.find.is_some() {
+            self.search(false, cx);
+            self.read_whole(cx);
         }
         cx.notify();
     }
@@ -225,13 +278,14 @@ impl ThreadView {
             }
             None => {
                 let Some((turn, state)) = self.live.take() else { return };
+                let at = open.turns.values().find(|known| known.id == turn).map_or(u32::MAX, |known| known.index);
                 let last = open.steps_of(&turn).filter_map(|step| match &step.body {
                     protocol::StepBody::Say { text, .. } => Some((step.id.clone(), text.clone())),
                     _ => None,
                 });
                 if let Some((step, text)) = last.last() {
                     state.update(cx, |state, cx| state.set_text(&text, cx));
-                    self.prose.entry(step).or_insert(state);
+                    self.prose.keep(step, at, state);
                 }
             }
         }
@@ -248,18 +302,23 @@ impl ThreadView {
     fn send(&mut self, event: &ComposerEvent, _: &mut Window, cx: &mut Context<Self>) {
         match event {
             ComposerEvent::Send { text, attachments, when } => {
-                if let Some(decision) = self.decision(cx)
-                    && matches!(decision.kind, DecisionKind::Question { .. })
-                {
-                    let answer = Answer::Choose { picked: std::mem::take(&mut self.picked), text: Some(text.clone()) };
+                let answer = match self.decision(cx).map(|decision| &decision.kind) {
+                    Some(DecisionKind::Question { .. }) => {
+                        Some(Answer::Choose { picked: std::mem::take(&mut self.picked), text: Some(text.clone()) })
+                    }
+                    Some(DecisionKind::Permission { tool, .. }) if tool == protocol::PLAN_DONE => {
+                        Some(Answer::Deny { reason: Some(text.clone()) })
+                    }
+                    _ => None,
+                };
+                if let (Some(answer), Some(decision)) = (answer, self.decision(cx)) {
                     let decision = decision.id.clone();
                     return cx.command(Command::Decide { decision, answer });
                 }
                 self.say(text.clone(), attachments.clone(), *when, cx);
             }
             ComposerEvent::Pick(index) => self.pick(*index, cx),
-            ComposerEvent::Accept => self.answer_permission(true, cx),
-            ComposerEvent::Refuse => self.answer_permission(false, cx),
+            ComposerEvent::Accept => self.accept_permission(cx),
             ComposerEvent::Stop => cx.command(Command::Stop { thread: self.id.clone() }),
         }
     }
@@ -276,12 +335,11 @@ impl ThreadView {
         self.list.scroll_to_end();
     }
 
-    fn answer_permission(&mut self, allow: bool, cx: &mut Context<Self>) {
+    fn accept_permission(&mut self, cx: &mut Context<Self>) {
         let Some(decision) = self.decision(cx) else { return };
         if matches!(decision.kind, DecisionKind::Permission { .. }) {
-            let answer = if allow { Answer::Allow { always: false } } else { Answer::Deny { reason: None } };
             let decision = decision.id.clone();
-            cx.command(Command::Decide { decision, answer });
+            cx.command(Command::Decide { decision, answer: Answer::Allow { always: false } });
         }
     }
 
@@ -294,15 +352,17 @@ impl ThreadView {
 
     /// A piece changes its height after a click. The list stops to follow its end, so the clicked line does not move.
     /// An output that opens in place, so the list measures its piece again.
-    fn output(&self, index: usize, step: StepId, text: impl Into<SharedString>, cx: &mut Context<Self>) -> Div {
+    fn output(&self, index: usize, step: StepId, text: impl Into<SharedString>, cx: &mut Context<Self>) -> OutputBlock {
         let whole = self.whole.contains(&step);
+        let lines = cx.replica().settings.output_lines as usize;
+        let id = SharedString::from(format!("output-{step}"));
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
             if !this.whole.remove(&step) {
                 this.whole.insert(step.clone());
             }
             this.resize(index, cx);
         });
-        draw::output_block(text, whole, toggle, cx)
+        OutputBlock::new(id, text, lines).whole(whole, toggle)
     }
 
     fn resize(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -343,6 +403,8 @@ impl ThreadView {
                 .into_any_element()
         });
         div()
+            .id("log")
+            .test_support()
             .flex_1()
             .min_h_0()
             .relative()
@@ -387,12 +449,17 @@ impl ThreadView {
             self.picked.clear();
         }
         let waiting = match decision.as_ref().map(|d| &d.kind) {
+            Some(DecisionKind::Permission { tool, .. }) if tool == protocol::PLAN_DONE => composer::Waiting::Plan,
             Some(DecisionKind::Permission { .. }) => composer::Waiting::Permission,
             Some(DecisionKind::Question { .. }) => composer::Waiting::Question,
             _ => composer::Waiting::Nothing,
         };
         self.composer.update(cx, |composer, cx| composer.set_waiting(waiting, window, cx));
-        let banner = decision.map(|decision| self.banner(&decision, cx));
+        let waits = decision.is_some();
+        // The card of the plan in the thread has its own buttons.
+        let banner = decision.filter(|_| waiting != composer::Waiting::Plan).map(|decision| self.banner(&decision, cx));
+        let (plan, strip) = if waits { (None, None) } else { (self.plan_card(cx), self.strip(cx)) };
+        let queue = self.queue(cx);
         let interrupted = self.thread(cx).and_then(|thread| match &thread.status {
             ThreadStatus::Interrupted { at } => {
                 Some(format!("Interrompu à {}. Le moteur a redémarré pendant ce tour.", words::time(*at, cx.zone())))
@@ -415,6 +482,9 @@ impl ThreadView {
                 .child(self.health.clone())
                 .children(resume)
                 .children(banner)
+                .children(plan)
+                .children(strip)
+                .children(queue)
                 .child(self.composer.clone())
                 .child(self.knows(c, cx)),
         )
@@ -454,10 +524,13 @@ impl ThreadView {
                 line("knows")
                     .role(gpui_kit::accesskit::Role::Button)
                     .aria_label("Ce que Claude sait")
+                    .min_w_0()
                     .child(icon(Icon::Layers).size(px(size::ICON_SMALL)))
-                    .child("Ce que Claude sait")
+                    .child(div().flex_none().child("Ce que Claude sait"))
                     // The chip of the subagents takes the room of the detail.
-                    .when(agents.is_none(), |el| el.child(div().text_color(c.text_faint).child(text)))
+                    .when(agents.is_none(), |el| {
+                        el.child(div().min_w_0().truncate().text_color(c.text_faint).child(text))
+                    })
                     .when(knows.broken, |el| el.child(ui::Dot::new(Tone::Signal)))
                     .on_click(go::open(Overlay::Tray)),
             )
@@ -475,6 +548,7 @@ impl ThreadView {
                 line("fill")
                     .role(gpui_kit::accesskit::Role::Button)
                     .aria_label(format!("Contexte du fil rempli à {percent} %"))
+                    .flex_none()
                     .when(full, |el| el.text_color(c.signal_text))
                     .child(icon(Icon::Gauge).size(px(size::ICON_SMALL)))
                     .child(format!("Contexte {percent} %"))
@@ -500,10 +574,13 @@ impl Render for ThreadView {
         });
         div()
             .id("thread")
+            .key_context(find::CONTEXT)
+            .on_action(cx.listener(Self::open_find))
             .col()
             .size_full()
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(c.hover))
             .on_drop(drop)
+            .children(self.find_bar(cx))
             .child(self.log(cx))
             .child(self.dock(window, cx))
     }

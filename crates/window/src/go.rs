@@ -18,6 +18,8 @@ pub enum Target {
     Files,
     Settings(Section),
     Faults(Option<FaultId>),
+    /// What the app needs on this computer.
+    Setup,
     /// In the right panel of the thread.
     File {
         repo: RepoId,
@@ -49,7 +51,9 @@ pub enum Section {
     Claude,
     Reviews,
     Workspaces,
+    Keys,
     Maintainer,
+    Engine,
     Memory,
     About,
     /// The texts that the app writes to Claude and to Git.

@@ -13,6 +13,8 @@ pub enum Change {
     Thread(Thread),
     ThreadGone(ThreadId),
     Turn(Turn),
+    /// A message that never left. It had no step.
+    TurnGone(ThreadId, TurnId),
     Step(Step),
     Decision(Decision),
     Checkpoint(Checkpoint),
@@ -39,6 +41,7 @@ impl Change {
             Self::Thread(_) => "thread",
             Self::ThreadGone(_) => "thread_gone",
             Self::Turn(_) => "turn",
+            Self::TurnGone(..) => "turn_gone",
             Self::Step(_) => "step",
             Self::Decision(_) => "decision",
             Self::Checkpoint(_) => "checkpoint",
@@ -121,6 +124,8 @@ pub enum Live {
         state: DebugState,
     },
     Claude(ClaudeHealth),
+    /// What the app needs and whether this computer has it. The engine sends it again when something changes.
+    Setup(Vec<SetupItem>),
     /// Claude Code counted what fills the context of a thread. The equipment has estimates until then.
     Weights {
         thread: ThreadId,
@@ -173,6 +178,8 @@ pub enum ShowTarget {
     Fault {
         fault: FaultId,
     },
+    /// The thread itself, from any page.
+    Thread,
 }
 
 /// The visible part of a terminal. Only the rows that changed since the last frame.

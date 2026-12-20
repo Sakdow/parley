@@ -18,6 +18,7 @@ use core_logic::{Context, Effect, Fact, Input, State, decide};
 use protocol::{wire::*, *};
 use std::{
     collections::{BTreeMap, VecDeque},
+    path::PathBuf,
     time::Duration,
 };
 
@@ -42,6 +43,7 @@ pub struct Demo {
     debugger: debugger::Debugger,
     pub twist: Twist,
     pub claude: ClaudeHealth,
+    pub setup: Vec<SetupItem>,
     /// The threads whose servers start again, and when they did.
     reloads: BTreeMap<ThreadId, Option<Timestamp>>,
     /// The decisions that have their answer. The state keeps only the others.
@@ -77,10 +79,14 @@ pub struct Twist {
     pub no_install: Option<String>,
     /// What the next check of Claude Code finds.
     pub check: Option<ClaudeHealth>,
+    /// The whole texts of the outputs that the engine keeps apart, by their hash.
+    pub blobs: BTreeMap<String, String>,
     /// The process of a thread does not start again.
     pub no_reload: Option<Refusal>,
     /// More folders with the same files, for a search with many results.
     pub copies: u32,
+    /// The folder of a repository is gone. The engine found these folders with the same history.
+    pub moved: Option<(RepoId, Vec<PathBuf>)>,
     /// The texts of the app never come.
     pub no_prompts: Option<Refusal>,
     pub no_preview: Option<Refusal>,
@@ -112,6 +118,14 @@ impl Demo {
     pub fn new() -> Self {
         let mut demo = Self::empty();
         scene::fill(&mut demo);
+        demo.setup = scene::setup();
+        demo
+    }
+
+    /// A new computer: Git has no identity, the forge has no token and the languages have no program.
+    pub fn unset() -> Self {
+        let mut demo = Self::new();
+        demo.setup = scene::unset();
         demo
     }
 
@@ -119,6 +133,55 @@ impl Demo {
     pub fn full_context() -> Self {
         let mut demo = Self::new();
         scene::full_context(&mut demo);
+        demo
+    }
+
+    /// The folder of a repository is gone, and a message of its thread did not leave.
+    pub fn moved() -> Self {
+        let mut demo = Self::new();
+        scene::moved(&mut demo);
+        demo
+    }
+
+    /// A plan waits for the user.
+    pub fn proposed_plan() -> Self {
+        let mut demo = Self::new();
+        scene::proposed_plan(&mut demo);
+        demo
+    }
+
+    /// A command fails in the middle of a turn.
+    pub fn failed_command() -> Self {
+        let mut demo = Self::new();
+        scene::failed_command(&mut demo);
+        demo
+    }
+
+    /// A thread follows a plan and runs a command.
+    pub fn live() -> Self {
+        let mut demo = Self::new();
+        scene::live(&mut demo);
+        demo
+    }
+
+    /// Two messages wait for the end of the turn of `live`.
+    pub fn queued() -> Self {
+        let mut demo = Self::new();
+        scene::queued(&mut demo);
+        demo
+    }
+
+    /// A message waits in the message box of a thread that is not open.
+    pub fn drafted() -> Self {
+        let mut demo = Self::new();
+        scene::drafted(&mut demo);
+        demo
+    }
+
+    /// A thread of 1,000 turns and 10,000 steps, beside the scene.
+    pub fn long() -> Self {
+        let mut demo = Self::new();
+        scene::long(&mut demo, 1_000);
         demo
     }
 
@@ -143,6 +206,7 @@ impl Demo {
                 wanted: "2.1".into(),
                 ok: true,
             },
+            setup: scene::first_start(),
             reloads: BTreeMap::new(),
             closed: BTreeMap::new(),
             talks: BTreeMap::new(),
@@ -154,8 +218,8 @@ impl Demo {
             ToEngine::Hello { .. } => {
                 vec![FromEngine::Welcome { version: VERSION, engine: "demo".into(), pid: 0 }]
             }
-            ToEngine::Follow { .. }
-            | ToEngine::Focus { .. }
+            ToEngine::Follow { .. } => vec![FromEngine::Live(Live::Setup(self.setup.clone()))],
+            ToEngine::Focus { .. }
             | ToEngine::Shutdown { .. }
             | ToEngine::Bridge { .. }
             | ToEngine::Windows { .. }
@@ -247,6 +311,13 @@ impl Demo {
             Change::Step(step) => step.thread.clone(),
             Change::Checkpoint(checkpoint) => checkpoint.thread.clone(),
             Change::Delivery(delivery) => delivery.thread.clone(),
+            Change::TurnGone(thread, turn) => {
+                if let Some(page) = self.pages.get_mut(thread) {
+                    page.turns.retain(|old| old.id != *turn);
+                    page.steps.retain(|step| step.turn != *turn);
+                }
+                return;
+            }
             Change::Decision(decision) if !decision.is_open() => {
                 self.closed.insert(decision.id.clone(), decision.clone());
                 return;
@@ -294,7 +365,7 @@ impl Demo {
                 let talks = self.talks.entry(pull.clone()).or_default();
                 let id = 9_500 + talks.iter().map(|talk| talk.remarks.len() as u64).sum::<u64>();
                 let url = format!("{url}#issuecomment-{id}");
-                let remark = Remark { id, author: "you".into(), body, at: self.now, url, verdict: None };
+                let remark = Remark { id, author: "you".into(), body, at: self.now, url, verdict: None, mine: true };
                 match talks.iter_mut().find(|talk| place.is_some() && talk.place == place) {
                     Some(talk) => {
                         talk.remarks.push(remark);
@@ -319,7 +390,7 @@ impl Demo {
             }
             Effect::Interrupt { thread } => {
                 self.later.retain(|(_, later)| match later {
-                    Later::Fact(fact) => !matches!(&**fact, Fact::Claude { thread: id, .. } if *id == thread),
+                    Later::Fact(fact) => !matches!(&**fact, Fact::Agent { thread: id, .. } if *id == thread),
                     Later::Live(live) => !matches!(&**live, Live::Text { thread: id, .. } if *id == thread),
                 });
                 claude::end(&thread, true)
@@ -366,16 +437,47 @@ impl Demo {
                 self.disk.replace(&line.path, &line.text, &text);
                 return self.written(&line.repo, vec![line.path]);
             }
+            Effect::RevertBlock { checkpoint, block, .. } => {
+                Fact::Restored { checkpoint, files: 1, block: Some(block) }
+            }
+            Effect::Rewind { thread, turn, files: _, text } => self.rewound(thread, &turn, text),
+            Effect::Branch { id, thread, turn } => {
+                let index = self.page_turn(&thread, &turn).map_or(0, |turn| turn.index);
+                Fact::Branched { at: format!("said_{thread}"), id, thread, turn: index }
+            }
             Effect::StoreToken { token } => Fact::TokenStored { present: !token.is_empty() },
             Effect::OpenRepo { workspace, path } => {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let repo = Repo { id: RepoId::from(format!("repo_{name}")), name, path, slug: None, parent: None };
+                let repo =
+                    Repo { id: RepoId::from(format!("repo_{name}")), name, path, slug: None, parent: None, root: None };
                 Fact::RepoOpened { workspace, repo }
+            }
+            Effect::MoveRepo { repo, path } => {
+                let Some(old) = self.state.repos.get(&repo).cloned() else { return Vec::new() };
+                self.twist.moved = None;
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                Fact::RepoRead { repo: Repo { name, path, ..old } }
             }
             _ => return Vec::new(),
         };
         self.after(Duration::from_millis(300), Later::Fact(Box::new(fact)));
         Vec::new()
+    }
+
+    fn page_turn(&self, thread: &ThreadId, turn: &TurnId) -> Option<&Turn> {
+        self.pages.get(thread)?.turns.iter().find(|old| old.id == *turn)
+    }
+
+    /// The turns from the one that goes first. The conversation keeps the turns before it.
+    fn rewound(&self, thread: ThreadId, turn: &TurnId, text: Option<String>) -> Fact {
+        let Some(index) = self.page_turn(&thread, turn).map(|turn| turn.index) else {
+            return Fact::Rewound { thread, at: None, dropped: Vec::new(), text };
+        };
+        let first_gone = if text.is_none() { index + 1 } else { index };
+        let turns = self.pages.get(&thread).map(|page| page.turns.as_slice()).unwrap_or_default();
+        let dropped = turns.iter().filter(|turn| turn.index >= first_gone).map(|turn| turn.id.clone()).collect();
+        let at = turns.iter().any(|turn| turn.index < first_gone).then(|| format!("said_{thread}"));
+        Fact::Rewound { thread, at, dropped, text }
     }
 
     fn plan(&self, thread: ThreadId) -> DeliveryPlan {
@@ -402,6 +504,11 @@ impl Demo {
                 DeliveryKind::Follow => "3".into(),
             };
             let stops = fails.is_some();
+            let checks = match &fails {
+                Some((_, reason)) => Some(scene::ran(Some(Err(reason)))),
+                None if self.twist.no_check => None,
+                None => Some(scene::ran(Some(Ok(())))),
+            };
             let (end, failure) = match fails {
                 Some((DeliveryKind::Follow, reason)) => {
                     let failure = DeliveryFailure::CheckFailed { name: reason.clone(), detail: String::new() };
@@ -414,6 +521,15 @@ impl Demo {
                 None => (DeliveryState::Done, None),
             };
             let took = if step.kind == DeliveryKind::Follow { CHECKS } else { SEND };
+            let opened = self.state.pulls.values().find(|pull| pull.url == pulls).cloned();
+            if step.kind == DeliveryKind::Follow
+                && let Some(pull) = opened
+            {
+                for (at, checks) in [(start, Some(scene::ran(None))), (start + took, checks)] {
+                    let pull = Pull { checks, ..pull.clone() };
+                    self.after(at, Later::Fact(Box::new(Fact::PullSeen { pull, notice: None, workspace: None })));
+                }
+            }
             let begins = (start, DeliveryState::Running, String::new(), None);
             for (at, state, detail, failure) in [begins, (start + took, end, detail, failure)] {
                 let (delivery, step) = (delivery.clone(), index as u32);

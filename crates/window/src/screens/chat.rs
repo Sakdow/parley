@@ -1,0 +1,98 @@
+//! The states of a conversation that the main screens do not show.
+
+use super::{Page, Screen};
+use demo::Demo;
+use std::time::Duration;
+
+const PAUSE: Duration = Duration::from_millis(60);
+/// The demo answers a command after 300 ms.
+const EFFECT: Duration = Duration::from_millis(400);
+
+pub fn all() -> Vec<Screen> {
+    let screen =
+        |name, scene: fn() -> Demo, page: fn() -> Page| Screen { scene, ..Screen::new(name, page, Vec::new()) };
+    vec![
+        screen("chat-moved", Demo::moved, || Page::Thread("th_moved".into())),
+        screen("chat-live", Demo::live, || Page::Thread("th_live".into())),
+        screen("chat-queued", Demo::queued, || Page::Thread("th_live".into())),
+        Screen {
+            steps: |stage| stage.click(("queued-edit", 0usize)),
+            ..screen("chat-queued-edit", Demo::queued, || Page::Thread("th_live".into()))
+        },
+        screen("chat-failed", Demo::failed_command, || Page::Thread("th_failed".into())),
+        screen("chat-draft-waits", Demo::drafted, || Page::Thread("th_bug".into())),
+        screen("chat-draft", Demo::drafted, || Page::Thread("th_readme".into())),
+        screen("chat-plan", Demo::proposed_plan, || Page::Thread("th_plan".into())),
+        screen("chat-code", Demo::new, || Page::Thread("th_spec".into())),
+        screen("chat-long", Demo::long, || Page::Thread("th_long".into())),
+        Screen {
+            steps: |stage| {
+                stage.press("ctrl-f");
+                stage.write("page");
+                stage.wait(PAUSE);
+            },
+            ..screen("chat-find", Demo::new, || Page::Thread("th_bug".into()))
+        },
+        Screen {
+            steps: |stage| stage.click("plan-toggle"),
+            ..screen("chat-live-plan", Demo::live, || Page::Thread("th_live".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.click(("revert", 2usize));
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-changes-taken", Demo::new, || Page::Thread("th_bug".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.click_in(("block", 1usize), 4usize);
+                stage.write("Importe seulement ce qu’il faut de ./page.");
+                stage.press("ctrl-enter");
+                stage.click_in(("block", 1usize), 6usize);
+                stage.write("Un délai par défaut ici ?");
+                stage.scroll("log", 12.);
+                stage.wait(PAUSE);
+            },
+            ..screen("chat-changes-remarks", Demo::new, || Page::Thread("th_bug".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.scroll("log", -400.);
+                stage.hover(("you", 0usize));
+                stage.click(("message-menu", 0usize));
+                stage.wait(PAUSE);
+            },
+            ..screen("chat-menu", Demo::new, || Page::Thread("th_bug".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.scroll("log", -400.);
+                stage.hover(("you", 1usize));
+                stage.click(("message-menu", 1usize));
+                stage.press("e");
+                stage.write(" Garde le texte des pages courtes tel quel.");
+                stage.wait(PAUSE);
+            },
+            ..screen("chat-edit", Demo::new, || Page::Thread("th_bug".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.scroll("log", -400.);
+                stage.right_click(("you", 0usize));
+                stage.press("r");
+                stage.wait(PAUSE);
+            },
+            ..screen("chat-resume", Demo::new, || Page::Thread("th_bug".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.scroll("log", -400.);
+                stage.right_click(("you", 0usize));
+                stage.press("n");
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-branch", Demo::new, || Page::Thread("th_bug".into()))
+        },
+    ]
+}

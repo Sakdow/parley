@@ -1,7 +1,7 @@
 //! The commands that change files or programs and not the state.
 
-use crate::{Shared, code, config, entries, files, sessions};
-use protocol::{Command, Refusal, RefusalCode};
+use crate::{Shared, code, config, entries, files, prompt, sessions, setup};
+use protocol::{Command, Outgoing, Refusal, RefusalCode, SendWhen};
 
 pub fn takes(command: &Command) -> bool {
     matches!(
@@ -15,9 +15,12 @@ pub fn takes(command: &Command) -> bool {
             | Command::SavePrompt { .. }
             | Command::ResetPrompt { .. }
             | Command::CheckClaude
+            | Command::CheckSetup
+            | Command::SetIdentity { .. }
             | Command::RunTest { .. }
             | Command::Debug { .. }
             | Command::InstallLanguage { .. }
+            | Command::FixChecks { .. }
     )
 }
 
@@ -34,11 +37,26 @@ pub async fn run(engine: &Shared, command: Command) -> Result<(), Refusal> {
         Command::ResetPrompt { key, repo } => config::reset_prompt(engine, &key, repo.as_deref()),
         Command::CheckClaude => {
             sessions::check(engine).await;
+            setup::check(engine).await;
             Ok(())
         }
+        Command::CheckSetup => {
+            setup::check(engine).await;
+            Ok(())
+        }
+        Command::SetIdentity { name, email } => setup::set_identity(engine, name, email).await,
         Command::RunTest { repo, test } => code::run_test(engine, &repo, test),
         Command::Debug { repo, action } => code::debug(engine, &repo, action).await,
-        Command::InstallLanguage { repo, language } => code::install(engine, &repo, &language).await,
+        Command::InstallLanguage { repo, language } => {
+            let installed = code::install(engine, &repo, &language).await;
+            setup::check(engine).await;
+            installed
+        }
+        Command::FixChecks { thread, turn, pull } => {
+            let text = prompt::checks_text(engine, &pull)?;
+            let when = SendWhen::default();
+            engine.brain.commanded(Command::Send(Outgoing { thread, turn, text, attachments: Vec::new(), when })).await
+        }
         _ => Err(Refusal::new(RefusalCode::Invalid, "no service takes this command")),
     }
 }

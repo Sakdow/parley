@@ -171,6 +171,8 @@ pub struct TurnEnd {
     pub messages: Vec<String>,
     /// No message started the turn.
     pub alone: bool,
+    /// The last message of Claude in the main conversation. A new process can resume the conversation there.
+    pub reply: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

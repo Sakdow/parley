@@ -42,6 +42,9 @@ impl Answer {
     }
 }
 
+/// The list of discussions changed.
+pub struct Heard;
+
 pub struct Talks {
     pull: PullId,
     load: Load,
@@ -54,6 +57,8 @@ pub struct Talks {
     unfolded: HashSet<TalkPlace>,
     _subscriptions: Vec<Subscription>,
 }
+
+impl EventEmitter<Heard> for Talks {}
 
 impl Talks {
     pub fn new(pull: PullId, window: &mut Window, cx: &mut App) -> Entity<Self> {
@@ -116,7 +121,10 @@ impl Talks {
             let answer = talks.await;
             let _ = this.update(cx, |this, cx| {
                 match answer {
-                    Ok(Reply::Talks(talks)) => this.load = Load::Ready(talks),
+                    Ok(Reply::Talks(talks)) => {
+                        this.load = Load::Ready(talks);
+                        cx.emit(Heard);
+                    }
                     Ok(_) => {}
                     Err(_) if matches!(this.load, Load::Ready(_)) => {}
                     Err(refusal) => this.load = Load::Failed(words::refusal_line(&refusal)),
@@ -126,6 +134,29 @@ impl Talks {
         })
         .detach();
         cx.notify();
+    }
+
+    /// The discussions, once the forge gave them.
+    pub fn all(&self) -> &[Talk] {
+        match &self.load {
+            Load::Ready(talks) => talks,
+            _ => &[],
+        }
+    }
+
+    /// One discussion, by the id of its first remark, for a list that shows its place another way.
+    pub fn note(&mut self, id: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = |talk: &Talk| talk.remarks.first().is_some_and(|remark| remark.id == id);
+        let (index, talk) = self.all().iter().enumerate().find(|(_, talk)| at(talk)).map(|(i, t)| (i, t.clone()))?;
+        Some(match &talk.place {
+            Some(place) => self.line(index, place, &talk, false, cx),
+            None => self.talk(index, &talk, cx),
+        })
+    }
+
+    /// Where the user writes on the pull request, outside the code.
+    pub fn composer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.writer(None, cx).into_any_element()
     }
 
     fn answer(&mut self, place: &Option<TalkPlace>) -> Option<&mut Answer> {
@@ -279,7 +310,7 @@ impl Talks {
 
     fn talk(&self, index: usize, talk: &Talk, cx: &mut Context<Self>) -> AnyElement {
         match (&talk.place, talk.remarks.first()) {
-            (Some(place), _) => self.line(index, place, talk, cx),
+            (Some(place), _) => self.line(index, place, talk, true, cx),
             (None, Some(remark)) => {
                 let author = remark.author.clone();
                 let reply = Button::new(("talk-reply", index), "Répondre")
@@ -301,8 +332,16 @@ impl Talks {
         }
     }
 
-    /// A discussion on one line of the diff. A resolved one stays folded until the user opens it.
-    fn line(&self, index: usize, place: &TalkPlace, talk: &Talk, cx: &mut Context<Self>) -> AnyElement {
+    /// A discussion on one line of the diff. A resolved one stays folded until the user opens it. Under its line,
+    /// the discussion leaves out its place.
+    fn line(
+        &self,
+        index: usize,
+        place: &TalkPlace,
+        talk: &Talk,
+        with_place: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = *cx.colors();
         let folded = talk.resolved && !self.unfolded.contains(place);
         let target = Target::Pull { pull: self.pull.clone(), path: Some(place.path.clone()), line: Some(place.line) };
@@ -350,7 +389,7 @@ impl Talks {
             .gap(px(10.))
             .px(px(12.))
             .py(px(4.))
-            .child(div().fill().min_w_0().row().child(spot))
+            .child(div().fill().min_w_0().row().when(with_place, |el| el.child(spot)))
             .children(state)
             .children(fold)
             .children(talk.remarks.first().and_then(|first| open(("talk-open", index), &first.url)));
@@ -467,6 +506,7 @@ fn said(remark: &Remark, waits: bool, cx: &App) -> Div {
         .row()
         .gap(px(8.))
         .h(px(size::BUTTON_SMALL))
+        .child(Avatar::new(remark.author.clone()))
         .child(div().flex_none().strong().child(remark.author.clone()))
         .children(verdict)
         .child(div().flex_none().text_color(c.text_faint).child(words::ago(cx.now(), remark.at, cx.zone())))

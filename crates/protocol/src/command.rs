@@ -22,6 +22,11 @@ pub enum Command {
         workspace: WorkspaceId,
         repo: RepoId,
     },
+    /// The folder of the repository is now `path`. Its threads and the maintainer follow it.
+    MoveRepo {
+        repo: RepoId,
+        path: PathBuf,
+    },
     RemoveWorkspace {
         workspace: WorkspaceId,
     },
@@ -40,6 +45,11 @@ pub enum Command {
         title: String,
     },
     Send(Outgoing),
+    /// Acts on a message that waits for the end of the turn and that Claude Code does not have yet.
+    Queued {
+        turn: TurnId,
+        action: QueuedAction,
+    },
     Stop {
         thread: ThreadId,
     },
@@ -49,6 +59,11 @@ pub enum Command {
     Rename {
         thread: ThreadId,
         title: String,
+    },
+    /// Keeps what the user writes in the message box of a thread. An empty text removes it.
+    Draft {
+        thread: ThreadId,
+        text: String,
     },
     Archive {
         thread: ThreadId,
@@ -85,6 +100,13 @@ pub enum Command {
     },
     /// Looks for Claude Code again.
     CheckClaude,
+    /// Looks again at what the app needs. The windows get `Live::Setup` if something changed.
+    CheckSetup,
+    /// Writes the name and the email of the commits in the Git settings of the user, for all the repositories.
+    SetIdentity {
+        name: String,
+        email: String,
+    },
     /// Summarizes the thread and continues in a new one.
     StartFresh {
         thread: ThreadId,
@@ -99,6 +121,27 @@ pub enum Command {
     },
     Restore {
         checkpoint: CheckpointId,
+    },
+    /// Takes one block of the changes since the checkpoint out of its file, or puts it back.
+    RevertBlock {
+        checkpoint: CheckpointId,
+        block: RevertedBlock,
+        /// The other name of a renamed file.
+        old_path: Option<String>,
+    },
+    /// Claude forgets the turns after `turn`. With `text`, Claude also forgets `turn`, and `text` leaves in its place.
+    /// `files` puts the files back as they were at that point of the conversation.
+    Rewind {
+        thread: ThreadId,
+        turn: TurnId,
+        files: bool,
+        text: Option<String>,
+    },
+    /// A new thread `id` continues the conversation of `thread` until the end of `turn`. `thread` stays as it is.
+    Branch {
+        id: ThreadId,
+        thread: ThreadId,
+        turn: TurnId,
     },
 
     WatchPull {
@@ -162,6 +205,13 @@ pub enum Command {
     Fix {
         message: MessageId,
         thread: FixTarget,
+    },
+    /// Asks Claude to correct the checks of a pull request that failed. The engine writes the message from the text
+    /// `checks`, and sends it in the thread as the user's.
+    FixChecks {
+        thread: ThreadId,
+        turn: TurnId,
+        pull: PullId,
     },
     SendMessages {
         pull: PullId,
@@ -256,6 +306,11 @@ pub enum Command {
         fault: FaultId,
         ignored: bool,
     },
+    /// The user says whether the code of the app is wrong. A study does not change it after that.
+    ClassifyFault {
+        fault: FaultId,
+        app: bool,
+    },
     /// `false` opens it again.
     MarkFaultFixed {
         fault: FaultId,
@@ -327,6 +382,17 @@ pub struct Outgoing {
     pub text: String,
     pub attachments: Vec<Attachment>,
     pub when: SendWhen,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueuedAction {
+    Edit {
+        text: String,
+    },
+    Remove,
+    /// Claude reads it at its next step, or at once when no turn runs.
+    SendNow,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -403,6 +469,25 @@ impl std::fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
+
+impl RefusalCode {
+    /// The name in the logs and in the code of an error of the app.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NotFound => "not_found",
+            Self::WrongState => "wrong_state",
+            Self::Expired => "expired",
+            Self::Changed => "changed",
+            Self::NotConfigured => "not_configured",
+            Self::Offline => "offline",
+            Self::ClaudeMissing => "claude_missing",
+            Self::Invalid => "invalid",
+            Self::TooLarge => "too_large",
+            Self::NoClone => "no_clone",
+            Self::Failed => "failed",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

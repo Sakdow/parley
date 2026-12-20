@@ -18,6 +18,8 @@ pub struct Settings {
     pub group_tools: bool,
     /// The lines of a tool output before it opens with a click. The chat is the only part that scrolls.
     pub output_lines: u32,
+    /// The lines of a block of changes in the chat before it opens with a click.
+    pub block_lines: u32,
     /// The keys of an action, by the name of the action. An empty text leaves the action without keys.
     pub shortcuts: BTreeMap<String, String>,
     pub notify: Notify,
@@ -30,6 +32,7 @@ pub struct Settings {
     pub rules: RulesSettings,
     pub keep: Keep,
     pub memory: MemoryWatch,
+    pub slow: SlowWatch,
     pub update: UpdateSettings,
     /// Folders where the engine looks for repositories.
     pub roots: Vec<PathBuf>,
@@ -40,6 +43,8 @@ pub struct Settings {
     pub maintainer: Option<Maintainer>,
     /// The editor formats a file before it saves it.
     pub format_on_save: bool,
+    /// The needs of the app that the user puts off, by `Need::key`. The app does not ask for them at start.
+    pub setup_later: Vec<String>,
 }
 
 impl Default for Settings {
@@ -53,6 +58,7 @@ impl Default for Settings {
             detail: Detail::Normal,
             group_tools: false,
             output_lines: 12,
+            block_lines: 12,
             shortcuts: BTreeMap::new(),
             notify: Notify::default(),
             alerts: Alerts::default(),
@@ -64,12 +70,14 @@ impl Default for Settings {
             rules: RulesSettings::default(),
             keep: Keep::default(),
             memory: MemoryWatch::default(),
+            slow: SlowWatch::default(),
             update: UpdateSettings::default(),
             roots: Vec::new(),
             trace: false,
             stop_secs: 30,
             maintainer: None,
             format_on_save: false,
+            setup_later: Vec::new(),
         }
     }
 }
@@ -163,11 +171,13 @@ pub struct Notify {
     /// Someone wrote on a pull request of the user.
     pub remarks: bool,
     pub decisions: bool,
+    /// A thread finished the work that the user asked for.
+    pub turns: bool,
 }
 
 impl Default for Notify {
     fn default() -> Self {
-        Self { pull_arrived: true, messages_ready: true, remarks: true, decisions: true }
+        Self { pull_arrived: true, messages_ready: true, remarks: true, decisions: true, turns: true }
     }
 }
 
@@ -393,6 +403,26 @@ impl Default for MemoryWatch {
             rise: MemoryLimit::Megabytes(256),
             rise_mins: 60,
         }
+    }
+}
+
+/// When the app is slow enough to be an error of the app. Zero turns a check off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SlowWatch {
+    /// A frame of the window takes longer than this. The user sees the window stop.
+    pub frame_ms: u32,
+    /// The first image of a window comes later than this after the launch.
+    pub start_ms: u32,
+    /// The engine answers a question of a window later than this.
+    pub answer_ms: u32,
+    /// An operation of this version takes this share more time than in the version before, at the 95th percentile.
+    pub slower_percent: u32,
+}
+
+impl Default for SlowWatch {
+    fn default() -> Self {
+        Self { frame_ms: 50, start_ms: 1000, answer_ms: 2000, slower_percent: 50 }
     }
 }
 

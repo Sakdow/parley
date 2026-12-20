@@ -40,6 +40,8 @@ pub fn all() -> Vec<Screen> {
         screen("deliver-done", Overlay::Deliver, Demo::new, |stage| send(stage, 5_000)),
         screen("deliver-failed", Overlay::Deliver, refused_push, |stage| send(stage, 5_000)),
         screen("deliver-red", Overlay::Deliver, red_checks, |stage| send(stage, 5_000)),
+        screen("chat-ci-running", Overlay::Deliver, Demo::new, |stage| leave(stage, 2_200)),
+        screen("chat-ci", Overlay::Deliver, red_checks, |stage| leave(stage, 5_000)),
         screen("tray-servers", Overlay::Tray, Demo::new, |stage| stage.click("mine")),
     ]
 }
@@ -52,6 +54,13 @@ fn write(stage: &mut Stage, text: &str) {
 fn send(stage: &mut Stage, time: u64) {
     stage.click("deliver-now");
     stage.wait(Duration::from_millis(time));
+}
+
+/// The delivery goes on in the thread, after the sheet closes.
+fn leave(stage: &mut Stage, time: u64) {
+    send(stage, time);
+    stage.press("escape");
+    stage.wait(Duration::from_millis(60));
 }
 
 fn with(change: impl FnOnce(&mut demo::Twist)) -> Demo {

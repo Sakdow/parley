@@ -7,8 +7,6 @@ use protocol::*;
 use serde_json::Value;
 use ui::prelude::*;
 
-use super::draw;
-
 /// The height of a line of the task, which is a message of Claude.
 const TASK_LINE: f32 = 22.;
 
@@ -108,7 +106,7 @@ impl ThreadView {
         let kind = Some(text("subagent_type")).filter(|kind| !kind.is_empty());
         let task = text("prompt");
         let lines = cx.replica().settings.output_lines as usize;
-        let long = draw::shown_lines(&task) > lines;
+        let long = shown_lines(&task) > lines;
         let whole = self.whole_task;
         let fold = if whole { "Réduire" } else { "Voir toute la demande" };
         let back = cx.listener(|this, _: &ClickEvent, _, cx| this.close_agent(cx));

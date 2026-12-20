@@ -14,6 +14,7 @@ mod diff;
 mod discover;
 mod error;
 mod files;
+mod identity;
 pub mod limits;
 mod merge;
 mod natural;
@@ -104,7 +105,7 @@ impl Repo {
     }
 }
 
-fn folder_name(path: &Path) -> String {
+pub fn folder_name(path: &Path) -> String {
     let Some(name) = path.file_name() else { return path.display().to_string() };
     let name = name.to_string_lossy();
     // A Go workspace names the folder after the address of the repository.

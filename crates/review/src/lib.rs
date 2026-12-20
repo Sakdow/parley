@@ -1,6 +1,6 @@
 //! Everything about pull requests that is not a screen and not a Git command.
 //!
-//! - [`Forge`] is what the app asks of a forge, and [`Gitea`] implements it.
+//! - [`Forge`] is what the app asks of a forge, and [`Gitea`] implements it. [`connect`] gives the forge of an address.
 //! - [`watch::poll`] reads what changed and says what is new. [`watch::fetch`] reads one pull request.
 //! - [`objectives::values`] and [`prompt`] give the values of the messages sent to Claude.
 //! - [`message::format`] writes a remark for the forge. [`anchor::follow`] finds its line in a new diff.
@@ -26,7 +26,7 @@ pub use diff::parse_diff;
 pub use discussion::{Discussion, Talk, answer, discussion, discussion_with, everything};
 pub use forge::{
     Event, Forge, ForgeError, List, Listed, NewPull, NewRemark, NewReview, Opened, PullAt, RemoteRemark, RemoteReview,
-    RemoteState,
+    RemoteState, connect,
 };
 pub use gitea::{Gitea, Timeouts};
 pub use link::{PullLink, parse_link};

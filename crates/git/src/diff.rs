@@ -60,6 +60,32 @@ impl Repo {
         Ok(files)
     }
 
+    /// One hunk of the files on the disk against `base`, as Git writes it, after the header of its file. `new_start` is
+    /// the first line of the hunk on the disk, as [`Repo::working_diff`] gives it.
+    #[tracing::instrument(skip_all, fields(repo = %self.name()))]
+    pub fn hunk_patch(&self, base: &str, paths: &[String], new_start: u32) -> Result<Vec<u8>> {
+        let base = check_rev(base)?;
+        let index = self.index_with_new_files(Some(base), paths)?;
+        let call = self.read("diff").index(&index).args(FLAGS).args(["--unified=3", base, "--"]).args(paths);
+        one_hunk(&call.bytes()?, new_start).ok_or_else(|| Error::NoHunk { path: paths.join(", "), line: new_start })
+    }
+
+    /// Puts a patch on the files of the disk, or takes it out with `reverse`. The index does not change, and a patch
+    /// that does not fit changes no file.
+    #[tracing::instrument(skip_all, fields(repo = %self.name(), reverse))]
+    pub fn apply(&self, patch: &[u8], reverse: bool) -> Result<()> {
+        let mut call = self.write("apply").arg("--whitespace=nowarn");
+        if reverse {
+            call = call.arg("--reverse");
+        }
+        let output = call.input(patch.to_vec()).run()?;
+        if output.code == Some(0) {
+            return Ok(());
+        }
+        let path = patch_path(patch).unwrap_or_default();
+        Err(Error::HunkDoesNotFit { path, output: lossy(output.stderr.trim_ascii_end()) })
+    }
+
     /// The last commit that both revisions hold. A line of the old side of [`Repo::range_diff`] is in this commit.
     #[tracing::instrument(skip_all, fields(repo = %self.name()))]
     pub fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
@@ -144,6 +170,31 @@ impl Repo {
             other => other,
         }
     }
+}
+
+/// The header of the file and the hunk that starts at `new_start`. A line of a hunk starts with a space, a sign or a
+/// backslash, so only a header starts with `@@`.
+fn one_hunk(patch: &[u8], new_start: u32) -> Option<Vec<u8>> {
+    let (mut header, mut hunk) = (Vec::new(), Vec::new());
+    let mut chosen = None;
+    for line in patch.split_inclusive(|byte| *byte == b'\n') {
+        if let Some(found) = hunk_header(line.strip_suffix(b"\n").unwrap_or(line)) {
+            chosen = Some(found.new_start == new_start);
+        }
+        match chosen {
+            None => header.extend_from_slice(line),
+            Some(true) => hunk.extend_from_slice(line),
+            Some(false) => {}
+        }
+    }
+    (!hunk.is_empty()).then(|| [header, hunk].concat())
+}
+
+/// The path after `+++ b/`, or after `--- a/` for a deleted file.
+fn patch_path(patch: &[u8]) -> Option<String> {
+    let lines = || patch.split(|byte| *byte == b'\n');
+    let new = lines().find_map(|line| line.strip_prefix(b"+++ b/"));
+    new.or_else(|| lines().find_map(|line| line.strip_prefix(b"--- a/"))).map(lossy)
 }
 
 /// A link is a file for Git.

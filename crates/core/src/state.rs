@@ -35,6 +35,10 @@ impl State {
             Change::Thread(t) => drop(self.threads.insert(t.id.clone(), t)),
             Change::ThreadGone(id) => self.forget_thread(&id),
             Change::Turn(turn) => self.keep_turn(turn),
+            Change::TurnGone(_, id) => {
+                self.turns.remove(&id);
+                self.next_step.remove(&id);
+            }
             Change::Step(step) => {
                 let next = self.next_step.entry(step.turn.clone()).or_default();
                 *next = (*next).max(step.index + 1);

@@ -3,7 +3,7 @@
 use crate::{
     client::{Ask as _, News},
     go::{self, FindAll, NewThread, OpenCode, OpenReviews, OpenSettings, OpenWorkspace, Target},
-    keys,
+    keys, setup,
     shell::Page,
     words,
 };
@@ -109,10 +109,19 @@ impl Sidebar {
         let repo = thread.repos().find_map(|repo| replica.repos.get(repo)).map(|repo| repo.name.clone());
         let pull = thread.pulls().find_map(|pull| replica.pulls.get(pull)).map(|pull| format!("PR #{}", pull.number));
         let subject = pull.or(repo).unwrap_or_default();
-        let state = match replica.group_of(thread) {
-            ThreadGroup::Recent => words::ago(cx.now(), thread.updated_at, cx.zone()),
-            _ => words::activity(thread),
+        let failing = replica.failing_delivery(thread).filter(|_| thread.status == ThreadStatus::Idle);
+        let state = match (failing, replica.group_of(thread)) {
+            (Some(pull), _) => format!("PR #{}, CI en échec", pull.number),
+            (None, ThreadGroup::Recent) => words::ago(cx.now(), thread.updated_at, cx.zone()),
+            (None, _) => words::activity(thread),
         };
+        // The message that waits in a thread that is not open, so the user finds it again.
+        let draft = thread.draft.as_ref().filter(|_| !on).map(|draft| {
+            let first = draft.text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+            format!("Brouillon : {first}")
+        });
+        let name = format!("{}, {}", words::thread_title(thread), draft.as_deref().unwrap_or(&state));
+        let second = draft.unwrap_or_else(|| words::join([subject, state]));
         let menu = {
             let id = thread.id.clone();
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -125,13 +134,13 @@ impl Sidebar {
             .on_mouse_down(MouseButton::Right, menu)
             .child(
                 Row::new(SharedString::from(format!("thread-{}", thread.id)))
-                    .name(format!("{}, {state}", thread.title))
+                    .name(name)
                     .selected(on)
                     .items_start()
                     .py(px(5.))
                     .start(div().w(px(size::ICON_SMALL)).flex().justify_center().child(mark))
                     .child(
-                        two_lines(thread.title.clone(), words::join([subject, state]), cx)
+                        two_lines(words::thread_title(thread), second, cx)
                             .when(!on && thread.status == ThreadStatus::Idle, |el| el.text_color(c.text)),
                     )
                     .on_click(go::go(target)),
@@ -266,6 +275,7 @@ impl Render for Sidebar {
         let pulls = replica.pulls_waiting();
         let (cures, watched) = (replica.cures_waiting(), replica.settings.maintainer.as_ref().is_some_and(|m| m.on));
         let faults = replica.faults.values().filter(|fault| fault.state.is_open()).count();
+        let (unset, asked) = (setup::not_ready(replica), setup::to_ask(replica).len());
         let list = |group| -> Vec<Thread> {
             let Some(workspace) = &self.workspace else { return Vec::new() };
             replica.threads_in(workspace, group).into_iter().cloned().collect()
@@ -352,6 +362,13 @@ impl Render for Sidebar {
                                     row.end(count(if cures > 0 { cures } else { faults }, cures > 0))
                                 })
                                 .on_click(go::go(Target::Faults(None))),
+                        )
+                    })
+                    .when(unset > 0, |el| {
+                        el.child(
+                            self.nav("setup", Icon::Setup, "Mise en route", self.page == Page::Setup, cx)
+                                .end(count(if asked > 0 { asked } else { unset }, asked > 0))
+                                .on_click(go::go(Target::Setup)),
                         )
                     })
                     .child(self.workspace_row(cx))

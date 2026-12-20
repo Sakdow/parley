@@ -13,7 +13,7 @@ pub use file::File;
 pub use rows::Spot;
 
 use file::Colors;
-use protocol::{DiffSide, FileDiff};
+use protocol::{DiffSide, FileDiff, FileStatus};
 use rows::{Name, Part, Row};
 use std::{
     collections::{HashMap, HashSet},
@@ -28,6 +28,16 @@ const OVERDRAW: f32 = 400.;
 const ABOVE: usize = 5;
 /// The heads of the files and the gaps.
 const HEAD: f32 = 32.;
+
+/// The letter of a file in a list of changes.
+pub fn change_of(status: FileStatus) -> FileChange {
+    match status {
+        FileStatus::Added => FileChange::Added,
+        FileStatus::Modified => FileChange::Modified,
+        FileStatus::Deleted => FileChange::Deleted,
+        FileStatus::Renamed => FileChange::Renamed,
+    }
+}
 
 /// Something of the owner that the list shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -268,10 +278,6 @@ impl DiffView {
         self.list.scroll_to(std::mem::replace(&mut self.other, here));
     }
 
-    pub fn is_short(&self) -> bool {
-        self.short.is_some()
-    }
-
     /// The files that the user read are folded. `None` hides the mark.
     pub fn set_read(&mut self, read: Option<HashSet<SharedString>>, cx: &mut Context<Self>) {
         if self.read == read {
@@ -392,17 +398,6 @@ impl DiffView {
         let head = self.heads.get(file as usize).copied().unwrap_or_default();
         self.list.scroll_to(ListOffset { item_ix: row.saturating_sub(ABOVE).max(head), offset_in_item: px(0.) });
         cx.notify();
-    }
-
-    /// Brings a note on screen in the view that is open.
-    pub fn reveal_note(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(name) = self.names.get(key).copied() else { return };
-        let at = |wanted: Row| self.rows.iter().position(|row| *row == wanted);
-        let row = at(Row::Excerpt(name)).or_else(|| at(Row::Note(name)).map(|row| row.saturating_sub(ABOVE)));
-        if let Some(item_ix) = row {
-            self.list.scroll_to(ListOffset { item_ix, offset_in_item: px(0.) });
-            cx.notify();
-        }
     }
 
     /// The text of a line that is in the list.

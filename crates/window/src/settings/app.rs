@@ -38,7 +38,7 @@ impl SettingsPage {
     }
 
     pub(super) fn notify(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Notify { pull_arrived, messages_ready, remarks, decisions } = self.settings(cx).notify;
+        let Notify { pull_arrived, messages_ready, remarks, decisions, turns } = self.settings(cx).notify;
         [
             switch(
                 "pull-arrived",
@@ -63,10 +63,17 @@ impl SettingsPage {
             ),
             switch(
                 "decisions",
-                "Claude a fini ou pose une question",
-                "Seulement si le fil n’est pas à l’écran.",
+                "Claude pose une question",
+                "Seulement quand aucune fenêtre de l’app n’est devant toi.",
                 decisions,
                 self.set(|s, on| s.notify.decisions = on, cx),
+            ),
+            switch(
+                "turns",
+                "Un fil a fini ce que tu as demandé",
+                "Avec les fichiers à relire. Un clic ouvre le fil.",
+                turns,
+                self.set(|s, on| s.notify.turns = on, cx),
             ),
         ]
         .map(IntoElement::into_any_element)

@@ -25,10 +25,13 @@ pub async fn answer(engine: &Shared, query: Query) -> Result<Reply, Refusal> {
         Query::Discover { roots } => Reply::Repos(discover(engine, roots).await),
         Query::Sessions { workspace } => Reply::Sessions(past_sessions(engine, &workspace).await?),
         Query::RepoStatus { repo } => Reply::RepoStatus(repos::status(engine, &repo).await?),
+        Query::MovedRepo { repo } => Reply::Moved(repos::moved(engine, &repo).await?),
 
         Query::Tree { repo, folder } => Reply::Tree(files::tree(engine, &repo, folder).await?),
         Query::File { repo, path, rev } => Reply::File(files::read(engine, &repo, path, rev).await?),
         Query::Changes { thread } => Reply::Changes(checkpoints::changes(engine, &thread).await?),
+        Query::ChangesSince { checkpoint } => Reply::Changes(checkpoints::since(engine, &checkpoint).await?),
+        Query::AllChanges { thread } => Reply::Changes(checkpoints::all_changes(engine, &thread).await?),
         Query::FindFile { workspace, text } => Reply::Files(repos::find(engine, &workspace, text, MAX_FILES).await?),
         Query::Grep(grep) => Reply::Places(run_grep(engine, grep).await?),
         Query::Blame { repo, path } => Reply::Blame(blame(engine, &repo, path).await?),
@@ -255,7 +258,7 @@ async fn dump(engine: &Engine) -> Result<String, Refusal> {
     .map_err(failed)
 }
 
-fn kind(query: &Query) -> &'static str {
+pub fn kind(query: &Query) -> &'static str {
     match query {
         Query::Snapshot => "snapshot",
         Query::Thread { .. } => "thread",
@@ -264,9 +267,12 @@ fn kind(query: &Query) -> &'static str {
         Query::Discover { .. } => "discover",
         Query::Sessions { .. } => "sessions",
         Query::RepoStatus { .. } => "repo_status",
+        Query::MovedRepo { .. } => "moved_repo",
         Query::Tree { .. } => "tree",
         Query::File { .. } => "file",
         Query::Changes { .. } => "changes",
+        Query::ChangesSince { .. } => "changes_since",
+        Query::AllChanges { .. } => "all_changes",
         Query::FindFile { .. } => "find_file",
         Query::Grep(_) => "grep",
         Query::Blame { .. } => "blame",

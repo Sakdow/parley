@@ -5,8 +5,8 @@ The targets are in [product.md](product.md#targets). This page says how to measu
 | Target | How to measure it |
 |---|---|
 | A frame | `./dev bench`, on a release build. In the app, Ctrl Shift P shows the time of each frame |
-| The start of the app | `./dev startup [runs]` opens the app many times and gives the time of each step |
-| A typed letter, a change of thread | `./dev bench` |
+| The start of the app | `./dev startup [runs]` opens the app many times and gives the time of each step. `./dev bench` measures the part of the window |
+| A typed letter, a change of thread | `./dev bench`, with a thread of 1,000 turns and 10,000 steps |
 | Memory | Settings, part Memory. The log has the same numbers each minute |
 | Disk | Settings, part Engine |
 
@@ -19,6 +19,10 @@ most rows and fail when one frame is over the budget. They are only true for a r
 
 Each start writes the time of each step in the log and in the timings: the load of the program, the display, the fonts,
 the window, the first frame and the first data of the engine. `./dev startup` repeats the start and prints the median.
+
+`./dev bench` is a step of the gate, and it opens no window on the screen. So it measures only the part of the start
+that the window does: the fonts, the design system, the views and the frames of the first page, without a display. The
+budget of this part is in `crates/window/tests/speed/start.rs`.
 
 ## Memory
 
@@ -46,6 +50,9 @@ other systems, the part shows less.
 The window and the engine also check their memory each minute. If a process stays over its limit, or if it rises
 and never goes back down, the app reports an error. The maintainer then studies what the process keeps. The settings
 `memory.*` in [configuration.md](configuration.md) give the limits.
+
+`./dev bench` also opens a thread of 1,000 turns and scrolls to its first turn. The test fails when the window keeps
+more memory for it than its budget.
 
 Each minute, the window and the engine write a line with the target `memory` in their log. The engine also writes one
 line for the whole app. To compare two builds, do the same work with each one, then compare these lines in `./dev logs`.

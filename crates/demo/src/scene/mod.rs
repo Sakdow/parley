@@ -1,17 +1,22 @@
 //! One afternoon of work: an incident on a support bot, a pull request to review, a document.
 //! The names of the repositories and of the people are invented.
 
+mod chat;
 mod context;
 mod faults;
 mod reviews;
+mod setup;
 mod talks;
 mod threads;
 
 use crate::{Demo, NOW};
 use protocol::*;
 
+pub use chat::{drafted, failed_command, live, moved, proposed_plan, queued};
 pub use context::{equipment, folder, limits};
-pub use reviews::{found, map, templates};
+pub use reviews::{found, map, ran, templates};
+pub use setup::{first_start, setup, unset};
+pub use threads::long;
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -28,6 +33,7 @@ pub fn fill(demo: &mut Demo) {
         path: format!("/home/you/dev/{name}").into(),
         slug: Some(format!("atelier/{name}")),
         parent: parent.map(RepoId::from),
+        root: None,
     };
     let app = Repo { slug: None, ..repo("app", None) };
     demo.put(Change::Repo(app));

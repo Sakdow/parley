@@ -26,10 +26,12 @@ mod prompt;
 mod queries;
 mod releases;
 mod repos;
+mod rewind;
 mod rules;
 mod server;
 mod services;
 mod sessions;
+mod setup;
 pub mod shell;
 mod terminals;
 
@@ -48,6 +50,8 @@ use tokio::sync::{mpsc::unbounded_channel, watch};
 
 /// The process keeps its last effects for this time at most.
 const STOP_LIMIT: Duration = Duration::from_secs(6);
+/// The time that the clients have to read the last frames.
+const LAST_FRAMES: Duration = Duration::from_secs(1);
 
 /// Runs until a client or the clock stops the engine. `false` if another engine has the state folder.
 pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Result<bool> {
@@ -80,6 +84,7 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
         forge: forge::Desk::new(&options.folder, options.token_file),
         repos: repos::Repos::new(),
         files: Default::default(),
+        taken: Default::default(),
         loads: rules::Loads::open(&options.folder),
         code: code::Code::new(&options.folder, &options.env, memory.clone()),
         memory,
@@ -98,6 +103,7 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
         async move {
             sessions::check(&engine).await;
             repos::sync(&engine).await;
+            setup::check(&engine).await;
         }
     });
     tokio::spawn(lanes::run(engine.clone(), queue));
@@ -108,6 +114,7 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
     tokio::spawn(clock::run(engine.clone()));
     tokio::spawn(clock::stop_when_closed(engine.clone()));
     tokio::spawn(repos::run(engine.clone()));
+    tokio::spawn(repos::read_roots(engine.clone()));
     tokio::spawn(code::run(engine.clone()));
     tokio::spawn(forge::watch(engine.clone()));
     tokio::spawn(memory::follow(engine.clone()));
@@ -129,9 +136,11 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
     let memory = engine.memory.clone();
     blocking(move || memory.close()).await;
     engine.loads.save();
+    clock::keep_timings(&engine).await;
     engine.brain.stop();
     let _ = blocking(move || thinking.join()).await;
-    engine.hub.remove_all();
+    let shared = engine.clone();
+    blocking(move || shared.hub.remove_all(LAST_FRAMES)).await;
     let _ = std::fs::remove_file(link::socket_path(&engine.options.folder));
     drop(lock);
     tracing::info!("the engine stopped");
@@ -149,15 +158,18 @@ async fn wait_for_stop(engine: &Shared) {
 
 /// The errors of the engine go to its own state, like the errors of the windows.
 fn watch_faults(engine: &Shared, faults: mpsc::Receiver<FaultReport>) {
-    let brain = engine.brain.clone();
-    let folder = engine.options.folder.clone();
+    let engine = engine.clone();
     std::thread::spawn(move || {
-        for report in trace::take_crashes(&folder).into_iter().chain(faults) {
-            brain.command(CommandId::new(), Command::ReportFault(report), |result| {
-                if let Err(refusal) = result {
-                    tracing::warn!(%refusal, "an error was not kept");
-                }
-            });
+        for report in trace::take_crashes(&engine.options.folder).into_iter().chain(faults) {
+            report_fault(&engine, report);
+        }
+    });
+}
+
+fn report_fault(engine: &Shared, report: FaultReport) {
+    engine.brain.command(CommandId::new(), Command::ReportFault(report), |result| {
+        if let Err(refusal) = result {
+            tracing::warn!(%refusal, "an error was not kept");
         }
     });
 }

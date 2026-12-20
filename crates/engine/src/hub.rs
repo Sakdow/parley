@@ -7,7 +7,7 @@ use protocol::{
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
@@ -25,6 +25,8 @@ pub struct Hub {
     next: AtomicU64,
     /// When the user closed the last window. A window that is lost without its count of zero leaves it empty.
     closed: Mutex<Option<Instant>>,
+    /// The outboxes that a thread still reads, and the signal that one ended.
+    outboxes: Arc<(Mutex<usize>, Condvar)>,
 }
 
 struct Client {
@@ -50,6 +52,15 @@ impl Client {
 pub struct Outbox {
     frames: mpsc::Receiver<Arc<[u8]>>,
     waiting: Arc<AtomicUsize>,
+    open: Arc<(Mutex<usize>, Condvar)>,
+}
+
+impl Drop for Outbox {
+    fn drop(&mut self) {
+        let (count, ended) = &*self.open;
+        *count.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        ended.notify_all();
+    }
 }
 
 impl Outbox {
@@ -84,16 +95,24 @@ impl Hub {
             Client { frames, waiting: waiting.clone(), kind, windows: 1, memory: None, follows: false, active: false };
         self.clients().insert(id, client);
         self.count();
-        (id, Outbox { frames: outbox, waiting })
+        *self.outboxes.0.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        (id, Outbox { frames: outbox, waiting, open: self.outboxes.clone() })
     }
 
-    pub fn remove(&self, id: ClientId) {
-        self.clients().remove(&id);
+    /// `true` when the client was a window process with windows open. Its user did not close it, so it stopped.
+    pub fn remove(&self, id: ClientId) -> bool {
+        let gone = self.clients().remove(&id);
         self.count();
+        gone.is_some_and(|client| client.kind == ClientKind::Window && client.windows > 0)
     }
 
-    pub fn remove_all(&self) {
+    /// The frames that wait, such as the build that takes the data, reach the clients before the engine ends. A client
+    /// that does not read has `limit` for it.
+    pub fn remove_all(&self, limit: Duration) {
         self.clients().clear();
+        let (count, ended) = &*self.outboxes;
+        let count = count.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(ended.wait_timeout_while(count, limit, |count| *count > 0));
     }
 
     pub fn send(&self, id: ClientId, frame: &FromEngine) {
@@ -211,6 +230,28 @@ mod tests {
     }
 
     #[test]
+    fn the_last_frames_reach_a_slow_client_before_the_end() {
+        let hub = Hub::default();
+        let (window, outbox) = hub.add(ClientKind::Window);
+        hub.follow(window);
+        hub.broadcast(&live(1));
+        let start = Instant::now();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            let mut all = Vec::new();
+            let mut buffer = Vec::new();
+            while outbox.fill(&mut buffer) {
+                all.extend_from_slice(&buffer);
+            }
+            all
+        });
+        hub.remove_all(Duration::from_secs(5));
+        let waited = start.elapsed();
+        assert!(waited >= Duration::from_millis(100) && waited < Duration::from_secs(5), "{waited:?}");
+        assert_eq!(decode::<FromEngine>(&reader.join().unwrap()).unwrap(), live(1));
+    }
+
+    #[test]
     fn a_client_receives_only_what_it_follows() {
         let hub = Hub::default();
         let (window, outbox) = hub.add(ClientKind::Window);
@@ -253,15 +294,17 @@ mod tests {
     fn only_a_window_that_the_user_closes_starts_the_stop() {
         let hub = Hub::default();
         let (lost, _one) = hub.add(ClientKind::Window);
-        hub.remove(lost);
+        assert!(hub.remove(lost), "it left with a window open");
         assert_eq!(hub.closed_for(), None, "a window that crashes stops nothing");
         let (window, _two) = hub.add(ClientKind::Window);
         hub.set_windows(window, 0);
         assert!(hub.closed_for().is_some());
-        hub.remove(window);
+        assert!(!hub.remove(window), "the user closed it");
         assert!(hub.closed_for().is_some(), "then the program of the window quits");
         let (_again, _three) = hub.add(ClientKind::Window);
         assert_eq!(hub.closed_for(), None, "a new window keeps the engine");
+        let (tool, _four) = hub.add(ClientKind::Tool);
+        assert!(!hub.remove(tool), "only a window is lost");
     }
 
     #[test]

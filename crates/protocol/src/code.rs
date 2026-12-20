@@ -115,6 +115,9 @@ pub struct RepoChanges {
     pub repo: RepoId,
     pub branch: Option<String>,
     pub files: Vec<FileDiff>,
+    /// The files of the list that a turn of the thread changed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by_claude: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
