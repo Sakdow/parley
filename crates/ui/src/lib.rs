@@ -55,10 +55,10 @@ pub mod prelude {
         Avatar, Banner, Button, ChangeBlock, ChangeLetter, ChangedFile, CopyButton, Dot, Edition, Empty, Field,
         FileChange, Icon, Layout, LiveStrip, Look, Mark, Menu, Meter, OutputBlock, Place, PlanList, PlanMark,
         QueuedMessage, RepoMark, Row, Segmented, StatusLine, StepCard, Switch, Tab, Tabs, Tag, Toast, Tokens, Tone,
-        Type, Waves, Wordmark, card_rows, code_editor, command_line, detail_area, dev_badge, fact, fact_group,
-        fact_line, floating, floating_at, icon, key_hint, line_counts, markdown, motion, page_body, page_column,
-        page_line, page_link, page_marks, page_section, page_title, prose, section_title, shown_lines, size, text_area,
-        tip, two_lines,
+        Type, Waves, Wordmark, card_rows, code_editor, command_line, detail_area, dev_badge, fact, fact_action,
+        fact_group, fact_line, floating, floating_at, icon, key_hint, line_counts, markdown, motion, page_body,
+        page_column, page_line, page_link, page_marks, page_section, page_title, prose, section_title, shown_lines,
+        size, text_area, tip, two_lines,
     };
     pub use gpui_kit::prelude::FluentBuilder;
     // The toolkit has a `test` attribute too, and it hides the usual one.

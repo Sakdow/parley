@@ -275,6 +275,22 @@ impl Gallery {
             .child(page_section("Facts", cx).mb(px(6.)))
             .child(fact("Count", "14 times", cx))
             .child(fact("Part", "Engine", cx))
+            .child(fact_action(
+                "fact-ok",
+                "Updates",
+                "Up to date",
+                false,
+                Button::new("fact-check", "Check now").small(),
+                cx,
+            ))
+            .child(fact_action(
+                "fact-wrong",
+                "Updates",
+                "No answer",
+                true,
+                Button::new("fact-again", "Check now").small(),
+                cx,
+            ))
             .child(fact_group("Running operations", cx).child(div().type_code().child("git.diff")));
         div().col().gap(px(28.)).child(page_title(title, actions)).child(page_body(text, facts))
     }

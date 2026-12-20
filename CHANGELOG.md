@@ -9,6 +9,7 @@ day ship in the first release after them. The newest day comes first.
 
 - **Update notice.** When a new version is installed, a message tells it once. A mark then stays in the top bar until
   a restart. "Restart" opens the new version at once. The app looks for a new version 15 s after its launch.
+- **Check now** in Settings > About looks for a new version at once.
 - **Setup page.** At each start, the app looks for Claude Code, Git and a workspace. If one is missing, a notification
   names it and opens the page.
 - **Checks in the thread.** When a delivery opens a pull request, a card under it shows the checks. "Fix with Claude"

@@ -1,6 +1,6 @@
 //! The commands that change files or programs and not the state.
 
-use crate::{Shared, code, config, entries, files, prompt, sessions, setup};
+use crate::{Shared, code, config, entries, files, prompt, releases, sessions, setup};
 use protocol::{Command, Outgoing, Refusal, RefusalCode, SendWhen};
 
 pub fn takes(command: &Command) -> bool {
@@ -16,6 +16,7 @@ pub fn takes(command: &Command) -> bool {
             | Command::ResetPrompt { .. }
             | Command::CheckClaude
             | Command::CheckSetup
+            | Command::CheckUpdate
             | Command::SetIdentity { .. }
             | Command::RunTest { .. }
             | Command::Debug { .. }
@@ -44,6 +45,7 @@ pub async fn run(engine: &Shared, command: Command) -> Result<(), Refusal> {
             setup::check(engine).await;
             Ok(())
         }
+        Command::CheckUpdate => releases::look_now(engine).await,
         Command::SetIdentity { name, email } => setup::set_identity(engine, name, email).await,
         Command::RunTest { repo, test } => code::run_test(engine, &repo, test),
         Command::Debug { repo, action } => code::debug(engine, &repo, action).await,

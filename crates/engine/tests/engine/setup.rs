@@ -53,3 +53,11 @@ fn the_name_for_the_commits_goes_to_the_git_of_the_user() {
     let config = fs::read_to_string(app.path("home/.gitconfig")).unwrap();
     assert!(config.contains("Ada Lovelace") && config.contains("ada@forge.test"), "{config}");
 }
+
+#[test]
+fn a_build_for_development_refuses_to_look_for_an_update() {
+    let app = App::new(Scenario::new());
+    let mut window = app.window();
+    let refused = window.command(Command::CheckUpdate).unwrap_err();
+    assert_eq!(refused.code, RefusalCode::Invalid, "{}", refused.detail);
+}

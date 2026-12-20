@@ -62,7 +62,7 @@ from the panel.
 | Context line | Skills, rules, MCP servers and how full the context is | Always visible. Orange from 80 % |
 | Tray | What Claude knows, why, and its weight | Opens above the message box |
 | Right panel | One tab for each subject | Claude can open it at the right place. It takes the whole width when the thread folds |
-| New version | A message once, then a mark in the top bar until a restart | The engine installs a release beside the current one. Restart opens it at once. It asks first if a text is not saved, and the old engine ends its work before the new one starts |
+| New version | A message once, then a mark in the top bar until a restart | The engine looks 15 s after its start, then every few hours. "Check now" in Settings > About looks at once. The engine installs a release beside the current one. Restart opens it at once. It asks first if a text is not saved, and the old engine ends its work before the new one starts |
 | Changes of the thread | Above the tree of the code, the files that the thread changed | A switch shows what is not committed, or all that changed since the thread started. The mark of Claude is on the files that a turn changed. The other files are changes of the user |
 | Drawer | Problems, references, terminal, debugger | Closed by default, under the code |
 | Faults | The errors of the app, and the correction that Claude proposes | Only for a user who links the source |

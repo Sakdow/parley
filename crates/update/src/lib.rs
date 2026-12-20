@@ -4,8 +4,9 @@
 
 use anyhow::{Context as _, Result, bail, ensure};
 use link::Install;
+pub use reqwest::Client;
 use reqwest::{
-    Client, Response, StatusCode,
+    Response, StatusCode,
     header::{ACCEPT, USER_AGENT},
 };
 use serde::Deserialize;

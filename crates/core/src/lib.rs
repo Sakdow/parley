@@ -399,6 +399,7 @@ impl Draft<'_> {
             | ResetPrompt { .. }
             | CheckClaude
             | CheckSetup
+            | CheckUpdate
             | SetIdentity { .. }
             | OpenTerminal { .. }
             | TypeTerminal { .. }

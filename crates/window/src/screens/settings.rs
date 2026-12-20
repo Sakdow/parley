@@ -21,7 +21,7 @@ pub fn all() -> Vec<Screen> {
         screen("settings-maintainer", || Page::Settings(Section::Maintainer), |_| {}),
         screen("settings-engine", || Page::Settings(Section::Engine), |stage| stage.wait(ANSWER)),
         screen("settings-memory", || Page::Settings(Section::Memory), |stage| stage.wait(ANSWER)),
-        screen("settings-about", || Page::Settings(Section::About), |_| {}),
+        screen("settings-about", || Page::Settings(Section::About), installed),
         screen("update", || Page::Thread("th_bug".into()), ready),
         screen(
             "update-later",
@@ -55,6 +55,12 @@ fn large_text() -> Demo {
     let settings = protocol::Settings { text_size: 1.16, ..super::settings_of(&mut demo) };
     demo.put(protocol::Change::Settings(settings.into()));
     demo
+}
+
+/// A release that its installer put in place, so it can look for its next version.
+fn installed(stage: &mut Stage) {
+    stage.update(|cx| crate::update::entity(cx).update(cx, |update, cx| update.pretend_installed(cx)));
+    stage.wait(ANSWER);
 }
 
 /// The engine put a new version beside this one.

@@ -113,3 +113,12 @@ fn a_shortcut_of_the_user_replaces_the_default() {
     stage.update(keys::bind);
     assert!(opens(&mut stage, "ctrl-k") && !opens(&mut stage, "ctrl-u"), "the default is back");
 }
+
+#[test]
+fn check_now_asks_the_engine_and_says_that_the_app_is_up_to_date() {
+    let mut stage = open("settings-about");
+    assert!(stage.find("update-latest").is_none());
+    stage.click("update-check");
+    stage.wait(ANSWER);
+    assert!(stage.find("update-latest").is_some(), "the engine found no newer version");
+}

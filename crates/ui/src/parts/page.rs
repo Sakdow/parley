@@ -3,7 +3,9 @@
 
 use super::icon;
 use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
-use gpui_kit::{App, Div, ElementId, SharedString, Stateful, accesskit::Role, div, prelude::*, px};
+use gpui_kit::{
+    App, Div, ElementId, SharedString, Stateful, TestSupportExt as _, accesskit::Role, div, prelude::*, px,
+};
 
 /// Under this width the head of a page puts its actions under its title.
 const TITLE_MIN: f32 = 360.;
@@ -96,6 +98,20 @@ pub fn fact(name: impl Into<SharedString>, value: impl Into<SharedString>, cx: &
 pub fn fact_line(name: impl Into<SharedString>, value: impl IntoElement, cx: &App) -> Div {
     let name = div().flex_none().text_color(cx.colors().text_faint).child(name.into());
     div().flex().gap(px(12.)).child(name).child(div().fill().flex().justify_end().child(value))
+}
+
+/// A fact with an action after its value, such as a button that looks again. A wrong value has the color of a signal.
+pub fn fact_action(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    wrong: bool,
+    action: impl IntoElement,
+    cx: &App,
+) -> Div {
+    let color = if wrong { cx.colors().signal_text } else { cx.colors().text };
+    let value = div().id(id.into()).test_support().text_color(color).child(value.into());
+    fact_line(name, div().flex().items_center().gap(px(12.)).child(value).child(action), cx).items_center()
 }
 
 /// A group of facts under the first ones, with a small title.

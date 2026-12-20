@@ -139,6 +139,8 @@ impl SettingsPage {
             );
             let health = Health::new(cx);
             watch.push(cx.observe(&health, |_, _, cx| cx.notify()));
+            let update = crate::update::entity(cx);
+            watch.push(cx.observe(&update, |_, _, cx| cx.notify()));
             let list = ListState::new(Part::ALL.len(), ListAlignment::Top, px(600.));
             let this = cx.weak_entity();
             list.set_scroll_handler(move |event, _, cx| {

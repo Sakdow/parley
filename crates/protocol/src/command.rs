@@ -102,6 +102,8 @@ pub enum Command {
     CheckClaude,
     /// Looks again at what the app needs. The windows get `Live::Setup` if something changed.
     CheckSetup,
+    /// Looks for a new version of the app now. The engine puts it beside the current one, and the windows see it.
+    CheckUpdate,
     /// Writes the name and the email of the commits in the Git settings of the user, for all the repositories.
     SetIdentity {
         name: String,
