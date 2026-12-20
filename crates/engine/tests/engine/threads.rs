@@ -110,15 +110,16 @@ fn one_block_of_a_turn_goes_out_and_comes_back_and_claude_hears_of_it() {
         block: RevertedBlock { back, ..block.clone() },
         old_path: None,
     };
-    let read = || fs::read_to_string(folder.join("src/a.ts")).unwrap();
+    // `git apply` removes the file before it writes the new text, so a read can find no file.
+    let read = || fs::read_to_string(folder.join("src/a.ts")).ok();
     window.command(revert(false)).unwrap();
     crate::app::until("the second block out", || {
-        (read() == lines.replace("line 2\n", "line 2\nfirst\n")).then_some(())
+        (read()? == lines.replace("line 2\n", "line 2\nfirst\n")).then_some(())
     });
     window.command(revert(true)).unwrap();
-    crate::app::until("the second block back", || read().contains("second\n").then_some(()));
+    crate::app::until("the second block back", || read()?.contains("second\n").then_some(()));
     window.command(revert(false)).unwrap();
-    crate::app::until("the second block out again", || (!read().contains("second\n")).then_some(()));
+    crate::app::until("the second block out again", || (!read()?.contains("second\n")).then_some(()));
     // The file changes before the engine records the change, and Claude hears only of what it recorded.
     window.until("the three changes of the block", |window| {
         let open = window.replica.open.get(&thread)?;
