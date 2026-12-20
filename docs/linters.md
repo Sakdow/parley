@@ -65,6 +65,7 @@ and the report shows it as flaky. A slow frame misses the budget twice and fails
 | `print` | `println!` in the app. A line must go to the log |
 | `prompt` | A text for Claude in the code. These texts are files that the user can change |
 | `div` | More raw `div()` in a file of the window crate than `tools/divs.known` allows |
+| `english` | A text of the window or of `ui` in French, or with a straight apostrophe, an em dash or three points |
 
 ## Add a rule
 

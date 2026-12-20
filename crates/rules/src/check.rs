@@ -31,7 +31,7 @@ pub fn source(config: &Config, product: Option<&str>, source: &Source, findings:
     bans(config, source, &mut report);
     errors(config, source, &mut report);
     comments(config, source, &mut report);
-    if source.package == "window" {
+    if source.package == "window" || source.package == "ui" {
         interface_text(source, &mut report);
     }
 
@@ -262,7 +262,14 @@ pub fn document(path: &Path, text: &str, findings: &mut Vec<Finding>) {
     }
 }
 
-/// The user reads these strings, in French.
+fn french(text: &str) -> bool {
+    const LETTERS: [char; 15] = ['à', 'â', 'ç', 'é', 'è', 'ê', 'ë', 'î', 'ï', 'ô', 'û', 'ù', 'œ', '«', '»'];
+    const WORDS: [&str; 12] = ["le", "la", "les", "des", "une", "est", "pas", "avec", "pour", "dans", "sur", "puis"];
+    text.contains(LETTERS)
+        || text.split(|letter: char| !letter.is_alphabetic()).any(|word| WORDS.contains(&word.to_lowercase().as_str()))
+}
+
+/// The user reads these strings, in short English.
 fn interface_text(source: &Source, report: &mut Report) {
     static STRAIGHT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\b[A-Za-zÀ-ÿ]+'[A-Za-zÀ-ÿ]").expect("a correct pattern"));
@@ -271,14 +278,17 @@ fn interface_text(source: &Source, report: &mut Report) {
         if !text.contains(' ') {
             continue;
         }
+        if french(text) {
+            report.add(token.line, "english", "Write the texts that the user reads in English.");
+        }
         if STRAIGHT.is_match(text) {
-            report.add(token.line, "french", "Use the typographic apostrophe ’ in a text that the user reads.");
+            report.add(token.line, "english", "Use the typographic apostrophe ’ in a text that the user reads.");
         }
         if text.contains('—') {
-            report.add(token.line, "french", "No em dash in a text that the user reads.");
+            report.add(token.line, "english", "No em dash in a text that the user reads.");
         }
         if text.contains("...") {
-            report.add(token.line, "french", "Use … and not three points.");
+            report.add(token.line, "english", "Use … and not three points.");
         }
     }
 }
@@ -425,8 +435,11 @@ mod tests {
 
     #[test]
     fn the_text_of_the_interface() {
-        assert_eq!(check("window", "const A: &str = \"Relire l'essai maintenant\";"), found(1, "french"));
-        assert_eq!(check("window", "const A: &str = \"Relire l’essai maintenant\";"), []);
+        assert_eq!(check("window", "const A: &str = \"Don't stop now\";"), found(1, "english"));
+        assert_eq!(check("window", "const A: &str = \"Don’t stop now\";"), []);
+        assert_eq!(check("ui", "const A: &str = \"Relire la page\";"), found(1, "english"));
+        assert_eq!(check("window", "const A: &str = \"Réglages du fil\";"), found(1, "english"));
+        assert_eq!(check("window", "#[cfg(test)]\nmod tests { const A: &str = \"Réglages du fil\"; }"), []);
     }
 
     #[test]
