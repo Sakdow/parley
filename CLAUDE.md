@@ -4,7 +4,8 @@ Parley is a desktop tool that replaces an editor for work with Claude Code. A wi
 owns the `claude` processes. A crash of a window stops no thread. A close of the last window stops the engine.
 
 Read [docs/architecture.md](docs/architecture.md) before you change a crate boundary. Read
-[docs/design-system.md](docs/design-system.md) before you write interface code.
+[docs/design-system.md](docs/design-system.md) before you write interface code. The mockup of each screen is in
+[docs/mockups.md](docs/mockups.md). A new feature starts with a mockup that the user accepts.
 
 ## Commands
 
@@ -77,7 +78,8 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
 5. No address, no repository name and no secret in the code, in the tests or in the fixtures.
 6. A value that a user can want to change is a setting, in `protocol/src/settings.rs`. The other limits are constants in
    the `limits` module of their crate. A new setting goes in [docs/configuration.md](docs/configuration.md) too.
-7. The text that the user reads in the window is in French. All the rest is in English.
+7. All text is in English. A text that the user reads in the window is short: a label has one to three words, a detail
+   has one short sentence at most. Remove every word that adds nothing.
 8. A frame has 6.9 ms. Do no input or output and no parsing in `render`. Use a virtual list for a list that can grow.
 9. A public function that can take more than 1 ms has a `tracing` span.
 10. No text for Claude is in the code. It is a template of `prompts`, so the user can change it.
