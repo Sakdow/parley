@@ -14,6 +14,10 @@ const PROCS: &str = "cgroup.procs";
 const KILLS: &str = "oom_kill";
 /// The times that a group needed more than its limit.
 const FULL: &str = "oom";
+/// The flag of `/proc/<pid>/stat` for a process that already exits.
+const PF_EXITING: u32 = 0x4;
+/// Signal 9 in the masks of `/proc/<pid>/status`.
+const SIGKILL_BIT: u64 = 1 << 8;
 
 #[derive(Default)]
 pub struct Counts {
@@ -108,12 +112,25 @@ impl Counts {
 fn program_ended(folder: &Path) -> bool {
     let Ok(procs) = std::fs::read_to_string(folder.join(PROCS)) else { return false };
     let engine = std::process::id();
-    !procs.lines().any(|pid| {
-        let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim())).unwrap_or_default();
-        let mut fields = stat.rsplit_once(')').map_or("", |(_, rest)| rest).split_whitespace();
-        let (state, parent) = (fields.next(), fields.next().and_then(|parent| parent.parse::<u32>().ok()));
-        state != Some("Z") && parent == Some(engine)
-    })
+    !procs.lines().any(|pid| is_program(pid.trim(), engine))
+}
+
+/// A process that the engine started and that the kernel does not end. The kernel sends its kill before it counts
+/// it, and a large process takes time to give its memory back, so a killed program still has its parent for a while.
+fn is_program(pid: &str, engine: u32) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let fields: Vec<&str> = stat.rsplit_once(')').map_or("", |(_, rest)| rest).split_whitespace().collect();
+    let number = |at: usize| fields.get(at).and_then(|field| field.parse::<u32>().ok());
+    let (state, parent, flags) = (fields.first().copied(), number(1), number(6));
+    let exits = state == Some("Z") || flags.is_some_and(|flags| flags & PF_EXITING != 0);
+    parent == Some(engine) && !exits && !has_kill(pid)
+}
+
+/// A `SIGKILL` waits for the process.
+fn has_kill(pid: &str) -> bool {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    let masks = status.lines().filter_map(|line| line.strip_prefix("SigPnd:").or_else(|| line.strip_prefix("ShdPnd:")));
+    masks.filter_map(|mask| u64::from_str_radix(mask.trim(), 16).ok()).any(|mask| mask & SIGKILL_BIT != 0)
 }
 
 /// A count of the kernel for this group and what is below it.
