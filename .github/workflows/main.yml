@@ -130,7 +130,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - run: gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+      # A draft has no tag yet: the tag comes with the publish.
+      - run: gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}
