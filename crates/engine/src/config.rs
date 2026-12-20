@@ -26,7 +26,7 @@ pub fn prompts(engine: &Engine) -> Result<Vec<PromptInfo>, Refusal> {
             key: tool_key(&name),
             group: PromptGroup::Tools,
             title: name,
-            about: "Ce que Claude lit pour savoir quand appeler cet outil.".into(),
+            about: "Tells Claude when to call this tool.".into(),
             values: Vec::new(),
             original: description,
             general: None,

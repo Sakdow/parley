@@ -23,19 +23,19 @@ const SEGMENTS_TEXT: usize = 72;
 
 fn name(group: PullGroup) -> &'static str {
     match group {
-        PullGroup::ToRead => "Messages à relire",
-        PullGroup::NotReviewed => "Pas encore relues",
-        PullGroup::Mine => "Tes PR",
-        PullGroup::Sent => "Envoyées",
+        PullGroup::ToRead => "Messages to review",
+        PullGroup::NotReviewed => "Not reviewed yet",
+        PullGroup::Mine => "Your PRs",
+        PullGroup::Sent => "Sent",
     }
 }
 
 fn action(group: PullGroup) -> (&'static str, &'static str) {
     match group {
-        PullGroup::ToRead => ("Relire", "Lire les messages de Claude, puis les envoyer"),
-        PullGroup::NotReviewed => ("Lancer", "Choisir ce que Claude doit prouver"),
-        PullGroup::Mine => ("Traiter", "Ouvrir un fil où Claude traite les remarques et le conflit"),
-        PullGroup::Sent => ("Ouvrir", "Revoir la PR et sa review"),
+        PullGroup::ToRead => ("Review", "Read Claude’s messages, then send them"),
+        PullGroup::NotReviewed => ("Start", "Pick what Claude must prove"),
+        PullGroup::Mine => ("Address", "Open a thread where Claude addresses the comments and the conflict"),
+        PullGroup::Sent => ("Open", "See the PR and its review"),
     }
 }
 
@@ -44,13 +44,9 @@ impl ReviewsPage {
         let c = *cx.colors();
         let has_token = cx.replica().settings.forge.has_token;
         let title = div().fill().child(div().type_page().child("Reviews")).child(
-            div()
-                .mt(px(2.))
-                .truncate()
-                .text_color(c.text_faint)
-                .child("Les PR à relire et les tiennes, dans tous tes repos"),
+            div().mt(px(2.)).truncate().text_color(c.text_faint).child("PRs to review and yours, across all repos"),
         );
-        let search = Field::new(&self.search, "Chercher une PR ou coller un lien Gitea").icon(Icon::Search);
+        let search = Field::new(&self.search, "Search PRs or paste a Gitea link").icon(Icon::Search);
         div()
             .id("reviews")
             .role(Role::Main)
@@ -86,7 +82,7 @@ impl ReviewsPage {
                 .id("pulls")
                 .test_support()
                 .role(Role::List)
-                .aria_label("Les PR")
+                .aria_label("PRs")
                 .size_full()
                 .child(list(self.list.clone(), item).size_full().pb(px(32.)))
                 .into_any_element();
@@ -99,8 +95,8 @@ impl ReviewsPage {
             if !has_token {
                 return div().into_any_element();
             }
-            let detail = "Une PR arrive ici quand on te demande une review, ou quand tu l’ouvres. Tu peux aussi coller son lien.";
-            return Empty::new(Icon::Pull, "Aucune PR pour l’instant", detail).into_any_element();
+            let detail = "A PR shows up here when your review is requested or you open it. Or paste its link.";
+            return Empty::new(Icon::Pull, "No PRs yet", detail).into_any_element();
         }
         let clear = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.search.update(cx, |search, cx| search.set_value("", window, cx));
@@ -108,11 +104,11 @@ impl ReviewsPage {
             this.search.focus_handle(cx).focus(window, cx);
         });
         let detail = match &self.repo {
-            Some(repo) => format!("Rien ne correspond à « {} » dans {}.", text.trim(), say::repo_name(repo)),
-            None => format!("Rien ne correspond à « {} ».", text.trim()),
+            Some(repo) => format!("Nothing matches “{}” in {}.", text.trim(), say::repo_name(repo)),
+            None => format!("Nothing matches “{}”.", text.trim()),
         };
-        Empty::new(Icon::Search, "Aucune PR trouvée", detail)
-            .child(Button::new("show-all", "Tout montrer").on_click(clear))
+        Empty::new(Icon::Search, "No PRs found", detail)
+            .child(Button::new("show-all", "Show all").on_click(clear))
             .into_any_element()
     }
 
@@ -125,14 +121,14 @@ impl ReviewsPage {
         if self.repos.len() <= SEGMENTS && text <= SEGMENTS_TEXT {
             let slugs: Vec<_> = self.repos.iter().map(|(slug, _)| slug.clone()).collect();
             let current = slugs.iter().position(|slug| Some(slug) == self.repo.as_ref()).map_or(0, |at| at + 1);
-            let all = Segmented::new("repo", current).option("Tous");
+            let all = Segmented::new("repo", current).option("All");
             let choice = slugs.iter().fold(all, |all, slug| all.option(say::repo_name(slug).to_string()));
             let pick = move |index: usize, _: &mut Window, cx: &mut App| {
                 filter(index.checked_sub(1).and_then(|at| slugs.get(at).cloned()), cx);
             };
             return div().flex().child(choice.on_pick(pick)).into_any_element();
         }
-        let label = self.repo.as_ref().map_or("Tous les repos".to_string(), |slug| say::repo_name(slug).to_string());
+        let label = self.repo.as_ref().map_or("All repos".to_string(), |slug| say::repo_name(slug).to_string());
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.choosing = !this.choosing;
             cx.notify();
@@ -142,10 +138,10 @@ impl ReviewsPage {
                 let filter = filter.clone();
                 move |_: &ClickEvent, _: &mut Window, cx: &mut App| filter(repo.clone(), cx)
             };
-            let menu = Menu::new("repos").width(280.).item("Tous les repos", pick(None)).checked(self.repo.is_none());
+            let menu = Menu::new("repos").width(280.).item("All repos", pick(None)).checked(self.repo.is_none());
             let menu = self.repos.iter().fold(menu, |menu, (slug, count)| {
                 menu.item(say::repo_name(slug).to_string(), pick(Some(slug.clone())))
-                    .detail(format!("{count} PR"))
+                    .detail(words::count(*count, "PR"))
                     .checked(self.repo.as_ref() == Some(slug))
             });
             let this = cx.weak_entity();
@@ -167,14 +163,14 @@ impl ReviewsPage {
         let (number, repo) = (pasted.number, say::repo_name(&pasted.slug));
         let (title, detail) = match &pasted.step {
             Step::Offered => (
-                format!("La PR #{number} de {repo} n’est pas dans ta liste"),
-                "Elle y entre, puis s’ouvre. Aucune review ne part toute seule.".to_string(),
+                format!("{repo} #{number} isn’t in your list"),
+                "Follow adds it and opens it. No review starts on its own.".to_string(),
             ),
-            Step::Asked => (format!("Recherche de la PR #{number} de {repo}"), pasted.slug.clone()),
-            Step::Failed(reason) => (format!("La PR #{number} de {repo} n’est pas arrivée"), reason.clone()),
+            Step::Asked => (format!("Looking up {repo} #{number}…"), pasted.slug.clone()),
+            Step::Failed(reason) => (format!("{repo} #{number} didn’t load"), reason.clone()),
         };
         let is_asked = pasted.step == Step::Asked;
-        let label = if matches!(pasted.step, Step::Failed(_)) { "Réessayer" } else { "Suivre" };
+        let label = if matches!(pasted.step, Step::Failed(_)) { "Retry" } else { "Follow" };
         div()
             .id("pasted")
             .test_support()
@@ -197,7 +193,7 @@ impl ReviewsPage {
             .child(two_lines(title, detail, cx))
             .when(!is_asked, |el| {
                 let follow = cx.listener(|this, _: &ClickEvent, _, cx| this.follow(cx));
-                el.child(Button::new("watch", label).primary().key("Entrée").on_click(follow))
+                el.child(Button::new("watch", label).primary().key("Enter").on_click(follow))
             })
             .into_any_element()
     }
@@ -223,7 +219,7 @@ impl ReviewsPage {
         let Some(pull) = replica.pulls.get(id) else { return div().into_any_element() };
         let state = say::state(pull, Self::ready(id, cx), cx.now());
         let joined = pull.review.joined.as_ref().and_then(|thread| replica.threads.get(thread));
-        let joined = joined.map(|thread| format!("jointe à « {} »", thread.title));
+        let joined = joined.map(|thread| format!("added to “{}”", thread.title));
         // The page has one main action: the first review that waits.
         let is_main = group == PullGroup::ToRead && self.pulls().next() == Some(id);
         let on = self.picked.as_ref() == Some(id);
@@ -263,7 +259,7 @@ impl ReviewsPage {
                     .w(px(SIZE))
                     .flex_none()
                     .child(lines(pull.added, pull.removed, cx).type_body())
-                    .child(small(words::count(pull.files as usize, "fichier"), cx)),
+                    .child(small(words::count(pull.files as usize, "file"), cx)),
             )
             .children(age.map(|age| div().w(px(AGE)).flex_none().text_color(c.text_soft).child(age)))
             .child(
@@ -320,9 +316,9 @@ fn group_head(group: PullGroup, count: usize, is_first: bool, shows_age: bool, c
         .child(div().w(px(DOT)).flex_none())
         .child(name)
         .when(is_first, |el| {
-            el.child(column(SIZE, "Taille"))
-                .when(shows_age, |el| el.child(column(AGE, "Ouverte")))
-                .child(column(STATE, "État"))
+            el.child(column(SIZE, "Size"))
+                .when(shows_age, |el| el.child(column(AGE, "Opened")))
+                .child(column(STATE, "Status"))
                 .child(div().w(px(ACTION)).flex_none())
         });
     page_line(head).into_any_element()
@@ -334,7 +330,7 @@ fn no_token(cx: &App) -> impl IntoElement + use<> {
         .id("no-token")
         .test_support()
         .role(Role::Link)
-        .aria_label("Ajouter le jeton Gitea dans les réglages")
+        .aria_label("Add the Gitea token in Settings")
         .tab_index(0)
         .row()
         .gap(px(8.))
@@ -348,8 +344,8 @@ fn no_token(cx: &App) -> impl IntoElement + use<> {
         .hover(move |s| s.bg(c.hover))
         .focus_visible(move |s| s.border_color(c.link))
         .child(Dot::new(Tone::Signal))
-        .child(div().fill().truncate().child("Il manque le jeton de Gitea. Sans lui, aucune PR n’arrive ici."))
-        .child(div().flex_none().text_color(c.text_soft).child("Ouvrir les réglages"))
+        .child(div().fill().truncate().child("Gitea token missing. No PRs arrive without it."))
+        .child(div().flex_none().text_color(c.text_soft).child("Open Settings"))
         .child(icon(Icon::ChevronRight).size(px(13.)).text_color(c.text_faint))
         .on_click(go(Target::Settings(Section::Reviews)))
 }

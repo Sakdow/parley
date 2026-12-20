@@ -10,8 +10,8 @@ pub type Texts = BTreeMap<(String, Option<String>), String>;
 
 /// The user changed one text for all the repositories and one for a repository.
 pub fn changed() -> Texts {
-    let shorten = "Écris ce message en une phrase, sans perdre le nom des fonctions.\n\n{{message}}\n";
-    let review = "{{general}}\n\nDans ce repo, une migration sans retour en arrière est toujours un `blocking`.\n";
+    let shorten = "Write this message in one sentence. Keep the function names.\n\n{{message}}\n";
+    let review = "{{general}}\n\nIn this repo, a migration without a rollback is always `blocking`.\n";
     [(("shorten".into(), None), shorten.into()), (("review".into(), Some("atelier/nodes".into())), review.into())]
         .into()
 }
@@ -41,7 +41,7 @@ impl Demo {
         let tools = core_logic::tools::descriptions().into_iter().map(|(name, description)| PromptInfo {
             key: format!("tool.{name}"),
             group: PromptGroup::Tools,
-            about: "Ce que Claude lit pour savoir quand appeler cet outil.".into(),
+            about: "Tells Claude when to call this tool.".into(),
             values: Vec::new(),
             original: description,
             general: own(&format!("tool.{name}"), &None),

@@ -183,15 +183,15 @@ pub fn row_of(rows: &[Row], files: &[impl AsRef<File>], file: u32, line: u32) ->
 /// Why a file has no line to show.
 pub fn quiet(file: &File) -> Option<&'static str> {
     if file.binary {
-        Some("Ce fichier n’est pas du texte.")
+        Some("Not a text file.")
     } else if file.cut {
-        Some("Ce fichier change trop pour s’afficher ici.")
+        Some("Too many changes to show here.")
     } else if !file.blocks.is_empty() {
         None
     } else if file.status == FileStatus::Renamed {
-        Some("Le nom change. Le contenu reste le même.")
+        Some("Renamed. Content unchanged.")
     } else {
-        Some("Le contenu reste le même.")
+        Some("Content unchanged.")
     }
 }
 

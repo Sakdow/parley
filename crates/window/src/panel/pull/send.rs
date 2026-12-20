@@ -5,11 +5,8 @@ use crate::client::Ask as _;
 use protocol::{Command, MessageKind, MessageState, Pull, SendState, Verdict};
 use ui::prelude::*;
 
-const VERDICTS: [(Verdict, &str); 3] = [
-    (Verdict::Comment, "Commenter"),
-    (Verdict::Approve, "Approuver"),
-    (Verdict::RequestChanges, "Demander des changements"),
-];
+const VERDICTS: [(Verdict, &str); 3] =
+    [(Verdict::Comment, "Comment"), (Verdict::Approve, "Approve"), (Verdict::RequestChanges, "Request changes")];
 
 impl PullPanel {
     /// Sends each text that the user did not leave yet, then the whole review.
@@ -30,9 +27,11 @@ impl PullPanel {
             div().row().flex_none().gap(px(8.)).h(px(48.)).pl(px(14.)).pr(px(12.)).border_t_1().border_color(c.line);
         match &pull.review.send {
             SendState::Held { .. } => bar.children(self.held(cx)),
-            SendState::Sending => bar.child(Waves::new()).child(div().text_color(c.text_soft).child("Envoi sur Gitea")),
+            SendState::Sending => {
+                bar.child(Waves::new()).child(div().text_color(c.text_soft).child("Sending to Gitea…"))
+            }
             SendState::Failed { reason } => {
-                let reason = format!("Envoi échoué. {reason}");
+                let reason = format!("Send failed. {reason}");
                 bar.child(icon(Icon::Warning).size(px(size::ICON_SMALL)).flex_none().text_color(c.signal_text))
                     .child(
                         div()
@@ -43,7 +42,7 @@ impl PullPanel {
                             .tooltip(tip(reason.clone()))
                             .child(reason),
                     )
-                    .child(self.send_button("Réessayer", false, cx))
+                    .child(self.send_button("Retry", false, cx))
             }
             SendState::Idle => bar.children(self.idle(pull, cx)),
         }
@@ -54,17 +53,17 @@ impl PullPanel {
         let left = self.leaves.map(|at| at.saturating_duration_since(cx.background_executor().now()));
         let secs = left.map_or(0, |left| left.as_secs_f32().ceil() as u32).max(1);
         let what = match held {
-            0 => "La review part".to_string(),
-            1 => "1 message part".into(),
-            held => format!("{held} messages partent"),
+            0 => "Sending review".to_string(),
+            1 => "Sending 1 message".into(),
+            held => format!("Sending {held} messages"),
         };
         let cancel = {
             let pull = self.pull.clone();
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| cx.command(Command::CancelSend { pull: pull.clone() })
         };
         [
-            div().fill().truncate().child(format!("{what} dans {secs} s")).into_any_element(),
-            Button::new("cancel-send", "Annuler l’envoi").on_click(cancel).into_any_element(),
+            div().fill().truncate().child(format!("{what} in {secs}s")).into_any_element(),
+            Button::new("cancel-send", "Cancel send").on_click(cancel).into_any_element(),
         ]
     }
 
@@ -78,12 +77,12 @@ impl PullPanel {
         let verdict = pull.review.verdict;
         let warns = verdict == Verdict::Approve && has_blocking;
         let text = match (ready, sent) {
-            _ if warns => "Un message prêt est bloquant".to_string(),
-            (0, 0) => "Aucun message prêt".into(),
-            (0, 1) => "1 message sur Gitea".into(),
-            (0, sent) => format!("{sent} messages sur Gitea"),
-            (1, _) => "1 message prêt".into(),
-            (ready, _) => format!("{ready} messages prêts"),
+            _ if warns => "A ready message is blocking".to_string(),
+            (0, 0) => "No messages ready".into(),
+            (0, 1) => "1 message on Gitea".into(),
+            (0, sent) => format!("{sent} messages on Gitea"),
+            (1, _) => "1 message ready".into(),
+            (ready, _) => format!("{ready} messages ready"),
         };
         let write = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.general_open = true;
@@ -102,17 +101,17 @@ impl PullPanel {
             .when(ready == 0 && sent > 0, |el| {
                 let url = pull.url.clone();
                 el.child(
-                    Button::new("see-forge", "Voir sur Gitea")
+                    Button::new("see-forge", "View on Gitea")
                         .quiet()
                         .after(Icon::External)
                         .on_click(move |_, _, cx| cx.open_url(&url)),
                 )
             })
             .when(can_write, |el| {
-                el.ml(px(-10.)).child(Button::new("write-general", "Écrire un message général").quiet().on_click(write))
+                el.ml(px(-10.)).child(Button::new("write-general", "Write general message").quiet().on_click(write))
             });
         let can_send = ready > 0 || has_general || verdict != Verdict::Comment;
-        let label = if ready > 1 { "Tout envoyer" } else { "Envoyer" };
+        let label = if ready > 1 { "Send all" } else { "Send" };
         vec![
             left.into_any_element(),
             self.verdicts(pull, cx).into_any_element(),
@@ -125,7 +124,7 @@ impl PullPanel {
         let id = self.pull.clone();
         let choice = VERDICTS.iter().fold(Segmented::new("verdict", current), |choice, (verdict, label)| {
             let choice = choice.option(*label);
-            if pull.mine && *verdict != Verdict::Comment { choice.off("Cette PR est à toi") } else { choice }
+            if pull.mine && *verdict != Verdict::Comment { choice.off("Your own PR") } else { choice }
         });
         choice.on_pick(move |index, _, cx| {
             let verdict = VERDICTS.get(index).map(|(verdict, _)| *verdict);

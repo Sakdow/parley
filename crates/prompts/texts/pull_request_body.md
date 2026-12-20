@@ -1,7 +1,7 @@
 {{done}}
 {{#not_done}}
 
-Reste à faire
+Not done yet
 
 {{not_done}}
 {{/not_done}}

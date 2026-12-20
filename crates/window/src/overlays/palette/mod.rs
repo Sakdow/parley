@@ -56,7 +56,7 @@ impl Palette {
     pub fn new(mode: PaletteMode, scope: Scope, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(draw::placeholder(mode)));
-            let globs = cx.new(|cx| InputState::new(window, cx).placeholder("Fichiers : *.ts, !dist"));
+            let globs = cx.new(|cx| InputState::new(window, cx).placeholder("Files: *.ts, !dist"));
             let mut this = Self {
                 _typed: [&input, &globs].map(|field| cx.subscribe_in(field, window, Self::typed)),
                 mode,
@@ -207,7 +207,7 @@ impl Palette {
         let mut sections = Vec::new();
         if text.is_empty() {
             works.truncate(RECENT);
-            sections.extend([("Fils", threads), ("Livrables faits avec Claude", works)]);
+            sections.extend([("Threads", threads), ("Made with Claude", works)]);
             let actions = find::actions(&self.scope, cx).into_iter().take(find::FIRST_ACTIONS).collect();
             sections.push(("Actions", actions));
         } else {
@@ -228,13 +228,13 @@ impl Palette {
                 _ => None,
             });
             sections.extend([
-                ("Fils", threads),
+                ("Threads", threads),
                 ("Pull requests", find::pulls(cx.replica(), &text, most)),
-                ("Livrables faits avec Claude", find::matching(works, &text, most)),
-                ("Fichiers", files.take(most).collect()),
+                ("Made with Claude", find::matching(works, &text, most)),
+                ("Files", files.take(most).collect()),
             ]);
             let mut actions = find::matching(find::actions(&self.scope, cx), &text, most);
-            let label = format!("Chercher « {text} » dans le texte des fichiers");
+            let label = format!("Search “{text}” in files");
             actions.push(Row::new("grep", Icon::Search, label, Act::Switch(PaletteMode::Text)));
             sections.push(("Actions", actions));
         }
@@ -253,9 +253,9 @@ impl Palette {
         };
         let mut entries = Vec::new();
         if self.text(cx).is_empty() && !self.changed.is_empty() {
-            entries.push(Entry::Title("Modifiés dans ce fil".into()));
+            entries.push(Entry::Title("Changed in this thread".into()));
             entries.extend(self.changed.iter().map(row));
-            entries.push(Entry::Title("Tous les fichiers".into()));
+            entries.push(Entry::Title("All files".into()));
         }
         entries.extend(self.files.iter().map(row));
         entries

@@ -7,7 +7,7 @@ use std::time::Duration;
 use ui::prelude::ElementId;
 
 /// The thread of the screen.
-const SHOWN: &str = "Bot support, pages coupées";
+const SHOWN: &str = "Support bot, truncated pages";
 
 /// A text and the ids of the part that shows it and of its copy button, which shows under the mouse.
 type Copyable = (ElementId, ElementId, String);
@@ -51,17 +51,17 @@ fn a_message_copies_as_it_was_written() {
     stage.hover(message);
     stage.click(you.clone());
     assert_eq!(clipboard(&mut stage), typed);
-    assert_eq!(label(&mut stage, you.clone()), "Copié");
+    assert_eq!(label(&mut stage, you.clone()), "Copied");
 
     into_view(&mut stage, &answer);
     stage.hover(answer);
     stage.click(say.clone());
     assert_eq!(clipboard(&mut stage), written, "the Markdown of Claude stays");
-    assert_eq!(label(&mut stage, say.clone()), "Copié");
+    assert_eq!(label(&mut stage, say.clone()), "Copied");
 
     stage.wait(Duration::from_secs(3));
-    assert_eq!(label(&mut stage, say), "Copier");
-    assert_eq!(label(&mut stage, you), "Copier");
+    assert_eq!(label(&mut stage, say), "Copy");
+    assert_eq!(label(&mut stage, you), "Copy");
 }
 
 #[test]
@@ -71,5 +71,5 @@ fn a_code_block_copies_its_code() {
     into_view(&mut stage, &copy);
     stage.click(copy.clone());
     assert_eq!(clipboard(&mut stage), "type Card = {\n  path: string;\n  added: number;\n  removed: number;\n};");
-    assert_eq!(label(&mut stage, copy), "Copié");
+    assert_eq!(label(&mut stage, copy), "Copied");
 }

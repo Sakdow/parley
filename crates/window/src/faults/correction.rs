@@ -59,7 +59,7 @@ impl FaultsPage {
         let is_ready = fault.state == FaultState::Studied && fault.cure.is_some();
         let note = (!is_ready).then(|| self.note(fault, cx));
         let cure = fault.cure.as_ref().map(|cure| self.cure(cure, cx));
-        let title = if fault.cure.is_some() { "Correction proposée" } else { "Étude de Claude" };
+        let title = if fault.cure.is_some() { "Proposed fix" } else { "Claude’s study" };
         div().col().child(page_section(title, cx)).child(div().col().gap(px(20.)).children(note).children(cure))
     }
 
@@ -75,9 +75,9 @@ impl FaultsPage {
             .col()
             .gap(px(10.))
             .child(fact("Cause", markdown("cause", cure.cause.trim().to_string(), cx), cx))
-            .child(fact("Changement", markdown("change", cure.change.trim().to_string(), cx), cx))
-            .when(!test.is_empty(), |el| el.child(fact("Test ajouté", div().type_code().truncate().child(test), cx)))
-            .child(fact("Confiance", sure, cx))
+            .child(fact("Change", markdown("change", cure.change.trim().to_string(), cx), cx))
+            .when(!test.is_empty(), |el| el.child(fact("Added test", div().type_code().truncate().child(test), cx)))
+            .child(fact("Confidence", sure, cx))
             .child(div().col().gap(px(12.)).mt(px(8.)).children(files))
     }
 
@@ -87,49 +87,45 @@ impl FaultsPage {
         let session = replica.settings.maintainer.as_ref().and_then(|maintainer| maintainer.thread.as_ref());
         let session = session.and_then(|thread| replica.threads.get(thread));
         let (title, detail) = match fault.state {
-            FaultState::Ignored => {
-                ("Tu ignores cette erreur.".into(), "L’app continue de la compter, sans l’étudier.".into())
+            FaultState::Ignored => ("Ignored".into(), "Still counted, never studied.".into()),
+            FaultState::Fixed => {
+                ("Marked as fixed".into(), "Back in the list if a newer version hits it again.".into())
             }
-            FaultState::Fixed => (
-                "Tu as marqué cette erreur comme corrigée.".into(),
-                "Si une version plus récente de l’app a encore l’erreur, elle revient dans la liste.".into(),
-            ),
             FaultState::Studying => {
-                let doing = session.map_or_else(|| "lit le code".into(), |thread| words::doing(&thread.activity));
-                (format!("Claude {doing}."), "Sa correction arrive ici. Le code de l’app ne change pas.".into())
+                let doing = session.map_or_else(|| "reading the code".into(), |thread| words::doing(&thread.activity));
+                (format!("Claude is {doing}"), "The fix shows here. The app code does not change.".into())
             }
             FaultState::Fixing => {
                 let thread = fault.thread.as_ref().and_then(|thread| replica.threads.get(thread));
-                let name = |thread: &protocol::Thread| format!("Le fil « {} » la corrige.", thread.title);
-                let again = "Si la prochaine version a encore l’erreur, elle revient dans la liste.";
-                (thread.map_or_else(|| "Un fil la corrige.".into(), name), again.into())
+                let name = |thread: &protocol::Thread| format!("Fixing in “{}”", thread.title);
+                let again = "Back in the list if the next version hits it again.";
+                (thread.map_or_else(|| "Fixing in a thread".into(), name), again.into())
             }
             FaultState::Studied => (
-                "Claude n’a pas trouvé la cause.".into(),
-                "Sa session montre ce qu’il a lu. Une nouvelle étude part des derniers faits.".into(),
+                "Cause not found".into(),
+                "The session shows what Claude read. A new study starts from the latest facts.".into(),
             ),
-            FaultState::New => ("Claude n’a pas encore étudié cette erreur.".into(), self.next_step()),
+            FaultState::New => ("Not studied yet".into(), self.next_step()),
         };
         let shows_session = matches!(fault.state, FaultState::Studying | FaultState::Studied);
         let session = session.filter(|_| shows_session).map(|thread| {
-            Button::new("session", "Ouvrir la session").small().on_click(go(Target::Thread(thread.id.clone())))
+            Button::new("session", "Open session").small().on_click(go(Target::Thread(thread.id.clone())))
         });
         let start = (self.watch == Watch::Off && fault.state == FaultState::New)
-            .then(|| Button::new("link", "Lier une session").primary().on_click(|_, _, cx| link::pick_source(cx)));
+            .then(|| Button::new("link", "Link session").primary().on_click(|_, _, cx| link::pick_source(cx)));
         let text = div().fill().child(div().child(title)).child(div().text_color(cx.colors().text_faint).child(detail));
         div().row().gap(px(16.)).child(text).children(session).children(start)
     }
 
     fn next_step(&self) -> String {
         match self.watch {
-            Watch::Off => "Lie le dossier du code de l’app, puis il cherche la cause.".into(),
-            Watch::Opening => "L’app ouvre le dossier du code. L’étude commence ensuite.".into(),
-            Watch::Paused => "Les études automatiques sont en pause. Tu peux lancer celle-ci.".into(),
+            Watch::Off => "Link the app source folder so Claude can find the cause.".into(),
+            Watch::Opening => "Opening the source folder. The study starts next.".into(),
+            Watch::Paused => "Auto studies paused. This one can still start.".into(),
             Watch::Full(count) => {
-                let studies = words::count(count as usize, "étude");
-                format!("Il a fini ses {studies} de l’heure. Tu peux quand même lancer celle-ci.")
+                format!("Hourly limit reached ({}). This one can still start.", words::count(count as usize, "study"))
             }
-            Watch::On => "Il commence par les plus graves. Tu peux lancer celle-ci tout de suite.".into(),
+            Watch::On => "Worst errors go first. Start this one now to skip ahead.".into(),
         }
     }
 }
@@ -174,7 +170,7 @@ fn diff(at: usize, file: &DiffFile, lines: &Rc<[Drawn]>, repo: Option<&RepoId>, 
     let head = match repo {
         Some(repo) => head
             .role(Role::Link)
-            .aria_label(format!("Ouvrir {} dans le panneau Code", file.path))
+            .aria_label(format!("Open {} in the Code panel", file.path))
             .tab_index(0)
             .cursor_pointer()
             .hover(move |s| s.bg(c.hover))

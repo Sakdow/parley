@@ -24,7 +24,7 @@ pub fn sheet(title: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     div()
         .id("deliver-sheet")
         .role(accesskit::Role::Dialog)
-        .aria_label("Livrer")
+        .aria_label("Ship")
         .floating(cx)
         .col()
         .w(px(WIDTH))
@@ -33,7 +33,7 @@ pub fn sheet(title: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
 }
 
 pub fn note(title: &'static str, detail: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
-    sheet("Livrer", cx).child(
+    sheet("Ship", cx).child(
         div()
             .col()
             .px(px(8.))
@@ -52,8 +52,8 @@ impl Deliver {
     pub(super) fn plan(&self, choice: &Choice, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
         let plan = choice.read(cx);
         let title = match choice.repos.as_slice() {
-            [one] => format!("Livrer {}", one.name),
-            many => format!("Livrer {}", words::count(many.len(), "repo")),
+            [one] => format!("Ship {}", one.name),
+            many => format!("Ship {}", words::count(many.len(), "repo")),
         };
         let several = choice.repos.len() > 1;
         let repos = choice.repos.iter().zip(&choice.plan.repos).enumerate().map(|(at, (repo, plan))| {
@@ -63,16 +63,15 @@ impl Deliver {
                 .children(plan.commit.is_some().then(|| Self::commit(at, repo, plan, window, cx)))
                 .child(Self::pull(at, repo, plan, window, cx))
                 .children(repo.parent.as_ref().map(|(parent, on)| {
-                    let detail = format!("Il pointe vers un commit précis de {}", repo.name);
-                    let title = format!("Mise à jour du repo {parent}");
+                    let detail = format!("It pins a commit of {}", repo.name);
+                    let title = format!("Update {parent}");
                     Self::step(("parent", at), Step::Parent(at), *on, title, detail, cx)
                 }))
         });
         let sends_pull = choice.sends_pull();
         let follow = choice.follow && sends_pull;
-        let detail =
-            if sends_pull { "Le résultat des checks arrive dans ce fil" } else { "Il faut une PR pour suivre la CI" };
-        let follow = Self::step("follow", Step::Follow, follow, "Suivi de la CI", detail, cx);
+        let detail = if sends_pull { "Check results arrive in this thread" } else { "Following CI needs a PR" };
+        let follow = Self::step("follow", Step::Follow, follow, "Follow CI", detail, cx);
         let risks = facts::risks(&plan.risks, &plan);
         let secrets = risks.iter().filter(|risk| facts::is_secret(risk)).count();
         let rows = risks.iter().enumerate().map(|(at, risk)| Self::risk(at, risk, &plan, cx));
@@ -89,17 +88,17 @@ impl Deliver {
         let working = self.is_working(cx);
         let missing = facts::missing(&plan);
         let text = match missing {
-            _ if working => "Claude travaille encore dans ce fil",
+            _ if working => "Claude still working in this thread",
             Some(missing) => missing,
-            None if secrets == 1 => "Relis cette ligne avant l’envoi",
-            None if secrets > 1 => "Relis ces lignes avant l’envoi",
-            None => "Rien ne part avant ton clic",
+            None if secrets == 1 => "Check this line before shipping",
+            None if secrets > 1 => "Check these lines before shipping",
+            None => "Nothing ships before you click",
         };
-        let send = Button::new("deliver-now", if secrets > 0 { "Livrer quand même" } else { "Livrer" })
+        let send = Button::new("deliver-now", if secrets > 0 { "Ship anyway" } else { "Ship" })
             .disabled(working || missing.is_some())
             .busy(self.sending)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send(window, cx)));
-        let send = if secrets > 0 { send } else { send.primary().key("Entrée") };
+        let send = if secrets > 0 { send } else { send.primary().key("Enter") };
         sheet(title, cx)
             .max_h(window.viewport_size().height - px(AROUND))
             .child(body)
@@ -164,7 +163,7 @@ impl Deliver {
 
     fn commit(at: usize, repo: &RepoChoice, plan: &RepoDelivery, window: &Window, cx: &Context<Self>) -> Div {
         let c = *cx.colors();
-        let files = Button::new(("files", at), words::count(plan.files.len(), "fichier"))
+        let files = Button::new(("files", at), words::count(plan.files.len(), "file"))
             .quiet()
             .small()
             .after(if repo.shows_files { Icon::ChevronDown } else { Icon::ChevronRight })
@@ -179,7 +178,7 @@ impl Deliver {
                 .test_support()
                 .row()
                 .h(px(32.))
-                .child(Field::new(&repo.message, "Message du commit").bare().code()),
+                .child(Field::new(&repo.message, "Commit message").bare().code()),
         );
         let list = || {
             let files = repo.files.clone();
@@ -202,15 +201,15 @@ impl Deliver {
             Err(why) => return Self::no_pull(at, why, cx).into_any_element(),
         };
         let detail = if plan.commit.is_some() && !repo.commit {
-            "Sans commit, seuls les commits déjà faits partent"
+            "Without a commit, only the existing commits ship"
         } else if repo.body.read(cx).value().trim().is_empty() {
-            "Sans description"
+            "No description"
         } else {
-            "Description en français, à relire avant l’envoi"
+            "From Claude’s reports"
         };
-        let title = format!("Push et PR vers {}", plan.base);
+        let title = format!("Push and PR to {}", plan.base);
         let line = Self::step(("pull", at), Step::Pull(at), on, title, detail, cx);
-        let read = Button::new(("read", at), if repo.shows_pull { "Replier" } else { "Relire" })
+        let read = Button::new(("read", at), if repo.shows_pull { "Collapse" } else { "Review" })
             .quiet()
             .small()
             .after(if repo.shows_pull { Icon::ChevronDown } else { Icon::ChevronRight })
@@ -226,10 +225,10 @@ impl Deliver {
                         .test_support()
                         .row()
                         .h(px(32.))
-                        .child(Field::new(&repo.title, "Titre de la PR").bare()),
+                        .child(Field::new(&repo.title, "PR title").bare()),
                 )
                 .child(div().h(px(1.)).bg(cx.colors().line))
-                .child(div().py(px(7.)).child(text_area(&repo.body, "Description de la PR")))
+                .child(div().py(px(7.)).child(text_area(&repo.body, "PR description")))
         };
         div()
             .col()
@@ -264,11 +263,11 @@ impl Deliver {
                 div()
                     .col()
                     .fill()
-                    .child(div().text_color(c.text_soft).child("Push et PR"))
+                    .child(div().text_color(c.text_soft).child("Push and PR"))
                     .child(div().type_small().text_color(c.text_faint).child(why.text())),
             )
             .when(*why == NoPull::NoToken, |el| {
-                el.child(Button::new(("settings", at), "Réglages").small().on_click(settings))
+                el.child(Button::new(("settings", at), "Settings").small().on_click(settings))
             })
     }
 

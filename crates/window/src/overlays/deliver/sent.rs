@@ -21,13 +21,13 @@ fn open_link(url: SharedString) -> impl Fn(&ClickEvent, &mut Window, &mut App) +
 
 impl Deliver {
     pub(super) fn sent(&self, cx: &Context<Self>) -> Stateful<Div> {
-        let Some(delivery) = self.last(cx) else { return sheet("Livraison", cx) };
+        let Some(delivery) = self.last(cx) else { return sheet("Shipping", cx) };
         let replica = cx.replica();
         let mut names: Vec<_> = delivery.steps.iter().filter_map(|step| replica.repos.get(&step.repo)).collect();
         names.dedup_by(|a, b| a.id == b.id);
         let title = match names.as_slice() {
-            [one] => format!("Livraison de {}", one.name),
-            many => format!("Livraison de {}", words::count(many.len(), "repo")),
+            [one] => format!("Shipping {}", one.name),
+            many => format!("Shipping {}", words::count(many.len(), "repo")),
         };
         let pulls: Vec<_> = delivery.steps.iter().filter(|step| step.kind == DeliveryKind::Pull).collect();
         let pull = match pulls.as_slice() {
@@ -88,21 +88,21 @@ impl Deliver {
                     .when(!detail.is_empty(), |el| el.child(detail_text.child(detail))),
             )
             .children(
-                url.map(|url| Button::new(("link", at), "Voir").small().after(Icon::External).on_click(open_link(url))),
+                url.map(|url| Button::new(("link", at), "View").small().after(Icon::External).on_click(open_link(url))),
             )
     }
 
     fn outcome(&self, delivery: &Delivery, pull: Option<SharedString>, cx: &Context<Self>) -> Div {
         let failed = delivery.steps.iter().find(|step| matches!(step.state, DeliveryState::Failed { .. }));
         let open_pull =
-            pull.map(|url| Button::new("open-pull", "Ouvrir la PR").after(Icon::External).on_click(open_link(url)));
+            pull.map(|url| Button::new("open-pull", "Open PR").after(Icon::External).on_click(open_link(url)));
         let again = cx.listener(|this, _: &ClickEvent, window, cx| this.prepare(window, cx));
         let Some(step) = failed else {
             if delivery.is_open() {
-                return footer("La livraison continue si tu fermes", cx).children(open_pull);
+                return footer("Keeps running if you close", cx).children(open_pull);
             }
-            return footer("Tout est parti", cx)
-                .child(Button::new("again", "Livrer à nouveau").quiet().on_click(again))
+            return footer("All shipped", cx)
+                .child(Button::new("again", "Ship again").quiet().on_click(again))
                 .children(open_pull.map(Button::primary));
         };
         if step.kind == DeliveryKind::Follow {
@@ -112,15 +112,15 @@ impl Deliver {
             let fix = known.map(|known| {
                 let pull = known.id.clone();
                 let fix = cx.listener(move |this, _: &ClickEvent, _, cx| this.fix_checks(pull.clone(), cx));
-                Button::new("ask", "Corriger").primary().on_click(fix)
+                Button::new("ask", "Fix").primary().on_click(fix)
             });
-            return footer("La PR est ouverte", cx).children(open_pull).children(fix);
+            return footer("PR opened", cx).children(open_pull).children(fix);
         }
         let (title, reason) = words::step(step, cx.replica());
-        let text = format!("La livraison s’est arrêtée à l’étape « {title} ». Trouve la cause, sans push : {reason}");
+        let text = format!("Shipping stopped at “{title}”. Find the cause, without a push: {reason}");
         let ask = cx.listener(move |this, _: &ClickEvent, _, cx| this.ask_claude(text.clone(), cx));
-        footer("Le reste n’est pas parti", cx)
-            .child(Button::new("ask", "Demander à Claude").on_click(ask))
-            .child(Button::new("again", "Reprendre").primary().on_click(again))
+        footer("The rest did not ship", cx)
+            .child(Button::new("ask", "Ask Claude").on_click(ask))
+            .child(Button::new("again", "Resume").primary().on_click(again))
     }
 }

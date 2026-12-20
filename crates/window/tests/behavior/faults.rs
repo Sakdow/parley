@@ -1,4 +1,4 @@
-//! « Erreurs de l’app »: link a session, study an error, then correct it in a thread.
+//! "App errors": link a session, study an error, then correct it in a thread.
 
 use crate::common::*;
 use protocol::{Command, FaultId, FaultState, ThreadKind};
@@ -29,29 +29,29 @@ fn a_linked_session_studies_the_worst_error() {
     command(&mut stage, Command::LinkMaintainer { workspace: "ws_perso".into(), source });
     assert!(is_there(&mut stage, "unlink") && is_there(&mut stage, "source"));
     assert_eq!(state(&mut stage, PANIC), FaultState::Studying, "the crash comes first");
-    assert!(label(&mut stage, row(PANIC)).ends_with("Claude l’étudie"));
+    assert!(label(&mut stage, row(PANIC)).ends_with("Studying…"));
 
     stage.wait(STUDY);
     assert_eq!(state(&mut stage, PANIC), FaultState::Studied);
-    assert!(label(&mut stage, row(PANIC)).ends_with("Correction probable"));
+    assert!(label(&mut stage, row(PANIC)).ends_with("Likely fix"));
 }
 
 #[test]
 fn an_error_goes_from_the_study_to_its_correction() {
     let mut stage = open("faults-new");
-    assert_eq!(label(&mut stage, "state"), "Pas encore étudiée");
+    assert_eq!(label(&mut stage, "state"), "Not studied");
     assert!(!is_there(&mut stage, "fix"));
 
     stage.click("study");
     stage.wait(Duration::from_millis(900));
-    assert_eq!(label(&mut stage, "state"), "Claude l’étudie");
+    assert_eq!(label(&mut stage, "state"), "Studying…");
     assert!(is_there(&mut stage, "session") && !is_there(&mut stage, "study"));
     stage.press("alt-up");
     assert!(label(&mut stage, "place").contains("diff.rs:131"), "the keyboard survives the button");
     stage.press("alt-down");
 
     stage.wait(STUDY);
-    assert_eq!(label(&mut stage, "state"), "Correction probable");
+    assert_eq!(label(&mut stage, "state"), "Likely fix");
     assert!(is_there(&mut stage, ("diff-file", 0usize)));
     let waiting = replica(&mut stage, |replica| replica.decisions.values().filter(|one| one.is_open()).count());
 
@@ -68,14 +68,14 @@ fn an_error_goes_from_the_study_to_its_correction() {
 
     stage.press("alt-left");
     stage.wait(ANSWER);
-    assert_eq!(label(&mut stage, "state"), "Correction en cours");
+    assert_eq!(label(&mut stage, "state"), "Fixing…");
     assert!(is_there(&mut stage, "open-fix"));
 }
 
 #[test]
 fn a_study_can_find_nothing() {
     let mut stage = open("faults-none-found");
-    assert_eq!(label(&mut stage, "state"), "Cause non trouvée");
+    assert_eq!(label(&mut stage, "state"), "Cause not found");
     assert!(is_there(&mut stage, "study") && is_there(&mut stage, "session") && !is_there(&mut stage, "fix"));
 }
 
@@ -124,7 +124,7 @@ fn an_ignored_error_is_folded_and_comes_back() {
     stage.click("ignore");
     stage.wait(ANSWER);
     assert_eq!(state(&mut stage, MEASURE), FaultState::Ignored);
-    assert_eq!(label(&mut stage, "ignore"), "Ne plus ignorer");
+    assert_eq!(label(&mut stage, "ignore"), "Stop ignoring");
     stage.press("escape");
     assert!(!is_there(&mut stage, row(MEASURE)));
     stage.click("ignored");
@@ -138,7 +138,7 @@ fn an_error_marked_fixed_is_folded_and_opens_again() {
     stage.click("fixed");
     stage.wait(ANSWER);
     assert_eq!(state(&mut stage, MEASURE), FaultState::Fixed);
-    assert_eq!(label(&mut stage, "fixed"), "Rouvrir");
+    assert_eq!(label(&mut stage, "fixed"), "Reopen");
     assert!(!is_there(&mut stage, "ignore"), "a fixed error has nothing to ignore");
     stage.press("escape");
     assert!(!is_there(&mut stage, row(MEASURE)));
@@ -148,25 +148,25 @@ fn an_error_marked_fixed_is_folded_and_opens_again() {
     stage.click("fixed");
     stage.wait(ANSWER);
     assert_eq!(state(&mut stage, MEASURE), FaultState::Studying, "the linked session studies it again");
-    assert_eq!(label(&mut stage, "fixed"), "Marquer comme corrigée");
+    assert_eq!(label(&mut stage, "fixed"), "Mark fixed");
 }
 
 #[test]
 fn the_copy_has_the_error_and_its_correction() {
     let mut stage = open("faults-detail");
     stage.click("copy");
-    assert_eq!(label(&mut stage, "copy"), "Erreur copiée");
+    assert_eq!(label(&mut stage, "copy"), "Copied");
     let text = clipboard(&mut stage);
     assert!(text.starts_with("# The size of a turn is not known"), "{text}");
     assert!(text.contains("```diff"));
     stage.wait(Duration::from_secs(3));
-    assert_eq!(label(&mut stage, "copy"), "Copier l’erreur");
+    assert_eq!(label(&mut stage, "copy"), "Copy error");
 }
 
 #[test]
 fn the_user_says_where_an_error_comes_from() {
     let mut stage = open("faults");
-    assert!(label(&mut stage, row(MOVED)).ends_with("Dossier déplacé"), "{}", label(&mut stage, row(MOVED)));
+    assert!(label(&mut stage, row(MOVED)).ends_with("Moved folder"), "{}", label(&mut stage, row(MOVED)));
     stage.click(row(MOVED));
     assert!(is_there(&mut stage, "is-app") && !is_there(&mut stage, "is-outside"));
     stage.click("is-app");

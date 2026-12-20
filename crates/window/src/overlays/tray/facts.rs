@@ -7,7 +7,7 @@ use protocol::{
 };
 use ui::prelude::SharedString;
 
-/// The servers on the screen before « autres ».
+/// The servers on the screen before "more".
 pub const SHORT: usize = 7;
 /// More personal rules than this are one row that opens.
 const ALONE: usize = 2;
@@ -21,7 +21,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [(Self, &'static str); 3] = [(Self::All, "Tous"), (Self::Used, "Utilisés"), (Self::Never, "Jamais")];
+    pub const ALL: [(Self, &'static str); 3] = [(Self::All, "All"), (Self::Used, "Used"), (Self::Never, "Never")];
 
     fn takes(self, skill: &Skill) -> bool {
         let used = skill.used > 0 || skill.threads > 0;
@@ -57,21 +57,19 @@ fn weight(bytes: u32) -> String {
     if bytes == 0 { String::new() } else { words::bytes(bytes.into()) }
 }
 
-/// `female` for a rule, because the French verb changes.
-fn cause(cause: &Cause, female: bool) -> String {
-    let e = if female { "e" } else { "" };
+fn cause(cause: &Cause) -> String {
     match cause {
-        Cause::Start => format!("lu{e} au début"),
-        Cause::Read { file } => format!("lu{e} avec {}", words::file_name(file)),
-        Cause::Named { by } => format!("cité{e} par {}", words::file_name(by)),
-        Cause::YourMessage => "dans ton message".into(),
-        Cause::Claude => format!("choisi{e} par Claude"),
+        Cause::Start => "loaded at start".into(),
+        Cause::Read { file } => format!("loaded with {}", words::file_name(file)),
+        Cause::Named { by } => format!("cited by {}", words::file_name(by)),
+        Cause::YourMessage => "in your message".into(),
+        Cause::Claude => "picked by Claude".into(),
     }
 }
 
 pub fn skills(skills: &[Skill], kind: Kind, filter: &str) -> Vec<Entry> {
     let found = skills.iter().filter(|skill| kind.takes(skill)).filter(|skill| {
-        let why = skill.cause.as_ref().map(|known| cause(known, false)).unwrap_or_default();
+        let why = skill.cause.as_ref().map(cause).unwrap_or_default();
         let text = format!("{} {} {why}", skill.name, skill.text);
         lookup::rank(&text, filter).is_some()
     });
@@ -80,19 +78,19 @@ pub fn skills(skills: &[Skill], kind: Kind, filter: &str) -> Vec<Entry> {
     let mut entries = Vec::new();
     if !loaded.is_empty() {
         let bytes = loaded.iter().map(|skill| skill.bytes).sum();
-        entries.push(Entry::Title { text: "Skills chargés dans ce fil", end: weight(bytes) });
+        entries.push(Entry::Title { text: "Skills loaded in this thread", end: weight(bytes) });
         entries.extend(loaded.into_iter().map(|skill| {
             Entry::Skill(SkillRow {
                 name: skill.name.clone().into(),
-                detail: skill.cause.as_ref().map(|known| cause(known, false)).unwrap_or_default().into(),
+                detail: skill.cause.as_ref().map(cause).unwrap_or_default().into(),
                 end: weight(skill.bytes),
                 loaded: true,
             })
         }));
     }
     if !others.is_empty() {
-        let end = if others[0].threads > 0 { "conversations" } else { "" };
-        entries.push(Entry::Title { text: "Disponibles", end: end.into() });
+        let end = if others[0].threads > 0 { "threads" } else { "" };
+        entries.push(Entry::Title { text: "Available", end: end.into() });
         entries.extend(others.into_iter().map(|skill| {
             Entry::Skill(SkillRow {
                 name: skill.name.clone().into(),
@@ -161,7 +159,7 @@ pub fn rules<'a>(
         DecisionKind::Rule(rule) => Some(RuleRow {
             name: [owner.unwrap_or_default(), &rule.folder].join("/").trim_matches('/').to_string(),
             detail: String::new(),
-            end: "proposée".into(),
+            end: "proposed".into(),
             source: Source::Proposed(decision.id.clone()),
         }),
         _ => None,
@@ -170,7 +168,7 @@ pub fn rules<'a>(
     for rule in rules {
         let (owner, reach) = match &rule.scope {
             RuleReach::Everywhere => (None, String::new()),
-            RuleReach::Repo { name } => (Some(name), format!("pour {name}")),
+            RuleReach::Repo { name } => (Some(name), format!("for {name}")),
             RuleReach::Paths { repo, globs } => (Some(repo), globs.join(", ")),
         };
         let source = match owner.and_then(|name| repo(name)) {
@@ -185,7 +183,7 @@ pub fn rules<'a>(
         };
         let row = RuleRow {
             name,
-            detail: rule.cause.as_ref().filter(|_| rule.loaded).map(|known| cause(known, true)).unwrap_or(reach),
+            detail: rule.cause.as_ref().filter(|_| rule.loaded).map(cause).unwrap_or(reach),
             end: weight(rule.bytes),
             source,
         };
@@ -231,11 +229,11 @@ pub const SIGN_IN: &str = "claude /mcp";
 fn fix(server: &Server) -> Option<Fix> {
     match &server.status {
         ServerStatus::NeedsAuth => {
-            Some(Fix { signed_out: true, problem: "Déconnecté".into(), command: SIGN_IN.into() })
+            Some(Fix { signed_out: true, problem: "Signed out".into(), command: SIGN_IN.into() })
         }
         ServerStatus::Failed { reason } => Some(Fix {
             signed_out: false,
-            problem: format!("Ne démarre pas : {reason}"),
+            problem: format!("Failed to start: {reason}"),
             command: format!("claude mcp get {}", server.name),
         }),
         _ => None,
@@ -250,11 +248,11 @@ pub fn servers(servers: &[Server], muted: &[String], heavy: &[Share], filter: &s
         ServerRow {
             name: server.name.clone().into(),
             calls: match (&server.status, server.calls) {
-                (ServerStatus::Pending, _) => "démarre".into(),
+                (ServerStatus::Pending, _) => "starting…".into(),
                 (_, 0) => String::new(),
-                (_, calls) => words::count(calls as usize, "appel"),
+                (_, calls) => words::count(calls as usize, "call"),
             },
-            share: share.map(|share| format!("{:.0} %", share.percent)).unwrap_or_default(),
+            share: share.map(|share| format!("{:.0}%", share.percent)).unwrap_or_default(),
             on,
             // A server that is off cannot fail in this thread.
             fix: fix(server).filter(|_| on),
@@ -288,11 +286,11 @@ pub fn parts(equipment: &Equipment, fill: Option<ContextFill>) -> Vec<Part> {
 /// The words for a category of Claude Code. The estimates of the app have their words already.
 fn part_name(label: &str) -> SharedString {
     match label {
-        "system_prompt" => "Consignes de Claude Code".into(),
-        "system_tools" | "system_tools_deferred" => "Outils de Claude Code".into(),
-        "mcp_tools" | "mcp_tools_deferred" => "Outils des MCP".into(),
-        "mcp_instructions" => "Consignes des MCP".into(),
-        "memory_files" => "Règles".into(),
+        "system_prompt" => "Claude Code prompt".into(),
+        "system_tools" | "system_tools_deferred" => "Claude Code tools".into(),
+        "mcp_tools" | "mcp_tools_deferred" => "MCP tools".into(),
+        "mcp_instructions" => "MCP instructions".into(),
+        "memory_files" => "Rules".into(),
         "skills" | "slash_commands" => "Skills".into(),
         "custom_agents" | "agents" => "Agents".into(),
         other => other.replace('_', " ").into(),
@@ -332,18 +330,18 @@ mod tests {
             skill("here", 2, Some(Cause::Named { by: "a/b.md".into() })),
         ];
         let all = skills(&known, Kind::All, "");
-        assert_eq!(names(&all), ["# Skills chargés dans ce fil", "here", "# Disponibles", "often", "rare"]);
+        assert_eq!(names(&all), ["# Skills loaded in this thread", "here", "# Available", "often", "rare"]);
         let Entry::Skill(here) = &all[1] else { panic!() };
-        assert_eq!(here.detail.as_ref(), "cité par b.md");
-        assert_eq!(names(&skills(&known, Kind::All, "RAR")), ["# Disponibles", "rare"]);
-        assert_eq!(names(&skills(&known, Kind::All, "ecrire often")), ["# Disponibles", "often"]);
+        assert_eq!(here.detail.as_ref(), "cited by b.md");
+        assert_eq!(names(&skills(&known, Kind::All, "RAR")), ["# Available", "rare"]);
+        assert_eq!(names(&skills(&known, Kind::All, "ecrire often")), ["# Available", "often"]);
     }
 
     #[test]
     fn the_kinds_separate_what_was_never_used() {
         let known = [skill("new", 0, None), skill("often", 8, None), skill("here", 0, Some(Cause::Claude))];
         assert_eq!(counts(&known), [3, 2, 1]);
-        assert_eq!(names(&skills(&known, Kind::Never, "")), ["# Disponibles", "new"]);
+        assert_eq!(names(&skills(&known, Kind::Never, "")), ["# Available", "new"]);
     }
 
     fn rule(path: &str, scope: RuleReach, loaded: bool) -> Rule {
@@ -372,8 +370,8 @@ mod tests {
         let known = [server("a", ServerStatus::NeedsAuth), server("b", ServerStatus::Failed { reason: "x".into() })];
         let share = Share { label: "mcp_server: b".into(), percent: 7.2, advice: String::new() };
         let rows = servers(&known, &["a".into()], &[share], "");
-        assert_eq!((rows[0].on, rows[0].fix.is_some(), rows[0].calls.as_str()), (false, false, "1 appel"));
-        assert_eq!((rows[1].on, rows[1].share.as_str()), (true, "7 %"));
+        assert_eq!((rows[0].on, rows[0].fix.is_some(), rows[0].calls.as_str()), (false, false, "1 call"));
+        assert_eq!((rows[1].on, rows[1].share.as_str()), (true, "7%"));
         assert_eq!(rows[1].fix.as_ref().unwrap().command, "claude mcp get b");
     }
 
@@ -393,9 +391,6 @@ mod tests {
         let equipment = Equipment { weights, ..Equipment::default() };
         let parts = parts(&equipment, Some(ContextFill { used: 900, size: 2_000 }));
         let names: Vec<_> = parts.iter().map(|part| (part.label.as_ref(), part.tokens, part.talk)).collect();
-        assert_eq!(
-            names,
-            [("Outils de Claude Code", 300, false), ("new thing", 50, false), ("Conversation", 500, true)]
-        );
+        assert_eq!(names, [("Claude Code tools", 300, false), ("new thing", 50, false), ("Conversation", 500, true)]);
     }
 }

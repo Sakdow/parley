@@ -30,7 +30,7 @@ impl CodePanel {
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.switch_to(index, window, cx));
         };
-        Segmented::new("view", selected).option("Diff").option("Fichier").on_pick(pick).into_any_element()
+        Segmented::new("view", selected).option("Diff").option("File").on_pick(pick).into_any_element()
     }
 
     fn switch_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -62,9 +62,9 @@ impl CodePanel {
             Spot::Diff(_) => {
                 let (files, added, removed) = self.changes.read(cx).size();
                 let title = match (&self.scope.thread, self.changes.read(cx).since) {
-                    (None, _) => "Les changements",
-                    (Some(_), Since::Commit) => "Pas encore commité",
-                    (Some(_), Since::Start) => "Tout ce que le fil a changé",
+                    (None, _) => "Changes",
+                    (Some(_), Since::Commit) => "Uncommitted",
+                    (Some(_), Since::Start) => "Whole thread",
                 };
                 let counts = (files > 0).then(|| Self::counts(added, removed, cx));
                 let switch = (files > 0).then(|| self.switch(0, cx));
@@ -101,7 +101,7 @@ impl CodePanel {
             .id("path")
             .test_support()
             .role(accesskit::Role::Button)
-            .aria_label(format!("{path}. Voir les fichiers récents"))
+            .aria_label(format!("{path}. Recent files"))
             .tab_index(0)
             .row()
             .min_w_0()
@@ -134,13 +134,13 @@ impl CodePanel {
     }
 
     fn recent_menu(&self, cx: &mut Context<Self>) -> Menu {
-        let mut menu = Menu::new("recent").width(300.).title("Fichiers récents");
+        let mut menu = Menu::new("recent").width(300.).title("Recent files");
         for key in self.nav.files().into_iter().take(RECENT) {
             let open = self.files.iter().find(|open| open.key == key);
             let dirty = open.is_some_and(|open| open.view.read(cx).is_dirty());
             let here = matches!(&self.spot, Spot::File(shown, _) if *shown == key);
             let folder = key.1.rsplit_once('/').map_or("", |(folder, _)| folder);
-            let state = if dirty { "pas enregistré" } else { "" };
+            let state = if dirty { "unsaved" } else { "" };
             let detail = words::join([folder.to_string(), state.to_string()]);
             let name = words::file_name(&key.1).to_string();
             let open = cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -164,7 +164,7 @@ impl CodePanel {
         let save = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.on_file(window, cx, |file, window, cx| file.save(window, cx));
         });
-        let button = Button::new("save", "Enregistrer").small().key(keys_of::<Save>(cx)).disabled(file.is_stuck());
+        let button = Button::new("save", "Save").small().key(keys_of::<Save>(cx)).disabled(file.is_stuck());
         Some(button.on_click(save).into_any_element())
     }
 

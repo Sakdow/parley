@@ -63,7 +63,7 @@ pub fn threads_menu(
         let pick = pick.clone();
         move |_: &ClickEvent, window: &mut Window, cx: &mut App| pick(picked.clone(), window, cx)
     };
-    let menu = menu.item("Un nouveau fil", item(Picked::New(workspace.clone()))).icon(Icon::Plus);
+    let menu = menu.item("New thread", item(Picked::New(workspace.clone()))).icon(Icon::Plus);
     threads(&workspace, cx).into_iter().fold(menu, |menu, thread| {
         let repos = thread.repos().filter_map(|repo| replica.repos.get(repo)).map(|repo| repo.name.clone());
         let repos = words::join(repos);
@@ -98,19 +98,19 @@ impl PullPanel {
                 }
             };
             return vec![
-                Button::new("detach", "Détacher")
+                Button::new("detach", "Detach")
                     .quiet()
-                    .tip("La review quitte ce fil. Elle reste dans Reviews.")
+                    .tip("Removes the review from this thread. It stays in Reviews.")
                     .on_click(detach)
                     .into_any_element(),
-                Button::new("open-review", "Ouvrir dans Reviews")
+                Button::new("open-review", "Open in Reviews")
                     .on_click(go::go(Target::Review(self.pull.clone())))
                     .into_any_element(),
             ];
         }
         vec![
             self.join_button(joined, pull.number, cx).into_any_element(),
-            Button::new("launch-review", "Lancer une review")
+            Button::new("launch-review", "Start review")
                 .before(Icon::Goal)
                 .on_click(go::open(Overlay::Launch(self.pull.clone())))
                 .into_any_element(),
@@ -127,8 +127,8 @@ impl PullPanel {
             Some(thread) => Button::new("join", shortened(&thread.title))
                 .before(Icon::Message)
                 .after(Icon::ChevronDown)
-                .tip(format!("Jointe à « {} »", thread.title)),
-            None => Button::new("join", "Joindre à un fil"),
+                .tip(format!("Added to “{}”", thread.title)),
+            None => Button::new("join", "Add to thread"),
         };
         let menu = self.joining.then(|| {
             let this = cx.weak_entity();
@@ -152,7 +152,7 @@ impl PullPanel {
     ) -> Menu {
         let pull = self.pull.clone();
         let done = close.clone();
-        let menu = threads_menu("join-menu".into(), format!("Joindre la review de la PR #{number} à"), &pull, cx, {
+        let menu = threads_menu("join-menu".into(), format!("Add PR #{number} review to"), &pull, cx, {
             let pull = pull.clone();
             move |picked, window, cx| {
                 done(window, cx);
@@ -164,7 +164,7 @@ impl PullPanel {
             }
         });
         let c = *cx.colors();
-        let note = "Claude y lit les objectifs, les réponses et les messages. La review reste aussi dans Reviews.";
+        let note = "Claude reads its goals, answers and messages there. The review stays in Reviews too.";
         let note = div().px(px(8.)).py(px(4.)).type_small().text_color(c.text_faint).child(note);
         let Some(thread) = joined else { return menu.footer(note) };
         let detach = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -179,12 +179,12 @@ impl PullPanel {
                     .px(px(2.))
                     .pb(px(2.))
                     .child(
-                        Button::new("open-thread", "Ouvrir le fil")
+                        Button::new("open-thread", "Open thread")
                             .small()
                             .quiet()
                             .on_click(go::go(Target::Thread(thread))),
                     )
-                    .child(Button::new("detach", "Détacher").small().quiet().on_click(detach)),
+                    .child(Button::new("detach", "Detach").small().quiet().on_click(detach)),
             ),
         )
     }

@@ -18,7 +18,7 @@ fn rows_of(group: &Group, cx: &App) -> Div {
                 .gap(px(12.))
                 .h(px(size::NAV_ROW))
                 .child(div().min_w_0().truncate().child(key.label))
-                .child(key_hint(name(key).unwrap_or_else(|| "Aucun".into()), cx))
+                .child(key_hint(name(key).unwrap_or_else(|| "None".into()), cx))
         }))
     };
     let (left, right) = group.keys.split_at(group.keys.len().div_ceil(2));

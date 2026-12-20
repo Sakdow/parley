@@ -15,23 +15,23 @@ fn time(micros: u64) -> String {
         0..1_000 => format!("{micros} µs"),
         1_000..1_000_000 => {
             let ms = micros as f64 / 1e3;
-            format!("{} ms", if ms < 10. { format!("{ms:.1}") } else { format!("{ms:.0}") }.replace('.', ","))
+            format!("{} ms", if ms < 10. { format!("{ms:.1}") } else { format!("{ms:.0}") })
         }
-        _ => format!("{} s", format!("{:.1}", micros as f64 / 1e6).replace('.', ",")),
+        _ => format!("{:.1} s", micros as f64 / 1e6),
     }
 }
 
 fn facts(stats: &EngineStats) -> [(&'static str, String); 8] {
     let number = |value: u64| words::thousands(value);
     [
-        ("En marche depuis", words::duration(Duration::from_secs(stats.uptime_secs))),
-        ("Mémoire", words::bytes(stats.memory_bytes)),
-        ("Fils et réglages", words::bytes(stats.db_bytes)),
-        ("Longues sorties gardées", words::bytes(stats.blob_bytes)),
-        ("Sessions de Claude Code", number(stats.claude_processes.into())),
-        ("Fenêtres ouvertes", number(stats.windows.into())),
-        ("Changements gardés", number(stats.journal_rows)),
-        ("Processus", stats.pid.to_string()),
+        ("Uptime", words::duration(Duration::from_secs(stats.uptime_secs))),
+        ("Memory", words::bytes(stats.memory_bytes)),
+        ("Threads and settings", words::bytes(stats.db_bytes)),
+        ("Stored long outputs", words::bytes(stats.blob_bytes)),
+        ("Claude Code sessions", number(stats.claude_processes.into())),
+        ("Open windows", number(stats.windows.into())),
+        ("Stored changes", number(stats.journal_rows)),
+        ("PID", stats.pid.to_string()),
     ]
 }
 
@@ -40,8 +40,8 @@ impl SettingsPage {
         let c = *cx.colors();
         let trace = switch(
             "trace",
-            "Garder le temps des opérations",
-            "L’app l’écrit sur ton disque. Utile quand elle est lente.",
+            "Record operation timings",
+            "Written to disk. Useful when the app is slow.",
             self.settings(cx).trace,
             self.set(|s, on| s.trace = on, cx),
         );
@@ -83,10 +83,10 @@ impl SettingsPage {
             .h(px(size::NAV_ROW))
             .type_small()
             .text_color(c.text_faint)
-            .child(div().fill().child("Opérations les plus lentes"))
-            .child(cell("Fois".into()))
-            .child(cell("Une sur deux".into()))
-            .child(cell("99 sur 100".into()));
+            .child(div().fill().child("Slowest operations"))
+            .child(cell("Count".into()))
+            .child(cell("Median".into()))
+            .child(cell("p99".into()));
         div().pt(px(7.)).border_t_1().border_color(c.line).child(head).children(timings.into_iter().take(TIMINGS).map(
             |(name, count, half, worst)| {
                 div()
@@ -107,6 +107,6 @@ mod tests {
 
     #[test]
     fn a_time_has_its_unit() {
-        assert_eq!([240, 4_200, 38_000, 1_250_000].map(time), ["240 µs", "4,2 ms", "38 ms", "1,2 s"]);
+        assert_eq!([240, 4_200, 38_000, 1_250_000].map(time), ["240 µs", "4.2 ms", "38 ms", "1.2 s"]);
     }
 }

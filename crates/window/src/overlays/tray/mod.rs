@@ -50,9 +50,9 @@ pub struct Tray {
     all_servers: bool,
     /// The names of the servers that wait for a sign-in are on the screen.
     all_out: bool,
-    /// The engine did not confirm « Relancer » yet.
+    /// The engine did not confirm "Restart" yet.
     reloading: Option<Task<()>>,
-    /// The server whose « Relancer » did not work, and why.
+    /// The server whose "Restart" did not work, and why.
     stuck: Option<(SharedString, String)>,
     question: Option<Task<()>>,
     _watch: [Subscription; 2],
@@ -203,7 +203,7 @@ impl Tray {
                     Err(refusal) => {
                         let (advice, detail) = words::refusal(&refusal);
                         let why =
-                            if detail.is_empty() { advice.to_string() } else { format!("Pas relancé : {detail}") };
+                            if detail.is_empty() { advice.to_string() } else { format!("Not restarted: {detail}") };
                         this.stuck = Some((server, why));
                     }
                 }

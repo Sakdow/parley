@@ -1,4 +1,4 @@
-//! Makes a workspace: the first page of the app, and the page of « Nouvel espace de travail ».
+//! Makes a workspace: the first page of the app, and the page of "New workspace".
 
 use crate::{
     client::{Ask as _, News},
@@ -32,9 +32,9 @@ impl WelcomePage {
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let client = cx.client();
-            let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filtrer les repos"));
+            let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
             let mut this = Self {
-                name: cx.new(|cx| InputState::new(window, cx).placeholder("Son nom, par exemple Support")),
+                name: cx.new(|cx| InputState::new(window, cx).placeholder("Name, for example Support")),
                 found: None,
                 looking: false,
                 picked: BTreeSet::new(),
@@ -133,14 +133,14 @@ impl WelcomePage {
                 .p(px(16.))
                 .text_color(c.text_faint)
                 .child(Waves::new())
-                .child("Je cherche tes repos")
+                .child("Looking for repos…")
                 .into_any_element();
         };
         if found.is_empty() {
             return div()
                 .p(px(16.))
                 .text_color(c.text_faint)
-                .child("Je n’ai trouvé aucun repo Git. Choisis un dossier.")
+                .child("No Git repos found. Choose a folder.")
                 .into_any_element();
         }
         let filter = self.filter.read(cx).value().trim().to_lowercase();
@@ -171,14 +171,13 @@ impl WelcomePage {
                 }))
         });
         let rows: Vec<_> = rows.collect();
-        let nothing = rows
-            .is_empty()
-            .then(|| div().px(px(12.)).py(px(8.)).text_color(c.text_faint).child("Aucun repo avec ces lettres"));
+        let nothing =
+            rows.is_empty().then(|| div().px(px(12.)).py(px(8.)).text_color(c.text_faint).child("No matching repos"));
         let list = div().id("found").col().p(px(4.)).h(px(320.)).overflow_y_scroll().children(rows).children(nothing);
         if found.len() <= SHORT {
             return list.h_auto().into_any_element();
         }
-        let filter = div().p(px(8.)).border_b_1().border_color(c.line).child(Field::new(&self.filter, "Filtrer"));
+        let filter = div().p(px(8.)).border_b_1().border_color(c.line).child(Field::new(&self.filter, "Filter"));
         div().col().child(filter).child(list).into_any_element()
     }
 }
@@ -207,7 +206,7 @@ impl Render for WelcomePage {
         let c = *cx.colors();
         let needs_claude = health::need(&cx.replica().claude).is_some();
         let first = self.known.is_empty();
-        let title = if first { "Choisis tes premiers repos" } else { "Nouvel espace de travail" };
+        let title = if first { "Choose your first repos" } else { "New workspace" };
         div()
             .id("welcome")
             .track_focus(&self.focus)
@@ -225,20 +224,22 @@ impl Render for WelcomePage {
                     .col()
                     .gap(px(16.))
                     .when(first, |el| el.child(div().flex().pb(px(12.)).child(Wordmark::new(40.))))
-                    .child(div().col().gap(px(4.)).child(div().type_page().child(title)).child(
-                        div().text_color(c.text_soft).child(
-                            "Un espace de travail réunit les repos d’un même sujet. Chaque fenêtre en montre un.",
+                    .child(
+                        div().col().gap(px(4.)).child(div().type_page().child(title)).child(
+                            div()
+                                .text_color(c.text_soft)
+                                .child("A workspace groups the repos of one topic. Each window shows one."),
                         ),
-                    ))
+                    )
                     .when(needs_claude, |el| el.child(self.health.clone()))
-                    .child(Field::new(&self.name, "Nom de l’espace de travail"))
+                    .child(Field::new(&self.name, "Workspace name"))
                     .child(div().card(cx).child(self.repos(cx)))
                     .child(
                         div()
                             .row()
                             .gap(px(8.))
                             .child(
-                                Button::new("folder", "Choisir un dossier")
+                                Button::new("folder", "Choose folder")
                                     .before(Icon::Folder)
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_folder(cx))),
                             )
@@ -249,7 +250,7 @@ impl Render for WelcomePage {
                                 words::count(self.picked.len(), "repo")
                             }))
                             .child(
-                                Button::new("create", "Créer l’espace de travail")
+                                Button::new("create", "Create workspace")
                                     .primary()
                                     .busy(self.waiting)
                                     .disabled(self.picked.is_empty())

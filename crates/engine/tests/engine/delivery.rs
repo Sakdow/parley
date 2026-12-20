@@ -52,7 +52,7 @@ fn the_work_becomes_a_pull_request() {
     assert_eq!(proposed.files, ["src/total.ts"], "the file of the user stays out of the commit");
     assert_eq!((proposed.base.as_str(), proposed.commit.as_deref()), ("main", Some("Corrige le total")));
     assert!(proposed.branch.starts_with("wip/corrige-le-total-"), "{}", proposed.branch);
-    assert_eq!(proposed.pull.as_ref().unwrap().body, "- Le total vaut 2\n\nReste à faire\n\n- Les tests");
+    assert_eq!(proposed.pull.as_ref().unwrap().body, "- Le total vaut 2\n\nNot done yet\n\n- Les tests");
     assert_eq!(plan.risks, [DeliveryRisk::NotTested { repo }]);
     assert_eq!(remote.gitea.writes().len(), 0, "a plan sends nothing");
 

@@ -28,13 +28,13 @@ impl MapView {
                     .p(px(14.))
                     .text_color(c.text_faint)
                     .child(Waves::new())
-                    .child("Calcul de la carte")
+                    .child("Building map…")
                     .into_any_element();
             }
             Load::Failed(reason) => {
-                return Empty::new(Icon::Warning, "La carte n’est pas arrivée", reason.clone())
+                return Empty::new(Icon::Warning, "Map didn’t load", reason.clone())
                     .child(
-                        Button::new("map-again", "Réessayer")
+                        Button::new("map-again", "Retry")
                             .before(Icon::Refresh)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask(cx))),
                     )
@@ -43,8 +43,8 @@ impl MapView {
             Load::Ready => {}
         }
         if self.plan.nodes.is_empty() && self.lines.is_empty() {
-            let detail = "Aucun module ne change. Le diff montre le reste.";
-            return Empty::new(Icon::Layers, "Rien à montrer sur la carte", detail).into_any_element();
+            let detail = "No module changes. The diff shows the rest.";
+            return Empty::new(Icon::Layers, "Nothing to map", detail).into_any_element();
         }
         div()
             .col()
@@ -63,7 +63,7 @@ impl MapView {
             .id("map-points")
             .test_support()
             .role(Role::List)
-            .aria_label("Ce qui change entre modules")
+            .aria_label("Changes between modules")
             .track_focus(&self.focus)
             .tab_index(0)
             .on_key_down(cx.listener(Self::key_down))
@@ -174,17 +174,17 @@ impl MapView {
             .children(readers);
         let spot = point.anchor.as_ref().map(spot_of);
         let write = |spot| {
-            Button::new("map-write", "Écrire un message")
+            Button::new("map-write", "Write message")
                 .small()
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(MapEvent::Write(Clone::clone(&spot)))))
         };
         let write = spot.filter(|_| message.is_none()).map(write);
         let ignore = removed.map(|one| {
             let (pull, name) = (self.pull.clone(), one.name.clone());
-            Button::new("ignore-name", "Ignorer ce nom")
+            Button::new("ignore-name", "Ignore name")
                 .quiet()
                 .small()
-                .tip("La carte ne montre plus ce nom pour cette PR")
+                .tip("Hides this name from the map for this PR")
                 .on_click(move |_, _, cx| cx.command(Command::IgnoreName { pull: pull.clone(), name: name.clone() }))
         });
         let card = message.map(|key| (self.draw)(&key, window, cx));
@@ -207,22 +207,22 @@ impl MapView {
         let (sign, back) = if anchor.side == DiffSide::Old { ("−", c.removed_back) } else { ("+", c.added_back) };
         let (path, line) = (anchor.path.clone(), anchor.line);
         let open = cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(MapEvent::Line { path: path.clone(), line }));
-        let place = format!("{}, ligne {}", words::file_name(&anchor.path), anchor.line);
+        let place = format!("{}, line {}", words::file_name(&anchor.path), anchor.line);
         code_line("map-line".into(), &place, &format!("{sign} {}", anchor.text.trim()), cx)
             .bg(back)
             .role(Role::Link)
-            .aria_label(format!("Voir {place} dans le diff"))
+            .aria_label(format!("View {place} in diff"))
             .tab_index(0)
             .cursor_pointer()
             .hover(move |s| s.bg(c.hover))
             .focus_visible(move |s| s.bg(c.hover))
-            .tooltip(tip("Voir dans le diff"))
+            .tooltip(tip("View in diff"))
             .on_click(open)
     }
 
     fn reader(&self, index: usize, reader: &Reader, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = *cx.colors();
-        let place = format!("{}, {}, ligne {}", reader.repo, words::file_name(&reader.path), reader.line);
+        let place = format!("{}, {}, line {}", reader.repo, words::file_name(&reader.path), reader.line);
         let repo = cx.replica().repos.values().find(|repo| repo.name == reader.repo).map(|repo| repo.id.clone());
         let element = code_line(("reader", index).into(), &place, reader.text.trim(), cx)
             .border_t_1()
@@ -231,7 +231,7 @@ impl MapView {
         let Some(repo) = repo else { return element };
         element
             .role(Role::Link)
-            .aria_label(format!("Ouvrir {place}"))
+            .aria_label(format!("Open {place}"))
             .tab_index(0)
             .cursor_pointer()
             .hover(move |s| s.bg(c.hover))
@@ -254,7 +254,7 @@ fn code_line(id: ElementId, place: &str, code: &str, cx: &App) -> Stateful<Div> 
 fn name_of(id: &str, label: &str) -> SharedString {
     match id {
         "@tests" => "Tests".into(),
-        "@docs" => "Doc".into(),
+        "@docs" => "Docs".into(),
         id if id.contains('/') => id.to_string().into(),
         _ => label.to_string().into(),
     }

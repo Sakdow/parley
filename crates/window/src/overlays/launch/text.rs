@@ -240,9 +240,9 @@ impl SentText {
             _ => this.show_preview(window, cx),
         });
         let is_text = matches!(self.view, View::Text);
-        let view = Segmented::new("sent-view", (!is_text).into()).option("Texte").option("Aperçu");
+        let view = Segmented::new("sent-view", (!is_text).into()).option("Text").option("Preview");
         let has_problem = self.editor.read(cx).verdict().problem.is_some();
-        let view = if has_problem { view.off("Le texte a une erreur") } else { view };
+        let view = if has_problem { view.off("The text has an error") } else { view };
         let back = cx.listener(|this, _: &ClickEvent, _, cx| this.leave(cx));
         div()
             .row()
@@ -253,8 +253,8 @@ impl SentText {
             .pr(px(12.))
             .border_b_1()
             .border_color(c.line)
-            .child(Button::icon("sent-back", Icon::ChevronLeft, "Revenir aux objectifs").key("Échap").on_click(back))
-            .child(div().fill().truncate().strong().child("Texte envoyé à Claude"))
+            .child(Button::icon("sent-back", Icon::ChevronLeft, "Back to objectives").key("Esc").on_click(back))
+            .child(div().fill().truncate().strong().child("Text sent to Claude"))
             .child(view.on_pick(move |view, window, cx| pick(&view, window, cx)))
     }
 
@@ -263,7 +263,7 @@ impl SentText {
         match &self.view {
             View::Text => self.editor.clone().into_any_element(),
             View::Asked { is_slow } => {
-                let text = is_slow.then_some("Préparation de l’aperçu");
+                let text = is_slow.then_some("Preparing preview…");
                 div().p(px(16.)).text_color(c.text_faint).children(text).into_any_element()
             }
             View::Ready(state) => div()
@@ -273,15 +273,15 @@ impl SentText {
                 .pt(px(8.))
                 .bg(c.pane)
                 .child(
-                    code_editor(state, "Aperçu du texte", cx)
+                    code_editor(state, "Text preview", cx)
                         .readonly(true)
                         .gutter_style(GutterStyle::default().with_gap(px(14.))),
                 )
                 .into_any_element(),
             View::Failed(reason) => {
                 let again = cx.listener(|this, _: &ClickEvent, window, cx| this.show_preview(window, cx));
-                Empty::new(Icon::Warning, "L’aperçu ne vient pas", reason.clone())
-                    .child(Button::new("preview-again", "Réessayer").on_click(again))
+                Empty::new(Icon::Warning, "Preview failed", reason.clone())
+                    .child(Button::new("preview-again", "Retry").on_click(again))
                     .into_any_element()
             }
         }
@@ -310,7 +310,7 @@ impl SentText {
             return note.child(warning(c.signal_text)).child(problem_link(text, show, cx)).into_any_element();
         }
         if !self.is_right(cx) {
-            let text = "Sans {{objectives}}, Claude n’a rien à prouver".to_string();
+            let text = "Without {{objectives}}, Claude has nothing to prove".to_string();
             return note
                 .aria_label(text.clone())
                 .text_color(c.signal_text)
@@ -327,12 +327,12 @@ impl SentText {
         }
         let text = match (&self.view, &self.repo) {
             (View::Ready(_), _) => match self.launch.objectives.len() {
-                0 => "Coche un objectif pour le voir dans le texte".to_string(),
-                1 => "Le message que Claude reçoit".to_string(),
-                count => format!("Le premier des {count} messages, un par objectif"),
+                0 => "Check an objective to see it in the text".to_string(),
+                1 => "The message that Claude gets".to_string(),
+                count => format!("First of {count} messages, one per objective"),
             },
-            (_, Some(repo)) => format!("« Toujours » change le texte de {}", words::file_name(repo)),
-            (_, None) => "« Toujours » change le texte de tous les repos".to_string(),
+            (_, Some(repo)) => format!("“Always use” saves it for {}", words::file_name(repo)),
+            (_, None) => "“Always use” saves it for all repos".to_string(),
         };
         note.aria_label(text.clone()).text_color(c.text_faint).child(line(text)).into_any_element()
     }
@@ -345,19 +345,18 @@ impl SentText {
             let stay = cx.listener(|this, _: &ClickEvent, _, cx| this.stay(cx));
             let leave = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(Done::Left));
             return foot
-                .child(div().fill().truncate().child("Abandonner tes changements ?"))
-                .child(Button::new("sent-stay", "Continuer").quiet().key("Échap").on_click(stay))
-                .child(Button::new("sent-leave", "Abandonner").on_click(leave));
+                .child(div().fill().truncate().child("Discard your changes?"))
+                .child(Button::new("sent-stay", "Keep editing").quiet().key("Esc").on_click(stay))
+                .child(Button::new("sent-leave", "Discard").on_click(leave));
         }
         let always = cx.listener(|this, _: &ClickEvent, _, cx| this.use_always(cx));
         let once = cx.listener(|this, _: &ClickEvent, _, cx| this.use_once(cx));
-        let button = Button::new("sent-once", "Utiliser pour cette review")
-            .key(keys::fixed("secondary-enter", cx))
-            .on_click(once);
+        let button =
+            Button::new("sent-once", "Use for this review").key(keys::fixed("secondary-enter", cx)).on_click(once);
         let button = if self.can_use(cx) { button.primary() } else { button.disabled(true) };
         foot.child(self.note(cx))
             .child(
-                Button::new("sent-always", "Utiliser toujours")
+                Button::new("sent-always", "Always use")
                     .quiet()
                     .disabled(!self.can_save(cx) && !self.saving)
                     .busy(self.saving)
@@ -378,7 +377,7 @@ impl Render for SentText {
         div()
             .id("sent-text")
             .role(Role::Group)
-            .aria_label("Texte envoyé à Claude")
+            .aria_label("Text sent to Claude")
             .track_focus(&self.focus)
             .col()
             .size_full()

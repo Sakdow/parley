@@ -59,13 +59,13 @@ impl ThreadView {
         }
         let c = *cx.colors();
         let caption = match &turn.origin {
-            Origin::Objective { .. } => Some((Icon::Goal, String::from("Review lancée"))),
-            Origin::Fix { .. } => Some((Icon::Edit, "Correction d’un message de review".into())),
-            Origin::Fresh { .. } => Some((Icon::Refresh, "Fil reparti à neuf, avec le résumé du précédent".into())),
-            Origin::Fault { .. } => Some((Icon::Bug, "Erreur de l’app à étudier".into())),
-            Origin::Cure { .. } => Some((Icon::Bug, "Correction d’une erreur de l’app".into())),
+            Origin::Objective { .. } => Some((Icon::Goal, String::from("Review started"))),
+            Origin::Fix { .. } => Some((Icon::Edit, "Review message fix".into())),
+            Origin::Fresh { .. } => Some((Icon::Refresh, "Fresh start with a summary".into())),
+            Origin::Fault { .. } => Some((Icon::Bug, "App error to investigate".into())),
+            Origin::Cure { .. } => Some((Icon::Bug, "App error fix".into())),
             _ if turn.state == TurnState::Queued && turn.sent => {
-                Some((Icon::Clock, "Claude le lit à la prochaine étape".into()))
+                Some((Icon::Clock, "Claude reads it at the next step".into()))
             }
             _ => None,
         };
@@ -111,7 +111,7 @@ impl ThreadView {
                     .child(prose(&text, cx)),
             )
             .when(long, |el| {
-                let label = if opened { "Réduire" } else { "Tout afficher" };
+                let label = if opened { "Collapse" } else { "Show all" };
                 el.child(div().flex().child(Button::new(("more", at as usize), label).small().quiet().on_click(more)))
             })
             .when(!turn.attachments.is_empty(), |el| {
@@ -145,7 +145,7 @@ impl ThreadView {
             .border_color(c.line)
             .bg(c.pane)
             .when(!held, |el| el.invisible().group_hover("you", |s| s.visible()))
-            .child(CopyButton::new(SharedString::from(format!("copy-{at}-{}", u32::MAX)), text, "Copier"))
+            .child(CopyButton::new(SharedString::from(format!("copy-{at}-{}", u32::MAX)), text, "Copy"))
             .child(menu)
             .into_any_element()
     }
@@ -161,8 +161,8 @@ impl ThreadView {
         let close = Rc::new(close);
         let menu = Menu::new("restore-menu")
             .width(330.)
-            .title("Les fichiers reviennent comme avant ce message")
-            .item("Restaurer les fichiers", {
+            .title("Files go back to before this message")
+            .item("Restore files", {
                 let (this, close) = (this.clone(), close.clone());
                 move |_, _, cx| {
                     cx.command(Command::Restore { checkpoint: checkpoint.clone() });
@@ -170,7 +170,7 @@ impl ThreadView {
                 }
             })
             .icon(Icon::Restore)
-            .detail("La conversation reste. Claude reçoit la liste des fichiers.");
+            .detail("Conversation stays. Claude gets the file list.");
         floating(Place::BelowRight, menu, move |_, cx| {
             let _ = this.update(cx, |this, cx| close(this, cx));
         })
@@ -181,12 +181,12 @@ impl ThreadView {
         let Some(turn) = self.turn(at, cx) else { return div().into_any_element() };
         let number = |pull: &PullId| cx.replica().pulls.get(pull).map_or(0, |pull| pull.number);
         let (glyph, text) = match &turn.origin {
-            Origin::Joined { pull } => (Icon::Pull, format!("Review de la PR #{} jointe, puis détachée", number(pull))),
-            Origin::Detached { pull } => (Icon::Pull, format!("Review de la PR #{} détachée", number(pull))),
+            Origin::Joined { pull } => (Icon::Pull, format!("Review of PR #{} joined, then detached", number(pull))),
+            Origin::Detached { pull } => (Icon::Pull, format!("Review of PR #{} detached", number(pull))),
             Origin::Restored { files, .. } => {
-                (Icon::Restore, format!("{} à leur état précédent", words::count(*files as usize, "fichier")))
+                (Icon::Restore, format!("{} restored", words::count(*files as usize, "file")))
             }
-            Origin::Background => (Icon::Clock, "Une tâche de fond est finie. Claude reprend.".into()),
+            Origin::Background => (Icon::Clock, "Background task done. Claude resumes.".into()),
             _ => (Icon::Clock, String::new()),
         };
         quiet_line(glyph, text, cx).into_any_element()
@@ -221,7 +221,7 @@ impl ThreadView {
                     .opacity(0.)
                     .hover(|s| s.opacity(1.))
                     .group_hover("say", |s| s.opacity(1.))
-                    .child(CopyButton::new(SharedString::from(format!("copy-{at}-{step}")), text, "Copier")),
+                    .child(CopyButton::new(SharedString::from(format!("copy-{at}-{step}")), text, "Copy")),
             )
             .into_any_element()
     }
@@ -262,11 +262,7 @@ impl ThreadView {
             .child(
                 Row::new(("raw", step as usize))
                     .start(icon(Icon::Message).text_color(c.text_faint))
-                    .child(
-                        div()
-                            .text_color(c.text_soft)
-                            .child(format!("Message de Claude Code que l’app ne connaît pas : {kind}")),
-                    )
+                    .child(div().text_color(c.text_soft).child(format!("Unknown Claude Code message: {kind}")))
                     .on_click(toggle),
             )
             .children(text.map(|text| self.output(index, id, text, cx)))
@@ -284,8 +280,8 @@ impl ThreadView {
         match &turn.state {
             TurnState::Failed { reason } => {
                 let (title, detail) = match &turn.failure {
-                    Some(TurnFailure::NotSent(refusal)) => ("Le message n’est pas parti", words::refusal_line(refusal)),
-                    _ => ("Le tour s’est arrêté sur une erreur", reason.clone()),
+                    Some(TurnFailure::NotSent(refusal)) => ("Message not sent", words::refusal_line(refusal)),
+                    _ => ("Turn failed", reason.clone()),
                 };
                 div()
                     .row()
@@ -297,8 +293,8 @@ impl ThreadView {
                     .child(two_lines(title, detail, cx))
                     .into_any_element()
             }
-            TurnState::Interrupted => quiet_line(Icon::Pause, "Interrompu".into(), cx).into_any_element(),
-            _ => quiet_line(Icon::Stop, "Arrêté à ta demande".into(), cx).into_any_element(),
+            TurnState::Interrupted => quiet_line(Icon::Pause, "Interrupted".into(), cx).into_any_element(),
+            _ => quiet_line(Icon::Stop, "Stopped by you".into(), cx).into_any_element(),
         }
     }
 
@@ -311,7 +307,7 @@ impl ThreadView {
         if items.is_empty() {
             items.push(ReportItem {
                 kind: ReportKind::Done,
-                title: "Fichiers modifiés".into(),
+                title: "Files changed".into(),
                 detail: String::new(),
                 ask: None,
                 files: turn.changed.iter().map(|file| file.path.clone()).collect(),
@@ -337,9 +333,9 @@ impl ThreadView {
             let title = match item.kind {
                 ReportKind::Unasked if item.found => {
                     let names = item.files.iter().map(|path| words::file_name(path).to_string());
-                    format!("Changé sans être dans le compte rendu : {}", words::join(names))
+                    format!("Changed but not in the report: {}", words::join(names))
                 }
-                ReportKind::Unasked => format!("En plus de ta demande : {}", item.title),
+                ReportKind::Unasked => format!("Beyond your request: {}", item.title),
                 _ => item.title.clone(),
             };
             let row = Row::new(("report", at as usize * 100 + index))
@@ -360,7 +356,7 @@ impl ThreadView {
                         cx.command(Command::SettleReport { turn: turn.clone(), item: index as u32 });
                         this.say(ask.clone(), Vec::new(), SendWhen::Now, cx);
                     });
-                    row.end(Button::new(("ask", index), "Le faire").small().on_click(run))
+                    row.end(Button::new(("ask", index), "Do it").small().on_click(run))
                 }
                 (_, Some(repo)) if shows_files => {
                     let target = Target::Changes { repo: repo.clone(), path: item.files.first().cloned() };

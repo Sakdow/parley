@@ -16,13 +16,13 @@ impl SettingsPage {
         let mut rows: Vec<_> =
             workspaces.iter().enumerate().map(|(at, known)| self.workspace(at, known, cx).into_any_element()).collect();
         rows.push(
-            Line::new("Un autre espace", "Un espace regroupe des repos et leurs fils. Chaque fenêtre en montre un.")
-                .control(Button::new("new-workspace", "Nouvel espace").on_click(go::go(go::Target::Workspace(None))))
+            Line::new("Another workspace", "Groups repos and their threads. One per window.")
+                .control(Button::new("new-workspace", "New workspace").on_click(go::go(go::Target::Workspace(None))))
                 .into_any_element(),
         );
         rows.push(
-            Line::new("Dossiers où chercher des repos", "L’app y trouve les repos à te proposer.")
-                .control(Button::new("add-root", "Ajouter un dossier").on_click(add))
+            Line::new("Repo folders", "Where the app finds repos to suggest.")
+                .control(Button::new("add-root", "Add folder").on_click(add))
                 .when(!roots.is_empty(), |line| {
                     line.child(div().row().flex_wrap().gap(px(6.)).children(roots.iter().enumerate().map(
                         |(at, root)| {
@@ -44,7 +44,7 @@ impl SettingsPage {
         let replica = cx.replica();
         let threads = replica.threads.values().filter(|thread| thread.workspace == known.id).count();
         let repos: Vec<_> = known.repos.iter().filter_map(|repo| replica.repos.get(repo)).cloned().collect();
-        let detail = words::join([words::count(repos.len(), "repo"), words::count(threads, "fil")]);
+        let detail = words::join([words::count(repos.len(), "repo"), words::count(threads, "thread")]);
         let id = known.id.clone();
         let rename = {
             let id = id.clone();
@@ -64,15 +64,15 @@ impl SettingsPage {
         let renaming = self.renaming.as_ref().filter(|renaming| renaming.workspace == id);
         let line = match renaming {
             Some(renaming) => {
-                Line::new("", "").child(div().w(px(320.)).child(Field::new(&renaming.input, "Nom de l’espace")))
+                Line::new("", "").child(div().w(px(320.)).child(Field::new(&renaming.input, "Workspace name")))
             }
             None => Line::new(known.name.clone(), detail).control(
                 div()
                     .row()
                     .gap(px(2.))
-                    .child(Button::new(("add-repo", at), "Ajouter un repo").quiet().on_click(add))
-                    .child(Button::icon(("rename", at), Icon::Edit, "Renommer l’espace").on_click(rename))
-                    .child(Button::icon(("remove", at), Icon::Trash, "Supprimer l’espace").on_click(ask)),
+                    .child(Button::new(("add-repo", at), "Add repo").quiet().on_click(add))
+                    .child(Button::icon(("rename", at), Icon::Edit, "Rename workspace").on_click(rename))
+                    .child(Button::icon(("remove", at), Icon::Trash, "Delete workspace").on_click(ask)),
             ),
         };
         let repos = repos.into_iter().enumerate().map(|(index, repo)| {
@@ -95,9 +95,9 @@ impl SettingsPage {
                         .child(words::path(&repo.path)),
                 )
                 .child(
-                    Button::icon(("remove-repo", at * 1_000 + index), Icon::Close, format!("Retirer {}", repo.name))
+                    Button::icon(("remove-repo", at * 1_000 + index), Icon::Close, format!("Remove {}", repo.name))
                         .small()
-                        .tip("Retirer de l’espace. Le dossier reste sur ton disque")
+                        .tip("Remove from the workspace. The folder stays on disk")
                         .on_click(remove),
                 )
         });
@@ -112,22 +112,16 @@ impl SettingsPage {
                 cx.notify();
             });
             let what = match threads {
-                0 => "Cet espace n’a aucun fil.".to_string(),
-                count => format!("{} disparaît avec l’espace.", words::count(count, "fil"))
-                    .replace("fils disparaît", "fils disparaissent"),
+                0 => "No threads.".to_string(),
+                count => format!("Deletes {}.", words::count(count, "thread")),
             };
             line.child(
                 div()
                     .row()
                     .gap(px(8.))
-                    .child(
-                        div()
-                            .fill()
-                            .text_color(c.text_soft)
-                            .child(format!("{what} Les dossiers restent sur ton disque.")),
-                    )
-                    .child(Button::new("keep", "Garder").quiet().on_click(keep))
-                    .child(Button::new("remove-now", "Supprimer").on_click(remove)),
+                    .child(div().fill().text_color(c.text_soft).child(format!("{what} Folders stay on disk.")))
+                    .child(Button::new("keep", "Keep").quiet().on_click(keep))
+                    .child(Button::new("remove-now", "Delete").on_click(remove)),
             )
         })
     }

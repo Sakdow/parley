@@ -72,7 +72,7 @@ use gpui_kit::App;
 pub fn init(look: Look, cx: &mut App) -> anyhow::Result<()> {
     gpui_kit::init(cx);
     code::context::install(cx);
-    gpui_kit::component::set_locale("fr");
+    gpui_kit::component::set_locale("en");
     cx.text_system().add_fonts(assets::fonts())?;
     look.apply(cx);
     Ok(())

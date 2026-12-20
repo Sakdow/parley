@@ -44,7 +44,7 @@ For the window and the engine, a second line gives the kinds of memory:
 
 On Linux, the kernel gives these numbers. A process reads its parts in `/proc/self/smaps`. A part that other processes
 share counts for its share only. A graphics chip in the processor keeps its buffers in the memory of the computer, outside
-these parts. Its driver gives their size in `/proc/self/fdinfo`, and the line « Display » includes it. The engine reads the group of each program that it started in `/sys/fs/cgroup`. On the
+these parts. Its driver gives their size in `/proc/self/fdinfo`, and the line "Display" includes it. The engine reads the group of each program that it started in `/sys/fs/cgroup`. On the
 other systems, the part shows less.
 
 The window and the engine also check their memory each minute. If a process stays over its limit, or if it rises

@@ -6,7 +6,7 @@ use core_logic::{
 use protocol::*;
 use std::time::Duration;
 
-const ANSWER: &str = "Je regarde le fichier, puis je réponds.\n\nLe node lit maintenant **toutes les parties** de la page. Il enlève l’en-tête de chacune, puis le texte que deux voisines ont en commun.\n\n- Les pages courtes ne changent pas.\n- Une page de 40 parties demande une seule requête SQL.\n\nIl reste les tests d’intégration. Ils démarrent un Postgres dans Docker.";
+const ANSWER: &str = "I’ll read the file, then answer.\n\nThe node now reads **all the parts** of the page. It strips the header of each one, then the text that two neighbors share.\n\n- Short pages do not change.\n- A page of 40 parts takes a single SQL query.\n\nThe integration tests remain. They start a Postgres in Docker.";
 
 pub fn end(thread: &ThreadId, stopped: bool) -> Fact {
     let usage = Usage { input: 1_200, output: 640, cache_read: 41_000, cache_write: 900 };
@@ -73,8 +73,8 @@ impl Demo {
         };
         let line = report.line;
         let cure = ProposeFix {
-            cause: "La fonction lit la valeur avant de vérifier qu’elle existe.".into(),
-            change: "Vérifier la valeur, puis rendre une liste vide.".into(),
+            cause: "The function reads the value before it checks that it exists.".into(),
+            change: "Check the value, then return an empty list.".into(),
             diff: format!(
                 "--- a/{file}\n+++ b/{file}\n@@ -{line},2 +{line},2 @@\n-    let found = items[at];\n+    let Some(found) = items.get(at) else {{ return Vec::new() }};\n     found.rows()\n",
                 file = report.file

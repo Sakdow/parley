@@ -1,4 +1,4 @@
-//! The states of « Mise en route »: a new computer, a ready one, the toast at start and the first start.
+//! The states of “Setup”: a new computer, a ready one, the toast at start and the first start.
 
 use super::{Page, Screen};
 use demo::Demo;

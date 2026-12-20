@@ -330,7 +330,7 @@ pub struct QueuedMessage {
 }
 
 impl QueuedMessage {
-    /// `lead` says when it leaves, such as « Puis : ».
+    /// `lead` says when it leaves, such as "Then:".
     pub fn new(id: impl Into<ElementId>, lead: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
         Self { id: id.into(), lead: lead.into(), text: text.into(), editor: None, hint: None, actions: Vec::new() }
     }

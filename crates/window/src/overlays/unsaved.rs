@@ -59,8 +59,8 @@ impl UnsavedView {
 
     fn title(&self) -> String {
         match self.files.as_slice() {
-            [(file, _)] => format!("{} n’est pas enregistré", words::file_name(file.path())),
-            files => format!("{} fichiers ne sont pas enregistrés", files.len()),
+            [(file, _)] => format!("{} not saved", words::file_name(file.path())),
+            files => format!("{} files not saved", files.len()),
         }
     }
 
@@ -93,7 +93,7 @@ impl UnsavedView {
 fn reason(refusal: &Refusal) -> String {
     let (advice, detail) = words::refusal(refusal);
     match refusal.code {
-        RefusalCode::Changed => "A changé sur le disque, ouvre-le pour choisir".into(),
+        RefusalCode::Changed => "Changed on disk. Open it to choose.".into(),
         _ if detail.is_empty() => advice.into(),
         _ => detail,
     }
@@ -131,7 +131,7 @@ impl Render for UnsavedView {
                     .px(px(16.))
                     .pt(px(14.))
                     .child(div().type_title().child(self.title()))
-                    .child(div().text_color(c.text_soft).child("Sans enregistrement, ce que tu as écrit disparaît.")),
+                    .child(div().text_color(c.text_soft).child("Unsaved changes are lost.")),
             )
             .child(
                 div()
@@ -148,18 +148,16 @@ impl Render for UnsavedView {
                     .row()
                     .gap(px(8.))
                     .p(px(12.))
-                    .child(
-                        Button::new("leave", "Quitter sans enregistrer").quiet().on_click(|_, _, cx| shell::leave(cx)),
-                    )
+                    .child(Button::new("leave", "Quit without saving").quiet().on_click(|_, _, cx| shell::leave(cx)))
                     .child(div().fill())
                     .child(
-                        Button::new("stay", "Annuler")
+                        Button::new("stay", "Cancel")
                             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(DismissEvent))),
                     )
                     .child(
-                        Button::new("save-all", "Enregistrer et quitter")
+                        Button::new("save-all", "Save and quit")
                             .primary()
-                            .key("Entrée")
+                            .key("Enter")
                             .busy(self.is_saving)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save(cx))),
                     ),

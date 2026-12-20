@@ -48,12 +48,12 @@ fn a_missing_server_installs_then_works() {
     assert!(label(&mut stage, "server").contains("typescript-language-server"));
     stage.click("server-install");
     stage.wait(ANSWER);
-    assert!(label(&mut stage, "server").starts_with("Installation"), "{}", label(&mut stage, "server"));
+    assert!(label(&mut stage, "server").starts_with("Installing"), "{}", label(&mut stage, "server"));
 
     stage.wait(Duration::from_millis(1_300));
     assert!(!is_there(&mut stage, "server"), "a server that loads needs nothing from the user");
     stage.wait(LOAD);
-    assert!(label(&mut stage, "server-work").contains("43 %"));
+    assert!(label(&mut stage, "server-work").contains("43%"));
 
     stage.wait(Duration::from_millis(1_500));
     assert!(!is_there(&mut stage, "server-work") && !is_there(&mut stage, "server"));
@@ -76,7 +76,7 @@ fn a_server_of_the_system_gives_its_command() {
     assert_eq!(clipboard(&mut stage), "npm install typescript-language-server");
     stage.click("server-look");
     stage.wait(ANSWER);
-    assert!(label(&mut stage, "server").contains("toujours introuvable"));
+    assert!(label(&mut stage, "server").contains("still not found"));
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn a_thread_says_that_claude_is_missing_until_it_is_there() {
     let mut demo = Demo::new();
     demo.claude = health(None);
     let mut stage = scene(demo, Page::Thread("th_bug".into()));
-    assert!(label(&mut stage, "claude-need").contains("introuvable"));
+    assert!(label(&mut stage, "claude-need").contains("not found"));
     stage.click("claude-command");
     assert!(clipboard(&mut stage).contains("install"));
 
@@ -163,7 +163,7 @@ fn a_server_that_is_down_starts_again_with_the_next_message() {
     dispatch(&mut stage, Open(Overlay::Tray));
     let at = (0..12_usize)
         .find(|at| {
-            stage.find(("broken", *at)).is_some_and(|row| row.label().is_some_and(|l| l.contains("démarre pas")))
+            stage.find(("broken", *at)).is_some_and(|row| row.label().is_some_and(|l| l.contains("Failed to start")))
         })
         .expect("a server that does not start");
     stage.click(("reload", at));
@@ -191,5 +191,5 @@ fn a_reload_that_fails_says_why() {
     let mut stage = open("tray-reload-failed");
     let at = reload(&mut stage);
     assert!(is_there(&mut stage, ("reload", at)));
-    assert!(label(&mut stage, ("broken", at)).contains("ne s’arrête pas"));
+    assert!(label(&mut stage, ("broken", at)).contains("does not stop"));
 }

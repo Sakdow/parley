@@ -46,7 +46,7 @@ Parley updates itself. You have nothing to do.
 
 - Every 6 hours, the app looks for a new release. It downloads it in the background and checks its SHA-256.
 - The new version opens at the next launch. When you close the last window, Parley stops after 30 seconds.
-- **Réglages > À propos** shows your version, and the version that waits for the next launch.
+- **Settings > About** shows your version, and the version that waits for the next launch.
 
 If the repository is private, the app needs a GitHub token to see the releases. It asks the GitHub CLI for it, so log in
 once:
@@ -103,7 +103,7 @@ Parley Dev has its own mark and its own entry in the dock. It uses your real thr
 works on them:
 
 - The app that you open last takes the data. The other app ends its turns that run, then stops.
-- The windows of the other app say which app took the data. Click « Reprendre ici » to take it back.
+- The windows of the other app say which app took the data. Click "Take over here" to take it back.
 - When you close one app, the other one takes the data back by itself.
 
 The two apps can be two versions. A new build keeps the fields and the settings that it does not know, and the CI checks

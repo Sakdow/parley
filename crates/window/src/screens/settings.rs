@@ -22,6 +22,16 @@ pub fn all() -> Vec<Screen> {
         screen("settings-engine", || Page::Settings(Section::Engine), |stage| stage.wait(ANSWER)),
         screen("settings-memory", || Page::Settings(Section::Memory), |stage| stage.wait(ANSWER)),
         screen("settings-about", || Page::Settings(Section::About), |_| {}),
+        screen("update", || Page::Thread("th_bug".into()), ready),
+        screen(
+            "update-later",
+            || Page::Thread("th_bug".into()),
+            |stage| {
+                ready(stage);
+                stage.click("update-later");
+                stage.wait(ANSWER);
+            },
+        ),
         screen(
             "settings-about-dev",
             || Page::Settings(Section::About),
@@ -45,4 +55,10 @@ fn large_text() -> Demo {
     let settings = protocol::Settings { text_size: 1.16, ..super::settings_of(&mut demo) };
     demo.put(protocol::Change::Settings(settings.into()));
     demo
+}
+
+/// The engine put a new version beside this one.
+fn ready(stage: &mut Stage) {
+    stage.update(|cx| crate::update::entity(cx).update(cx, |update, cx| update.pretend("2026.12.20.8", cx)));
+    stage.wait(ANSWER);
 }

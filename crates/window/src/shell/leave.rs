@@ -1,7 +1,11 @@
 //! The end of a window and of the app. A text that is not saved goes only if the user says so.
 
 use super::Shell;
-use crate::{go::*, panel::code::Drafts};
+use crate::{
+    go::*,
+    panel::code::Drafts,
+    update::{self, Restart},
+};
 use ui::prelude::*;
 
 impl Shell {
@@ -28,6 +32,12 @@ impl Shell {
 
     pub(super) fn quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
         if self.may_quit(window, cx) {
+            leave(cx);
+        }
+    }
+
+    pub(super) fn restart(&mut self, _: &Restart, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_quit(window, cx) && update::open_new() {
             leave(cx);
         }
     }

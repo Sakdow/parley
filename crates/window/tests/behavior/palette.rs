@@ -63,7 +63,7 @@ fn the_arrows_choose_and_escape_changes_nothing() {
 fn a_thread_opens_by_its_title() {
     let mut stage = open("palette");
     write(&mut stage, "readme");
-    assert!(selected(&mut stage).starts_with("README du node"));
+    assert!(selected(&mut stage).starts_with("README for the node"));
     stage.press("enter");
     stage.wait(ANSWER);
     let seen = replica(&mut stage, |replica| replica.open.contains_key(&"th_readme".into()));
@@ -74,7 +74,7 @@ fn a_thread_opens_by_its_title() {
 fn a_text_in_the_files_has_its_line_and_its_options() {
     let mut stage = open("palette-text");
     let all = rows(&mut stage);
-    assert!(all.len() > 3 && all.iter().all(|row| row.starts_with("Ligne ")), "{all:?}");
+    assert!(all.len() > 3 && all.iter().all(|row| row.starts_with("Line ")), "{all:?}");
     stage.click("case");
     stage.press("ctrl-a");
     write(&mut stage, "CLIENT");

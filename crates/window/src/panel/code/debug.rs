@@ -125,8 +125,8 @@ impl Debugger {
         let stopped = state.stopped.is_some();
         let (tone, text) = match (&state.stopped, state.running) {
             (Some(reason), _) => (Tone::Text, words_of(reason)),
-            (None, true) => (Tone::Good, "Le programme tourne"),
-            (None, false) => (Tone::Faint, "Le programme est terminé"),
+            (None, true) => (Tone::Good, "Running"),
+            (None, false) => (Tone::Faint, "Program exited"),
         };
         let button = |id: &'static str, glyph, name: &'static str, key: &'static str, action: DebugAction, on: bool| {
             let act = cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -136,9 +136,9 @@ impl Debugger {
         };
         let alive = stopped || state.running;
         let go = if stopped || !alive {
-            button("debug-go", Icon::Play, "Continuer", "F5", DebugAction::Continue, stopped)
+            button("debug-go", Icon::Play, "Continue", "F5", DebugAction::Continue, stopped)
         } else {
-            button("debug-go", Icon::Pause, "Mettre en pause", "F6", DebugAction::Pause, true)
+            button("debug-go", Icon::Pause, "Pause", "F6", DebugAction::Pause, true)
         };
         div()
             .row()
@@ -149,17 +149,10 @@ impl Debugger {
             .border_b_1()
             .border_color(c.line)
             .child(go)
-            .child(button("debug-over", Icon::StepOver, "Ligne suivante", "F10", DebugAction::StepOver, stopped))
-            .child(button("debug-in", Icon::StepIn, "Entrer dans la fonction", "F11", DebugAction::StepIn, stopped))
-            .child(button(
-                "debug-out",
-                Icon::StepOut,
-                "Sortir de la fonction",
-                "Maj F11",
-                DebugAction::StepOut,
-                stopped,
-            ))
-            .child(button("debug-stop", Icon::Stop, "Arrêter", "Maj F5", DebugAction::Stop, alive))
+            .child(button("debug-over", Icon::StepOver, "Step over", "F10", DebugAction::StepOver, stopped))
+            .child(button("debug-in", Icon::StepIn, "Step into", "F11", DebugAction::StepIn, stopped))
+            .child(button("debug-out", Icon::StepOut, "Step out", "Shift F11", DebugAction::StepOut, stopped))
+            .child(button("debug-stop", Icon::Stop, "Stop", "Shift F5", DebugAction::Stop, alive))
             .child(div().w(px(6.)))
             .child(Dot::new(tone))
             .child(div().pl(px(6.)).type_small().text_color(c.text_soft).truncate().child(text))
@@ -229,10 +222,10 @@ impl Debugger {
             .pr(px(8.))
             .rounded(px(size::RADIUS))
             .type_code()
-            .tooltip(tip(format!("{} : {}", variable.name, variable.kind)))
+            .tooltip(tip(format!("{}: {}", variable.name, variable.kind)))
             .when(children > 0, |el| {
                 el.role(accesskit::Role::Button)
-                    .aria_label(format!("Ouvrir {name}"))
+                    .aria_label(format!("Expand {name}"))
                     .tab_index(0)
                     .cursor_pointer()
                     .hover(move |s| s.bg(c.hover))
@@ -248,11 +241,11 @@ impl Debugger {
 
 fn words_of(reason: &str) -> &'static str {
     match reason {
-        "breakpoint" => "Arrêté sur un point d’arrêt",
-        "step" => "Arrêté après un pas",
-        "exception" => "Arrêté sur une erreur",
-        "pause" => "En pause",
-        _ => "Arrêté",
+        "breakpoint" => "Stopped at breakpoint",
+        "step" => "Stopped after step",
+        "exception" => "Stopped on exception",
+        "pause" => "Paused",
+        _ => "Stopped",
     }
 }
 
@@ -279,12 +272,15 @@ impl Render for Debugger {
                 .flex_1()
                 .min_h_0()
                 .child(
-                    column("frames").flex_none().w(px(220.)).border_r_1().border_color(c.line).map(|el| {
-                        if frames.is_empty() { el.child(quiet("Aucune fonction")) } else { el.children(frames) }
-                    }),
+                    column("frames")
+                        .flex_none()
+                        .w(px(220.))
+                        .border_r_1()
+                        .border_color(c.line)
+                        .map(|el| if frames.is_empty() { el.child(quiet("No frames")) } else { el.children(frames) }),
                 )
                 .child(column("variables").fill().map(|el| {
-                    if variables.is_empty() { el.child(quiet("Aucune variable")) } else { el.children(variables) }
+                    if variables.is_empty() { el.child(quiet("No variables")) } else { el.children(variables) }
                 }))
                 .child(
                     column("debug-output")

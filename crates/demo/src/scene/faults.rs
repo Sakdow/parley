@@ -66,8 +66,8 @@ pub fn fill(demo: &mut Demo) {
         )
     };
     let cure = Cure {
-        cause: "Le repo n’a pas encore de commit. Le diff demande `HEAD`, qui n’existe pas.".into(),
-        change: "Comparer avec l’arbre vide quand le repo n’a aucun commit.".into(),
+        cause: "The repo has no commit yet. The diff asks for `HEAD`, which does not exist.".into(),
+        change: "Diff against the empty tree when the repo has no commit.".into(),
         diff: CURE.into(),
         test: "a_repository_without_a_commit_has_a_diff".into(),
         sure: Sure::Proven,
@@ -87,8 +87,8 @@ pub fn fill(demo: &mut Demo) {
         )
     };
     let cure = Cure {
-        cause: "Le hook attend la fin de l’écriture sur le disque avant de répondre.".into(),
-        change: "Répondre d’abord, puis écrire.".into(),
+        cause: "The hook waits for the disk write to end before it answers.".into(),
+        change: "Answer first, then write.".into(),
         diff: "--- a/crates/link/src/bridge.rs\n+++ b/crates/link/src/bridge.rs\n@@ -72,4 +72,4 @@ pub fn call(input: &Input) -> Result<Answer> {\n     let answer = decide(input)?;\n-    store.write(&answer)?;\n     socket.send(&answer)?;\n+    store.write(&answer)?;\n     Ok(answer)\n".into(),
         test: "a_hook_answers_before_the_write".into(),
         sure: Sure::Likely,
@@ -156,9 +156,9 @@ fn sorted(demo: &mut Demo) {
             3 * HOUR,
         )
     };
-    let cause = "Le dossier du dépôt « pages » n’existe plus. Il a sans doute été déplacé ou renommé.";
-    let advice = "Ouvre le fil « Pagination de la recherche » et choisis le nouveau dossier du dépôt.";
-    let moved_verdict = verdict(false, "Dossier déplacé", cause, advice, moved.at);
+    let cause = "The folder of the “pages” repo no longer exists. It was probably moved or renamed.";
+    let advice = "Open the “Search pagination” thread and pick the new folder of the repo.";
+    let moved_verdict = verdict(false, "Moved folder", cause, advice, moved.at);
     demo.put(Change::Fault(Fault {
         id: moved.id(),
         count: 2,
@@ -227,7 +227,7 @@ fn maintain(demo: &mut Demo) {
         kind: ThreadKind::Maintain,
         mode: Mode::Auto,
         workspace: "ws_perso".into(),
-        title: "Erreurs de l’app".into(),
+        title: "App errors".into(),
         subjects: vec![Subject::Repo { repo: "repo_app".into() }],
         id: "th_maintain".into(),
         model: None,

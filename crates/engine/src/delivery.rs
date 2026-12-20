@@ -350,9 +350,9 @@ mod tests {
             settled,
         };
         let report = vec![
-            item(ReportKind::Done, "La recherche lit le texte entier", false),
-            item(ReportKind::NotDone, "Les tests", false),
-            item(ReportKind::NotDone, "Déjà vu", true),
+            item(ReportKind::Done, "Search reads the whole text", false),
+            item(ReportKind::NotDone, "Tests", false),
+            item(ReportKind::NotDone, "Seen before", true),
         ];
         let turns = [Turn { report, ..fixtures::turn("t", &thread, 0) }];
         let body = |turns: &[Turn]| {
@@ -364,7 +364,7 @@ mod tests {
                 .with("branch", "");
             prompts::template::render(prompts::PULL_BODY.text, &values).unwrap()
         };
-        assert_eq!(body(&turns), "- La recherche lit le texte entier\n\nReste à faire\n\n- Les tests");
+        assert_eq!(body(&turns), "- Search reads the whole text\n\nNot done yet\n\n- Tests");
         assert_eq!(body(&[]), "");
     }
 }

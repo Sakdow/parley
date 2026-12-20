@@ -53,101 +53,101 @@ macro_rules! keys {
 pub const ALL: &[Group] = &[
     Group {
         context: None,
-        title: "Partout",
+        title: "Global",
         keys: keys![
-            "search.all" "secondary-k" FindAll, "Chercher partout";
-            "search.file" "secondary-p" FindFile, "Aller à un fichier";
-            "search.text" "secondary-shift-f" FindText, "Chercher dans les fichiers";
-            "thread.new" "secondary-n" NewThread, "Nouveau fil";
-            "window.new" "secondary-shift-n" NewWindow, "Nouvelle fenêtre";
-            "window.close" "secondary-w" CloseWindow, "Fermer la fenêtre";
-            "message.write" "secondary-i" FocusMessage, "Écrire un message";
-            "message.attach" "secondary-l" AddSelection, "Joindre la sélection";
-            "context.show" "secondary-j" ToggleTray, "Voir ce que Claude sait";
-            "question.next" "secondary-." NextDecision, "Aller à la question suivante";
-            "detail.next" "secondary-o" NextDetail, "Changer le niveau de détail";
-            "review.open" "secondary-shift-r" OpenReviews, "Ouvrir les reviews";
-            "code.open" "secondary-e" OpenCode, "Ouvrir le code du workspace";
-            "review.launch" "secondary-r" LaunchReview, "Lancer une review";
-            "sidebar.toggle" "secondary-b" ToggleSidebar, "Masquer ou montrer les fils";
-            "panel.toggle" "secondary-shift-b" TogglePanel, "Masquer ou montrer le panneau";
-            "thread.fold" "secondary-shift-m" ToggleThread, "Replier ou montrer le fil";
-            "settings.open" "secondary-," OpenSettings, "Ouvrir les réglages";
-            "page.back" "alt-left" Back, "Revenir en arrière";
-            "overlay.close" "escape" Close, "Fermer ce qui est ouvert";
-            "frames.toggle" "secondary-shift-p" ToggleFrames, "Mesurer la vitesse du dessin";
-            "app.quit" "secondary-q" Quit, "Quitter";
+            "search.all" "secondary-k" FindAll, "Search everything";
+            "search.file" "secondary-p" FindFile, "Go to file";
+            "search.text" "secondary-shift-f" FindText, "Search in files";
+            "thread.new" "secondary-n" NewThread, "New thread";
+            "window.new" "secondary-shift-n" NewWindow, "New window";
+            "window.close" "secondary-w" CloseWindow, "Close window";
+            "message.write" "secondary-i" FocusMessage, "Write a message";
+            "message.attach" "secondary-l" AddSelection, "Attach selection";
+            "context.show" "secondary-j" ToggleTray, "Show Claude’s context";
+            "question.next" "secondary-." NextDecision, "Next question";
+            "detail.next" "secondary-o" NextDetail, "Change detail level";
+            "review.open" "secondary-shift-r" OpenReviews, "Open reviews";
+            "code.open" "secondary-e" OpenCode, "Open workspace code";
+            "review.launch" "secondary-r" LaunchReview, "Start review";
+            "sidebar.toggle" "secondary-b" ToggleSidebar, "Toggle threads";
+            "panel.toggle" "secondary-shift-b" TogglePanel, "Toggle panel";
+            "thread.fold" "secondary-shift-m" ToggleThread, "Toggle thread";
+            "settings.open" "secondary-," OpenSettings, "Open settings";
+            "page.back" "alt-left" Back, "Go back";
+            "overlay.close" "escape" Close, "Close what’s open";
+            "frames.toggle" "secondary-shift-p" ToggleFrames, "Measure render speed";
+            "app.quit" "secondary-q" Quit, "Quit";
         ],
     },
     Group {
         context: Some(code::CONTEXT),
-        title: "Dans le code",
+        title: "Code",
         keys: keys![
-            "file.save" "secondary-s" code::Save, "Enregistrer";
-            "code.definition" "f12" code::Definition, "Aller à la définition";
-            "code.references" "shift-f12" code::References, "Trouver les références";
-            "code.about" "alt-f12" code::About, "Voir la documentation";
-            "code.rename" "f2" code::Rename, "Renommer";
-            "code.fixes" "alt-enter" code::Fixes, "Voir les corrections";
-            "file.line" "secondary-g" code::GoLine, "Aller à une ligne";
-            "problem.next" "f8" code::NextProblem, "Problème suivant";
-            "problem.previous" "shift-f8" code::PreviousProblem, "Problème précédent";
-            "test.run" "secondary-shift-t" code::RunTest, "Lancer le test";
-            "debug.breakpoint" "f9" code::Breakpoint, "Poser un point d’arrêt";
-            "debug.start" "f5" code::DebugGo, "Déboguer ou continuer";
-            "debug.pause" "f6" code::DebugPause, "Mettre en pause";
-            "debug.over" "f10" code::DebugOver, "Avancer d’une ligne";
-            "debug.into" "f11" code::DebugIn, "Entrer dans la fonction";
-            "debug.out" "shift-f11" code::DebugOut, "Sortir de la fonction";
-            "debug.stop" "shift-f5" code::DebugStop, "Arrêter le débogage";
-            "code.forward" "alt-right" code::Forward, "Revenir en avant";
-            "terminal.toggle" "ctrl-`" code::ToggleTerminal, "Montrer le terminal";
+            "file.save" "secondary-s" code::Save, "Save";
+            "code.definition" "f12" code::Definition, "Go to definition";
+            "code.references" "shift-f12" code::References, "Find references";
+            "code.about" "alt-f12" code::About, "Show docs";
+            "code.rename" "f2" code::Rename, "Rename";
+            "code.fixes" "alt-enter" code::Fixes, "Show fixes";
+            "file.line" "secondary-g" code::GoLine, "Go to line";
+            "problem.next" "f8" code::NextProblem, "Next problem";
+            "problem.previous" "shift-f8" code::PreviousProblem, "Previous problem";
+            "test.run" "secondary-shift-t" code::RunTest, "Run test";
+            "debug.breakpoint" "f9" code::Breakpoint, "Set breakpoint";
+            "debug.start" "f5" code::DebugGo, "Debug or continue";
+            "debug.pause" "f6" code::DebugPause, "Pause";
+            "debug.over" "f10" code::DebugOver, "Step over";
+            "debug.into" "f11" code::DebugIn, "Step into";
+            "debug.out" "shift-f11" code::DebugOut, "Step out";
+            "debug.stop" "shift-f5" code::DebugStop, "Stop debugging";
+            "code.forward" "alt-right" code::Forward, "Go forward";
+            "terminal.toggle" "ctrl-`" code::ToggleTerminal, "Toggle terminal";
         ],
     },
     Group {
         context: Some(files::CONTEXT),
-        title: "Dans les fichiers",
+        title: "Files",
         keys: keys![
-            "entry.file" "alt-n" files::NewFile, "Nouveau fichier";
-            "entry.folder" "alt-shift-n" files::NewFolder, "Nouveau dossier";
-            "entry.rename" "f2" files::Rename, "Renommer un fichier ou un dossier";
-            "entry.remove" "delete" / "cmd-backspace" files::Remove, "Mettre à la corbeille";
-            "entry.menu" "shift-f10" files::OpenMenu, "Ouvrir le menu";
+            "entry.file" "alt-n" files::NewFile, "New file";
+            "entry.folder" "alt-shift-n" files::NewFolder, "New folder";
+            "entry.rename" "f2" files::Rename, "Rename file or folder";
+            "entry.remove" "delete" / "cmd-backspace" files::Remove, "Move to trash";
+            "entry.menu" "shift-f10" files::OpenMenu, "Open menu";
         ],
     },
     Group {
         context: Some(find::CONTEXT),
-        title: "Dans un fil",
+        title: "Thread",
         keys: keys![
-            "thread.find" "secondary-f" find::FindInThread, "Chercher dans le fil";
+            "thread.find" "secondary-f" find::FindInThread, "Find in thread";
         ],
     },
     Group {
         context: Some(composer::TEXT),
-        title: "Dans la zone de message",
+        title: "Message box",
         keys: keys![
-            "message.recall" "up" composer::RecallMessage, "Reprendre le dernier message";
+            "message.recall" "up" composer::RecallMessage, "Recall last message";
         ],
     },
     Group {
         context: Some(message::CONTEXT),
-        title: "Dans le menu d’un message",
+        title: "Message menu",
         keys: keys![
-            "message.edit" "e" message::EditMessage, "Modifier et relancer";
-            "message.resume" "r" message::ResumeHere, "Reprendre d’ici";
-            "message.branch" "n" message::BranchHere, "Nouveau fil d’ici";
+            "message.edit" "e" message::EditMessage, "Edit and rerun";
+            "message.resume" "r" message::ResumeHere, "Resume from here";
+            "message.branch" "n" message::BranchHere, "New thread from here";
         ],
     },
     Group {
         context: Some(terminal::CONTEXT),
-        title: "Dans le terminal",
+        title: "Terminal",
         keys: keys![
-            "terminal.copy" "ctrl-shift-c" / "cmd-c" terminal::Copy, "Copier";
-            "terminal.paste" "ctrl-shift-v" / "cmd-v" terminal::Paste, "Coller";
-            "terminal.older" "shift-pageup" terminal::PageOlder, "Page précédente";
-            "terminal.newer" "shift-pagedown" terminal::PageNewer, "Page suivante";
-            "terminal.oldest" "shift-home" terminal::Oldest, "Aller au début";
-            "terminal.newest" "shift-end" terminal::Newest, "Aller à la fin";
+            "terminal.copy" "ctrl-shift-c" / "cmd-c" terminal::Copy, "Copy";
+            "terminal.paste" "ctrl-shift-v" / "cmd-v" terminal::Paste, "Paste";
+            "terminal.older" "shift-pageup" terminal::PageOlder, "Previous page";
+            "terminal.newer" "shift-pagedown" terminal::PageNewer, "Next page";
+            "terminal.oldest" "shift-home" terminal::Oldest, "Go to top";
+            "terminal.newest" "shift-end" terminal::Newest, "Go to bottom";
         ],
     },
 ];

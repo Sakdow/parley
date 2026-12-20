@@ -19,7 +19,7 @@ pub const CONTEXT: &str = "MessageMenu";
 
 /// The lines of the text area of a message that changes.
 const ROWS: (usize, usize) = (2, 12);
-const BUSY: &str = "Arrête d’abord le travail de Claude";
+const BUSY: &str = "Stop Claude first";
 
 /// What replaces a message, or shows under it, after a choice in its menu.
 pub(super) enum Back {
@@ -64,20 +64,20 @@ fn busy(open: &OpenThread) -> bool {
     open.turns.values().any(|turn| turn.state.is_open() && turn.state != TurnState::Queued)
 }
 
-/// « les 3 messages qui suivent », « le message qui suit ».
+/// "the next 3 messages", "the next message".
 fn following(count: usize) -> String {
-    if count == 1 { "le message qui suit".into() } else { format!("les {count} messages qui suivent") }
+    if count == 1 { "the next message".into() } else { format!("the next {count} messages") }
 }
 
 fn gone(count: usize) -> &'static str {
-    if count == 1 { "Il disparaît du fil." } else { "Ils disparaissent du fil." }
+    if count == 1 { "It leaves the thread." } else { "They leave the thread." }
 }
 
-/// The label of the switch that puts the files back. `when` is « avant » or « après » the message.
+/// The label of the switch that puts the files back. `when` is "before" or "after" the message.
 fn put_back(count: usize, when: &str) -> String {
     match count {
-        1 => format!("Remettre aussi le fichier comme {when} ce message"),
-        _ => format!("Remettre aussi les {count} fichiers comme {when} ce message"),
+        1 => format!("Also restore the file to {when} this message"),
+        _ => format!("Also restore the {count} files to {when} this message"),
     }
 }
 
@@ -87,9 +87,7 @@ impl ThreadView {
         let toggle = cx.listener(move |this, _: &ClickEvent, window, cx| this.open_menu(at, None, window, cx));
         div()
             .relative()
-            .child(
-                Button::icon(("message-menu", at as usize), Icon::More, "Actions du message").small().on_click(toggle),
-            )
+            .child(Button::icon(("message-menu", at as usize), Icon::More, "Message actions").small().on_click(toggle))
             .when(opened, |el| {
                 let close = cx.listener(|this, _: &(), window, cx| this.close_menu(window, cx));
                 let close = move |window: &mut Window, cx: &mut App| close(&(), window, cx);
@@ -184,24 +182,24 @@ impl ThreadView {
         let Some(turn) = turn else { return menu };
         if turn.origin == Origin::You {
             menu = menu
-                .item("Modifier et relancer", act(Choice::Edit))
+                .item("Edit and rerun", act(Choice::Edit))
                 .icon(Icon::Edit)
                 .key(keys::of::<EditMessage>(cx))
-                .detail(detail("Le nouveau texte remplace celui-ci".into()))
+                .detail(detail("New text replaces this one".into()))
                 .disabled(is_busy);
             if has_later {
                 menu = menu
-                    .item("Reprendre d’ici", act(Choice::Resume))
+                    .item("Resume from here", act(Choice::Resume))
                     .icon(Icon::Restore)
                     .key(keys::of::<ResumeHere>(cx))
-                    .detail(detail(format!("Claude oublie {}", following(later.messages))))
+                    .detail(detail(format!("Claude forgets {}", following(later.messages))))
                     .disabled(is_busy);
             }
             menu = menu
-                .item("Nouveau fil d’ici", act(Choice::Branch))
+                .item("New thread from here", act(Choice::Branch))
                 .icon(Icon::Branch)
                 .key(keys::of::<BranchHere>(cx))
-                .detail(detail("Ce fil reste tel quel".into()))
+                .detail(detail("This thread stays as is".into()))
                 .disabled(is_busy);
         }
         if let Some(checkpoint) = turn.checkpoint {
@@ -211,9 +209,9 @@ impl ThreadView {
                 let _ = this.update(cx, |this, cx| this.close_menu(window, cx));
             };
             menu = menu
-                .item("Remettre les fichiers seuls", restore)
+                .item("Restore files only", restore)
                 .icon(Icon::Changes)
-                .detail(detail("Comme avant ce message".into()))
+                .detail(detail("As before this message".into()))
                 .disabled(is_busy)
                 .apart();
         }
@@ -343,16 +341,16 @@ impl ThreadView {
         let later = open.map(|open| rest(open, at + 1)).unwrap_or_default();
         let is_busy = open.is_some_and(busy);
         let empty = input.read(cx).value().trim().is_empty();
-        let forgets = (later.messages > 0).then(|| format!("Claude oublie {}.", following(later.messages)));
+        let forgets = (later.messages > 0).then(|| format!("Claude forgets {}.", following(later.messages)));
         let cancel = cx.listener(|this, _: &ClickEvent, window, cx| this.close_back(window, cx));
         let send = cx.listener(|this, _: &ClickEvent, window, cx| this.send_edit(window, cx));
-        let label = put_back(changed.files, "avant");
+        let label = put_back(changed.files, "before");
         let element = Self::back_frame(cx)
             .id(("edit-message", at as usize))
             .test_support()
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.edit_keys(event, window, cx)))
             .bg(c.raised)
-            .child(text_area(input, "Message modifié"))
+            .child(text_area(input, "Edited message"))
             .children(forgets.map(|text| div().type_small().text_color(c.text_faint).child(text)))
             .when(changed.files > 0, |el| el.child(self.files_switch(label, *files, cx)))
             .child(
@@ -361,9 +359,9 @@ impl ThreadView {
                     .flex_wrap()
                     .justify_end()
                     .gap(px(6.))
-                    .child(Button::new("edit-cancel", "Annuler").small().quiet().on_click(cancel))
+                    .child(Button::new("edit-cancel", "Cancel").small().quiet().on_click(cancel))
                     .child(
-                        Button::new("edit-send", "Relancer")
+                        Button::new("edit-send", "Rerun")
                             .small()
                             .primary()
                             .disabled(empty || is_busy)
@@ -384,7 +382,7 @@ impl ThreadView {
         let open = cx.replica().open.get(&self.id);
         let later = open.map(|open| rest(open, at + 1)).unwrap_or_default();
         let is_busy = open.is_some_and(busy);
-        let forgets = format!("Claude oublie {}. {}", following(later.messages), gone(later.messages));
+        let forgets = format!("Claude forgets {}. {}", following(later.messages), gone(later.messages));
         let resume = cx.listener(move |this, _: &ClickEvent, window, cx| this.rewind(at, files, None, window, cx));
         let cancel = cx.listener(|this, _: &ClickEvent, window, cx| this.close_back(window, cx));
         let keys = cx.listener(move |this, event: &KeyDownEvent, window, cx| {
@@ -393,7 +391,7 @@ impl ThreadView {
                 this.rewind(at, files, None, window, cx);
             }
         });
-        let label = put_back(later.files, "après");
+        let label = put_back(later.files, "after");
         let element = Self::back_frame(cx)
             .id(("resume-card", at as usize))
             .test_support()
@@ -409,9 +407,9 @@ impl ThreadView {
                     .flex_wrap()
                     .justify_end()
                     .gap(px(6.))
-                    .child(Button::new("resume-cancel", "Annuler").small().quiet().on_click(cancel))
+                    .child(Button::new("resume-cancel", "Cancel").small().quiet().on_click(cancel))
                     .child(
-                        Button::new("resume-here", "Reprendre d’ici")
+                        Button::new("resume-here", "Resume from here")
                             .small()
                             .primary()
                             .disabled(is_busy)
@@ -430,8 +428,8 @@ impl ThreadView {
         let c = *cx.colors();
         let title = cx.replica().threads.get(&from.thread).map(|thread| thread.title.clone());
         let head = match &title {
-            Some(title) => format!("Suite de « {title} »"),
-            None => "Suite d’un fil fermé".into(),
+            Some(title) => format!("Continues “{title}”"),
+            None => "Continues a closed thread".into(),
         };
         div()
             .col()
@@ -446,7 +444,7 @@ impl ThreadView {
                     .child(div().fill().min_w_0().truncate().child(head))
                     .when(title.is_some(), |el| {
                         el.child(
-                            Button::new("branched-from", "Ouvrir")
+                            Button::new("branched-from", "Open")
                                 .small()
                                 .quiet()
                                 .on_click(go::go(Target::Thread(from.thread))),
@@ -458,7 +456,7 @@ impl ThreadView {
                     .pl(px(size::ICON_SMALL + 8.))
                     .type_small()
                     .text_color(c.text_faint)
-                    .child("Claude se souvient de la conversation jusqu’au message choisi, pas de la suite."),
+                    .child("Claude remembers the conversation up to the chosen message, not after."),
             )
             .into_any_element()
     }
@@ -497,10 +495,10 @@ mod tests {
 
     #[test]
     fn the_counts_read_well() {
-        assert_eq!(following(1), "le message qui suit");
-        assert_eq!(following(3), "les 3 messages qui suivent");
-        assert_eq!(gone(1), "Il disparaît du fil.");
-        assert_eq!(put_back(1, "après"), "Remettre aussi le fichier comme après ce message");
-        assert_eq!(put_back(3, "avant"), "Remettre aussi les 3 fichiers comme avant ce message");
+        assert_eq!(following(1), "the next message");
+        assert_eq!(following(3), "the next 3 messages");
+        assert_eq!(gone(1), "It leaves the thread.");
+        assert_eq!(put_back(1, "after"), "Also restore the file to after this message");
+        assert_eq!(put_back(3, "before"), "Also restore the 3 files to before this message");
     }
 }

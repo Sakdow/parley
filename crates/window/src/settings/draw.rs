@@ -22,11 +22,11 @@ const INDEX_FROM: f32 = 1_300.;
 fn setup_line(cx: &App) -> impl IntoElement {
     let replica = cx.replica();
     let detail = match setup::not_ready(replica) {
-        0 => "Tout est prêt.".to_string(),
-        count => format!("{} à régler.", words::count(count, "point")),
+        0 => "All ready.".to_string(),
+        count => format!("{} to set up.", words::count(count, "item")),
     };
-    let open = Button::new("open-setup", "Ouvrir").on_click(go::go(Target::Setup));
-    div().pt(px(16.)).child(Line::new("Mise en route", detail).control(open))
+    let open = Button::new("open-setup", "Open").on_click(go::go(Target::Setup));
+    div().pt(px(16.)).child(Line::new("Setup", detail).control(open))
 }
 
 impl SettingsPage {
@@ -49,7 +49,7 @@ impl SettingsPage {
                 .col()
                 .w_full()
                 .max_w(px(WIDTH))
-                .when(at == 0, |el| el.pt(px(28.)).child(div().type_page().child("Réglages")).child(setup_line(cx)))
+                .when(at == 0, |el| el.pt(px(28.)).child(div().type_page().child("Settings")).child(setup_line(cx)))
                 .pb(px(if at + 1 == Part::ALL.len() { 48. } else { 0. }))
                 .child(div().strong().pt(px(25.)).pb(px(7.)).child(title))
                 .children(rows),
@@ -59,7 +59,7 @@ impl SettingsPage {
     /// The list of the parts in the empty space on the left.
     fn index(&self, cx: &mut Context<Self>) -> Div {
         let c = *cx.colors();
-        let texts = (None, "Textes envoyés à Claude");
+        let texts = (None, "Prompts");
         let parts = Part::ALL.iter().map(|(part, name)| (Some(*part), *name)).chain([texts]);
         let names = parts.enumerate().map(|(at, (part, name))| {
             let on = at == self.current;
@@ -108,8 +108,8 @@ impl SettingsPage {
             .gap(px(4.))
             .border_b_1()
             .border_color(cx.colors().line)
-            .child(Button::icon("texts-back", Icon::ChevronLeft, "Revenir aux réglages").on_click(back))
-            .child(div().strong().child("Textes envoyés à Claude"));
+            .child(Button::icon("texts-back", Icon::ChevronLeft, "Back to settings").on_click(back))
+            .child(div().strong().child("Prompts"));
         div().col().size_full().child(head).child(div().fill().min_h_0().child(texts.clone()))
     }
 
@@ -155,7 +155,7 @@ impl Render for SettingsPage {
         div()
             .id("settings")
             .role(accesskit::Role::Main)
-            .aria_label("Réglages")
+            .aria_label("Settings")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::pressed))
             .relative()

@@ -1,4 +1,4 @@
-//! « Livrer »: the plan that the user changes, the risks, the send, then what happened.
+//! "Ship": the plan that the user changes, the risks, the send, then what happened.
 
 use crate::common::*;
 use protocol::{Delivery, DeliveryKind, DeliveryState};
@@ -83,7 +83,7 @@ fn a_secret_stops_the_key_and_not_the_button() {
     assert_eq!(last(&mut stage), None, "Enter does not send a secret");
 
     stage.click(("commit", 0usize));
-    assert!(label(&mut stage, ("risk", 0usize)).starts_with("Aucun test"), "the secret leaves only with the commit");
+    assert!(label(&mut stage, ("risk", 0usize)).starts_with("No tests"), "the secret leaves only with the commit");
     stage.click(("commit", 0usize));
     stage.click("deliver-now");
     stage.wait(ANSWER);
@@ -102,7 +102,7 @@ fn a_secret_opens_at_its_line() {
 #[test]
 fn claude_can_solve_a_risk_first() {
     let mut stage = open("deliver-risks");
-    assert!(label(&mut stage, ("risk", 1usize)).starts_with("Conflit avec main"));
+    assert!(label(&mut stage, ("risk", 1usize)).starts_with("Conflict with main"));
     stage.click(("solve", 1usize));
     stage.wait(ANSWER);
     assert!(!is_there(&mut stage, "deliver-sheet"));
@@ -114,7 +114,7 @@ fn claude_can_solve_a_risk_first() {
 #[test]
 fn the_steps_run_then_the_pull_request_has_a_link() {
     let mut stage = open("deliver-running");
-    assert_eq!(label(&mut stage, ("sent", 0usize)), "Commit fait dans nodes, 4f2a91c03b");
+    assert_eq!(label(&mut stage, ("sent", 0usize)), "Committed in nodes, 4f2a91c03b");
     assert!(!is_there(&mut stage, "open-pull"));
 
     stage.press("escape");
@@ -123,11 +123,11 @@ fn the_steps_run_then_the_pull_request_has_a_link() {
         window.dispatch_action(Box::new(window::go::Open(window::go::Overlay::Deliver)), cx);
     });
     stage.wait(ANSWER);
-    assert_eq!(label(&mut stage, ("sent", 2usize)), "PR #4 ouverte", "the delivery went on without the sheet");
+    assert_eq!(label(&mut stage, ("sent", 2usize)), "PR #4 opened", "the delivery went on without the sheet");
     assert!(is_there(&mut stage, "open-pull") && !is_there(&mut stage, "again"));
 
     stage.wait(SENT);
-    assert_eq!(label(&mut stage, ("sent", 3usize)), "3 checks passés");
+    assert_eq!(label(&mut stage, ("sent", 3usize)), "3 checks passed");
     stage.click("again");
     stage.wait(ANSWER);
     assert!(is_there(&mut stage, "deliver-now"));
@@ -139,7 +139,7 @@ fn a_failed_step_says_why_and_gives_a_new_plan() {
     let push = last(&mut stage).unwrap().steps[1].clone();
     assert!(matches!(push.state, DeliveryState::Failed { .. }));
     assert!(label(&mut stage, ("sent", 1usize)).contains("[rejected]"));
-    assert_eq!(label(&mut stage, ("sent", 2usize)), "Ouverture de la PR");
+    assert_eq!(label(&mut stage, ("sent", 2usize)), "Open PR");
     stage.click("again");
     stage.wait(ANSWER);
     assert!(is_there(&mut stage, "deliver-now"), "the user decides about the second run");
@@ -160,10 +160,10 @@ fn the_thread_shows_the_checks_and_claude_corrects_the_red_one() {
     let mut stage = open("chat-ci");
     assert!(!is_there(&mut stage, "deliver-sheet"));
     let failed = label(&mut stage, ("check", 1usize));
-    assert!(failed.contains("integration / postgres") && failed.contains("Échec"), "{failed}");
-    assert!(label(&mut stage, ("check", 2usize)).contains("Ignoré"));
+    assert!(failed.contains("integration / postgres") && failed.contains("Failed"), "{failed}");
+    assert!(label(&mut stage, ("check", 2usize)).contains("Skipped"));
     let row = label(&mut stage, "thread-th_bug");
-    assert!(row.ends_with("PR #4, CI en échec"), "{row}");
+    assert!(row.ends_with("PR #4, CI failing"), "{row}");
     stage.click(("checks-fix", 4usize));
     stage.wait(ANSWER);
     let said = said(&mut stage);
@@ -173,12 +173,12 @@ fn the_thread_shows_the_checks_and_claude_corrects_the_red_one() {
 #[test]
 fn the_checks_in_the_thread_follow_the_forge() {
     let mut stage = open("chat-ci-running");
-    assert!(label(&mut stage, ("check", 1usize)).contains("En cours"));
+    assert!(label(&mut stage, ("check", 1usize)).contains("Running"));
     assert!(!is_there(&mut stage, ("checks-fix", 4usize)), "nothing failed yet");
     stage.wait(SENT);
     for check in 0..3usize {
         let row = label(&mut stage, ("check", check));
-        assert!(row.contains("Réussi"), "{row}");
+        assert!(row.contains("Passed"), "{row}");
     }
     assert!(!label(&mut stage, "thread-th_bug").contains("CI"));
     assert!(!is_there(&mut stage, ("checks-fix", 4usize)));
@@ -187,7 +187,7 @@ fn the_checks_in_the_thread_follow_the_forge() {
 #[test]
 fn a_plan_without_a_forge_says_what_is_missing() {
     let mut stage = open("deliver-no-token");
-    assert!(label(&mut stage, ("no-pull", 0usize)).contains("jeton"));
+    assert!(label(&mut stage, ("no-pull", 0usize)).contains("token"));
     assert!(!is_there(&mut stage, ("pull", 0usize)) && !is_there(&mut stage, "follow"));
     stage.click(("settings", 0usize));
     stage.wait(ANSWER);

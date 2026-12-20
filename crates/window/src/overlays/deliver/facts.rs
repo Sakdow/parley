@@ -1,6 +1,5 @@
 //! What the sheet says about a plan, apart from the view.
 
-use crate::words;
 use protocol::{DeliveryPlan, DeliveryRisk, PullState, RepoDelivery, RepoId, replica::Replica};
 
 /// Why the plan has no pull request for a repository.
@@ -26,9 +25,9 @@ impl NoPull {
 
     pub fn text(&self) -> String {
         match self {
-            Self::NoToken => "Ajoute d’abord le jeton de ta forge".into(),
-            Self::NotOnForge => "Le remote de ce repo n’est pas sur la forge".into(),
-            Self::Opened(number) => format!("La PR #{number} est déjà ouverte, fais le push dans le terminal"),
+            Self::NoToken => "Add your forge token first".into(),
+            Self::NotOnForge => "The remote of this repo is not on the forge".into(),
+            Self::Opened(number) => format!("PR #{number} already open. Push from the terminal."),
         }
     }
 }
@@ -38,11 +37,11 @@ pub fn missing(plan: &DeliveryPlan) -> Option<&'static str> {
     let sends = |repo: &RepoDelivery| repo.commit.is_some() || repo.pull.is_some() || repo.parent.is_some();
     let empty = |text: &str| text.trim().is_empty();
     if !plan.repos.iter().any(sends) {
-        Some("Choisis une étape")
+        Some("Pick a step")
     } else if plan.repos.iter().any(|repo| repo.commit.as_deref().is_some_and(empty)) {
-        Some("Écris le message du commit")
+        Some("Write the commit message")
     } else if plan.repos.iter().any(|repo| repo.pull.as_ref().is_some_and(|pull| empty(&pull.title))) {
-        Some("Écris le titre de la PR")
+        Some("Write the PR title")
     } else {
         None
     }
@@ -78,25 +77,25 @@ pub fn risk(risk: &DeliveryRisk, plan: &DeliveryPlan) -> RiskText {
     let base = |id: &RepoId| plan.repos.iter().find(|repo| repo.repo == *id).map_or("", |repo| repo.base.as_str());
     match risk {
         DeliveryRisk::NotTested { .. } => RiskText {
-            title: "Aucun test depuis la dernière modification".into(),
-            detail: "Claude peut les lancer avant l’envoi".into(),
-            button: "Lancer",
+            title: "No tests since the last change".into(),
+            detail: "Claude can run them before shipping".into(),
+            button: "Run",
         },
         DeliveryRisk::Secret { path, line, what, .. } => {
             let what = match what.as_str() {
-                "private_key" => "une clé privée",
-                "token" => "un jeton d’accès",
-                "password" => "un mot de passe",
-                _ => "un secret",
+                "private_key" => "a private key",
+                "token" => "an access token",
+                "password" => "a password",
+                _ => "a secret",
             };
             RiskText {
-                title: format!("Une ligne ressemble à {what}"),
-                detail: format!("{path}, ligne {line}"),
-                button: "Voir",
+                title: format!("A line looks like {what}"),
+                detail: format!("{path}, line {line}"),
+                button: "View",
             }
         }
         DeliveryRisk::Conflict { repo, paths } => {
-            RiskText { title: format!("Conflit avec {}", base(repo)), detail: some(paths), button: "Résoudre" }
+            RiskText { title: format!("Conflict with {}", base(repo)), detail: some(paths), button: "Resolve" }
         }
     }
 }
@@ -104,7 +103,7 @@ pub fn risk(risk: &DeliveryRisk, plan: &DeliveryPlan) -> RiskText {
 /// The first names, then how many others.
 fn some(paths: &[String]) -> String {
     let (shown, rest) = paths.split_at(paths.len().min(2));
-    let more = if rest.is_empty() { String::new() } else { format!(" et {}", words::count(rest.len(), "autre")) };
+    let more = if rest.is_empty() { String::new() } else { format!(" and {} more", rest.len()) };
     format!("{}{more}", shown.join(", "))
 }
 
@@ -112,12 +111,12 @@ fn some(paths: &[String]) -> String {
 pub fn ask(risk: &DeliveryRisk, plan: &DeliveryPlan) -> Option<String> {
     match risk {
         DeliveryRisk::NotTested { .. } => {
-            Some("Lance les tests qui couvrent tes modifications, puis donne-moi le résultat.".into())
+            Some("Run the tests that cover your changes, then give me the result.".into())
         }
         DeliveryRisk::Conflict { repo, paths } => {
             let repo = plan.repos.iter().find(|known| known.repo == *repo)?;
             Some(format!(
-                "{} a changé les mêmes lignes que {}. Résous les conflits dans ces fichiers, sans commit : {}.",
+                "{} changed the same lines as {}. Resolve the conflicts in these files, without a commit: {}.",
                 repo.base,
                 repo.branch,
                 paths.join(", ")
@@ -156,13 +155,13 @@ mod tests {
         assert_eq!(missing(&plan()), None);
         let mut empty = plan();
         empty.repos[0].commit = Some("  ".into());
-        assert_eq!(missing(&empty), Some("Écris le message du commit"));
+        assert_eq!(missing(&empty), Some("Write the commit message"));
         let mut empty = plan();
         empty.repos[0].pull.as_mut().unwrap().title.clear();
-        assert_eq!(missing(&empty), Some("Écris le titre de la PR"));
+        assert_eq!(missing(&empty), Some("Write the PR title"));
         let mut empty = plan();
         (empty.repos[0].commit, empty.repos[0].pull) = (None, None);
-        assert_eq!(missing(&empty), Some("Choisis une étape"));
+        assert_eq!(missing(&empty), Some("Pick a step"));
     }
 
     #[test]
@@ -187,12 +186,12 @@ mod tests {
         let paths: Vec<String> = ["a.ts", "b.ts", "c.ts", "d.ts"].map(String::from).into();
         let conflict = DeliveryRisk::Conflict { repo: "repo".into(), paths };
         let text = risk(&conflict, &plan());
-        assert_eq!((text.title.as_str(), text.detail.as_str()), ("Conflit avec main", "a.ts, b.ts et 2 autres"));
+        assert_eq!((text.title.as_str(), text.detail.as_str()), ("Conflict with main", "a.ts, b.ts and 2 more"));
         assert!(ask(&conflict, &plan()).unwrap().contains("d.ts"));
     }
 
     #[test]
-    fn a_secret_has_a_name_in_french() {
+    fn a_secret_has_a_plain_name() {
         let secret = |what: &str| DeliveryRisk::Secret {
             repo: "repo".into(),
             path: "db.env".into(),
@@ -200,11 +199,8 @@ mod tests {
             what: what.into(),
         };
         let text = risk(&secret("private_key"), &plan());
-        assert_eq!(
-            (text.title.as_str(), text.detail.as_str()),
-            ("Une ligne ressemble à une clé privée", "db.env, ligne 12")
-        );
-        assert_eq!(risk(&secret("new kind"), &plan()).title, "Une ligne ressemble à un secret");
+        assert_eq!((text.title.as_str(), text.detail.as_str()), ("A line looks like a private key", "db.env, line 12"));
+        assert_eq!(risk(&secret("new kind"), &plan()).title, "A line looks like a secret");
         assert_eq!(ask(&secret("token"), &plan()), None);
     }
 }

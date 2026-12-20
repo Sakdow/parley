@@ -43,9 +43,9 @@ impl Naming {
         }
         let folder = if self.folder.1.is_empty() { root } else { &self.folder.1 };
         let note = match self.making {
-            Making::File => format!("Nouveau fichier dans {folder}"),
-            Making::Folder => format!("Nouveau dossier dans {folder}"),
-            Making::Name => format!("Entrée renomme {}", words::file_name(&self.stop.key().1)),
+            Making::File => format!("New file in {folder}"),
+            Making::Folder => format!("New folder in {folder}"),
+            Making::Name => format!("Enter renames {}", words::file_name(&self.stop.key().1)),
         };
         (false, note.into())
     }
@@ -69,8 +69,8 @@ fn is_name(path: &str) -> bool {
     path.split('/').next() != Some(".git") && parts.all(|part| !matches!(part, "" | "." | ".."))
 }
 
-const TAKEN: &str = "Ce nom existe déjà ici";
-const WRONG: &str = "Ce nom n’est pas possible";
+const TAKEN: &str = "Name already taken";
+const WRONG: &str = "Invalid name";
 
 fn reason(refusal: &Refusal) -> SharedString {
     match refusal.code {
@@ -163,7 +163,7 @@ impl Explorer {
         let is_same = making == Making::Name && path.eq_ignore_ascii_case(&old);
         let taken = !is_same && self.tree.has(&(repo.clone(), parent(&path).to_string()), words::file_name(&path));
         let wrong = match () {
-            () if name.is_empty() => Some("Il manque un nom"),
+            () if name.is_empty() => Some("Name required"),
             () if !is_name(&path) => Some(WRONG),
             () if taken => Some(TAKEN),
             () => None,
@@ -251,7 +251,7 @@ impl Explorer {
             }
             let _ = this.update(cx, |this, cx| {
                 this.cursor = next;
-                this.notice = Some(format!("{} est dans la corbeille", words::file_name(&path)).into());
+                this.notice = Some(format!("{} moved to trash", words::file_name(&path)).into());
                 this.search_again(cx);
                 cx.notify();
             });

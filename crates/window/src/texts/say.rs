@@ -4,31 +4,31 @@ use protocol::{PromptGroup, PromptValue};
 
 pub fn group(group: PromptGroup) -> &'static str {
     match group {
-        PromptGroup::Threads => "Fils",
+        PromptGroup::Threads => "Threads",
         PromptGroup::Review => "Reviews",
-        PromptGroup::Delivery => "Livraison",
-        PromptGroup::Maintainer => "Erreurs de l’app",
-        PromptGroup::Tools => "Outils de Claude",
+        PromptGroup::Delivery => "Shipping",
+        PromptGroup::Maintainer => "App errors",
+        PromptGroup::Tools => "Claude tools",
     }
 }
 
 pub fn problem(problem: &Problem) -> String {
     let Problem { line, kind, name } = problem;
     let what = match kind {
-        ProblemKind::Unknown if name.is_empty() => "il manque un nom entre {{ et }}".to_string(),
-        ProblemKind::Unknown => format!("aucune valeur ne s’appelle « {name} »"),
-        ProblemKind::NotClosed => format!("il manque {{{{/{name}}}}} pour fermer la section"),
-        ProblemKind::NotOpen => format!("{{{{/{name}}}}} ne ferme rien"),
-        ProblemKind::Unfinished => "il manque }} après {{".to_string(),
+        ProblemKind::Unknown if name.is_empty() => "missing name between {{ and }}".to_string(),
+        ProblemKind::Unknown => format!("no value named “{name}”"),
+        ProblemKind::NotClosed => format!("missing {{{{/{name}}}}} to close the section"),
+        ProblemKind::NotOpen => format!("{{{{/{name}}}}} closes nothing"),
+        ProblemKind::Unfinished => "missing }} after {{".to_string(),
     };
-    format!("Ligne {line} : {what}")
+    format!("Line {line}: {what}")
 }
 
 /// What Claude loses without the needed values.
 pub fn missing(verdict: &Verdict, values: &[PromptValue]) -> Option<String> {
     let name = verdict.missing.first()?;
     let about = values.iter().find(|value| value.name == *name).map(|value| value.about.as_str()).unwrap_or_default();
-    Some(format!("Il manque {{{{{name}}}}} : {}", lower(about)))
+    Some(format!("Missing {{{{{name}}}}}: {}", lower(about)))
 }
 
 /// What a click on a value puts in the text.
@@ -54,23 +54,23 @@ mod tests {
     #[test]
     fn a_problem_says_what_to_write() {
         let say = |kind, name: &str| problem(&Problem { line: 3, kind, name: name.into() });
-        assert_eq!(say(ProblemKind::Unknown, "tex"), "Ligne 3 : aucune valeur ne s’appelle « tex »");
-        assert_eq!(say(ProblemKind::NotClosed, "short"), "Ligne 3 : il manque {{/short}} pour fermer la section");
-        assert_eq!(say(ProblemKind::NotOpen, "short"), "Ligne 3 : {{/short}} ne ferme rien");
-        assert_eq!(say(ProblemKind::Unfinished, ""), "Ligne 3 : il manque }} après {{");
+        assert_eq!(say(ProblemKind::Unknown, "tex"), "Line 3: no value named “tex”");
+        assert_eq!(say(ProblemKind::NotClosed, "short"), "Line 3: missing {{/short}} to close the section");
+        assert_eq!(say(ProblemKind::NotOpen, "short"), "Line 3: {{/short}} closes nothing");
+        assert_eq!(say(ProblemKind::Unfinished, ""), "Line 3: missing }} after {{");
     }
 
     #[test]
     fn a_missing_value_says_what_is_lost() {
         let verdict = Verdict { problem: None, missing: vec!["text".into()] };
-        let said = missing(&verdict, &[value("text", "Ton message")]);
-        assert_eq!(said.as_deref(), Some("Il manque {{text}} : ton message"));
+        let said = missing(&verdict, &[value("text", "Your message")]);
+        assert_eq!(said.as_deref(), Some("Missing {{text}}: your message"));
         assert_eq!(missing(&Verdict::default(), &[]), None);
     }
 
     #[test]
     fn a_flag_goes_around_the_selection() {
-        assert_eq!(insertion(&value("text", "Ton message"), "x"), "{{text}}");
-        assert_eq!(insertion(&value("short", "Présent si court"), "x"), "{{#short}}\nx\n{{/short}}");
+        assert_eq!(insertion(&value("text", "Your message"), "x"), "{{text}}");
+        assert_eq!(insertion(&value("short", "Present if short"), "x"), "{{#short}}\nx\n{{/short}}");
     }
 }

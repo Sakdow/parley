@@ -60,6 +60,7 @@ Each failure that the user sees is also an error, so the maintainer can sort it:
 | A message that does not leave | `session.not_sent.<code of the refusal>` |
 | A command that the engine refuses, shown in a window | `window.refused.<code of the refusal>` |
 | A problem that Claude Code tells | `session.notice.<kind>`, `session.auth.<kind>` or `session.lost` |
+| The new version does not start after a restart | `window.restart` |
 
 A moment where the user waits, or a stop of a window, is also an error. The limits are in the `slow` part of the
 settings (see [configuration.md](configuration.md)). A debug build is slow everywhere, so it checks no time.
@@ -93,7 +94,7 @@ and the next study keeps it. An error of the app without a correction then waits
 
 A fault that the maintainer session makes itself does not start a study.
 
-A fault keeps the first version that showed it. The faults page marks with « Nouvelle » an open fault that the current
+A fault keeps the first version that showed it. The faults page marks with "New" an open fault that the current
 version brings, and the maintainer studies it before an older one with the same count. Only a crash comes before it.
 
 A memory that stays over its limit, or that only rises, is also a fault, with a code that starts with `memory.over.` or

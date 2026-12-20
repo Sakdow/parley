@@ -37,16 +37,16 @@ fn a_thread_gives_back_its_draft() {
     assert!(!is_there(&mut stage, "draft-note"), "the note goes once the user changes the text");
     stage.wait(PAUSE);
     let text = draft(&mut stage, "th_readme").unwrap_or_default();
-    assert!(text.contains("Merci.") && text.contains("Garde le ton du reste du README."), "{text}");
+    assert!(text.contains("Merci.") && text.contains("Keep the tone of the rest of the README."), "{text}");
 }
 
 #[test]
 fn the_list_shows_the_draft_of_a_thread_that_is_not_open() {
     let mut stage = open("chat-draft-waits");
     let row = label(&mut stage, "thread-th_readme");
-    assert_eq!(row, "README du node, Brouillon : Ajoute aussi un cas avec un curseur.");
+    assert_eq!(row, "README for the node, Draft: Add a case with a cursor too.");
     let open = label(&mut stage, "thread-th_bug");
-    assert!(!open.contains("Brouillon"), "{open}");
+    assert!(!open.contains("Draft"), "{open}");
 }
 
 #[test]

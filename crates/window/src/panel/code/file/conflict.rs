@@ -127,10 +127,10 @@ impl FileView {
         let name = words::file_name(&self.path);
         let (text, keep, leave) = match &conflict.disk {
             Some(_) if self.is_claude_here(cx) => {
-                (format!("Claude a changé {name} pendant que tu écrivais"), "Écraser", "Recharger")
+                (format!("Claude changed {name} while you typed"), "Overwrite", "Reload")
             }
-            Some(_) => (format!("{name} a changé sur le disque pendant que tu écrivais"), "Écraser", "Recharger"),
-            None => (format!("{name} n’est plus sur le disque"), "L’enregistrer à nouveau", "Abandonner mon texte"),
+            Some(_) => (format!("{name} changed on disk while you typed"), "Overwrite", "Reload"),
+            None => (format!("{name} deleted from disk"), "Save again", "Discard my edits"),
         };
         let reload = cx.listener(|this, _: &ClickEvent, window, cx| this.reload(window, cx));
         let overwrite = cx.listener(|this, _: &ClickEvent, window, cx| this.overwrite(window, cx));
@@ -162,10 +162,10 @@ impl FileView {
         };
         let rows: Vec<_> = conflict.rows.iter().enumerate().map(line).collect();
         let legend = div().px(px(12.)).pb(px(6.)).type_small().text_color(c.text_faint);
-        let legend = legend.child("En vert le texte du disque. En rouge le tien.");
+        let legend = legend.child("Green: disk. Red: yours.");
         let diff = div().id("conflict-diff").max_h(px(200.)).overflow_y_scroll().border_t_1().border_color(c.line);
         let has_rows = !rows.is_empty();
-        let banner = div().id("conflict").test_support().role(accesskit::Role::Alert).aria_label("Conflit");
+        let banner = div().id("conflict").test_support().role(accesskit::Role::Alert).aria_label("Conflict");
         let banner = banner.col().flex_none().border_b_1().border_color(c.line_strong).bg(c.raised).child(head);
         let banner = banner.when(has_rows, |el| el.child(legend).child(diff.children(rows)));
         Some(banner.into_any_element())

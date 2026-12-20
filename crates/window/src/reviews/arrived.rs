@@ -79,15 +79,15 @@ pub fn ready(decision: &Decision, pull: &PullId, count: u32, cx: &App) -> Option
             window.dispatch_action(Box::new(go::Go(Target::Review(pull.clone()))), cx);
         }
     };
-    let title = format!("PR #{}, {} à relire", pull.number, words::count(count as usize, "message"));
+    let title = format!("PR #{}, {} to review", pull.number, words::count(count as usize, "message"));
     let text = div().mt(px(6.)).text_color(cx.colors().text_soft).child(first.unwrap_or_else(|| pull.title.clone()));
     let card = notice(title, decision.created_at, cx).child(text).child(
         div()
             .row()
             .mt(px(12.))
             .gap(px(6.))
-            .child(Button::new("ready-read", "Relire").on_click(read))
-            .child(Button::new("ready-later", "Plus tard").quiet().on_click(move |_, _, cx| close(cx))),
+            .child(Button::new("ready-read", "Review").on_click(read))
+            .child(Button::new("ready-later", "Later").quiet().on_click(move |_, _, cx| close(cx))),
     );
     Some(motion::rise(card, SharedString::from(format!("ready-{}", decision.id)), cx))
 }
@@ -171,7 +171,7 @@ impl Arrived {
             .id("arrived-objective")
             .test_support()
             .role(Role::Button)
-            .aria_label(format!("Changer l’objectif : {}", picked.title))
+            .aria_label(format!("Change goal: {}", picked.title))
             .tab_index(0)
             .row()
             .gap(px(5.))
@@ -186,7 +186,7 @@ impl Arrived {
             .focus_visible(move |s| s.border_color(c.link))
             .on_click(toggle)
             .child(icon(Icon::Goal).size(px(size::ICON_SMALL)).text_color(c.text_faint))
-            .child(div().min_w_0().truncate().child(format!("Objectif : {}", say::inside(&picked.title))))
+            .child(div().min_w_0().truncate().child(format!("Goal: {}", say::inside(&picked.title))))
             .child(icon(Icon::ChevronDown).size(px(13.)).text_color(c.text_faint));
         let menu = self.choosing.then(|| {
             let this = cx.weak_entity();
@@ -205,7 +205,7 @@ impl Arrived {
                 this.choosing = false;
                 this.detail(window, cx);
             });
-            let menu = menu.footer(Button::new("arrived-more", "Plusieurs objectifs").small().quiet().on_click(more));
+            let menu = menu.footer(Button::new("arrived-more", "Multiple goals").small().quiet().on_click(more));
             floating(Place::Above, menu, move |_, cx| choose(None, cx))
         });
         Some(div().relative().ml(px(-6.)).mt(px(13.)).flex().child(button.max_w_full()).children(menu))
@@ -218,7 +218,7 @@ impl Render for Arrived {
         let Some(pull) = cx.replica().pulls.get(&self.pull).cloned() else { return div().into_any_element() };
         let id = SharedString::from(format!("arrived-{}", self.decision));
         if self.started {
-            let text = format!("Claude relit la PR #{}. Reste dans ton fil.", pull.number);
+            let text = format!("Claude is reviewing PR #{}. Stay in your thread.", pull.number);
             let line = div().row().gap(px(10.)).child(Waves::new()).child(div().fill().child(text));
             let card = div()
                 .floating(cx)
@@ -237,7 +237,7 @@ impl Render for Arrived {
             this.close(cx);
             window.dispatch_action(Box::new(go::Go(Target::Review(this.pull.clone()))), cx);
         });
-        let files = words::count(pull.files as usize, "fichier");
+        let files = words::count(pull.files as usize, "file");
         let about = div()
             .row()
             .gap(px(8.))
@@ -246,7 +246,7 @@ impl Render for Arrived {
             .child(format!("{} #{}", words::file_name(&pull.slug), pull.number))
             .child(lines(pull.added, pull.removed, cx))
             .child(files);
-        let card = notice("Nouvelle PR à relire", self.at, cx)
+        let card = notice("New PR to review", self.at, cx)
             .child(div().mt(px(6.)).truncate().child(pull.title.clone()))
             .child(about)
             .children(self.objective(cx))
@@ -255,9 +255,9 @@ impl Render for Arrived {
                     .row()
                     .mt(px(10.))
                     .gap(px(6.))
-                    .child(Button::new("arrived-launch", "Lancer la review").on_click(launch))
-                    .child(Button::new("arrived-open", "Ouvrir la PR").quiet().on_click(open))
-                    .child(Button::new("arrived-later", "Plus tard").quiet().on_click(later)),
+                    .child(Button::new("arrived-launch", "Start review").on_click(launch))
+                    .child(Button::new("arrived-open", "Open PR").quiet().on_click(open))
+                    .child(Button::new("arrived-later", "Later").quiet().on_click(later)),
             );
         motion::rise(card, id, cx)
     }

@@ -17,7 +17,7 @@ use protocol::{Fault, FaultId, FaultState, Process, RepoId};
 use std::rc::Rc;
 use ui::{code::Runs, prelude::*};
 
-/// The calls of a stack before « Afficher les autres ».
+/// The calls of a stack before "Show all".
 const FRAMES: usize = 8;
 /// Under this width the facts go under the correction.
 const NARROW: f32 = 980.;
@@ -146,10 +146,10 @@ impl FaultsPage {
             let button = Button::icon(id, glyph, label).small().key(key).disabled(next.is_none());
             button.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select(next.clone(), cx)))
         };
-        let before = beside(-1, "before", Icon::ChevronUp, "Erreur précédente", "Alt ↑");
-        let after = beside(1, "after", Icon::ChevronDown, "Erreur suivante", "Alt ↓");
-        let back = Button::new("back", "Erreurs de l’app").small().quiet().tip("Échap").on_click(back);
-        let count = at.map(|at| format!("{} sur {}", at + 1, ids.len()));
+        let before = beside(-1, "before", Icon::ChevronUp, "Previous error", "Alt ↑");
+        let after = beside(1, "after", Icon::ChevronDown, "Next error", "Alt ↓");
+        let back = Button::new("back", "App errors").small().quiet().tip("Esc").on_click(back);
+        let count = at.map(|at| format!("{} of {}", at + 1, ids.len()));
         div()
             .row()
             .gap(px(2.))
@@ -169,7 +169,7 @@ impl FaultsPage {
         let place = match self.repo(cx).filter(|_| last.line > 0) {
             Some(repo) => page_link("place", facts::place(last), cx)
                 .test_support()
-                .aria_label(format!("Ouvrir {} dans le panneau Code", facts::place(last)))
+                .aria_label(format!("Open {} in the Code panel", facts::place(last)))
                 .type_code()
                 .on_click(source(&repo, &last.file, Some(last.line)))
                 .into_any_element(),
@@ -209,15 +209,15 @@ impl FaultsPage {
         let main = match fault.state {
             FaultState::Fixing => {
                 let thread = fault.thread.clone().filter(|thread| cx.replica().threads.contains_key(thread));
-                thread.map(|thread| Button::new("open-fix", "Ouvrir le fil").on_click(go(Target::Thread(thread))))
+                thread.map(|thread| Button::new("open-fix", "Open thread").on_click(go(Target::Thread(thread))))
             }
             _ if Group::of(fault) == Group::Cured => {
                 let fix = cx.listener(move |this, _: &ClickEvent, window, cx| this.fix(&id, window, cx));
-                Some(Button::new("fix", "Corriger dans un fil").primary().disabled(!can_study).on_click(fix))
+                Some(Button::new("fix", "Fix in a thread").primary().disabled(!can_study).on_click(fix))
             }
             FaultState::New | FaultState::Studied if can_study => {
                 let study = cx.listener(move |this, _: &ClickEvent, _, cx| this.study(&id, cx));
-                let label = if fault.state == FaultState::New { "Étudier" } else { "Étudier à nouveau" };
+                let label = if fault.state == FaultState::New { "Study" } else { "Study again" };
                 let button = Button::new("study", label).on_click(study);
                 Some(if needs_code(fault) { button.primary() } else { button })
             }
@@ -225,22 +225,21 @@ impl FaultsPage {
         };
         let id = fault.id.clone();
         let ignore = cx.listener(move |this, _: &ClickEvent, _, cx| this.ignore(&id, !ignored, cx));
-        let ignore = (!fixed)
-            .then(|| Button::new("ignore", if ignored { "Ne plus ignorer" } else { "Ignorer" }).on_click(ignore));
+        let ignore =
+            (!fixed).then(|| Button::new("ignore", if ignored { "Stop ignoring" } else { "Ignore" }).on_click(ignore));
         let id = fault.id.clone();
         let mark = cx.listener(move |this, _: &ClickEvent, _, cx| this.mark_fixed(&id, !fixed, cx));
         let mark = (!ignored).then(|| {
             let (label, tip) = if fixed {
-                ("Rouvrir", "L’erreur revient dans « À corriger »")
+                ("Reopen", "Back in the open errors")
             } else {
-                ("Marquer comme corrigée", "Elle revient si une version plus récente a encore l’erreur")
+                ("Mark fixed", "Comes back if a newer version hits it")
             };
             Button::new("fixed", label).tip(tip).on_click(mark)
         });
         let copied = fault.clone();
         let copy = cx.listener(move |this, _: &ClickEvent, _, cx| this.copy(&copied, cx));
-        let (glyph, label) =
-            if self.copied { (Icon::Check, "Erreur copiée") } else { (Icon::Copy, "Copier l’erreur") };
+        let (glyph, label) = if self.copied { (Icon::Check, "Copied") } else { (Icon::Copy, "Copy error") };
         [Some(Button::icon("copy", glyph, label).on_click(copy)), ignore, mark, main].into_iter().flatten()
     }
 
@@ -258,10 +257,10 @@ impl FaultsPage {
                 }
                 cx.notify();
             });
-            let label = format!("Tout afficher, {}", words::count(open.frames.len(), "appel"));
+            let label = format!("Show all {}", words::count(open.frames.len(), "call"));
             div().flex().ml(px(-9.)).child(Button::new("all-frames", label).small().quiet().on_click(all))
         });
-        let title = if fault.last.crash { "Pile de l’arrêt" } else { "Pile" };
+        let title = if fault.last.crash { "Crash stack" } else { "Stack" };
         Some(div().col().child(page_section(title, cx)).child(div().col().mt(px(-6.)).children(rows)).children(more))
     }
 }
@@ -291,7 +290,7 @@ fn call(at: usize, frame: &Frame, repo: Option<&RepoId>, cx: &App) -> AnyElement
     match (repo, &frame.place) {
         (Some(repo), Some((file, line))) if frame.own => row
             .role(Role::Link)
-            .aria_label(format!("Ouvrir {}", place.unwrap_or_default()))
+            .aria_label(format!("Open {}", place.unwrap_or_default()))
             .tab_index(0)
             .cursor_pointer()
             .hover(move |s| s.bg(c.hover))
@@ -308,7 +307,7 @@ fn facts_of(fault: &Fault, cx: &App) -> Div {
     let (version, commit) = facts::build(&last.build);
     let when = |at| facts::when(at, cx.zone());
     let part = match last.process {
-        Process::Bridge => "Lien",
+        Process::Bridge => "Link",
         process => facts::process(process),
     };
     let thread = last.thread.as_ref().and_then(|thread| cx.replica().threads.get(thread)).map(|thread| {
@@ -316,7 +315,7 @@ fn facts_of(fault: &Fault, cx: &App) -> Div {
             .id("fault-thread")
             .test_support()
             .role(Role::Link)
-            .aria_label(format!("Ouvrir le fil {}", thread.title))
+            .aria_label(format!("Open thread {}", thread.title))
             .tab_index(0)
             .min_w_0()
             .truncate()
@@ -326,7 +325,7 @@ fn facts_of(fault: &Fault, cx: &App) -> Div {
             .hover(|s| s.underline())
             .child(thread.title.clone())
             .on_click(go(Target::Thread(thread.id.clone())));
-        fact_line("Fil", title, cx)
+        fact_line("Thread", title, cx)
     });
     let spans = (!last.spans.is_empty()).then(|| {
         let spans = last.spans.iter().enumerate().map(|(depth, span)| {
@@ -337,22 +336,22 @@ fn facts_of(fault: &Fault, cx: &App) -> Div {
                 .text_color(if depth + 1 == last.spans.len() { c.text } else { c.text_soft })
                 .child(div().truncate().child(span.clone()))
         });
-        fact_group("Opérations en cours", cx).gap(px(2.)).children(spans)
+        fact_group("Spans", cx).gap(px(2.)).children(spans)
     });
     div()
         .col()
         .gap(px(6.))
-        .child(page_section("Faits", cx).mb(px(6.)))
-        .child(fact("Nombre", facts::times(fault.count), cx))
-        .child(fact("Première fois", when(fault.first_at), cx))
-        .child(fact("Dernière fois", when(last.at), cx))
-        .child(fact("Partie", part, cx))
+        .child(page_section("Details", cx).mb(px(6.)))
+        .child(fact("Count", facts::times(fault.count), cx))
+        .child(fact("First seen", when(fault.first_at), cx))
+        .child(fact("Last seen", when(last.at), cx))
+        .child(fact("Process", part, cx))
         .child(fact("Version", version.to_string(), cx))
         .children(commit.map(|commit| fact("Commit", commit.to_string(), cx)))
         .when(!fault.first_build.is_empty() && !fault.is_new(), |el| {
-            el.child(fact("Première version", facts::build(&fault.first_build).0.to_string(), cx))
+            el.child(fact("First version", facts::build(&fault.first_build).0.to_string(), cx))
         })
-        .children(fault.studied_at.map(|at| fact("Étude", when(at), cx)))
+        .children(fault.studied_at.map(|at| fact("Studied", when(at), cx)))
         .children(thread)
         .children(spans)
 }
@@ -385,5 +384,5 @@ fn trail(fault: &Fault, cx: &App) -> Option<Div> {
             .child(div().truncate().child(name));
         div().flex().h(px(size::TREE_ROW)).gap(px(12.)).child(point).child(name)
     });
-    Some(div().col().child(page_section("Juste avant", cx)).child(div().col().mt(px(-6.)).children(steps)))
+    Some(div().col().child(page_section("Just before", cx)).child(div().col().mt(px(-6.)).children(steps)))
 }

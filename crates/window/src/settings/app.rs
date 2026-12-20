@@ -9,9 +9,9 @@ use protocol::{Command, Maintainer, Notify, Settings, ThemeChoice};
 use ui::prelude::*;
 
 const THEMES: [(ThemeChoice, &str); 3] =
-    [(ThemeChoice::Dark, "Sombre"), (ThemeChoice::Light, "Clair"), (ThemeChoice::System, "Système")];
-const CONTRASTS: [(u32, &str); 4] = [(85, "Doux"), (100, "Normal"), (115, "Fort"), (130, "Maximal")];
-const SIZES: [(u32, &str); 4] = [(92, "Petit"), (100, "Normal"), (108, "Grand"), (116, "Très grand")];
+    [(ThemeChoice::Dark, "Dark"), (ThemeChoice::Light, "Light"), (ThemeChoice::System, "System")];
+const CONTRASTS: [(u32, &str); 4] = [(85, "Soft"), (100, "Normal"), (115, "High"), (130, "Max")];
+const SIZES: [(u32, &str); 4] = [(92, "Small"), (100, "Normal"), (108, "Large"), (116, "Extra large")];
 const PER_HOUR: [(u32, &str); 3] = [(2, "2"), (6, "6"), (12, "12")];
 
 fn hundredths(value: f32) -> u32 {
@@ -42,36 +42,36 @@ impl SettingsPage {
         [
             switch(
                 "pull-arrived",
-                "Une PR attend ta review",
-                "La notification propose de lancer la review ou d’ouvrir la PR.",
+                "A PR needs your review",
+                "Offers to start the review or open the PR.",
                 pull_arrived,
                 self.set(|s, on| s.notify.pull_arrived = on, cx),
             ),
             switch(
                 "messages-ready",
-                "Les messages d’une review sont prêts",
-                "Claude a fini de relire. Rien n’est encore envoyé.",
+                "Review drafts are ready",
+                "Claude finished reviewing. Nothing sent yet.",
                 messages_ready,
                 self.set(|s, on| s.notify.messages_ready = on, cx),
             ),
             switch(
                 "remarks",
-                "Une de tes PR reçoit une remarque",
-                "La notification ouvre un fil pour la traiter.",
+                "Your PR gets a comment",
+                "Opens a thread to handle it.",
                 remarks,
                 self.set(|s, on| s.notify.remarks = on, cx),
             ),
             switch(
                 "decisions",
-                "Claude pose une question",
-                "Seulement quand aucune fenêtre de l’app n’est devant toi.",
+                "Claude asks a question",
+                "Only when no app window is in front.",
                 decisions,
                 self.set(|s, on| s.notify.decisions = on, cx),
             ),
             switch(
                 "turns",
-                "Un fil a fini ce que tu as demandé",
-                "Avec les fichiers à relire. Un clic ouvre le fil.",
+                "A thread finishes your request",
+                "Lists the files to review. Click to open the thread.",
                 turns,
                 self.set(|s, on| s.notify.turns = on, cx),
             ),
@@ -85,19 +85,19 @@ impl SettingsPage {
         let contrast = closest(&CONTRASTS, hundredths(settings.contrast));
         let text = closest(&SIZES, hundredths(settings.text_size));
         [
-            Line::new("Thème", "Système suit le réglage de ton bureau.").control(choice(
+            Line::new("Theme", "System follows your desktop.").control(choice(
                 "theme",
                 &THEMES,
                 settings.theme,
                 self.set(|s, theme| s.theme = theme, cx),
             )),
-            Line::new("Contraste", "Écarte les gris les uns des autres.").control(choice(
+            Line::new("Contrast", "Spreads the grays apart.").control(choice(
                 "contrast",
                 &CONTRASTS,
                 contrast,
                 self.set(|s, value: u32| s.contrast = value as f32 / 100., cx),
             )),
-            Line::new("Taille du texte", "Le texte change. La place des lignes reste la même.").control(choice(
+            Line::new("Text size", "Row heights stay the same.").control(choice(
                 "text-size",
                 &SIZES,
                 text,
@@ -112,10 +112,10 @@ impl SettingsPage {
         let Some(Maintainer { on, source, per_hour, .. }) = self.settings(cx).maintainer else {
             return vec![
                 Line::new(
-                    "Aucune session liée",
-                    "Donne le dossier du code de l’app. Claude y étudie chaque erreur et propose une correction.",
+                    "No linked session",
+                    "Pick the app’s source folder. Claude studies each error there and proposes a fix.",
                 )
-                .control(Button::new("link", "Lier une session").on_click(|_, _, cx| link::pick_source(cx)))
+                .control(Button::new("link", "Link session").on_click(|_, _, cx| link::pick_source(cx)))
                 .into_any_element(),
             ];
         };
@@ -129,24 +129,24 @@ impl SettingsPage {
         [
             switch(
                 "maintain",
-                "Étudier les erreurs de l’app",
-                "Claude lit le code et propose. Rien ne change sans ton accord.",
+                "Study app errors",
+                "Claude reads the code and proposes. Nothing changes without your approval.",
                 on,
                 self.set(move |s, on| maintainer(s, &|m| m.on = on), cx),
             ),
-            Line::new("Études par heure", "Au plus. Chaque étude compte dans tes limites.").control(choice(
+            Line::new("Studies per hour", "At most. Each counts toward your limits.").control(choice(
                 "per-hour",
                 &PER_HOUR,
                 closest(&PER_HOUR, per_hour),
                 self.set(move |s, count| maintainer(s, &|m| m.per_hour = count), cx),
             )),
-            Line::new("Dossier du code", folder)
-                .control(Button::new("source", "Changer de dossier").on_click(|_, _, cx| link::pick_source(cx))),
-            Line::new("Session liée", "Délier garde la liste des erreurs. Claude arrête de les étudier.").control(
+            Line::new("Source folder", folder)
+                .control(Button::new("source", "Change folder").on_click(|_, _, cx| link::pick_source(cx))),
+            Line::new("Linked session", "Unlinking keeps the errors. Claude stops studying them.").control(
                 div()
                     .row()
                     .gap(px(4.))
-                    .child(Button::new("unlink", "Délier").quiet().on_click(off))
+                    .child(Button::new("unlink", "Unlink").quiet().on_click(off))
                     .child(Button::new("see-faults", self.fault_count(cx)).on_click(go::go(go::Target::Faults(None)))),
             ),
         ]
@@ -157,8 +157,8 @@ impl SettingsPage {
     fn fault_count(&self, cx: &App) -> String {
         let faults = cx.replica().faults.values().filter(|fault| fault.state.is_open());
         match faults.count() {
-            0 => "Voir la page".into(),
-            count => format!("Voir {}", words::count(count, "erreur")),
+            0 => "View page".into(),
+            count => format!("View {}", words::count(count, "error")),
         }
     }
 }

@@ -72,7 +72,7 @@ pub struct ReviewsPage {
 impl ReviewsPage {
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher ou coller un lien Gitea"));
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search or paste a Gitea link"));
             let client = cx.client();
             let subscriptions = [
                 cx.subscribe_in(&client, window, |this: &mut Self, _, news, window, cx| match news {
@@ -195,7 +195,7 @@ impl ReviewsPage {
         self.lines.iter().filter_map(|line| if let Line::Pull { pull, .. } = line { Some(pull) } else { None })
     }
 
-    /// The messages of a review that leave with « Tout envoyer ».
+    /// The messages of a review that leave with “Send all”.
     fn ready(pull: &PullId, cx: &App) -> usize {
         let is_ready = |m: &&protocol::ReviewMessage| {
             !m.aside && matches!(m.state, MessageState::Draft | MessageState::Failed { .. })

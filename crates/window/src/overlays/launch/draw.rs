@@ -33,9 +33,9 @@ impl Launch {
             .border_b_1()
             .border_color(c.line)
             .child(icon(Icon::Goal))
-            .child(div().flex_none().strong().child("Lancer une review"))
+            .child(div().flex_none().strong().child("Start review"))
             .child(div().fill().truncate().text_color(c.text_faint).children(about))
-            .child(Button::icon("close", Icon::Close, "Fermer").key("Échap").on_click(close))
+            .child(Button::icon("close", Icon::Close, "Close").key("Esc").on_click(close))
     }
 
     /// A sentence of the user is an objective as soon as it is written.
@@ -60,13 +60,13 @@ impl Launch {
                     .row()
                     .h(px(34.))
                     .gap(px(8.))
-                    .child(div().fill().child(Field::new(&self.title, "Objectif").bare()))
+                    .child(div().fill().child(Field::new(&self.title, "Objective").bare()))
                     .when(written, |el| {
                         el.child(
-                            Button::new("keep", "Garder")
+                            Button::new("keep", "Keep")
                                 .small()
                                 .quiet()
-                                .tip("Le proposer aussi aux prochaines reviews")
+                                .tip("Offer it in future reviews")
                                 .on_click(keep),
                         )
                     }),
@@ -78,7 +78,7 @@ impl Launch {
                         .h(px(34.))
                         .border_t_1()
                         .border_color(c.line)
-                        .child(Field::new(&self.detail, "Détail de l’objectif").bare()),
+                        .child(Field::new(&self.detail, "Objective detail").bare()),
                 )
             })
     }
@@ -138,14 +138,14 @@ impl Launch {
             .border_color(c.line)
             .px(px(6.))
             .pb(px(8.))
-            .child(label("Repos lus en plus", div(), cx))
+            .child(label("Extra repos", div(), cx))
             .children(others)
             .when(is_alone, |el| {
-                let text = "Aucun autre repo dans cet espace de travail";
+                let text = "No other repo in this workspace";
                 el.child(div().px(px(8.)).py(px(5.)).text_color(c.text_faint).child(text))
             })
-            .child(label("Messages", "pour toutes tes reviews", cx))
-            .child(self.style("french", "En français", review.language == "fr", french, cx))
+            .child(label("Messages", "for all your reviews", cx))
+            .child(self.style("french", "In French", review.language == "fr", french, cx))
             .child(self.style(
                 "conventional",
                 "Conventional comments",
@@ -153,7 +153,7 @@ impl Launch {
                 |r, on| r.conventional = on,
                 cx,
             ))
-            .child(self.style("short", "Messages courts", review.short, |r, on| r.short = on, cx))
+            .child(self.style("short", "Short messages", review.short, |r, on| r.short = on, cx))
             .child(self.text_row(cx))
     }
 
@@ -166,7 +166,7 @@ impl Launch {
             cx.notify();
         });
         let is_own = self.once.is_some();
-        let name = if is_own { "Texte changé pour cette review" } else { "Voir le texte envoyé" };
+        let name = if is_own { "Text changed for this review" } else { "View sent text" };
         let arrow = icon(Icon::ChevronRight).size(px(size::ICON_SMALL)).text_color(c.text_faint);
         let row = Row::new("sent").child(div().fill().truncate().child(name)).end(arrow).on_click(open);
         let row = if is_own { row } else { row.text_color(c.text_soft) };
@@ -177,7 +177,7 @@ impl Launch {
             .border_t_1()
             .border_color(c.line)
             .child(div().row().gap(px(2.)).child(div().fill().child(row)).when(is_own, |el| {
-                el.child(Button::icon("sent-drop", Icon::Restore, "Reprendre le texte habituel").small().on_click(drop))
+                el.child(Button::icon("sent-drop", Icon::Restore, "Restore default text").small().on_click(drop))
             }))
             .children(
                 self.text_error
@@ -206,10 +206,7 @@ impl Launch {
                 .type_small()
                 .text_color(c.text_faint)
                 .child(
-                    div()
-                        .flex_none()
-                        .text_color(c.signal_text)
-                        .child(format!("Limite {name} à {:.0} %", gauge.percent)),
+                    div().flex_none().text_color(c.signal_text).child(format!("{name} limit at {:.0}%", gauge.percent)),
                 )
                 .child(Meter::new(gauge.percent).width(64.).tone(Tone::Signal))
                 .child(div().flex_none().text_color(c.text_soft).child(say::cost(gauge, objectives)))
@@ -221,8 +218,8 @@ impl Launch {
         let c = *cx.colors();
         let start = cx.listener(|this, _: &ClickEvent, _, cx| this.launch(cx));
         let note = match objectives {
-            0 => "Coche un objectif, ou écris le tien",
-            _ => "Rien ne part sur Gitea sans ton clic",
+            0 => "Check an objective or write one",
+            _ => "Nothing goes to Gitea before you click",
         };
         div()
             .row()
@@ -237,7 +234,7 @@ impl Launch {
             .child(
                 Button::new("launch", say::launch(objectives))
                     .primary()
-                    .key("Entrée")
+                    .key("Enter")
                     .disabled(objectives == 0)
                     .busy(self.busy)
                     .on_click(start),
@@ -260,7 +257,7 @@ impl Launch {
                             .fill()
                             .px(px(6.))
                             .pb(px(9.))
-                            .child(label("Que doit prouver Claude ?", div(), cx))
+                            .child(label("What must Claude prove?", div(), cx))
                             .child(self.own_field(window, cx))
                             .child(self.options(window, cx)),
                     )
@@ -278,7 +275,7 @@ impl Render for Launch {
         div()
             .id("launch-view")
             .role(Role::Dialog)
-            .aria_label("Lancer une review")
+            .aria_label("Start review")
             .floating(cx)
             .type_body()
             .text_color(cx.colors().text)

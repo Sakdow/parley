@@ -99,9 +99,9 @@ impl DiffView {
             let click = cx.listener(move |this, _: &ClickEvent, _, cx| this.mark_read(index, !is_read, cx));
             let button = Button::new(
                 (if id == "file" { "read" } else { "sticky-read" }, index as usize),
-                if is_read { "Lu" } else { "Marquer comme lu" },
+                if is_read { "Viewed" } else { "Mark viewed" },
             );
-            let button = if is_read { button.before(Icon::Check).tip("Marquer comme non lu") } else { button };
+            let button = if is_read { button.before(Icon::Check).tip("Mark not viewed") } else { button };
             button.quiet().small().on_click(click)
         });
         div()
@@ -135,8 +135,8 @@ impl DiffView {
             return div().into_any_element();
         };
         let text = match gap.count {
-            Some(count) => words::count(count as usize, "ligne"),
-            None => "Suite du fichier".into(),
+            Some(count) => words::count(count as usize, "line"),
+            None => "Rest of file".into(),
         };
         let lit = self.cursor == Some(Row::Gap { file, block });
         let is_last = gap.count.is_none();
@@ -144,7 +144,7 @@ impl DiffView {
             .id(("gap", index))
             .test_support()
             .role(Role::Button)
-            .aria_label(format!("Afficher {text}"))
+            .aria_label(format!("Show {text}"))
             .row()
             .gap(px(8.))
             .h(px(HEAD))
@@ -203,7 +203,7 @@ impl DiffView {
                         .id(("write", index))
                         .test_support()
                         .role(Role::Button)
-                        .aria_label("Écrire un message sur cette ligne")
+                        .aria_label("Comment on this line")
                         .absolute()
                         .left(px(45.))
                         .top(px(1.))
@@ -238,8 +238,8 @@ impl DiffView {
             return div().into_any_element();
         };
         let (_, file) = split(&spot.path);
-        let removed = if spot.side == DiffSide::Old { ", supprimée par la PR" } else { "" };
-        let place = format!("ligne {}{removed}", spot.line);
+        let removed = if spot.side == DiffSide::Old { ", removed by the PR" } else { "" };
+        let place = format!("line {}{removed}", spot.line);
         let has_file = self.files.iter().any(|file| file.path == spot.path);
         let path = spot.path.clone();
         let show = cx.listener(move |this, _: &ClickEvent, _, cx| this.reveal(&path, Some(spot.line), cx));
@@ -254,9 +254,7 @@ impl DiffView {
             .child(div().strong().flex_none().child(file.to_string()))
             .child(div().min_w_0().truncate().text_color(c.text_faint).child(place))
             .child(div().flex_1())
-            .when(has_file, |el| {
-                el.child(Button::new(("show", index), "Voir le fichier").quiet().small().on_click(show))
-            })
+            .when(has_file, |el| el.child(Button::new(("show", index), "View file").quiet().small().on_click(show)))
             .into_any_element()
     }
 }
@@ -268,9 +266,9 @@ fn split(path: &str) -> (&str, &str) {
 
 fn about(file: &File, folder: &str) -> String {
     let state = match (&file.old_path, file.status) {
-        (Some(old), FileStatus::Renamed) => format!("avant : {old}"),
-        (_, FileStatus::Added) => "nouveau fichier".into(),
-        (_, FileStatus::Deleted) => "fichier supprimé".into(),
+        (Some(old), FileStatus::Renamed) => format!("renamed from {old}"),
+        (_, FileStatus::Added) => "new file".into(),
+        (_, FileStatus::Deleted) => "deleted".into(),
         _ => String::new(),
     };
     words::join([folder.to_string(), state])

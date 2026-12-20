@@ -25,10 +25,10 @@ struct Line {
 
 fn kind_name(kind: MemoryKind) -> &'static str {
     match kind {
-        MemoryKind::Data => "Données",
-        MemoryKind::Graphics => "Affichage",
+        MemoryKind::Data => "Data",
+        MemoryKind::Graphics => "Graphics",
         MemoryKind::Code => "Code",
-        MemoryKind::Files => "Fichiers",
+        MemoryKind::Files => "Files",
     }
 }
 
@@ -47,11 +47,11 @@ fn program_name(program: &Heavy, replica: &Replica) -> String {
             Some(thread) => format!("Claude · {}", thread.title),
             None => "Claude".into(),
         },
-        Heavy::App => "Claude · questions de l’app".into(),
-        Heavy::Language { repo: at, language } => format!("Serveur de langage {language} · {}", repo(at)),
+        Heavy::App => "Claude · app questions".into(),
+        Heavy::Language { repo: at, language } => format!("{language} language server · {}", repo(at)),
         Heavy::Terminal { .. } => "Terminal".into(),
         Heavy::Test { repo: at } => format!("Tests · {}", repo(at)),
-        Heavy::Debug { repo: at } => format!("Débogueur · {}", repo(at)),
+        Heavy::Debug { repo: at } => format!("Debugger · {}", repo(at)),
     }
 }
 
@@ -64,8 +64,8 @@ fn lines(report: &MemoryReport, replica: &Replica) -> Vec<Line> {
         peak: memory.peak_bytes,
         limit: limit.bytes(report.computer_bytes),
     };
-    let mut lines: Vec<Line> = report.window.iter().map(|window| process("Fenêtres", window, watch.window)).collect();
-    lines.push(process("Moteur", &report.engine, watch.engine));
+    let mut lines: Vec<Line> = report.window.iter().map(|window| process("Windows", window, watch.window)).collect();
+    lines.push(process("Engine", &report.engine, watch.engine));
     let mut programs: Vec<Line> = report
         .programs
         .iter()
@@ -85,12 +85,10 @@ fn lines(report: &MemoryReport, replica: &Replica) -> Vec<Line> {
 /// What each limit does. A program stops, and the app itself reports an error that the maintainer can study.
 fn limits(report: &MemoryReport, watch: &MemoryWatch) -> String {
     let mut text =
-        "Au-delà de sa limite, un programme s’arrête. Les fenêtres et le moteur signalent une erreur de l’app \
-                    au-delà de leur limite"
-            .to_string();
+        "A program over its limit stops. Windows and engine report an app error over their limit".to_string();
     if let Some(rise) = watch.rise.bytes(report.computer_bytes) {
         let time = words::duration(Duration::from_secs(u64::from(watch.rise_mins) * 60));
-        text.push_str(&format!(", ou après une hausse continue de {} en {time}", words::bytes(rise)));
+        text.push_str(&format!(", or after a steady rise of {} in {time}", words::bytes(rise)));
     }
     text.push('.');
     text
@@ -100,7 +98,7 @@ impl SettingsPage {
     pub(super) fn memory(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let c = *cx.colors();
         let Some(report) = &self.memory else {
-            let wait = div().py(px(7.)).text_color(c.text_faint).child("L’app mesure sa mémoire…");
+            let wait = div().py(px(7.)).text_color(c.text_faint).child("Measuring…");
             return vec![wait.into_any_element()];
         };
         let lines = lines(report, cx.replica());
@@ -108,7 +106,7 @@ impl SettingsPage {
         let sum = div().row().items_baseline().gap(px(8.)).child(div().type_title().child(words::bytes(total))).child(
             div()
                 .text_color(c.text_faint)
-                .child(format!("sur {} de l’ordinateur", words::bytes(report.computer_bytes))),
+                .child(format!("of {} on this computer", words::bytes(report.computer_bytes))),
         );
         let mut rows = vec![sum.into_any_element()];
         if report.history.len() > 1 {
@@ -118,9 +116,7 @@ impl SettingsPage {
         let note = |text: String| div().type_small().text_color(c.text_faint).child(text).into_any_element();
         let notes =
             div().col().gap(px(4.)).pt(px(7.)).child(note(limits(report, &cx.replica().settings.memory))).child(note(
-                "« Données » compte aussi ce que l’app a libéré sans le rendre au système. Chaque minute, l’app écrit \
-                 ces chiffres dans ses journaux."
-                    .into(),
+                "“Data” includes memory freed but not returned to the system. Logged every minute.".into(),
             ));
         rows.push(notes.into_any_element());
         rows
@@ -143,12 +139,11 @@ impl SettingsPage {
             let color = if at + 1 == MINUTES { c.text_soft } else { c.line_strong };
             div().flex_1().min_w(px(1.)).h(px(height)).bg(color)
         });
-        let edge =
-            div().row().justify_between().type_small().text_color(c.text_faint).child("il y a 2 h").child("maintenant");
+        let edge = div().row().justify_between().type_small().text_color(c.text_faint).child("2h ago").child("now");
         div()
             .id("memory-chart")
             .test_support()
-            .aria_label("Mémoire de l’app sur les deux dernières heures")
+            .aria_label("App memory, last 2 hours")
             .col()
             .gap(px(4.))
             .pt(px(12.))
@@ -165,10 +160,10 @@ impl SettingsPage {
             .h(px(size::NAV_ROW))
             .type_small()
             .text_color(c.text_faint)
-            .child(div().fill().child("Programme"))
-            .child(cell("Maintenant".into()))
-            .child(cell("Au plus haut".into()))
-            .child(cell("Limite".into()));
+            .child(div().fill().child("Program"))
+            .child(cell("Now".into()))
+            .child(cell("Peak".into()))
+            .child(cell("Limit".into()));
         let rows = lines.iter().enumerate().map(|(at, line)| {
             let limit = line.limit.map_or_else(|| "–".into(), words::bytes);
             let name =
@@ -210,7 +205,7 @@ mod tests {
             history: vec![MemoryPoint { minute: 1, window: 1, engine: 1, programs: 1 }],
         };
         let names: Vec<String> = lines(&report, &Replica::default()).into_iter().map(|line| line.name).collect();
-        assert_eq!(names, ["Fenêtres", "Moteur", "Claude", "Claude · questions de l’app"]);
+        assert_eq!(names, ["Windows", "Engine", "Claude", "Claude · app questions"]);
     }
 
     #[test]
@@ -219,15 +214,15 @@ mod tests {
             kinds: vec![(MemoryKind::Code, 60 << 20), (MemoryKind::Data, 420 << 20), (MemoryKind::Files, 6 << 20)],
             peak_bytes: 0,
         };
-        assert_eq!(kinds(&memory), "Données 420 Mo · Code 60 Mo", "a small part is not worth a word");
+        assert_eq!(kinds(&memory), "Data 420 MB · Code 60 MB", "a small part is not worth a word");
     }
 
     #[test]
     fn the_note_says_what_each_limit_does() {
         let report = MemoryReport { computer_bytes: 32 << 30, ..MemoryReport::default() };
         let text = limits(&report, &MemoryWatch::default());
-        assert!(text.ends_with("au-delà de leur limite, ou après une hausse continue de 256 Mo en 1 h."), "{text}");
+        assert!(text.ends_with("over their limit, or after a steady rise of 256 MB in 1h."), "{text}");
         let quiet = MemoryWatch { rise: MemoryLimit::None, ..MemoryWatch::default() };
-        assert!(limits(&report, &quiet).ends_with("au-delà de leur limite."));
+        assert!(limits(&report, &quiet).ends_with("over their limit."));
     }
 }

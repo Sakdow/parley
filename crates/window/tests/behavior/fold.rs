@@ -10,14 +10,14 @@ const THREAD: &str = "send";
 fn the_thread_folds_and_comes_back() {
     let mut stage = open("thread");
     assert!(is_there(&mut stage, THREAD));
-    assert_eq!(label(&mut stage, "toggle-thread"), "Replier le fil");
+    assert_eq!(label(&mut stage, "toggle-thread"), "Collapse thread");
     let open = stage.find("toggle-thread").unwrap().bounds();
 
     stage.click("toggle-thread");
     stage.wait(ANSWER);
     assert!(!is_there(&mut stage, THREAD), "the panel takes the width");
     assert!(is_there(&mut stage, "thread-rail"));
-    assert_eq!(label(&mut stage, "toggle-thread"), "Montrer le fil");
+    assert_eq!(label(&mut stage, "toggle-thread"), "Show thread");
     assert_eq!(stage.find("toggle-thread").unwrap().bounds(), open, "the button keeps its place");
 
     stage.click("toggle-thread");
@@ -51,5 +51,5 @@ fn the_key_opens_a_closed_panel_in_the_whole_width() {
 fn the_rail_says_that_claude_works() {
     let mut stage = open("working");
     dispatch(&mut stage, ToggleThread);
-    assert_eq!(label(&mut stage, "thread-mark"), "Claude travaille");
+    assert_eq!(label(&mut stage, "thread-mark"), "Claude working");
 }

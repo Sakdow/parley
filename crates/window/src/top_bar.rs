@@ -23,14 +23,12 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
     let (title, subject) = if titled { Default::default() } else { shell.heading(cx) };
     let client = cx.client().read(cx);
     let broken: Option<SharedString> = match (client.connection, client.handover) {
-        (Connection::Lost, _) => Some("Le moteur redémarre".into()),
-        (Connection::Ready, Some(next)) => {
-            Some(format!("{} prend la main après ce travail", other_name(next, cx)).into())
-        }
+        (Connection::Lost, _) => Some("Engine restarting…".into()),
+        (Connection::Ready, Some(next)) => Some(format!("{} takes over after this task", other_name(next, cx)).into()),
         _ => None,
     };
     let side = shell.side();
-    let toggle = if side == Side::Hidden { "Montrer les fils" } else { "Masquer les fils" };
+    let toggle = if side == Side::Hidden { "Show threads" } else { "Hide threads" };
     div()
         .id("top-bar")
         .row()
@@ -125,14 +123,30 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
                     .child(text),
             )
         })
+        .children(update_mark(cx))
         .when(shell.has_panel(), |el| {
             el.child(
-                Button::icon("toggle-panel", Icon::Panel, "Masquer ou montrer le panneau")
+                Button::icon("toggle-panel", Icon::Panel, "Toggle panel")
                     .key(keys::of::<TogglePanel>(cx))
                     .on_click(go::run(TogglePanel)),
             )
         })
         .when(!mac, |el| el.child(controls(window)))
+}
+
+/// A new version waits for a restart. A click shows its message again, so a restart is never one stray click.
+fn update_mark(cx: &mut Context<Shell>) -> Option<Button> {
+    let update = crate::update::entity(cx);
+    let version = update.read(cx).ready.clone()?;
+    let again = move |_: &ClickEvent, _: &mut Window, cx: &mut App| update.update(cx, |update, cx| update.again(cx));
+    Some(
+        Button::new("update-ready", "Update ready")
+            .small()
+            .quiet()
+            .before(Icon::ArrowUp)
+            .tip(format!("Version {version} opens next launch"))
+            .on_click(again),
+    )
 }
 
 /// The mark of the app. Its name is in the title of the window.
@@ -143,20 +157,18 @@ fn brand(cx: &App) -> Div {
 
 fn controls(window: &Window) -> Div {
     let large = window.is_maximized();
-    let (glyph, name) = if large { (Icon::Unmaximize, "Restaurer") } else { (Icon::Maximize, "Agrandir") };
+    let (glyph, name) = if large { (Icon::Unmaximize, "Restore") } else { (Icon::Maximize, "Maximize") };
     div()
         .row()
         .flex_none()
         .ml(px(2.))
         .child(
-            Button::icon("minimize", Icon::Minimize, "Réduire")
+            Button::icon("minimize", Icon::Minimize, "Minimize")
                 .no_tab_stop()
                 .on_click(|_, window, _| window.minimize_window()),
         )
         .child(Button::icon("maximize", glyph, name).no_tab_stop().on_click(|_, window, _| window.zoom_window()))
-        .child(
-            Button::icon("close-window", Icon::Close, "Fermer la fenêtre").no_tab_stop().on_click(go::run(CloseWindow)),
-        )
+        .child(Button::icon("close-window", Icon::Close, "Close window").no_tab_stop().on_click(go::run(CloseWindow)))
 }
 
 /// The two limits that stop the work of the user. A limit that is not known shows nothing.
@@ -171,9 +183,9 @@ fn limits(cx: &App) -> Option<impl IntoElement + use<>> {
             .when(full, |el| el.text_color(c.signal_text))
             .child(label)
             .child(Meter::new(gauge.percent).width(26.).tone(if full { Tone::Signal } else { Tone::Text }))
-            .child(format!("{:.0} %", gauge.percent))
+            .child(format!("{:.0}%", gauge.percent))
     };
-    let parts: Vec<_> = [("5 h", limits.five_hours), ("Sem.", limits.week)]
+    let parts: Vec<_> = [("5h", limits.five_hours), ("Week", limits.week)]
         .into_iter()
         .filter_map(|(label, value)| value.map(|value| gauge(label, value)))
         .collect();
@@ -182,7 +194,7 @@ fn limits(cx: &App) -> Option<impl IntoElement + use<>> {
             .id("limits")
             .test_support()
             .role(gpui_kit::accesskit::Role::Button)
-            .aria_label("Limites de Claude Code")
+            .aria_label("Claude Code limits")
             .tab_index(0)
             .row()
             .gap(px(12.))

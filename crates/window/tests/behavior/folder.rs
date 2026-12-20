@@ -31,7 +31,7 @@ fn answer(stage: &mut Stage, decision: &str) -> Option<Answer> {
 #[test]
 fn the_user_changes_the_proposed_rule_then_saves_it() {
     let mut stage = open("folder");
-    assert!(label(&mut stage, ("layer", 2usize)).contains("Proposée par Claude"));
+    assert!(label(&mut stage, ("layer", 2usize)).contains("Proposed by Claude"));
     stage.click(("draft", 0usize));
     stage.press("ctrl-end");
     stage.write(" Always.");

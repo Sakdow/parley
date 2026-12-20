@@ -40,7 +40,7 @@ fn the_remarks_on_lines_leave_in_one_message() {
 
     stage.click_in(("block", 1usize), 4usize);
     assert!(is_there(&mut stage, "remark-writer"));
-    stage.write("Importe seulement ce qu’il faut.");
+    stage.write("Import only what you need.");
     stage.press("ctrl-enter");
     stage.wait(ANSWER);
     assert!(is_there(&mut stage, ("remark", 0usize)));
@@ -48,7 +48,7 @@ fn the_remarks_on_lines_leave_in_one_message() {
     assert!(!is_there(&mut stage, "undo-turn"), "undoing the whole turn waits for the remarks to leave");
 
     stage.click_in(("block", 1usize), 6usize);
-    stage.write("Un délai par défaut ?");
+    stage.write("A default timeout?");
     stage.press("ctrl-enter");
     stage.wait(ANSWER);
     assert!(is_there(&mut stage, ("remark", 1usize)));
@@ -59,8 +59,8 @@ fn the_remarks_on_lines_leave_in_one_message() {
     let turns = turns(&mut stage);
     assert_eq!(turns.len(), before + 1, "one message for all the remarks");
     let text = &turns.last().unwrap().text;
-    assert!(text.contains("- `search/db.ts`, ligne 5 : Importe seulement ce qu’il faut."), "{text}");
-    assert!(text.contains("- `search/db.ts`, ligne 7 : Un délai par défaut ?"), "{text}");
+    assert!(text.contains("- `search/db.ts`, line 5: Import only what you need."), "{text}");
+    assert!(text.contains("- `search/db.ts`, line 7: A default timeout?"), "{text}");
     assert!(!is_there(&mut stage, ("remark", 0usize)), "the card forgets the remarks that left");
 }
 

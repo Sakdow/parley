@@ -162,10 +162,10 @@ settings, so a test of the sources works on the real threads (decision [019](dec
 A window talks only to an engine of its own build. The last window that opens takes the data:
 
 1. The window finds the engine of the other build. It asks this engine to stop after the turns that run.
-2. The windows of that engine show « Parley Dev prend la main après ce travail » in the top bar.
+2. The windows of that engine show "Parley Dev takes over after this task" in the top bar.
 3. When the turns end, the engine stops. The new window starts its own engine.
-4. The windows of the other build cover their page with « Parley Dev utilise tes données » and a button
-   « Reprendre ici ». A click takes the data back in the same way.
+4. The windows of the other build cover their page with "Parley Dev is using your data" and a button
+   "Take over here". A click takes the data back in the same way.
 5. When the other app ends, these windows take the data back by themselves.
 
 The `link` crate does this work in `Owner`, with a probe that is a `Tool` client. The engine tells its windows which

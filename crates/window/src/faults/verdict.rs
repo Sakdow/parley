@@ -12,14 +12,14 @@ impl FaultsPage {
         let verdict = fault.verdict.as_ref();
         let is_app = verdict.map(|verdict| verdict.app).or(fault.last.crash.then_some(true));
         let origin = match is_app {
-            Some(true) => Tag::new("Erreur de l’app").tone(Tone::Bad),
-            Some(false) => Tag::new("Pas une erreur de l’app"),
-            None => Tag::new("Pas encore classée").tone(Tone::Faint),
+            Some(true) => Tag::new("App error").tone(Tone::Bad),
+            Some(false) => Tag::new("Not an app error"),
+            None => Tag::new("Unsorted").tone(Tone::Faint),
         };
         let label = verdict.filter(|verdict| !verdict.by_user).and_then(|_| facts::label(fault));
         let by = verdict.map(|verdict| match verdict.by_user {
-            true => "Classée par toi".to_string(),
-            false => format!("Classée par l’étude le {}", facts::when(verdict.at, cx.zone())),
+            true => "Sorted by you".to_string(),
+            false => format!("Sorted by the study on {}", facts::when(verdict.at, cx.zone())),
         });
         let head = div()
             .row()
@@ -33,14 +33,14 @@ impl FaultsPage {
         let cause = says.map(|verdict| verdict.cause.trim()).filter(|cause| !cause.is_empty());
         let advice = says.map(|verdict| verdict.advice.trim()).filter(|advice| !advice.is_empty());
         let waits = (verdict.is_none() && !fault.last.crash).then(|| {
-            let text = "L’étude dit si l’erreur vient du code de l’app ou d’ailleurs : un dossier déplacé, le réseau, une valeur.";
+            let text = "The study tells if the cause is the app code or outside (moved folder, network, a value).";
             div().text_color(c.text_faint).child(text)
         });
         div()
             .id("verdict")
             .test_support()
             .col()
-            .child(page_section("Origine", cx))
+            .child(page_section("Origin", cx))
             .child(
                 div()
                     .col()
@@ -48,7 +48,7 @@ impl FaultsPage {
                     .child(head)
                     .children(waits)
                     .children(cause.map(|cause| fact("Cause", markdown("verdict-cause", cause.to_string(), cx), cx)))
-                    .children(advice.map(|advice| fact("À faire", markdown("advice", advice.to_string(), cx), cx)))
+                    .children(advice.map(|advice| fact("Advice", markdown("advice", advice.to_string(), cx), cx)))
                     .children(self.classify(fault, is_app, cx)),
             )
             .into_any_element()
@@ -64,8 +64,8 @@ impl FaultsPage {
             let click = cx.listener(move |this, _: &ClickEvent, _, cx| this.classify_as(&fault, app, cx));
             (is_app != Some(app)).then(|| Button::new(id, label).small().on_click(click))
         };
-        let app = button("is-app", "C’est une erreur de l’app", true, cx);
-        let outside = button("is-outside", "Ce n’est pas une erreur de l’app", false, cx);
+        let app = button("is-app", "App error", true, cx);
+        let outside = button("is-outside", "Not an app error", false, cx);
         Some(div().row().flex_wrap().gap(px(6.)).mt(px(4.)).children(app).children(outside))
     }
 

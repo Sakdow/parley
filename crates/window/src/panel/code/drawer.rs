@@ -206,10 +206,10 @@ impl Drawer {
         let on = self.open == Some(tab);
         let errors = self.problems.iter().any(|problem| problem.level == Level::Error);
         let (id, name, count) = match tab {
-            Tab::Problems => ("problems", "Problèmes", Some(self.problems.len())),
-            Tab::References => ("references", "Références", self.found.as_ref().map(|found| found.places.len())),
+            Tab::Problems => ("problems", "Problems", Some(self.problems.len())),
+            Tab::References => ("references", "References", self.found.as_ref().map(|found| found.places.len())),
             Tab::Terminal => ("terminal", "Terminal", None),
-            Tab::Debug => ("debug", "Débogage", None),
+            Tab::Debug => ("debug", "Debug", None),
         };
         let bad = tab == Tab::Problems && errors;
         div()
@@ -257,7 +257,7 @@ impl Drawer {
         });
         let close = self.open.is_some().then(|| {
             let close = cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx));
-            Button::icon("close-drawer", Icon::ChevronDown, "Fermer").small().on_click(close)
+            Button::icon("close-drawer", Icon::ChevronDown, "Close").small().on_click(close)
         });
         div()
             .row()
@@ -283,7 +283,7 @@ impl Drawer {
             .id(("place", index))
             .test_support()
             .role(accesskit::Role::ListItem)
-            .aria_label(format!("{}, ligne {}", place.path, place.line))
+            .aria_label(format!("{}, line {}", place.path, place.line))
             .tooltip(tip(format!("{}:{}", place.path, place.line)))
             .row()
             .w_full()
@@ -301,7 +301,7 @@ impl Drawer {
                     .flex_none()
                     .w(px(190.))
                     .child(div().truncate().child(name))
-                    .child(div().flex_none().text_color(c.text_faint).child(format!(", ligne {}", place.line))),
+                    .child(div().flex_none().text_color(c.text_faint).child(format!(", line {}", place.line))),
             )
             .child(text)
             .into_any_element()
@@ -348,17 +348,17 @@ impl Drawer {
             uniform_list("places", count, rows).track_scroll(&self.scroll).flex_1().min_h_0().px(px(8.))
         };
         match tab {
-            Tab::Problems if count == 0 => quiet("Aucun problème dans les fichiers modifiés.".into()),
+            Tab::Problems if count == 0 => quiet("No problems in changed files".into()),
             Tab::Problems => div().col().size_full().pt(px(4.)).child(rows(cx)).into_any_element(),
             Tab::References => match &self.found {
-                None => quiet("Place le curseur sur un nom puis appuie sur Maj F12.".into()),
-                Some(found) if found.places.is_empty() => quiet(format!("Aucune référence à « {} »", found.word)),
+                None => quiet("Put the cursor on a name, then press Shift F12.".into()),
+                Some(found) if found.places.is_empty() => quiet(format!("No references to “{}”", found.word)),
                 Some(found) => div()
                     .col()
                     .size_full()
                     .pt(px(2.))
                     .child(
-                        section_title(found.word.clone(), words::count(found.files, "fichier"), cx)
+                        section_title(found.word.clone(), words::count(found.files, "file"), cx)
                             .flex_none()
                             .h(px(ROW + 4.))
                             .px(px(16.)),

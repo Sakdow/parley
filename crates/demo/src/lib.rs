@@ -427,7 +427,7 @@ impl Demo {
                 return Vec::new();
             }
             Effect::Summarize { thread } => {
-                Fact::Summarized { thread, summary: "Le node lit la page entière. Il reste les tests.".into() }
+                Fact::Summarized { thread, summary: "The node reads the whole page. Tests remain.".into() }
             }
             Effect::WriteRule { rule, text, .. } => {
                 self.disk.put(&rule.path, &text);

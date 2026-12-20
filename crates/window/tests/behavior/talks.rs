@@ -29,8 +29,8 @@ fn diff_tab() -> ElementId {
 fn the_overview_shows_who_wrote_and_keeps_the_panel_closed() {
     let mut stage = open("review-mine");
     assert!(!is_there(&mut stage, diff_tab()), "the panel stays closed");
-    assert_eq!(label(&mut stage, ("talk-place", 1usize)), "pages/split.py ligne 14");
-    assert!(label(&mut stage, ("remark", FIRST)).starts_with("sacha a écrit"));
+    assert_eq!(label(&mut stage, ("talk-place", 1usize)), "pages/split.py line 14");
+    assert!(label(&mut stage, ("remark", FIRST)).starts_with("sacha wrote"));
 
     click(&mut stage, "see-diff");
     assert!(is_there(&mut stage, "diff"), "the diff opens beside the overview");
@@ -66,7 +66,7 @@ fn a_resolved_discussion_opens_on_demand() {
 fn an_answer_goes_under_its_line_and_the_box_closes() {
     let mut stage = open("review-answer");
     send(&mut stage);
-    assert!(label(&mut stage, ("remark", ANSWERED)).starts_with("you a écrit : Le modèle accepte"));
+    assert!(label(&mut stage, ("remark", ANSWERED)).starts_with("you wrote: The model takes"));
     assert!(!is_there(&mut stage, "send-answer"), "the box closes");
 }
 
@@ -76,13 +76,13 @@ fn an_answer_to_the_conversation_names_the_person() {
     click(&mut stage, ("talk-reply", 5usize));
     stage.write("Merci, c’est corrigé.");
     send(&mut stage);
-    assert_eq!(label(&mut stage, ("remark", ANSWERED)), "you a écrit : @camille Merci, c’est corrigé.");
+    assert_eq!(label(&mut stage, ("remark", ANSWERED)), "you wrote: @camille Merci, c’est corrigé.");
 }
 
 #[test]
 fn a_refused_answer_keeps_its_text_and_says_why() {
     let mut stage = open("review-answer-refused");
-    assert!(label(&mut stage, "answer-error").contains("la ligne a changé"));
+    assert!(label(&mut stage, "answer-error").contains("the line changed"));
     assert!(is_there(&mut stage, "send-answer"), "the box stays open");
     assert!(!is_there(&mut stage, ("remark", ANSWERED)));
 }

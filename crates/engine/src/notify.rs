@@ -59,7 +59,7 @@ pub async fn remarks(engine: &Shared, id: &PullId, count: u32) {
     let text = {
         let state = engine.state();
         let Some(pull) = state.pulls.get(id).filter(|_| state.settings.notify.remarks) else { return };
-        let title = if count == 1 { "1 remarque sur ta PR".into() } else { format!("{count} remarques sur ta PR") };
+        let title = if count == 1 { "1 comment on your PR".into() } else { format!("{count} comments on your PR") };
         (title, short(&format!("#{} {}", pull.number, pull.title)))
     };
     show(text).await;
@@ -121,17 +121,17 @@ fn words<'a>(
 ) -> (String, String) {
     let about = |id: &PullId| pull(id).map(|pull| format!("#{} {}", pull.number, pull.title)).unwrap_or_default();
     let (title, body) = match kind {
-        DecisionKind::Permission { target, .. } => ("Claude demande une autorisation", target.clone()),
-        DecisionKind::Question { text, .. } => ("Claude attend ta réponse", text.clone()),
-        DecisionKind::Rule(rule) => ("Claude propose une règle", rule.path.clone()),
-        DecisionKind::Stale(line) => ("Une règle n’est plus vraie", line.path.clone()),
-        DecisionKind::PullArrived { pull } => ("Une PR attend ta review", about(pull)),
-        DecisionKind::MessagesReady { pull, count: 1 } => ("1 message prêt à relire", about(pull)),
+        DecisionKind::Permission { target, .. } => ("Claude asks for permission", target.clone()),
+        DecisionKind::Question { text, .. } => ("Question from Claude", text.clone()),
+        DecisionKind::Rule(rule) => ("Proposed rule", rule.path.clone()),
+        DecisionKind::Stale(line) => ("Outdated rule", line.path.clone()),
+        DecisionKind::PullArrived { pull } => ("Review requested", about(pull)),
+        DecisionKind::MessagesReady { pull, count: 1 } => ("1 message to review", about(pull)),
         DecisionKind::MessagesReady { pull, count } => {
-            return (format!("{count} messages prêts à relire"), short(&about(pull)));
+            return (format!("{count} messages to review"), short(&about(pull)));
         }
-        DecisionKind::FaultStudied { .. } => ("Claude propose une correction de l’app", String::new()),
-        DecisionKind::Conflict { path, .. } => ("Toi et Claude avez changé les mêmes lignes", path.clone()),
+        DecisionKind::FaultStudied { .. } => ("App fix ready", String::new()),
+        DecisionKind::Conflict { path, .. } => ("Conflict with Claude", path.clone()),
     };
     let body = match thread {
         Some(thread) if !thread.is_empty() => format!("{thread}\n{body}"),
@@ -140,22 +140,22 @@ fn words<'a>(
     (title.into(), short(body.trim()))
 }
 
-/// « « Copier un message » est fini » and what waits for the user: the files to read and what Claude did not do.
+/// "“Copy a message” is done" and what waits for the user: the files to read and what Claude did not do.
 fn end_words(title: &str, turn: &Turn) -> (String, String) {
-    let title = if title.is_empty() { "Le fil" } else { title };
+    let title = if title.is_empty() { "Thread" } else { title };
     let title = match turn.state {
-        TurnState::Failed { .. } => format!("« {title} » s’est arrêté"),
-        _ => format!("« {title} » est fini"),
+        TurnState::Failed { .. } => format!("“{title}” failed"),
+        _ => format!("“{title}” is done"),
     };
     let not_done = turn.report.iter().filter(|item| item.kind == ReportKind::NotDone).count();
     let parts: Vec<String> = [
-        count(turn.changed.len(), "fichier à relire", "fichiers à relire"),
-        count(not_done, "chose pas faite", "choses pas faites"),
+        count(turn.changed.len(), "file to review", "files to review"),
+        count(not_done, "item not done", "items not done"),
     ]
     .into_iter()
     .flatten()
     .collect();
-    let body = if parts.is_empty() { "Claude a répondu.".to_string() } else { format!("{}.", parts.join(". ")) };
+    let body = if parts.is_empty() { "Claude answered.".to_string() } else { format!("{}.", parts.join(". ")) };
     (short(&title), body)
 }
 
@@ -206,20 +206,20 @@ mod tests {
             report: vec![item(ReportKind::Done), item(ReportKind::NotDone)],
             ..turn.clone()
         };
-        let said = ("« Copier » est fini".to_string(), "3 fichiers à relire. 1 chose pas faite.".to_string());
-        assert_eq!(end_words("Copier", &worked), said);
-        assert_eq!(end_words("", &turn), ("« Le fil » est fini".into(), "Claude a répondu.".into()));
+        let said = ("“Copy” is done".to_string(), "3 files to review. 1 item not done.".to_string());
+        assert_eq!(end_words("Copy", &worked), said);
+        assert_eq!(end_words("", &turn), ("“Thread” is done".into(), "Claude answered.".into()));
         let failed = Turn { state: TurnState::Failed { reason: "x".into() }, ..turn };
-        assert_eq!(end_words("Copier", &failed).0, "« Copier » s’est arrêté");
+        assert_eq!(end_words("Copy", &failed).0, "“Copy” failed");
     }
 
     #[test]
     fn a_notification_says_who_asks_and_what() {
         let pull = Pull { number: 412, title: "Full text".into(), ..fixtures::pull("p") };
         let kind = DecisionKind::MessagesReady { pull: "p".into(), count: 4 };
-        assert_eq!(words(&kind, None, |_| Some(&pull)), ("4 messages prêts à relire".into(), "#412 Full text".into()));
+        assert_eq!(words(&kind, None, |_| Some(&pull)), ("4 messages to review".into(), "#412 Full text".into()));
         let question = DecisionKind::Question { text: "x".repeat(300), choices: Vec::new(), many: false };
-        let (_, body) = words(&question, Some("Recherche"), |_| None);
-        assert!(body.starts_with("Recherche\nxxx") && body.ends_with('…') && body.chars().count() <= MAX_TEXT + 1);
+        let (_, body) = words(&question, Some("Search"), |_| None);
+        assert!(body.starts_with("Search\nxxx") && body.ends_with('…') && body.chars().count() <= MAX_TEXT + 1);
     }
 }

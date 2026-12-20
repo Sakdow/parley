@@ -15,23 +15,18 @@ pub fn proposed_plan(demo: &mut Demo) {
         status: ThreadStatus::Waiting,
         activity: Activity::Asking,
         mode: Mode::Plan,
-        ..thread("th_plan", "Dossier déplacé", vec![repo("repo_nodes")], MINUTE)
+        ..thread("th_plan", "Moved folder", vec![repo("repo_nodes")], MINUTE)
     };
-    let plan = "1. Ajouter une commande pour changer le dossier d’un dépôt, dans `protocol/src/command.rs`.\n\
-        2. Dans le cœur, changer le chemin du dépôt, de ses fils et du maintainer.\n\
-        3. Dans le moteur, vérifier le nouveau dossier avec git. Chercher un dossier voisin au même historique.\n\
-        4. Dans la fenêtre, proposer le dossier trouvé sur la carte d’échec et dans les Réglages.";
+    let plan = "1. Add a command that changes the folder of a repository, in `protocol/src/command.rs`.\n\
+        2. In the core, change the path of the repository, of its threads and of the maintainer.\n\
+        3. In the engine, check the new folder with git. Look for a nearby folder with the same history.\n\
+        4. In the window, offer the found folder on the failure card and in Settings.";
     let input = json!({ "plan": plan });
     Script::new(demo, thread)
-        .ask(
-            Origin::You,
-            "Corrige l’erreur du dossier déplacé. Je veux pouvoir choisir le nouveau dossier.",
-            3 * MINUTE,
-            None,
-        )
+        .ask(Origin::You, "Fix the moved folder error. I want to pick the new folder.", 3 * MINUTE, None)
         .tool("Read", ToolVerb::Read, "crates/engine/src/sessions/launch.rs", "88 lines")
         .tool("Read", ToolVerb::Read, "crates/core/src/thread/mod.rs", "402 lines")
-        .say("Voici mon plan. Je ne touche à rien tant que tu ne l’as pas validé.")
+        .say("Here is my plan. I change nothing until you approve it.")
         .step(StepBody::Tool(ToolStep {
             call: "call_plan".into(),
             name: PLAN_DONE.into(),
@@ -71,22 +66,17 @@ pub fn live(demo: &mut Demo) {
     let thread = Thread {
         status: ThreadStatus::Working,
         activity: Activity::Running { command: "cargo test".into() },
-        ..thread("th_live", "Copier un message", vec![repo("repo_nodes")], MINUTE)
+        ..thread("th_live", "Copy a message", vec![repo("repo_nodes")], MINUTE)
     };
     let todos = [
-        ("Rendre tes messages sélectionnables", "completed"),
-        ("Bouton Copier sur tes messages", "completed"),
-        ("Tester la copie dans la fenêtre de test", "in_progress"),
-        ("Bouton Copier sur les textes de Claude", "pending"),
+        ("Make your messages selectable", "completed"),
+        ("Copy button on your messages", "completed"),
+        ("Test the copy in the test window", "in_progress"),
+        ("Copy button on Claude’s texts", "pending"),
     ];
     let todos: Vec<_> = todos.iter().map(|(content, status)| json!({ "content": content, "status": status })).collect();
     Script::new(demo, thread)
-        .ask(
-            Origin::You,
-            "Je ne peux pas copier un message que j’ai envoyé. Il faut que je puisse le faire.",
-            2 * MINUTE + 14_000,
-            None,
-        )
+        .ask(Origin::You, "I can’t copy a message that I sent. I need to.", 2 * MINUTE + 14_000, None)
         .step(StepBody::Tool(ToolStep {
             call: "call_live_plan".into(),
             name: "TodoWrite".into(),
@@ -102,14 +92,14 @@ pub fn live(demo: &mut Demo) {
         }))
         .tool("Edit", ToolVerb::Edit, "crates/window/src/words.rs", "+38 −0")
         .tool("Edit", ToolVerb::Edit, "crates/window/src/thread/draw.rs", "+71 −22")
-        .say("Je lance le test de copie dans la fenêtre de test.")
+        .say("I run the copy test in the test window.")
         .call("Bash", ToolVerb::Run, "cargo test -p window --test copy", None, None);
 }
 
 /// Two messages wait for the end of the turn of `live`.
 pub fn queued(demo: &mut Demo) {
     live(demo);
-    let texts = ["Fais pareil pour les réponses de Claude, en copiant le markdown.", "Lance clippy et tous les tests."];
+    let texts = ["Do the same for Claude’s answers, copying the Markdown.", "Run clippy and all the tests."];
     for (at, text) in (1..).zip(texts) {
         demo.put(Change::Turn(Turn {
             id: format!("th_live_q{at}").into(),
@@ -137,7 +127,7 @@ pub fn failed_command(demo: &mut Demo) {
     let thread = Thread {
         status: ThreadStatus::Working,
         activity: Activity::Editing { files: 1 },
-        ..thread("th_failed", "Copier les réponses", vec![repo("repo_nodes")], MINUTE)
+        ..thread("th_failed", "Copy the answers", vec![repo("repo_nodes")], MINUTE)
     };
     let checking: String = (1..=30).map(|n| format!("    Checking crate-{n:02} v0.1.0\n")).collect();
     let errors = "error: used `unwrap()` on an `Option` value
@@ -151,8 +141,8 @@ error: could not compile `window` (lib) due to 2 previous errors";
     demo.twist.blobs.insert("blob_clippy".into(), whole.clone());
     let head: String = whole.lines().take(8).map(|line| format!("{line}\n")).collect();
     Script::new(demo, thread)
-        .ask(Origin::You, "Copie aussi les réponses de Claude, en markdown.", 3 * MINUTE + 2_000, None)
-        .say("Le test de copie passe. Je lance le format et clippy.")
+        .ask(Origin::You, "Copy Claude’s answers too, as Markdown.", 3 * MINUTE + 2_000, None)
+        .say("The copy test passes. I run fmt and clippy.")
         .tool("Bash", ToolVerb::Run, "cargo test -p window --test copy", "test result: ok. 2 passed")
         .tool("Bash", ToolVerb::Run, "cargo fmt --check", "")
         .step(StepBody::Tool(ToolStep {
@@ -168,7 +158,7 @@ error: could not compile `window` (lib) due to 2 previous errors";
             cause: None,
             background: false,
         }))
-        .say("Clippy refuse un unwrap dans draw.rs. Je le remplace par un let else.")
+        .say("Clippy rejects an unwrap in draw.rs. I replace it with a let else.")
         .call("Edit", ToolVerb::Edit, "crates/window/src/thread/draw.rs", None, None);
 }
 
@@ -176,18 +166,18 @@ error: could not compile `window` (lib) due to 2 previous errors";
 pub fn moved(demo: &mut Demo) {
     let thread = Thread {
         cwd: Some("/home/you/dev/pages".into()),
-        ..thread("th_moved", "Pagination de la recherche", vec![repo("repo_pages")], 3 * MINUTE)
+        ..thread("th_moved", "Search pagination", vec![repo("repo_pages")], 3 * MINUTE)
     };
     Script::new(demo, thread)
-        .ask(Origin::You, "Ajoute la pagination à la recherche.", HOUR, Some(HOUR - 9 * MINUTE))
-        .say("La recherche renvoie maintenant 20 résultats par page, avec un curseur.");
+        .ask(Origin::You, "Add pagination to the search.", HOUR, Some(HOUR - 9 * MINUTE))
+        .say("The search now returns 20 results per page, with a cursor.");
     let refusal = Refusal::new(RefusalCode::NotFound, "the folder /home/you/dev/pages does not exist");
     demo.put(Change::Turn(Turn {
         id: "th_moved_t1".into(),
         thread: "th_moved".into(),
         index: 1,
         origin: Origin::You,
-        text: "Ajoute un test pour la dernière page.".into(),
+        text: "Add a test for the last page.".into(),
         attachments: Vec::new(),
         state: TurnState::Failed { reason: TurnFailure::NotSent(refusal.clone()).to_string() },
         sent: true,
@@ -206,7 +196,7 @@ pub fn moved(demo: &mut Demo) {
 /// The user started a message in the thread of the README and went to another thread.
 pub fn drafted(demo: &mut Demo) {
     let Some(thread) = demo.state.threads.get(&"th_readme".into()).cloned() else { return };
-    let text = "Ajoute aussi un cas avec un curseur.\nGarde le ton du reste du README.".into();
+    let text = "Add a case with a cursor too.\nKeep the tone of the rest of the README.".into();
     let draft = Draft { text, at: ago(20 * MINUTE) };
     demo.put(Change::Thread(Thread { draft: Some(draft), ..thread }));
 }

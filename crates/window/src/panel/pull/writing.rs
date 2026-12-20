@@ -24,8 +24,7 @@ impl EventEmitter<Done> for Writing {}
 
 impl Writing {
     pub fn new(pull: PullId, spot: Spot, line: SharedString, window: &mut Window, cx: &mut App) -> Entity<Self> {
-        let input = cx
-            .new(|cx| TextareaState::new(window, cx).auto_grow(2, 16).placeholder("Écrire un message sur cette ligne"));
+        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 16).placeholder("Comment on this line"));
         input.focus_handle(cx).focus(window, cx);
         cx.new(|cx| {
             cx.observe(&input, |_, _, cx| cx.notify()).detach();
@@ -123,7 +122,7 @@ impl Render for Writing {
                                 .children(menu),
                         ),
                     )
-                    .child(text_area(&self.input, "Message sur cette ligne")),
+                    .child(text_area(&self.input, "Message on this line")),
             )
             .child(
                 div()
@@ -132,15 +131,15 @@ impl Render for Writing {
                     .px(px(6.))
                     .pb(px(6.))
                     .child(
-                        Button::new("add-message", "Ajouter")
+                        Button::new("add-message", "Add")
                             .small()
                             .disabled(self.is_empty(cx))
                             .busy(self.sending)
-                            .tip(format!("Il part avec les autres messages  {}", keys::fixed("secondary-enter", cx)))
+                            .tip(format!("Sent with the other messages  {}", keys::fixed("secondary-enter", cx)))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add(cx))),
                     )
                     .child(
-                        Button::new("drop-message", "Abandonner")
+                        Button::new("drop-message", "Discard")
                             .quiet()
                             .small()
                             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(Done))),

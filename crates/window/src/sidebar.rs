@@ -91,7 +91,7 @@ impl Sidebar {
         if let Some((id, input, _)) = &self.renaming
             && *id == thread.id
         {
-            return div().px(px(4.)).py(px(4.)).child(Field::new(input, "Titre du fil")).into_any_element();
+            return div().px(px(4.)).py(px(4.)).child(Field::new(input, "Thread title")).into_any_element();
         }
         let c = *cx.colors();
         let replica = cx.replica();
@@ -111,14 +111,14 @@ impl Sidebar {
         let subject = pull.or(repo).unwrap_or_default();
         let failing = replica.failing_delivery(thread).filter(|_| thread.status == ThreadStatus::Idle);
         let state = match (failing, replica.group_of(thread)) {
-            (Some(pull), _) => format!("PR #{}, CI en échec", pull.number),
+            (Some(pull), _) => format!("PR #{}, CI failing", pull.number),
             (None, ThreadGroup::Recent) => words::ago(cx.now(), thread.updated_at, cx.zone()),
             (None, _) => words::activity(thread),
         };
         // The message that waits in a thread that is not open, so the user finds it again.
         let draft = thread.draft.as_ref().filter(|_| !on).map(|draft| {
             let first = draft.text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
-            format!("Brouillon : {first}")
+            format!("Draft: {first}")
         });
         let name = format!("{}, {}", words::thread_title(thread), draft.as_deref().unwrap_or(&state));
         let second = draft.unwrap_or_else(|| words::join([subject, state]));
@@ -194,8 +194,8 @@ impl Sidebar {
                 cx.command(Command::Archive { thread: thread.clone() });
             }
         };
-        let menu = Menu::new("thread-menu").width(180.).item("Renommer", rename).icon(Icon::Edit);
-        let menu = menu.item("Archiver", archive).icon(Icon::Trash);
+        let menu = Menu::new("thread-menu").width(180.).item("Rename", rename).icon(Icon::Edit);
+        let menu = menu.item("Archive", archive).icon(Icon::Trash);
         Some(ui::floating_at(at, menu, close))
     }
 
@@ -203,13 +203,13 @@ impl Sidebar {
         let c = *cx.colors();
         let replica = cx.replica();
         let name = self.workspace.as_ref().and_then(|id| replica.workspaces.get(id)).map(|w| w.name.clone());
-        let name = name.unwrap_or_else(|| "Aucun espace de travail".into());
+        let name = name.unwrap_or_else(|| "No workspace".into());
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.workspaces = !this.workspaces;
             cx.notify();
         });
         let row = Row::new("workspace")
-            .name(format!("Espace de travail : {name}"))
+            .name(format!("Workspace: {name}"))
             .selected(self.workspaces)
             .text_color(c.text_soft)
             .start(icon(Icon::Layers))
@@ -238,7 +238,7 @@ impl Sidebar {
         let replica = cx.replica();
         let mut workspaces: Vec<_> = replica.workspaces.values().collect();
         workspaces.sort_by(|a, b| a.name.cmp(&b.name));
-        let mut menu = Menu::new("workspaces").width(260.).title("Dans cette fenêtre");
+        let mut menu = Menu::new("workspaces").width(260.).title("In this window");
         for workspace in &workspaces {
             let target = Target::Workspace(Some(workspace.id.clone()));
             menu = menu
@@ -252,14 +252,14 @@ impl Sidebar {
             more = more.child(
                 Row::new(("window", index))
                     .start(icon(Icon::Window).text_color(cx.colors().text_faint))
-                    .child(div().fill().truncate().child(format!("{} dans une autre fenêtre", workspace.name)))
+                    .child(div().fill().truncate().child(format!("{} in another window", workspace.name)))
                     .on_click(act(Box::new(OpenWorkspace(workspace.id.clone())))),
             );
         }
         more = more.child(
             Row::new("new-workspace")
                 .start(icon(Icon::Plus).text_color(cx.colors().text_faint))
-                .child("Nouvel espace de travail")
+                .child("New workspace")
                 .on_click(act(Box::new(go::Go(Target::Workspace(None))))),
         );
         floating(Place::Above, menu.footer(more), close)
@@ -287,10 +287,10 @@ impl Render for Sidebar {
             recent.iter().partition(|thread| words::same_day(now, thread.updated_at, &zone));
         let hidden = older.len().saturating_sub(OLDER);
         let groups = [
-            self.group("À toi", true, &yours.iter().collect::<Vec<_>>(), cx),
-            self.group("Claude travaille", false, &working.iter().collect::<Vec<_>>(), cx),
-            self.group("Aujourd’hui", false, &today, cx),
-            self.group("Plus ancien", false, &older[..older.len() - hidden], cx),
+            self.group("Your turn", true, &yours.iter().collect::<Vec<_>>(), cx),
+            self.group("Claude working", false, &working.iter().collect::<Vec<_>>(), cx),
+            self.group("Today", false, &today, cx),
+            self.group("Older", false, &older[..older.len() - hidden], cx),
         ];
         let count = |count: usize, waits: bool| {
             div().strong().text_color(if waits { c.signal_text } else { c.text_faint }).child(count.to_string())
@@ -321,12 +321,12 @@ impl Render for Sidebar {
                             .on_click(go::run(OpenCode)),
                     )
                     .child(
-                        self.nav("new", Icon::Plus, "Nouveau fil", self.page == Page::New, cx)
+                        self.nav("new", Icon::Plus, "New thread", self.page == Page::New, cx)
                             .end(key_hint(keys::of::<NewThread>(cx), cx))
                             .on_click(go::run(NewThread)),
                     )
                     .child(
-                        self.nav("find", Icon::Search, "Chercher", false, cx)
+                        self.nav("find", Icon::Search, "Search", false, cx)
                             .end(key_hint(keys::of::<FindAll>(cx), cx))
                             .on_click(go::run(FindAll)),
                     ),
@@ -346,7 +346,7 @@ impl Render for Sidebar {
                         el.child(
                             Row::new("older")
                                 .text_color(c.text_faint)
-                                .child(format!("Chercher dans {}", words::count(hidden, "autre fil")))
+                                .child(format!("Search {}", words::count(hidden, "older thread")))
                                 .on_click(go::run(FindAll)),
                         )
                     }),
@@ -357,7 +357,7 @@ impl Render for Sidebar {
                     .pb(px(8.))
                     .when(watched, |el| {
                         el.child(
-                            self.nav("faults", Icon::Bug, "Erreurs de l’app", self.page == Page::Faults, cx)
+                            self.nav("faults", Icon::Bug, "App errors", self.page == Page::Faults, cx)
                                 .when(faults > 0, |row| {
                                     row.end(count(if cures > 0 { cures } else { faults }, cures > 0))
                                 })
@@ -366,14 +366,14 @@ impl Render for Sidebar {
                     })
                     .when(unset > 0, |el| {
                         el.child(
-                            self.nav("setup", Icon::Setup, "Mise en route", self.page == Page::Setup, cx)
+                            self.nav("setup", Icon::Setup, "Setup", self.page == Page::Setup, cx)
                                 .end(count(if asked > 0 { asked } else { unset }, asked > 0))
                                 .on_click(go::go(Target::Setup)),
                         )
                     })
                     .child(self.workspace_row(cx))
                     .child(
-                        self.nav("settings", Icon::Settings, "Réglages", matches!(self.page, Page::Settings(_)), cx)
+                        self.nav("settings", Icon::Settings, "Settings", matches!(self.page, Page::Settings(_)), cx)
                             .end(key_hint(keys::of::<OpenSettings>(cx), cx))
                             .on_click(go::run(OpenSettings)),
                     ),

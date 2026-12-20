@@ -75,7 +75,7 @@ impl ThreadView {
             this.live_strip.plan_open = !this.live_strip.plan_open;
             cx.notify();
         });
-        let tip = format!("{} le plan, {done} étapes faites sur {}", if open { "Replier" } else { "Voir" }, plan.len());
+        let tip = format!("{} plan, {done} of {} steps done", if open { "Collapse" } else { "View" }, plan.len());
         let button = Button::new("plan-toggle", format!("{done} / {}", plan.len()))
             .small()
             .quiet()

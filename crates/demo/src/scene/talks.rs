@@ -75,7 +75,7 @@ fn mine() -> Vec<Entry> {
                 "sacha",
                 5 * 60,
                 Verdict::RequestChanges,
-                "Deux points à revoir avant de fusionner. Le reste me va.",
+                "Two points to fix before merging. The rest looks good.",
             ),
             waits: false,
         },
@@ -84,11 +84,7 @@ fn mine() -> Vec<Entry> {
             line: 14,
             resolved: false,
             waits: true,
-            said: vec![said(
-                "sacha",
-                5 * 60 - 2,
-                "Pourquoi 1 800 caractères ? Le modèle compte en tokens, pas en caractères.",
-            )],
+            said: vec![said("sacha", 5 * 60 - 2, "Why 1,800 characters? The model counts tokens, not characters.")],
         }),
         Entry::Line(Line {
             path: "pages/store.py",
@@ -96,8 +92,8 @@ fn mine() -> Vec<Entry> {
             resolved: false,
             waits: false,
             said: vec![
-                said("camille", 4 * 60, "Le `zip` coupe en silence si les deux listes n’ont pas la même taille."),
-                said("you", 3 * 60, "Bien vu, j’ajoute `strict=True`."),
+                said("camille", 4 * 60, "The `zip` truncates silently if the two lists differ in length."),
+                said("you", 3 * 60, "Good catch, adding `strict=True`."),
             ],
         }),
         Entry::Line(Line {
@@ -106,12 +102,12 @@ fn mine() -> Vec<Entry> {
             resolved: true,
             waits: false,
             said: vec![
-                said("sacha", 5 * 60 - 1, "Il manque un test sur une page sans titre."),
-                said("you", 3 * 60 - 1, "Ajouté dans le dernier commit."),
+                said("sacha", 5 * 60 - 1, "Missing a test for a page without a title."),
+                said("you", 3 * 60 - 1, "Added in the last commit."),
             ],
         }),
         Entry::General {
-            said: said("you", 3 * 60 - 2, "Merci pour les retours. Je corrige le découpage ce soir."),
+            said: said("you", 3 * 60 - 2, "Thanks for the feedback. I’ll fix the split tonight."),
             waits: false,
         },
         Entry::General {
@@ -119,7 +115,7 @@ fn mine() -> Vec<Entry> {
                 "camille",
                 2 * 60,
                 Verdict::Approve,
-                "Rien à redire sur la recherche. J’approuve, à condition que le découpage compte en tokens.",
+                "Nothing to say on the search. Approved, provided the split counts tokens.",
             ),
             waits: true,
         },
@@ -132,7 +128,7 @@ fn hotfix() -> Vec<Entry> {
             said: said(
                 "robin",
                 2 * 60,
-                "Le job tourne toutes les dix minutes en recette depuis hier. Aucun jeton n’a expiré.",
+                "The job has run every ten minutes on staging since yesterday. No token has expired.",
             ),
             waits: false,
         },
@@ -144,7 +140,7 @@ fn hotfix() -> Vec<Entry> {
             said: vec![said(
                 "camille",
                 HOUR / MINUTE,
-                "Le job prend un verrou ? Deux instances peuvent rafraîchir le même jeton en même temps.",
+                "Does the job take a lock? Two instances can refresh the same token at the same time.",
             )],
         }),
     ]
@@ -152,7 +148,7 @@ fn hotfix() -> Vec<Entry> {
 
 fn search() -> Vec<Entry> {
     vec![Entry::General {
-        said: review("camille", 2 * 60, Verdict::Approve, "La recherche par mots trouve les bonnes pages chez moi."),
+        said: review("camille", 2 * 60, Verdict::Approve, "The word search finds the right pages for me."),
         waits: false,
     }]
 }

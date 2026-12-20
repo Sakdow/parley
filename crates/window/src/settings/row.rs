@@ -122,7 +122,7 @@ pub fn chip(
 ) -> Div {
     let c = *cx.colors();
     let text = text.into();
-    let name = format!("Retirer {text}");
+    let name = format!("Remove {text}");
     div()
         .row()
         .gap(px(2.))

@@ -19,7 +19,7 @@ const CHANGE: f32 = 28.;
 /// The mark of the files that Claude changed. The other rows keep its place, so the counts stay in line.
 const CLAUDE: f32 = 15.;
 /// The scopes of the list of changes, in the order of the switch.
-const SCOPES: [(Since, &str); 2] = [(Since::Commit, "À commiter"), (Since::Start, "Tout le fil")];
+const SCOPES: [(Since, &str); 2] = [(Since::Commit, "Uncommitted"), (Since::Start, "Whole thread")];
 /// More changed files than this scroll in their own area, so the tree stays on the screen.
 const CHANGES: usize = 9;
 const INDENT: f32 = 12.;
@@ -84,7 +84,7 @@ impl Explorer {
         let path = &file.key.1;
         let gone = file.status == FileStatus::Deleted;
         let size = line_counts(file.added, file.removed, cx);
-        let who = if file.by_claude { ", Claude l’a changé" } else { "" };
+        let who = if file.by_claude { ", changed by Claude" } else { "" };
         self.frame(("change", index).into(), Stop::Change(file.key.clone()), CHANGE, window, cx)
             .aria_label(format!("{path}, +{} −{}{who}", file.added, file.removed))
             .gap(px(8.))
@@ -146,8 +146,8 @@ impl Explorer {
             .child(switch)
             .child(count.to_string());
         let empty = match since {
-            Since::Commit => "Tout est commité",
-            Since::Start => "Le fil n’a rien changé",
+            Since::Commit => "All committed",
+            Since::Start => "No changes",
         };
         let column =
             div().col().flex_none().gap(px(6.)).px(px(6.)).py(px(10.)).border_b_1().border_color(c.line).child(head);
@@ -165,9 +165,9 @@ impl Explorer {
     /// The line of a folder that has nothing to list.
     fn note(node: &Node, index: usize, cx: &App) -> Option<AnyElement> {
         let text = match node.kind {
-            Kind::Empty => "Dossier vide",
-            Kind::Failed => "Ce dossier ne s’ouvre pas",
-            Kind::Waiting => "Lecture…",
+            Kind::Empty => "Empty folder",
+            Kind::Failed => "Can’t open folder",
+            Kind::Waiting => "Reading…",
             Kind::Folder { .. } | Kind::File => return None,
         };
         let line = div()
@@ -183,7 +183,7 @@ impl Explorer {
     fn rule(node: &Node, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = *cx.colors();
         let waits = node.rule == Some(RuleMark::Waiting);
-        let name = format!("Ce que Claude lit dans {}", node.name);
+        let name = format!("Claude’s context in {}", node.name);
         let key = node.key.clone();
         let open = cx.listener(move |_, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
@@ -231,9 +231,9 @@ impl Explorer {
             () => c.text_soft,
         };
         let mark = if changed {
-            Some((c.added, "Modifié depuis le dernier commit"))
+            Some((c.added, "Changed since last commit"))
         } else {
-            (folder.is_none() && self.read.1.contains(path)).then_some((c.line_strong, "Claude a lu ce fichier"))
+            (folder.is_none() && self.read.1.contains(path)).then_some((c.line_strong, "Read by Claude"))
         };
         let mark = mark.map(|(color, name)| {
             let dot = div().id(("mark", index)).size(px(6.)).mx(px(5.)).flex_none().rounded_full().bg(color);
@@ -327,7 +327,7 @@ impl Explorer {
             .gap(px(4.))
             .w(px(260.))
             .p(px(6.))
-            .child(Field::new(&naming.field, "Le nom").code())
+            .child(Field::new(&naming.field, "Name").code())
             .child(note);
         let at = deferred(anchored().snap_to_window_with_margin(px(8.)).child(card)).with_priority(1);
         Some(div().absolute().left(px(8.)).bottom_0().child(div().absolute().top(px(2.)).child(at)).into_any_element())
@@ -366,8 +366,8 @@ impl Render for Explorer {
         let c = *cx.colors();
         let quiet = |text: String| div().p(px(12.)).text_color(c.text_faint).child(text).into_any_element();
         let body = match &self.found {
-            Some(Found { files, text }) if files.is_empty() => quiet(format!("Aucun fichier pour « {text} »")),
-            _ if self.scope.repos.is_empty() => quiet("Aucun repo ici".into()),
+            Some(Found { files, text }) if files.is_empty() => quiet(format!("No files match “{text}”")),
+            _ if self.scope.repos.is_empty() => quiet("No repo here".into()),
             _ => self.list(cx),
         };
         let filter = div()
@@ -384,16 +384,14 @@ impl Render for Explorer {
                 this.focus.focus(window, cx);
                 cx.stop_propagation();
             }))
-            .child(
-                Field::new(&self.filter, "Aller à un fichier").icon(Icon::Search).key(keys::of::<FindFile>(cx)).bare(),
-            );
+            .child(Field::new(&self.filter, "Go to file").icon(Icon::Search).key(keys::of::<FindFile>(cx)).bare());
         let changes = self.found.is_none().then(|| self.changes(cx)).flatten();
         let tree = div()
             .id("explorer")
             .test_support()
             .key_context(files::CONTEXT)
             .role(accesskit::Role::Tree)
-            .aria_label("Fichiers")
+            .aria_label("Files")
             .track_focus(&self.focus)
             .tab_index(0)
             .on_key_down(cx.listener(Self::press))

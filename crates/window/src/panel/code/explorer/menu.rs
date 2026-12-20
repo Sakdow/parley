@@ -6,7 +6,7 @@ use protocol::Attachment;
 use std::path::PathBuf;
 use ui::prelude::*;
 
-const SHOW: &str = if cfg!(target_os = "macos") { "Montrer dans le Finder" } else { "Montrer dans le dossier" };
+const SHOW: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in folder" };
 
 impl Explorer {
     pub(super) fn is_folder(&self, stop: &Stop) -> bool {
@@ -70,39 +70,39 @@ impl Explorer {
                 let (repo, folder) = stop.key().clone();
                 cx.emit(Wish::Folder { repo, folder });
             });
-            items = items.item("Ce que Claude y lit", read).icon(Icon::Rule);
+            items = items.item("Claude’s context", read).icon(Icon::Rule);
         } else {
             let open = act(|_, stop, _, cx| {
                 let (repo, path) = stop.key().clone();
                 cx.emit(Wish::File { repo, path, at: None });
             });
-            items = items.item("Ouvrir le fichier", open).icon(Icon::File);
+            items = items.item("Open file", open).icon(Icon::File);
             if self.changes.read(cx).file(&key.0, &key.1).is_some() {
                 let diff = act(|_, stop, _, cx| {
                     let (repo, path) = stop.key().clone();
                     cx.emit(Wish::Diff { repo, path: Some(path) });
                 });
-                items = items.item("Voir le diff", diff).icon(Icon::Changes);
+                items = items.item("View diff", diff).icon(Icon::Changes);
             }
             if self.scope.thread.is_some() {
                 let attach = act(|_, stop, window, cx| {
                     let (repo, path) = stop.key().clone();
                     window.dispatch_action(Box::new(go::Attach(Attachment::File { repo, path })), cx);
                 });
-                items = items.item("Joindre au message", attach).icon(Icon::Attach);
+                items = items.item("Attach to message", attach).icon(Icon::Attach);
             }
         }
         let file = act(|this, stop, window, cx| this.name(stop, Making::File, window, cx));
         let folder = act(|this, stop, window, cx| this.name(stop, Making::Folder, window, cx));
-        items = items.item("Nouveau fichier", file).icon(Icon::Plus).key(keys::of::<files::NewFile>(cx)).apart();
-        items = items.item("Nouveau dossier", folder).icon(Icon::Folder).key(keys::of::<files::NewFolder>(cx));
+        items = items.item("New file", file).icon(Icon::Plus).key(keys::of::<files::NewFile>(cx)).apart();
+        items = items.item("New folder", folder).icon(Icon::Folder).key(keys::of::<files::NewFolder>(cx));
         let full = if key.1.is_empty() { self.root(key, cx) } else { self.root(key, cx).join(&key.1) };
         let path = full.display().to_string();
         if key.1.is_empty() {
-            items = items.item("Copier le chemin", copy(path)).icon(Icon::Copy).apart();
+            items = items.item("Copy path", copy(path)).icon(Icon::Copy).apart();
         } else {
-            items = items.item("Copier le chemin dans le repo", copy(key.1.clone())).icon(Icon::Copy).apart();
-            items = items.item("Copier le chemin complet", copy(path)).icon(Icon::Copy);
+            items = items.item("Copy relative path", copy(key.1.clone())).icon(Icon::Copy).apart();
+            items = items.item("Copy full path", copy(path)).icon(Icon::Copy);
         }
         let this = cx.weak_entity();
         let reveal = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -115,7 +115,7 @@ impl Explorer {
         }
         let name = act(|this, stop, window, cx| this.name(stop, Making::Name, window, cx));
         let remove = act(|this, stop, window, cx| this.remove(&stop, window, cx));
-        items = items.item("Renommer", name).icon(Icon::Edit).key(keys::of::<files::Rename>(cx)).apart();
-        items.item("Mettre à la corbeille", remove).icon(Icon::Trash).key(keys::of::<files::Remove>(cx))
+        items = items.item("Rename", name).icon(Icon::Edit).key(keys::of::<files::Rename>(cx)).apart();
+        items.item("Move to trash", remove).icon(Icon::Trash).key(keys::of::<files::Remove>(cx))
     }
 }

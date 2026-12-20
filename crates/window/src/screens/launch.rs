@@ -30,7 +30,7 @@ pub fn all() -> Vec<Screen> {
             stage.click(("objective", 1usize));
             stage.press("up");
             stage.press("up");
-            stage.write("Une page vide ne casse pas l’import");
+            stage.write("An empty page does not break the import");
         }),
         screen("launch-limits", review, near_the_limit, open),
         screen("launch-remove", review, Demo::new, |stage| {
@@ -53,8 +53,8 @@ pub fn all() -> Vec<Screen> {
             edit(stage, 2);
         }),
         screen("launch-edit-changed", review, Demo::new, |stage| {
-            let title = "La description ne promet rien de plus que le code".to_string();
-            let detail = "Prends chaque phrase de la description.\nCherche la ligne qui la rend vraie.".to_string();
+            let title = "The description promises nothing beyond the code".to_string();
+            let detail = "Take each sentence of the description.\nFind the line that makes it true.".to_string();
             command(stage, Command::SaveObjective { key: Some("truth".into()), title, detail });
             open(stage);
             edit(stage, 2);
@@ -72,15 +72,15 @@ pub fn all() -> Vec<Screen> {
         }),
         screen("launch-text-problem", review, Demo::new, |stage| {
             open_text(stage);
-            write(stage, "Réponds en {{langue}}.\n");
+            write(stage, "Answer in {{lang}}.\n");
         }),
         screen("launch-text-empty", review, Demo::new, |stage| {
             open_text(stage);
-            replace(stage, "Relis cette PR : {{pull}}");
+            replace(stage, "Review this PR: {{pull}}");
         }),
         screen("launch-text-missing", review, Demo::new, |stage| {
             open_text(stage);
-            replace(stage, "Relis cette PR et prouve ceci :\n\n{{objectives}}");
+            replace(stage, "Review this PR and prove this:\n\n{{objectives}}");
         }),
         screen("launch-text-preview", review, Demo::new, |stage| {
             open(stage);
@@ -144,7 +144,7 @@ fn write(stage: &mut Stage, text: &str) {
 }
 
 fn change(stage: &mut Stage) {
-    write(stage, "Cette PR part ce soir. Dis d’abord ce qui bloque.\n\n");
+    write(stage, "This PR ships tonight. List the blockers first.\n\n");
 }
 
 fn replace(stage: &mut Stage, text: &str) {
@@ -201,10 +201,8 @@ fn own_templates() -> Demo {
     let mut demo = Demo::new();
     for index in 0..14_u32 {
         let key = format!("own-{index}");
-        let title =
-            format!("Une page du wiki avec {index} tableaux garde toutes ses lignes et tous ses liens après l’import");
-        let detail =
-            "Compare le texte de la page avec les morceaux, dans le code et dans les tests du repo".to_string();
+        let title = format!("A wiki page with {index} tables keeps all its rows and links after the import");
+        let detail = "Compare the page text with the chunks, in the code and in the repo tests".to_string();
         demo.put(Change::Template(
             key.clone(),
             ObjectiveTemplate { key, title, detail, builtin: false, changed: false, uses: index },

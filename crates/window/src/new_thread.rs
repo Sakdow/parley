@@ -97,7 +97,7 @@ impl Render for NewThreadPage {
                             .gap(px(18.))
                             .pb(px(24.))
                             .child(Mark::new(56.))
-                            .child(div().type_page().child("Sur quoi tu travailles ?")),
+                            .child(div().type_page().child("What are you working on?")),
                     )
                     .child(self.health.clone())
                     .child(self.composer.clone()),

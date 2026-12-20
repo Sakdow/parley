@@ -20,8 +20,8 @@ impl Texts {
         let is_draft = self.drafts.keys().any(|(key, _)| *key == prompt.key);
         let is_own = prompt.general.is_some() || !prompt.repos.is_empty();
         match (is_draft, is_own) {
-            (true, _) => Some((Dot::new(Tone::Text).hollow(), "pas enregistré")),
-            (false, true) => Some((Dot::new(Tone::Plain), "modifié")),
+            (true, _) => Some((Dot::new(Tone::Text).hollow(), "unsaved")),
+            (false, true) => Some((Dot::new(Tone::Plain), "edited")),
             (false, false) => None,
         }
     }
@@ -79,7 +79,7 @@ impl Texts {
             .id("prompts")
             .test_support()
             .role(Role::List)
-            .aria_label("Textes")
+            .aria_label("Prompts")
             .track_focus(&self.list.clone().tab_stop(true))
             .track_scroll(&self.scroll)
             .flex_none()
@@ -99,7 +99,7 @@ impl Texts {
         let name = |slug: &str| {
             repos.iter().find(|(known, _)| known == slug).map_or_else(|| slug.to_string(), |(_, name)| name.clone())
         };
-        let label = self.repo().map_or_else(|| "Tous les repos".into(), name);
+        let label = self.repo().map_or_else(|| "All repos".into(), name);
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.choosing = !this.choosing;
             cx.notify();
@@ -113,10 +113,10 @@ impl Texts {
                 }
             };
             let menu = Menu::new("scopes").width(260.);
-            let menu = menu.item("Tous les repos", choose(None)).checked(self.repo().is_none());
+            let menu = menu.item("All repos", choose(None)).checked(self.repo().is_none());
             let menu = repos.iter().fold(menu, |menu, (slug, name)| {
                 let menu = menu.item(name.clone(), choose(Some(slug.clone()))).checked(self.repo() == Some(slug));
-                if prompt.repos.contains_key(slug) { menu.detail("A son propre texte") } else { menu }
+                if prompt.repos.contains_key(slug) { menu.detail("Has its own prompt") } else { menu }
             });
             let this = this.clone();
             floating(Place::BelowRight, menu, move |_, cx| {
@@ -126,7 +126,8 @@ impl Texts {
                 });
             })
         });
-        let button = Button::new("scope", label).after(Icon::ChevronDown).tip("Où ce texte sert").on_click(toggle);
+        let button =
+            Button::new("scope", label).after(Icon::ChevronDown).tip("Where this prompt applies").on_click(toggle);
         div().relative().flex_none().child(button).children(menu)
     }
 
@@ -139,8 +140,8 @@ impl Texts {
             }
             cx.notify();
         });
-        let view = Segmented::new("text-view", self.comparing.into()).option("Texte").option("Différences");
-        let view = if self.differs { view } else { view.off("Rien n’a changé") };
+        let view = Segmented::new("text-view", self.comparing.into()).option("Text").option("Diff");
+        let view = if self.differs { view } else { view.off("No changes") };
         div()
             .row()
             .flex_none()
@@ -160,9 +161,9 @@ impl Texts {
         let c = *cx.colors();
         let repo = self.repo()?;
         let text = if own(prompt, Some(repo)).is_some() || self.is_changed() {
-            "{{general}} est le texte de tous les repos. Si tu l’enlèves, ce repo ne le reçoit plus."
+            "{{general}} holds the prompt for all repos. Remove it to drop it here."
         } else {
-            "Ce repo suit le texte de tous les repos. Ajoute ici ce qui lui est propre."
+            "This repo uses the prompt for all repos. Add its own parts here."
         };
         Some(
             div()
@@ -208,7 +209,7 @@ impl Texts {
                 .into_any_element();
         }
         if self.has_moved() {
-            let text = "Ce texte a changé hors de l’app. « Enregistrer » le remplace par le tien.";
+            let text = "Changed outside the app. Save overwrites it with yours.";
             return note
                 .aria_label(text)
                 .child(warning().text_color(c.text_faint))
@@ -216,8 +217,8 @@ impl Texts {
                 .into_any_element();
         }
         if self.comparing {
-            let with = if self.repo().is_some() { "de tous les repos" } else { "d’origine" };
-            return note.text_color(c.text_faint).child(format!("Comparé au texte {with}")).into_any_element();
+            let with = if self.repo().is_some() { "the prompt for all repos" } else { "the original" };
+            return note.text_color(c.text_faint).child(format!("Compared to {with}")).into_any_element();
         }
         let is_own = self.repo().is_none() && prompt.general.is_some();
         note.when(is_own, |el| {
@@ -233,12 +234,11 @@ impl Texts {
         let revert = cx.listener(|this, _: &ClickEvent, window, cx| this.revert(window, cx));
         let cancel = cx.listener(|this, _: &ClickEvent, window, cx| this.cancel(window, cx));
         let save = cx.listener(|this, _: &ClickEvent, window, cx| this.save(window, cx));
-        let button =
-            Button::new("save", "Enregistrer").key(keys::fixed("secondary-s", cx)).busy(self.saving).on_click(save);
+        let button = Button::new("save", "Save").key(keys::fixed("secondary-s", cx)).busy(self.saving).on_click(save);
         let save = if self.can_save(cx) || self.saving { button.primary() } else { button.disabled(true) };
         let back = match self.repo() {
-            Some(_) => "Revenir au texte de tous les repos",
-            None => "Revenir au texte d’origine",
+            Some(_) => "Revert to all-repos prompt",
+            None => "Revert to original",
         };
         div()
             .row()
@@ -251,14 +251,13 @@ impl Texts {
             .border_color(c.line)
             .child(self.note(prompt, cx))
             .when(self.differs, |el| el.child(Button::new("revert", back).quiet().on_click(revert)))
-            .when(self.is_changed(), |el| el.child(Button::new("cancel", "Annuler").quiet().on_click(cancel)))
+            .when(self.is_changed(), |el| el.child(Button::new("cancel", "Cancel").quiet().on_click(cancel)))
             .child(save)
     }
 
     fn body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(prompt) = self.prompt() else {
-            return Empty::new(Icon::File, "Aucun texte", "Cette version de l’app n’a pas de texte à régler.")
-                .into_any_element();
+            return Empty::new(Icon::File, "No prompts", "This version has no prompts to edit.").into_any_element();
         };
         let text = if self.comparing {
             div().flex_1().min_h_0().child(self.diff.clone())
@@ -314,12 +313,12 @@ impl Render for Texts {
         let body = match &self.load {
             Load::Started => div().into_any_element(),
             Load::Slow => {
-                div().p(px(16.)).text_color(cx.colors().text_faint).child("Chargement des textes").into_any_element()
+                div().p(px(16.)).text_color(cx.colors().text_faint).child("Loading prompts…").into_any_element()
             }
             Load::Failed(reason) => {
                 let again = cx.listener(|this, _: &ClickEvent, window, cx| this.start(window, cx));
-                Empty::new(Icon::Warning, "Les textes ne viennent pas", reason.clone())
-                    .child(Button::new("again", "Réessayer").on_click(again))
+                Empty::new(Icon::Warning, "Prompts failed to load", reason.clone())
+                    .child(Button::new("again", "Retry").on_click(again))
                     .into_any_element()
             }
             Load::Ready => self.body(window, cx),
@@ -327,7 +326,7 @@ impl Render for Texts {
         div()
             .id("texts")
             .role(Role::Main)
-            .aria_label("Textes envoyés par l’app")
+            .aria_label("Prompts sent by the app")
             .size_full()
             .overflow_hidden()
             .type_body()

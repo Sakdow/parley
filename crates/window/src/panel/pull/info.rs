@@ -30,14 +30,14 @@ pub fn body(pull: &Pull, talks: Option<impl IntoElement>, cx: &App) -> Div {
 /// Who opened the pull request, and when it last moved.
 pub fn story(pull: &Pull, cx: &App) -> Div {
     let (now, zone) = (cx.now(), cx.zone());
-    let opened = format!("Ouverte par {} {}", pull.author, words::ago(now, pull.created_at, zone));
+    let opened = format!("Opened by {} {}", pull.author, words::ago(now, pull.created_at, zone));
     let moved = match (pull.state, pull.closed_at) {
         (PullState::Merged, Some(at)) => match &pull.merged_by {
-            Some(who) => format!("Fusionnée par {who} {}", words::ago(now, at, zone)),
-            None => format!("Fusionnée {}", words::ago(now, at, zone)),
+            Some(who) => format!("Merged by {who} {}", words::ago(now, at, zone)),
+            None => format!("Merged {}", words::ago(now, at, zone)),
         },
-        (PullState::Closed, Some(at)) => format!("Fermée {}", words::ago(now, at, zone)),
-        _ => format!("Mise à jour {}", words::ago(now, pull.updated_at, zone)),
+        (PullState::Closed, Some(at)) => format!("Closed {}", words::ago(now, at, zone)),
+        _ => format!("Updated {}", words::ago(now, pull.updated_at, zone)),
     };
     div().text_color(cx.colors().text_soft).child(format!("{opened}. {moved}."))
 }
@@ -46,10 +46,10 @@ pub fn story(pull: &Pull, cx: &App) -> Div {
 pub fn marks(pull: &Pull, cx: &App) -> Div {
     let c = *cx.colors();
     let (state, dot) = match pull.state {
-        PullState::Open if pull.draft => ("Brouillon", Dot::new(Tone::Plain).hollow()),
-        PullState::Open => ("Ouverte", Dot::new(Tone::Good)),
-        PullState::Merged => ("Fusionnée", Dot::hue(c.hues.violet)),
-        PullState::Closed => ("Fermée", Dot::new(Tone::Bad)),
+        PullState::Open if pull.draft => ("Draft", Dot::new(Tone::Plain).hollow()),
+        PullState::Open => ("Open", Dot::new(Tone::Good)),
+        PullState::Merged => ("Merged", Dot::hue(c.hues.violet)),
+        PullState::Closed => ("Closed", Dot::new(Tone::Bad)),
     };
     let state = div()
         .id("pull-state")
@@ -62,9 +62,9 @@ pub fn marks(pull: &Pull, cx: &App) -> Div {
         .child(dot)
         .child(state);
     let url = pull.url.clone();
-    let open = page_link("pull-open", format!("#{} dans {}", pull.number, pull.slug), cx)
+    let open = page_link("pull-open", format!("#{} in {}", pull.number, pull.slug), cx)
         .test_support()
-        .aria_label("Ouvrir dans Gitea")
+        .aria_label("Open in Gitea")
         .on_click(move |_, _, cx| cx.open_url(&url));
     let conflict = pull.conflict.then(|| {
         div()
@@ -73,7 +73,7 @@ pub fn marks(pull: &Pull, cx: &App) -> Div {
             .gap(px(6.))
             .text_color(c.removed)
             .child(icon(Icon::Warning).size(px(size::ICON_SMALL)))
-            .child(format!("Conflit avec {}", pull.base.branch))
+            .child(format!("Conflict with {}", pull.base.branch))
     });
     page_marks().child(state).child(open).children(conflict)
 }
@@ -85,11 +85,11 @@ fn facts(pull: &Pull, cx: &App) -> Div {
     let branch = format!("{} → {}", pull.head.branch, pull.base.branch);
     let branch = div().min_w_0().truncate().type_code().child(branch);
     let size =
-        format!("{}, {}", words::count(pull.files as usize, "fichier"), words::count(pull.commits as usize, "commit"));
+        format!("{}, {}", words::count(pull.files as usize, "file"), words::count(pull.commits as usize, "commit"));
     let size = div().row().gap(px(8.)).child(div().truncate().child(size)).child(lines(pull.added, pull.removed, cx));
-    let assignees = (!pull.assignees.is_empty()).then(|| fact("Assignée à", pull.assignees.join(", "), cx));
-    let reviewers = fact_group("Relecteurs", cx).map(|group| match pull.reviewers.is_empty() {
-        true => group.child(faint("Personne")),
+    let assignees = (!pull.assignees.is_empty()).then(|| fact("Assignees", pull.assignees.join(", "), cx));
+    let reviewers = fact_group("Reviewers", cx).map(|group| match pull.reviewers.is_empty() {
+        true => group.child(faint("None")),
         false => group.children(pull.reviewers.iter().enumerate().map(|(at, one)| reviewer(at, one, cx))),
     });
     let tags = (!pull.labels.is_empty()).then(|| {
@@ -103,15 +103,15 @@ fn facts(pull: &Pull, cx: &App) -> Div {
                 .text_color(c.text_soft)
                 .child(name.clone())
         };
-        fact_group("Étiquettes", cx).child(div().flex().flex_wrap().gap(px(6.)).children(pull.labels.iter().map(tag)))
+        fact_group("Labels", cx).child(div().flex().flex_wrap().gap(px(6.)).children(pull.labels.iter().map(tag)))
     });
     div()
         .col()
         .gap(px(10.))
-        .child(fact_line("Branche", branch, cx))
-        .child(fact_line("Taille", size, cx))
+        .child(fact_line("Branch", branch, cx))
+        .child(fact_line("Size", size, cx))
         .children(assignees)
-        .children(pull.milestone.clone().map(|milestone| fact("Jalon", milestone, cx)))
+        .children(pull.milestone.clone().map(|milestone| fact("Milestone", milestone, cx)))
         .child(reviewers)
         .child(fact_group("CI", cx).child(checks(pull.checks.as_ref(), cx)))
         .children(tags)
@@ -121,13 +121,13 @@ fn facts(pull: &Pull, cx: &App) -> Div {
 fn reviewer(at: usize, reviewer: &Reviewer, cx: &App) -> impl IntoElement {
     let c = *cx.colors();
     let (mark, color, said) = match reviewer.state {
-        ReviewerState::Approved => (Icon::Check, c.added, "a approuvé"),
-        ReviewerState::ChangesRequested => (Icon::Close, c.removed, "demande des changements"),
-        ReviewerState::Commented => (Icon::Message, c.text_faint, "a commenté"),
-        ReviewerState::Asked => (Icon::Clock, c.text_faint, "doit relire"),
+        ReviewerState::Approved => (Icon::Check, c.added, "approved"),
+        ReviewerState::ChangesRequested => (Icon::Close, c.removed, "requested changes"),
+        ReviewerState::Commented => (Icon::Message, c.text_faint, "commented"),
+        ReviewerState::Asked => (Icon::Clock, c.text_faint, "review pending"),
     };
     let said = match reviewer.old {
-        true => format!("{said}, avant le dernier push"),
+        true => format!("{said}, before last push"),
         false => said.to_string(),
     };
     let label = format!("{} {said}", reviewer.login);
@@ -152,9 +152,9 @@ fn reviewer(at: usize, reviewer: &Reviewer, cx: &App) -> impl IntoElement {
 
 fn checks(checks: Option<&Checks>, cx: &App) -> AnyElement {
     let faint = |text: &'static str| div().text_color(cx.colors().text_faint).child(text).into_any_element();
-    let Some(checks) = checks else { return faint("Pas encore lue") };
+    let Some(checks) = checks else { return faint("Not loaded yet") };
     if checks.all.is_empty() {
-        return faint("Rien ne tourne sur ce commit");
+        return faint("No checks on this commit");
     }
     let mut all: Vec<_> = checks.all.iter().enumerate().collect();
     all.sort_by_key(|(_, check)| check.state);
@@ -204,7 +204,7 @@ pub fn check_mark(state: CheckState, cx: &App) -> (Icon, Hsla) {
 fn description(pull: &Pull, cx: &App) -> Div {
     let body = pull.body.trim();
     let text = match body.is_empty() {
-        true => div().text_color(cx.colors().text_faint).child("Pas de description.").into_any_element(),
+        true => div().text_color(cx.colors().text_faint).child("No description.").into_any_element(),
         false => {
             div().id("pull-body").test_support().child(markdown("pull-body", body.to_string(), cx)).into_any_element()
         }

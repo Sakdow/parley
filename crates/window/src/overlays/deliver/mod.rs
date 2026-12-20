@@ -260,15 +260,13 @@ impl Render for Deliver {
         let content = match &self.stage {
             Stage::Plan(choice) => self.plan(choice, window, cx),
             Stage::Sent => self.sent(cx),
-            Stage::Nothing => plan::note("Rien à livrer", "Aucun fichier n’a changé depuis le dernier envoi.", cx),
-            Stage::Waiting if self.slow => {
-                plan::note("Préparation du plan", "Lecture des fichiers et de la branche.", cx)
-            }
+            Stage::Nothing => plan::note("Nothing to ship", "No file changed since the last ship.", cx),
+            Stage::Waiting if self.slow => plan::note("Preparing plan…", "Reading files and branch.", cx),
             Stage::Waiting => return div().id("deliver-sheet").track_focus(&self.focus).into_any_element(),
             Stage::Refused(why) => {
                 let again = cx.listener(|this, _: &ClickEvent, window, cx| this.prepare(window, cx));
-                plan::note("Le plan n’est pas prêt", why.clone(), cx)
-                    .child(div().row().justify_end().child(Button::new("again", "Réessayer").on_click(again)))
+                plan::note("Plan not ready", why.clone(), cx)
+                    .child(div().row().justify_end().child(Button::new("again", "Retry").on_click(again)))
             }
         };
         content.track_focus(&self.focus).on_key_down(cx.listener(Self::pressed)).test_support().into_any_element()

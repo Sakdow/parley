@@ -42,7 +42,7 @@ pub fn fill(demo: &mut Demo) {
     }
     for (id, name, repos) in [
         ("ws_support", "Support", vec!["repo_nodes", "repo_pages", "repo_stack"]),
-        ("ws_perso", "Perso", vec!["repo_notes"]),
+        ("ws_perso", "Personal", vec!["repo_notes"]),
     ] {
         let repos = repos.into_iter().map(RepoId::from).collect();
         demo.put(Change::Workspace(Workspace { id: id.into(), name: name.into(), repos, opened_at: ago(DAY) }));
@@ -87,8 +87,8 @@ pub fn works() -> Vec<Hit> {
         url: url.map(String::from),
     };
     vec![
-        work("th_spec", "Spec de l’app", None),
-        work("th_stack", "PR #12, mise à jour de la stack", Some("https://git.atelier.test/atelier/stack/pulls/12")),
+        work("th_spec", "App spec", None),
+        work("th_stack", "PR #12, stack update", Some("https://git.atelier.test/atelier/stack/pulls/12")),
     ]
 }
 
@@ -103,7 +103,7 @@ pub fn plan(thread: ThreadId) -> DeliveryPlan {
             commit: Some("fix(search): build the whole page from its parts".into()),
             pull: Some(PullDraft {
                 title: "fix(search): build the whole page from its parts".into(),
-                body: "Le node rend la page entière. Il la reconstruit à partir de ses parties.".into(),
+                body: "The node returns the whole page. It rebuilds it from its parts.".into(),
             }),
             push: false,
             parent: Some("repo_stack".into()),

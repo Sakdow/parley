@@ -74,7 +74,7 @@ impl Launch {
                 .type_small()
                 .text_color(c.text_faint)
                 .when_else(here, |el| el.invisible(), |el| el.group_hover("objective", |s| s.invisible()))
-                .child("Déjà lancé")
+                .child("Already run")
         });
         row.child(div().pt(px(3.)).child(mark(on, cx)))
             .child(two_lines(option.title.clone(), one_line(&option.detail), cx))
@@ -96,9 +96,9 @@ impl Launch {
         let edit = cx.listener(move |this, _: &ClickEvent, window, cx| this.edit(index, window, cx));
         let remove = cx.listener(move |this, _: &ClickEvent, _, cx| this.remove(index, cx));
         let (id, icon, name) = if is_of_app {
-            ("hide", Icon::Hide, "Masquer cet objectif")
+            ("hide", Icon::Hide, "Hide objective")
         } else {
-            ("forget", Icon::Trash, "Retirer cet objectif")
+            ("forget", Icon::Trash, "Remove objective")
         };
         // `hidden` with a hover crashes: the toolkit paints a child that it did not place.
         div()
@@ -106,8 +106,8 @@ impl Launch {
             .right_0()
             .row()
             .when(!here, |el| el.invisible().group_hover("objective", |s| s.visible()))
-            .child(Button::icon(("edit", index), Icon::Edit, "Modifier cet objectif").small().key("F2").on_click(edit))
-            .child(Button::icon((id, index), icon, name).small().key("Suppr").on_click(remove))
+            .child(Button::icon(("edit", index), Icon::Edit, "Edit objective").small().key("F2").on_click(edit))
+            .child(Button::icon((id, index), icon, name).small().key("Del").on_click(remove))
     }
 
     fn form(&self, editing: &Editing, cx: &mut Context<Self>) -> Div {
@@ -126,7 +126,7 @@ impl Launch {
             .bg(c.pane)
             .border_1()
             .border_color(c.line_strong)
-            .child(div().row().h(px(34.)).px(px(10.)).child(Field::new(&editing.title, "Objectif").bare()))
+            .child(div().row().h(px(34.)).px(px(10.)).child(Field::new(&editing.title, "Objective").bare()))
             .child(
                 div()
                     .px(px(10.))
@@ -134,7 +134,7 @@ impl Launch {
                     .border_t_1()
                     .border_color(c.line)
                     .text_color(c.text_soft)
-                    .child(detail_area(&editing.detail, "Détail de l’objectif")),
+                    .child(detail_area(&editing.detail, "Objective detail")),
             )
             .child(
                 div()
@@ -144,11 +144,11 @@ impl Launch {
                     .border_t_1()
                     .border_color(c.line)
                     .when(editing.can_restore, |el| {
-                        el.child(Button::new("restore", "Revenir au texte d’origine").small().quiet().on_click(restore))
+                        el.child(Button::new("restore", "Restore original").small().quiet().on_click(restore))
                     })
                     .child(div().flex_1())
-                    .child(Button::new("edit-cancel", "Annuler").small().quiet().key("Échap").on_click(cancel))
-                    .child(Button::new("edit-save", "Enregistrer").small().disabled(is_empty).on_click(save)),
+                    .child(Button::new("edit-cancel", "Cancel").small().quiet().key("Esc").on_click(cancel))
+                    .child(Button::new("edit-save", "Save").small().disabled(is_empty).on_click(save)),
             )
     }
 
@@ -164,9 +164,9 @@ impl Launch {
             .row()
             .fill()
             .gap(px(6.))
-            .child(two_lines("Retirer cet objectif de la liste ?", option.title.clone(), cx))
-            .child(Button::new("forget-no", "Garder").small().quiet().key("Échap").on_click(no))
-            .child(Button::new("forget-yes", "Retirer").small().on_click(yes))
+            .child(two_lines("Remove this objective?", option.title.clone(), cx))
+            .child(Button::new("forget-no", "Keep").small().quiet().key("Esc").on_click(no))
+            .child(Button::new("forget-yes", "Remove").small().on_click(yes))
     }
 
     /// The objectives that the user hid, at the end of the list.
@@ -177,8 +177,8 @@ impl Launch {
             return Vec::new();
         }
         let title = match hidden.len() {
-            1 => "1 objectif masqué".to_string(),
-            count => format!("{count} objectifs masqués"),
+            1 => "1 hidden objective".to_string(),
+            count => format!("{count} hidden objectives"),
         };
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.shows_hidden = !this.shows_hidden;
@@ -202,7 +202,7 @@ impl Launch {
                 .pl(px(33.))
                 .pr(px(6.))
                 .child(two_lines(div().text_color(c.text_soft).child(option.title), one_line(&option.detail), cx))
-                .child(Button::new(("show", index), "Afficher").small().quiet().on_click(show))
+                .child(Button::new(("show", index), "Show").small().quiet().on_click(show))
                 .into_any_element()
         });
         [head.into_any_element()].into_iter().chain(rows).collect()
@@ -213,7 +213,7 @@ impl Launch {
         let quiet = |text: &'static str| div().px(px(8.)).py(px(8.)).text_color(c.text_faint).child(text);
         match &self.load {
             Load::Started => div().h(px(OPTION)).into_any_element(),
-            Load::Slow => quiet("Chargement des objectifs").h(px(OPTION)).into_any_element(),
+            Load::Slow => quiet("Loading objectives…").h(px(OPTION)).into_any_element(),
             Load::Failed(reason) => {
                 let again = cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.load = Load::Started;
@@ -227,8 +227,8 @@ impl Launch {
                     .px(px(8.))
                     .h(px(OPTION))
                     .child(icon(Icon::Warning).text_color(c.text_faint))
-                    .child(two_lines("La liste des objectifs manque. Tu peux écrire le tien.", reason.clone(), cx))
-                    .child(Button::new("again", "Réessayer").small().on_click(again))
+                    .child(two_lines("Objectives not loaded. Write your own.", reason.clone(), cx))
+                    .child(Button::new("again", "Retry").small().on_click(again))
                     .into_any_element()
             }
             Load::Ready => {
@@ -241,14 +241,14 @@ impl Launch {
                     .id("objectives")
                     .test_support()
                     .role(Role::List)
-                    .aria_label("Objectifs")
+                    .aria_label("Objectives")
                     .track_focus(&self.list.clone().tab_stop(true))
                     .track_scroll(&self.scroll)
                     .min_h_0()
                     .max_h(px(OPTIONS))
                     .overflow_y_scroll()
                     .when(listed.is_empty(), |el| {
-                        el.child(quiet("Écris un objectif, puis garde-le pour les prochaines reviews."))
+                        el.child(quiet("Write an objective, then keep it for future reviews."))
                     })
                     .children(rows)
                     .children(hidden)

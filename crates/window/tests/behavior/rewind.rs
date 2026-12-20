@@ -13,9 +13,12 @@ fn turns(stage: &mut stage::Stage) -> Vec<Turn> {
     replica(stage, |replica| replica.open[&THREAD.into()].turns.values().cloned().collect())
 }
 
+/// A click goes to the middle of the message, so the middle must be in the log and not under its header.
 fn into_view(stage: &mut stage::Stage, at: usize) {
     for _ in 0..60 {
-        if stage.find(("you", at)).is_some_and(|found| found.visible()) {
+        let log = stage.find("log").map(|log| log.bounds());
+        let found = stage.find(("you", at)).filter(|found| found.visible());
+        if found.zip(log).is_some_and(|(found, log)| log.contains(&found.bounds().center())) {
             return;
         }
         stage.scroll("log", -5.);

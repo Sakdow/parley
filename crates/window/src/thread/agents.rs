@@ -2,7 +2,7 @@
 //! conversation in the same list, and a button goes back.
 
 use super::ThreadView;
-use crate::client::Ask;
+use crate::{client::Ask, words};
 use protocol::*;
 use serde_json::Value;
 use ui::prelude::*;
@@ -62,14 +62,14 @@ impl ThreadView {
         let count = self.agent_steps(&tool.call, cx);
         let running = tool.state == ToolState::Running;
         let failed = tool.state == ToolState::Failed;
-        let steps = if count > 1 { format!("{count} étapes") } else { format!("{count} étape") };
+        let steps = words::count(count, "step");
         let call = tool.call.clone();
         let open = cx.listener(move |this, _: &ClickEvent, _, cx| this.open_agent(call.clone(), cx));
         div()
             .id(SharedString::from(format!("agent-{}", tool.call)))
             .test_support()
             .role(gpui_kit::accesskit::Role::Button)
-            .aria_label(format!("Ouvrir le sous-agent {}", tool.target))
+            .aria_label(format!("Open subagent {}", tool.target))
             .tab_index(0)
             .row()
             .gap(px(8.))
@@ -79,7 +79,7 @@ impl ThreadView {
             .hover(move |s| s.text_color(c.text))
             .focus_visible(move |s| s.text_color(c.link))
             .child(icon(Icon::Layers).size(px(size::ICON_SMALL)).text_color(c.text_faint))
-            .child(div().flex_none().child("Sous-agent"))
+            .child(div().flex_none().child("Subagent"))
             .child(div().fill().truncate().text_color(c.text_faint).child(tool.target.clone()))
             .child(
                 div()
@@ -89,7 +89,7 @@ impl ThreadView {
                     .type_small()
                     .text_color(if failed { c.removed } else { c.text_faint })
                     .when(running, |el| el.child(Waves::new()))
-                    .child(if failed { "échec".to_string() } else { steps })
+                    .child(if failed { "failed".to_string() } else { steps })
                     .child(icon(Icon::ChevronRight).size(px(size::ICON_SMALL))),
             )
             .on_click(open)
@@ -108,7 +108,7 @@ impl ThreadView {
         let lines = cx.replica().settings.output_lines as usize;
         let long = shown_lines(&task) > lines;
         let whole = self.whole_task;
-        let fold = if whole { "Réduire" } else { "Voir toute la demande" };
+        let fold = if whole { "Collapse" } else { "Full task" };
         let back = cx.listener(|this, _: &ClickEvent, _, cx| this.close_agent(cx));
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.whole_task = !this.whole_task;
@@ -118,7 +118,7 @@ impl ThreadView {
             .col()
             .gap(px(12.))
             .child(div().row().ml(px(-12.)).child(
-                Button::new("agent-back", "Retour au fil").before(Icon::ChevronLeft).quiet().small().on_click(back),
+                Button::new("agent-back", "Back to thread").before(Icon::ChevronLeft).quiet().small().on_click(back),
             ))
             .child(
                 div()
@@ -128,7 +128,7 @@ impl ThreadView {
                         div()
                             .type_small()
                             .text_color(c.text_faint)
-                            .child(kind.map_or_else(|| "Sous-agent".to_string(), |kind| format!("Sous-agent {kind}"))),
+                            .child(kind.map_or_else(|| "Subagent".to_string(), |kind| format!("Subagent {kind}"))),
                     )
                     .child(div().type_title().child(tool.target.clone())),
             )
@@ -136,7 +136,7 @@ impl ThreadView {
                 div()
                     .col()
                     .gap(px(4.))
-                    .child(div().type_small().text_color(c.text_faint).child("Ce que Claude lui demande"))
+                    .child(div().type_small().text_color(c.text_faint).child("Task"))
                     .child(
                         div()
                             .border_l_2()
@@ -180,7 +180,7 @@ impl ThreadView {
         div()
             .col()
             .gap(px(6.))
-            .child(div().type_small().text_color(c.text_faint).child("Ce qu’il rend au fil"))
+            .child(div().type_small().text_color(c.text_faint).child("Result"))
             .child(self.output(index, found.id.clone(), output.head.clone(), cx))
             .into_any_element()
     }
@@ -189,8 +189,7 @@ impl ThreadView {
     pub(super) fn agents_now(&self, cx: &App) -> Option<(String, String)> {
         let running = self.running_agents(cx);
         let first = running.first()?.clone();
-        let text =
-            if running.len() > 1 { format!("{} sous-agents", running.len()) } else { "1 sous-agent".to_string() };
+        let text = words::count(running.len(), "subagent");
         Some((text, first))
     }
 }

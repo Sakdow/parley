@@ -76,16 +76,16 @@ fn a_long_task_folds_and_opens() {
     let mut stage = with_an_agent(false);
     stage.click("agent-call_agent");
     stage.wait(ANSWER);
-    assert_eq!(label(&mut stage, "agent-task-whole"), "Voir toute la demande");
+    assert_eq!(label(&mut stage, "agent-task-whole"), "Full task");
     stage.click("agent-task-whole");
     stage.wait(ANSWER);
-    assert_eq!(label(&mut stage, "agent-task-whole"), "Réduire");
+    assert_eq!(label(&mut stage, "agent-task-whole"), "Collapse");
 }
 
 #[test]
 fn the_subagents_at_work_show_under_the_message() {
     let mut stage = with_an_agent(true);
-    assert_eq!(label(&mut stage, "agents"), "1 sous-agent au travail, ouvrir le premier");
+    assert_eq!(label(&mut stage, "agents"), "1 subagent working, open first");
     stage.click("agents");
     stage.wait(ANSWER);
     assert!(is_there(&mut stage, "agent-back"));

@@ -6,6 +6,7 @@ use crate::{
     reviews::arrived::{self, Arrived},
     setup,
     shell::NOTICE,
+    update::{self, Restart},
     words,
 };
 use protocol::{
@@ -42,6 +43,8 @@ impl Toasts {
                 setup: false,
                 _news: cx.subscribe_in(&client, window, |this: &mut Self, _, news, _, cx| this.hear(news, cx)),
             };
+            let update = update::entity(cx);
+            cx.observe(&update, |_, _, cx| cx.notify()).detach();
             this.welcome(cx);
             this.setup = setup::ask_now(cx);
             this
@@ -64,12 +67,31 @@ impl Toasts {
         if !self.setup || missing.is_empty() {
             return None;
         }
-        let detail = format!("Il manque {}.", setup::names(&missing));
+        let detail = format!("Missing: {}.", setup::names(&missing));
         let later = cx.listener(|this, _: &ClickEvent, _, cx| this.setup_seen(cx));
         Some(
-            Toast::new("toast-setup", Tone::Signal, "La mise en route n’est pas finie", detail)
-                .child(Button::new("setup-later", "Plus tard").small().quiet().on_click(later))
-                .child(Button::new("setup-open", "Voir").small().on_click(go::go(Target::Setup))),
+            Toast::new("toast-setup", Tone::Signal, "Setup not finished", detail)
+                .child(Button::new("setup-later", "Later").small().quiet().on_click(later))
+                .child(Button::new("setup-open", "View").small().on_click(go::go(Target::Setup))),
+        )
+    }
+
+    /// The new version, until the user says later. The top bar keeps a mark that shows it again.
+    fn update(cx: &mut Context<Self>) -> Option<Toast> {
+        let update = update::entity(cx);
+        let version = update.read(cx).ready.clone().filter(|_| !update.read(cx).later)?;
+        let later =
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| update.update(cx, |update, cx| update.later(cx));
+        let restart = |_: &ClickEvent, window: &mut Window, cx: &mut App| window.dispatch_action(Box::new(Restart), cx);
+        Some(
+            Toast::new(
+                "toast-update",
+                Tone::Plain,
+                format!("Version {version} ready"),
+                "Restart to open it now, or it opens next launch.",
+            )
+            .child(Button::new("update-later", "Later").small().quiet().on_click(later))
+            .child(Button::new("update-restart", "Restart").small().on_click(restart)),
         )
     }
 
@@ -180,36 +202,35 @@ impl Toasts {
         Some(match &decision.kind {
             DecisionKind::FaultStudied { fault } => {
                 let fault = replica.faults.get(fault)?;
-                let cause =
-                    fault.cure.as_ref().map_or("Claude n’a pas trouvé la cause.".into(), |cure| cure.cause.clone());
-                Toast::new(key, Tone::Signal, "Correction proposée pour l’app", cause)
-                    .child(button("later", "Plus tard").quiet().on_click(close()))
-                    .child(button("read", "Voir").on_click(then(Target::Faults(Some(fault.id.clone())))))
+                let cause = fault.cure.as_ref().map_or("Claude found no cause.".into(), |cure| cure.cause.clone());
+                Toast::new(key, Tone::Signal, "App fix proposed", cause)
+                    .child(button("later", "Later").quiet().on_click(close()))
+                    .child(button("read", "View").on_click(then(Target::Faults(Some(fault.id.clone())))))
             }
             DecisionKind::Permission { target, .. } => {
-                self.question(key, decision, "Claude demande une permission", target.clone(), cx)?
+                self.question(key, decision, "Claude asks for permission", target.clone(), cx)?
             }
             DecisionKind::Question { text, .. } => {
-                self.question(key, decision, "Claude pose une question", text.clone(), cx)?
+                self.question(key, decision, "Question from Claude", text.clone(), cx)?
             }
             DecisionKind::Stale(line) => {
                 let repo = replica.repos.get(&line.repo).map(|repo| repo.name.as_str()).unwrap_or_default();
                 let finding = crate::thread::finding(&line.finding);
-                let detail = format!("{repo} · {}, ligne {} : {finding}", line.path, line.line);
-                Toast::new(key, Tone::Signal, "Une consigne pour Claude semble fausse", detail)
-                    .child(button("ignore", "Ignorer").quiet().on_click(close()))
-                    .child(button("fix", "Corriger").on_click(go::open(Overlay::Rule(id.clone()))))
+                let detail = format!("{repo} · {}, line {}: {finding}", line.path, line.line);
+                Toast::new(key, Tone::Signal, "Instruction looks wrong", detail)
+                    .child(button("ignore", "Ignore").quiet().on_click(close()))
+                    .child(button("fix", "Fix").on_click(go::open(Overlay::Rule(id.clone()))))
             }
-            DecisionKind::Rule(rule) => Toast::new(key, Tone::Signal, "Règle proposée", rule.folder.clone())
-                .child(button("ignore", "Refuser").quiet().on_click(close()))
-                .child(button("read", "Lire la règle").on_click(go::open(Overlay::Rule(id.clone())))),
+            DecisionKind::Rule(rule) => Toast::new(key, Tone::Signal, "Proposed rule", rule.folder.clone())
+                .child(button("ignore", "Decline").quiet().on_click(close()))
+                .child(button("read", "Read rule").on_click(go::open(Overlay::Rule(id.clone())))),
             DecisionKind::PullArrived { .. } | DecisionKind::MessagesReady { .. } | DecisionKind::Conflict { .. } => {
                 return None;
             }
         })
     }
 
-    /// A question of another thread. « Plus tard » only hides it, because Claude waits for an answer.
+    /// A question of another thread. "Later" only hides it, because Claude waits for an answer.
     fn question(
         &self,
         key: SharedString,
@@ -228,8 +249,8 @@ impl Toasts {
         Some(
             Toast::new(key, Tone::Signal, title, detail)
                 .child(div().fill().pl(px(17.)).type_small().truncate().text_color(cx.colors().text_faint).child(name))
-                .child(Button::new("later", "Plus tard").small().quiet().on_click(later))
-                .child(Button::new("answer", "Répondre").small().on_click(go::go(Target::Thread(thread)))),
+                .child(Button::new("later", "Later").small().quiet().on_click(later))
+                .child(Button::new("answer", "Reply").small().on_click(go::go(Target::Thread(thread)))),
         )
     }
 }
@@ -245,8 +266,9 @@ impl Render for Toasts {
             .collect();
         decisions.sort_by_key(|decision| std::cmp::Reverse(decision.created_at));
         let setup = self.setup(cx).map(IntoElement::into_any_element);
+        let update = Self::update(cx).map(IntoElement::into_any_element);
         let cards = decisions.iter().filter_map(|decision| self.card(decision, cx));
-        let toasts: Vec<_> = setup.into_iter().chain(cards).take(MAX).collect();
+        let toasts: Vec<_> = setup.into_iter().chain(update).chain(cards).take(MAX).collect();
         let notices: Vec<_> = self
             .notices
             .iter()

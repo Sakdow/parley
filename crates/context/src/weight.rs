@@ -7,10 +7,10 @@ use protocol::{Rule, RuleReach, Skill, Weight};
 pub const BYTES_PER_TOKEN: f32 = 3.5;
 
 /// The labels that the window shows. The label of the rules of a repository is this text and the name.
-pub const PERSONAL_RULES: &str = "Règles personnelles";
-pub const REPO_RULES: &str = "Règles de ";
-pub const SKILL_LIST: &str = "Liste des skills";
-pub const USED_SKILLS: &str = "Skills utilisés";
+pub const PERSONAL_RULES: &str = "Personal rules";
+pub const REPO_RULES: &str = "Rules of ";
+pub const SKILL_LIST: &str = "Skill list";
+pub const USED_SKILLS: &str = "Used skills";
 
 pub fn tokens(bytes: u64) -> u32 {
     (bytes as f32 / BYTES_PER_TOKEN).ceil() as u32
@@ -83,6 +83,6 @@ mod tests {
         ];
         let totals = totals(&rules, &[], 0);
         let shown: Vec<(&str, u32)> = totals.iter().map(|w| (w.label.as_str(), w.tokens)).collect();
-        assert_eq!(shown, [("Règles de shop", 400), ("Règles personnelles", 200)]);
+        assert_eq!(shown, [("Rules of shop", 400), ("Personal rules", 200)]);
     }
 }

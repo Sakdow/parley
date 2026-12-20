@@ -68,9 +68,9 @@ impl RenderOnce for OutputBlock {
         let count = self.text.lines().count();
         let opener = self.whole.filter(|_| long).map(|(whole, toggle)| {
             let label = match (whole, count) {
-                (true, _) => "Réduire".to_string(),
-                (false, 0 | 1) => "Voir tout".to_string(),
-                (false, count) => format!("Voir les {count} lignes"),
+                (true, _) => "Collapse".to_string(),
+                (false, 0 | 1) => "Show all".to_string(),
+                (false, count) => format!("Show {count} lines"),
             };
             div()
                 .id("whole")

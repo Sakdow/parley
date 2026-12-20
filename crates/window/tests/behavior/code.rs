@@ -96,14 +96,14 @@ fn the_changes_go_from_what_is_not_committed_to_all_that_the_thread_changed() {
     };
     let now = rows(&mut stage);
     assert_eq!(now.len(), 3, "{now:?}");
-    assert!(now[0].starts_with("search/db.ts") && now[0].ends_with("Claude l’a changé"), "{now:?}");
+    assert!(now[0].starts_with("search/db.ts") && now[0].ends_with("changed by Claude"), "{now:?}");
     assert!(!now[2].contains("Claude"), "the user changed the last file: {now:?}");
 
     stage.click(ElementId::NamedInteger("changes-since".into(), 1));
     stage.wait(LOAD);
     let all = rows(&mut stage);
     assert_eq!(all.len(), 4, "{all:?}");
-    assert!(all[3].starts_with("search/db.test.ts") && all[3].ends_with("Claude l’a changé"), "{all:?}");
+    assert!(all[3].starts_with("search/db.test.ts") && all[3].ends_with("changed by Claude"), "{all:?}");
 }
 
 #[test]
@@ -340,7 +340,7 @@ fn the_user_reaches_a_line_by_its_number() {
 #[test]
 fn a_problem_goes_away_with_its_fix() {
     let mut stage = open("problems");
-    assert!(label(&mut stage, ("place", 0usize)).starts_with("search/ingest.ts, ligne 35"));
+    assert!(label(&mut stage, ("place", 0usize)).starts_with("search/ingest.ts, line 35"));
     stage.click(("place", 0usize));
     stage.wait(LOAD);
     stage.press("alt-enter");

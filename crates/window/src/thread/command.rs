@@ -21,11 +21,11 @@ impl ThreadView {
         let (_, output) = exit_code(&text);
         let quoted = quote(&tool.target, output);
         let composer = self.composer.clone();
-        let join = Button::new(("join-output", step.index as usize), "Joindre à la saisie")
+        let join = Button::new(("join-output", step.index as usize), "Add to message")
             .small()
             .quiet()
             .on_click(move |_, window, cx| composer.update(cx, |composer, cx| composer.quote(&quoted, window, cx)));
-        let copy = CopyButton::new(("copy-output", step.index as usize), output.to_string(), "Copier la sortie");
+        let copy = CopyButton::new(("copy-output", step.index as usize), output.to_string(), "Copy output");
         self.output(index, step.id.clone(), output.to_string(), cx)
             .tail()
             .actions([join.into_any_element(), copy.into_any_element()])

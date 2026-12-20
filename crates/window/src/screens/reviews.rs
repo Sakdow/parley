@@ -31,7 +31,7 @@ pub fn all() -> Vec<Screen> {
         screen("reviews-empty", || Page::Reviews, nothing, |stage| stage.wait(LOAD)),
         screen("reviews-no-token", || Page::Reviews, no_token, |stage| stage.wait(LOAD)),
         screen("reviews-search", || Page::Reviews, Demo::new, |stage| stage.write("token")),
-        screen("reviews-nothing", || Page::Reviews, Demo::new, |stage| stage.write("facture")),
+        screen("reviews-nothing", || Page::Reviews, Demo::new, |stage| stage.write("invoice")),
         screen(
             "reviews-link",
             || Page::Reviews,
@@ -91,7 +91,7 @@ pub fn all() -> Vec<Screen> {
                 stage,
                 Command::EditMessage {
                     message: "rm_text".into(),
-                    text: Some("La PR supprime cette clé. Le node la lit encore.".into()),
+                    text: Some("The PR deletes this key. The node still reads it.".into()),
                     kind: None,
                 },
             );
@@ -130,7 +130,7 @@ pub fn all() -> Vec<Screen> {
             let line = first_line(stage) + 2;
             stage.hover(("line", line));
             stage.click(("write", line));
-            stage.write("Pourquoi garder cette ligne ?");
+            stage.write("Why keep this line?");
         }),
         screen("review-comments", review, Demo::new, open_comments),
         screen("review-comments-mine", mine, Demo::new, |stage| {
@@ -144,12 +144,12 @@ pub fn all() -> Vec<Screen> {
         screen("review-answer", mine, Demo::new, |stage| {
             stage.scroll("overview", 900.);
             stage.click(("talk-answer", 1usize));
-            stage.write("Le modèle accepte 8 000 tokens. 1 800 caractères en font moins de 600.");
+            stage.write("The model takes 8,000 tokens. 1,800 characters make fewer than 600.");
         }),
         screen("review-answer-refused", mine, answer_fails, |stage| {
             stage.scroll("overview", 900.);
             stage.click(("talk-answer", 1usize));
-            stage.write("Le modèle accepte 8 000 tokens.");
+            stage.write("The model takes 8,000 tokens.");
             stage.press("ctrl-enter");
             stage.wait(LOAD);
         }),
@@ -291,7 +291,7 @@ fn pulls(demo: &mut Demo) -> Vec<Pull> {
 
 fn refused() -> Demo {
     let mut demo = Demo::new();
-    demo.twist.send_fails = Some("La forge répond 403 : ton token ne peut pas écrire de review.".into());
+    demo.twist.send_fails = Some("The forge returns 403: your token cannot write reviews.".into());
     demo
 }
 
@@ -327,19 +327,19 @@ fn ready() -> Demo {
 
 fn no_diff() -> Demo {
     let mut demo = Demo::new();
-    demo.twist.no_diff = Some(Refusal::new(RefusalCode::Failed, "La forge ne répond pas depuis 30 secondes."));
+    demo.twist.no_diff = Some(Refusal::new(RefusalCode::Failed, "The forge has not answered for 30 seconds."));
     demo
 }
 
 fn no_talks() -> Demo {
     let mut demo = Demo::new();
-    demo.twist.no_talks = Some(Refusal::new(RefusalCode::Failed, "La forge ne répond pas depuis 30 secondes."));
+    demo.twist.no_talks = Some(Refusal::new(RefusalCode::Failed, "The forge has not answered for 30 seconds."));
     demo
 }
 
 fn answer_fails() -> Demo {
     let mut demo = Demo::new();
-    demo.twist.answer_fails = Some(Refusal::new(RefusalCode::Failed, "Gitea refuse le texte : la ligne a changé."));
+    demo.twist.answer_fails = Some(Refusal::new(RefusalCode::Failed, "Gitea rejects the text: the line changed."));
     demo
 }
 

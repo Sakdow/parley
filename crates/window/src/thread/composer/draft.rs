@@ -44,7 +44,7 @@ impl Composer {
     /// Says where the text of the message box comes from, until the user changes it.
     pub(super) fn draft_note(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let at = self.restored?;
-        let note = format!("Brouillon gardé · {}", words::ago(cx.now(), at, cx.zone()));
+        let note = format!("Draft saved · {}", words::ago(cx.now(), at, cx.zone()));
         Some(div().id("draft-note").test_support().type_small().text_color(cx.colors().text_faint).child(note))
     }
 }

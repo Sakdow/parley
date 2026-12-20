@@ -1,0 +1,100 @@
+//! A new version that the engine put beside this one. The next launch opens it, and a restart opens it now. The
+//! window says it once, and keeps a mark in the top bar until the restart.
+
+use gpui_kit::{Action, Global};
+use std::{process::Stdio, time::Duration};
+use ui::prelude::*;
+
+/// The engine looks for a version every few hours. A look at the link of the installation costs almost nothing.
+const LOOK: Duration = Duration::from_secs(60);
+
+/// Opens the new version, then closes this one. The new window takes the data when the engine ends its work.
+#[derive(Clone, Debug, PartialEq, Default, Action)]
+#[action(namespace = update, no_json)]
+pub struct Restart;
+
+pub struct Update {
+    /// The version that the next launch opens, when it is not this one.
+    pub ready: Option<String>,
+    /// The user closed the message. The mark of the top bar stays.
+    pub later: bool,
+    _look: Task<()>,
+}
+
+struct Handle(Entity<Update>);
+
+impl Global for Handle {}
+
+impl Update {
+    pub fn later(&mut self, cx: &mut Context<Self>) {
+        self.later = true;
+        cx.notify();
+    }
+
+    pub fn again(&mut self, cx: &mut Context<Self>) {
+        self.later = false;
+        cx.notify();
+    }
+
+    #[cfg(feature = "stage")]
+    pub fn pretend(&mut self, version: &str, cx: &mut Context<Self>) {
+        self.ready = Some(version.to_string());
+        cx.notify();
+    }
+}
+
+/// The same copy for all the windows.
+pub fn entity(cx: &mut App) -> Entity<Update> {
+    if let Some(Handle(update)) = cx.try_global::<Handle>() {
+        return update.clone();
+    }
+    let update = cx.new(|cx| Update {
+        ready: None,
+        later: false,
+        _look: cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LOOK).await;
+                let now = cx.background_executor().spawn(async { ready() }).await;
+                let changed = this.update(cx, |this: &mut Update, cx| {
+                    if this.ready != now {
+                        this.ready = now;
+                        cx.notify();
+                    }
+                });
+                if changed.is_err() {
+                    return;
+                }
+            }
+        }),
+    });
+    cx.set_global(Handle(update.clone()));
+    update
+}
+
+/// A build for development never updates itself.
+fn ready() -> Option<String> {
+    if ::link::dev_build() {
+        return None;
+    }
+    let next = ::link::Install::here()?.current()?;
+    (next != ::link::BUILD).then_some(next)
+}
+
+/// Starts the window of the version that the next launch opens. `false` if it did not start.
+pub fn open_new() -> bool {
+    let Some(install) = ::link::Install::here() else { return false };
+    let Some(version) = install.current() else { return false };
+    // rules: allow(frame) a click on Restart starts the new window, then this window quits and draws no frame
+    let mut command = std::process::Command::new(install.version(&version).join("window"));
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // The new window outlives this one.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    match command.spawn() {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::error!(code = "window.restart", version, %error, "The new version of the app did not start");
+            false
+        }
+    }
+}

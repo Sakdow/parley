@@ -42,12 +42,12 @@ impl Group {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Cured => "Corrections à relire",
-            Self::App => "Erreurs de l’app",
-            Self::Outside => "Pas une erreur de l’app",
-            Self::Unsorted => "Pas encore classées",
-            Self::Fixed => "Corrigées",
-            Self::Ignored => "Ignorées",
+            Self::Cured => "Fixes to review",
+            Self::App => "App errors",
+            Self::Outside => "Not app errors",
+            Self::Unsorted => "Unsorted",
+            Self::Fixed => "Fixed",
+            Self::Ignored => "Ignored",
         }
     }
 
@@ -118,18 +118,18 @@ impl Watch {
 
 pub fn state(fault: &Fault) -> SharedString {
     if Group::of(fault) == Group::Outside {
-        return label(fault).unwrap_or("Hors de l’app").to_string().into();
+        return label(fault).unwrap_or("Outside the app").to_string().into();
     }
     let state = match (fault.state, fault.cure.as_ref().map(|cure| cure.sure)) {
-        (FaultState::Fixed, _) => "Corrigée",
-        (FaultState::Ignored, _) => "Ignorée",
-        (FaultState::Studying, _) => "Claude l’étudie",
-        (FaultState::Fixing, _) => "Correction en cours",
-        (FaultState::Studied, None) => "Cause non trouvée",
-        (FaultState::Studied, Some(Sure::Proven)) => "Correction sûre",
-        (FaultState::Studied, Some(Sure::Likely)) => "Correction probable",
-        (FaultState::Studied, Some(Sure::Guess)) => "Correction à vérifier",
-        (FaultState::New, _) => "Pas encore étudiée",
+        (FaultState::Fixed, _) => "Fixed",
+        (FaultState::Ignored, _) => "Ignored",
+        (FaultState::Studying, _) => "Studying…",
+        (FaultState::Fixing, _) => "Fixing…",
+        (FaultState::Studied, None) => "Cause not found",
+        (FaultState::Studied, Some(Sure::Proven)) => "Sure fix",
+        (FaultState::Studied, Some(Sure::Likely)) => "Likely fix",
+        (FaultState::Studied, Some(Sure::Guess)) => "Fix to check",
+        (FaultState::New, _) => "Not studied",
     };
     state.into()
 }
@@ -138,7 +138,7 @@ pub fn state(fault: &Fault) -> SharedString {
 pub fn label(fault: &Fault) -> Option<&str> {
     let verdict = fault.verdict.as_ref()?;
     if verdict.by_user {
-        return Some("Classée par toi");
+        return Some("Sorted by you");
     }
     Some(verdict.label.trim()).filter(|label| !label.is_empty())
 }
@@ -146,17 +146,17 @@ pub fn label(fault: &Fault) -> Option<&str> {
 /// How sure Claude is, and what that means.
 pub fn sure(sure: Sure) -> (&'static str, &'static str) {
     match sure {
-        Sure::Proven => ("Sûre", "Claude a lu le code qui échoue. Rien d’autre ne peut causer cette erreur."),
-        Sure::Likely => ("Probable", "Le code correspond à l’erreur. Une autre cause reste possible."),
-        Sure::Guess => ("À vérifier", "Il manque une information. Relis le diff avant de corriger."),
+        Sure::Proven => ("Sure", "Claude read the failing code. Nothing else can cause this error."),
+        Sure::Likely => ("Likely", "The code matches the error. Another cause is possible."),
+        Sure::Guess => ("To check", "Some facts are missing. Read the diff before you fix it."),
     }
 }
 
 pub fn process(process: Process) -> &'static str {
     match process {
-        Process::Window => "Fenêtre",
-        Process::Engine => "Moteur",
-        Process::Bridge => "Lien avec Claude",
+        Process::Window => "Window",
+        Process::Engine => "Engine",
+        Process::Bridge => "Claude link",
     }
 }
 
@@ -169,7 +169,7 @@ pub fn build(build: &str) -> (&str, Option<&str>) {
 }
 
 pub fn times(count: u64) -> String {
-    format!("{} fois", words::thousands(count))
+    words::count(count as usize, "time")
 }
 
 /// The sentence that names the error, then what the system said about it.
@@ -290,29 +290,29 @@ fn name(header: &str) -> &str {
 pub fn markdown(fault: &Fault, now: Timestamp, zone: &TimeZone) -> String {
     let last = &fault.last;
     let mut text = format!("# {}\n\n", last.message);
-    let mut fact = |name: &str, value: String| text.push_str(&format!("- {name} : {value}\n"));
+    let mut fact = |name: &str, value: String| text.push_str(&format!("- {name}: {value}\n"));
     fact("Code", format!("`{}`", last.code));
     fact("Place", format!("`{}`", place(last)));
-    fact("Processus", process(last.process).into());
+    fact("Process", process(last.process).into());
     fact("Version", last.build.clone());
     if !fault.first_build.is_empty() && !fault.is_new() {
-        fact("Première version", fault.first_build.clone());
+        fact("First version", fault.first_build.clone());
     }
-    fact("Nombre", times(fault.count));
-    fact("Première fois", when(fault.first_at, zone));
-    fact("Dernière fois", format!("{} ({})", when(last.at, zone), words::ago(now, last.at, zone)));
+    fact("Count", times(fault.count));
+    fact("First seen", when(fault.first_at, zone));
+    fact("Last seen", format!("{} ({})", when(last.at, zone), words::ago(now, last.at, zone)));
     if !last.spans.is_empty() {
-        fact("Opérations", format!("`{}`", last.spans.join(" › ")));
+        fact("Spans", format!("`{}`", last.spans.join(" › ")));
     }
     if !last.trail.is_empty() {
-        fact("Avant l’erreur", format!("`{}`", last.trail.join(" › ")));
+        fact("Before the error", format!("`{}`", last.trail.join(" › ")));
     }
     if !last.backtrace.is_empty() {
-        text.push_str(&format!("\n## Pile\n\n```\n{}\n```\n", last.backtrace.join("\n")));
+        text.push_str(&format!("\n## Stack\n\n```\n{}\n```\n", last.backtrace.join("\n")));
     }
     if let Some(cure) = &fault.cure {
-        text.push_str(&format!("\n## Correction proposée\n\nConfiance : {}.\n\n", sure(cure.sure).0.to_lowercase()));
-        text.push_str(&format!("**Cause.** {}\n\n**Changement.** {}\n", cure.cause.trim(), cure.change.trim()));
+        text.push_str(&format!("\n## Proposed fix\n\nConfidence: {}.\n\n", sure(cure.sure).0.to_lowercase()));
+        text.push_str(&format!("**Cause.** {}\n\n**Change.** {}\n", cure.cause.trim(), cure.change.trim()));
         if !cure.test.trim().is_empty() {
             text.push_str(&format!("\n**Test.** `{}`\n", cure.test.trim()));
         }
@@ -321,9 +321,9 @@ pub fn markdown(fault: &Fault, now: Timestamp, zone: &TimeZone) -> String {
     text
 }
 
-/// 16 décembre à 13:17
+/// Dec 16 at 13:17
 pub fn when(at: Timestamp, zone: &TimeZone) -> String {
-    format!("{} à {}", words::date(at, zone), words::time(at, zone))
+    format!("{} at {}", words::date(at, zone), words::time(at, zone))
 }
 
 #[cfg(test)]
@@ -391,16 +391,16 @@ mod tests {
         assert_eq!(
             groups(&folded),
             [
-                "Corrections à relire 1",
+                "Fixes to review 1",
                 "b@crates/git/src/diff.rs true",
-                "Pas encore classées 1",
+                "Unsorted 1",
                 "a@crates/git/src/diff.rs true",
-                "Corrigées 1",
-                "Ignorées 1"
+                "Fixed 1",
+                "Ignored 1"
             ]
         );
         let fixed = entries(&[&b, &a, &c, &d], &[Group::Fixed]);
-        assert_eq!(groups(&fixed)[4..], ["Corrigées 1", "d@crates/git/src/diff.rs true", "Ignorées 1"]);
+        assert_eq!(groups(&fixed)[4..], ["Fixed 1", "d@crates/git/src/diff.rs true", "Ignored 1"]);
         assert_eq!(entries(&[&b, &a, &c, &d], &[Group::Fixed, Group::Ignored]).len(), 8);
         assert_eq!(entries(&[], &[]), []);
     }
@@ -414,7 +414,7 @@ mod tests {
         let outside = Fault { verdict: verdict(false, false), ..fault("a", FaultState::Studied, false) };
         assert_eq!((Group::of(&outside), state(&outside).as_ref()), (Group::Outside, "Dossier déplacé"));
         let app = Fault { verdict: verdict(true, true), ..fault("b", FaultState::New, false) };
-        assert_eq!((Group::of(&app), label(&app)), (Group::App, Some("Classée par toi")));
+        assert_eq!((Group::of(&app), label(&app)), (Group::App, Some("Sorted by you")));
         let crash = fault("c", FaultState::New, false);
         let crash = Fault { last: FaultReport { crash: true, ..crash.last.clone() }, ..crash };
         assert_eq!(Group::of(&crash), Group::App);
@@ -485,11 +485,11 @@ mod tests {
     #[test]
     fn the_copy_has_the_facts_and_the_correction() {
         let text = markdown(&fault("git.measure", FaultState::Studied, true), Timestamp(0), &TimeZone::UTC);
-        for part in ["# The size is not known", "`git.measure`", "diff.rs:40`", "2 fois", "probable", "```diff\n--- a/"]
+        for part in ["# The size is not known", "`git.measure`", "diff.rs:40`", "2 times", "likely", "```diff\n--- a/"]
         {
             assert!(text.contains(part), "{part} is not in {text}");
         }
-        assert!(!text.contains("## Pile"));
+        assert!(!text.contains("## Stack"));
     }
 
     #[test]

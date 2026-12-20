@@ -61,7 +61,7 @@ fn a_new_file_opens_ready_for_the_first_letter() {
     let mut stage = tree();
     pick(&mut stage, "credentials");
     stage.press("alt-n");
-    assert!(label(&mut stage, "entry-note").contains("dans credentials"));
+    assert!(label(&mut stage, "entry-note").contains("in credentials"));
     name(&mut stage, "token.ts");
     assert_eq!(header(&mut stage), "credentials/token.ts");
     assert_eq!(disk(&mut stage, "credentials/token.ts").as_deref(), Some(""));
@@ -77,7 +77,7 @@ fn a_new_folder_is_in_the_tree_under_the_cursor() {
     let mut stage = tree();
     pick(&mut stage, "search/db.ts");
     stage.press("alt-shift-n");
-    assert!(label(&mut stage, "entry-note").contains("dans search"), "a file gives its folder");
+    assert!(label(&mut stage, "entry-note").contains("in search"), "a file gives its folder");
     name(&mut stage, "cache/hot");
     assert!(row(&mut stage, "search/cache").is_some() && row(&mut stage, "search/cache/hot").is_some());
     assert!(!is_there(&mut stage, "entry-name"));
@@ -89,12 +89,12 @@ fn a_wrong_name_keeps_the_field_and_says_why() {
     pick(&mut stage, "search/db.ts");
     let before = disk(&mut stage, "search/db.ts");
     stage.press("alt-n");
-    for (text, why) in [("", "manque"), ("../a.ts", "pas possible"), ("ingest.ts", "existe déjà")] {
+    for (text, why) in [("", "required"), ("../a.ts", "Invalid"), ("ingest.ts", "taken")] {
         name(&mut stage, text);
         assert!(label(&mut stage, "entry-note").contains(why), "{text}: {}", label(&mut stage, "entry-note"));
     }
     stage.write("b");
-    assert!(label(&mut stage, "entry-note").starts_with("Nouveau"), "a letter takes the error away");
+    assert!(label(&mut stage, "entry-note").starts_with("New"), "a letter takes the error away");
     stage.press("escape");
     assert!(!is_there(&mut stage, "entry-name"));
     assert_eq!(disk(&mut stage, "search/db.ts"), before);

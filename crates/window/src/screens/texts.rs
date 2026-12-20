@@ -25,19 +25,19 @@ pub fn all() -> Vec<Screen> {
         screen("texts-own", |stage| show(stage, "shorten")),
         screen("texts-draft", |stage| {
             show(stage, "shorten");
-            write(stage, "Garde le ton du message.");
+            write(stage, "Keep the tone of the message.");
             show(stage, "review");
-            write(stage, "Ne relis pas les fichiers générés.\n\n");
+            write(stage, "Skip the generated files.\n\n");
         }),
         screen("texts-problem", |stage| {
             show(stage, "message");
-            write(stage, "Réponds en {{langue}}.\n");
+            write(stage, "Answer in {{lang}}.\n");
         }),
         screen("texts-missing", |stage| {
             show(stage, "shorten");
             stage.click("text");
             stage.press("ctrl-a");
-            stage.write("Écris moins.");
+            stage.write("Write less.");
         }),
         screen("texts-differences", |stage| {
             show(stage, "shorten");
@@ -62,8 +62,8 @@ pub fn all() -> Vec<Screen> {
         }),
         screen("texts-moved", |stage| {
             show(stage, "shorten");
-            write(stage, "Garde le ton du message.");
-            let text = "Coupe la moitié des mots.\n\n{{message}}\n".to_string();
+            write(stage, "Keep the tone of the message.");
+            let text = "Cut half of the words.\n\n{{message}}\n".to_string();
             let saved = Command::SavePrompt { key: "shorten".into(), repo: None, text };
             stage.update(|cx| cx.command(saved));
             stage.wait(PAUSE);

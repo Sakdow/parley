@@ -88,7 +88,7 @@ impl Wordmark {
         Self { size, stacked: false, edition: None }
     }
 
-    /// The name under the mark: the first page and the window « À propos ».
+    /// The name under the mark: the first page and the window "About".
     pub fn stacked(mut self) -> Self {
         self.stacked = true;
         self

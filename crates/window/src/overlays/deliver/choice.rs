@@ -93,7 +93,7 @@ impl RepoChoice {
             body: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(3, 10)
-                    .placeholder("Ce que la PR change et pourquoi")
+                    .placeholder("What the PR changes and why")
                     .default_value(draft.body)
             }),
             parent,

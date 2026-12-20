@@ -263,15 +263,15 @@ impl Panel {
         let has = |subject: &Subject| thread.is_some_and(|thread| thread.subjects.contains(subject));
         match adding {
             Adding::What => {
-                let mut menu = Menu::new("add").width(232.).title("Ajouter à ce fil");
+                let mut menu = Menu::new("add").width(232.).title("Add to thread");
                 if thread.is_some() {
-                    menu = menu.item("Un repo", step(Adding::Repo)).icon(Icon::Repo);
-                    menu = menu.item("Une PR et sa review", step(Adding::Pull)).icon(Icon::Pull);
+                    menu = menu.item("Repo", step(Adding::Repo)).icon(Icon::Repo);
+                    menu = menu.item("PR and review", step(Adding::Pull)).icon(Icon::Pull);
                 }
-                menu.item("Un terminal", terminal).icon(Icon::Terminal)
+                menu.item("Terminal", terminal).icon(Icon::Terminal)
             }
             Adding::Repo => {
-                let mut menu = Menu::new("add-repo").width(260.).title("Quel repo ?");
+                let mut menu = Menu::new("add-repo").width(260.).title("Which repo?");
                 let workspace = thread.and_then(|thread| replica.workspaces.get(&thread.workspace));
                 for repo in workspace.iter().flat_map(|w| &w.repos).filter_map(|repo| replica.repos.get(repo)) {
                     let subject = Subject::Repo { repo: repo.id.clone() };
@@ -281,7 +281,7 @@ impl Panel {
                 menu
             }
             Adding::Pull => {
-                let mut menu = Menu::new("add-pull").width(340.).title("Quelle PR ?");
+                let mut menu = Menu::new("add-pull").width(340.).title("Which PR?");
                 let mut pulls: Vec<_> = replica.pulls.values().collect();
                 pulls.retain(|pull| pull.state == protocol::PullState::Open);
                 pulls.sort_by_key(|pull| std::cmp::Reverse(pull.updated_at));
@@ -363,7 +363,7 @@ impl Panel {
         let menu = self.adding.map(|adding| floating(Place::Below, self.add_menu(adding, cx), close));
         let add = div()
             .relative()
-            .child(Button::icon("add-subject", Icon::Plus, "Ajouter à ce fil").on_click(toggle))
+            .child(Button::icon("add-subject", Icon::Plus, "Add to thread").on_click(toggle))
             .children(menu);
         tabs.after(add).children(self.actions(window, cx))
     }
@@ -388,8 +388,8 @@ impl Render for Panel {
         let content = match self.view() {
             Some(view) => view.cached(StyleRefinement::default().size_full()).into_any_element(),
             None if !self.closed.is_empty() => {
-                Empty::new(Icon::Layers, "Les onglets sont fermés", "Un lien vers le code ou une PR les rouvre.")
-                    .child(Button::new("reopen-tabs", "Rouvrir les onglets").on_click(cx.listener(
+                Empty::new(Icon::Layers, "Tabs closed", "A link to code or a PR reopens them.")
+                    .child(Button::new("reopen-tabs", "Reopen tabs").on_click(cx.listener(
                         |this, _: &ClickEvent, window, cx| {
                             this.closed.clear();
                             if let Some(first) = this.keys(cx).first().cloned() {
@@ -399,18 +399,14 @@ impl Render for Panel {
                     )))
                     .into_any_element()
             }
-            None => Empty::new(
-                Icon::Layers,
-                "Ce fil n’a pas encore de sujet",
-                "Ajoute un repo ou une PR. Chaque sujet ouvre un onglet ici.",
-            )
-            .child(Button::new("first-subject", "Ajouter un sujet").before(Icon::Plus).on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    this.adding = Some(Adding::What);
-                    cx.notify();
-                },
-            )))
-            .into_any_element(),
+            None => Empty::new(Icon::Layers, "No subject yet", "Add a repo or a PR. Each one opens a tab here.")
+                .child(Button::new("first-subject", "Add subject").before(Icon::Plus).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.adding = Some(Adding::What);
+                        cx.notify();
+                    },
+                )))
+                .into_any_element(),
         };
         div()
             .id("panel")

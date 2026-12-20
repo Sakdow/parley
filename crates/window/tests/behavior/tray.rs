@@ -1,4 +1,4 @@
-//! « Ce que Claude sait »: find a skill, stop a server, read a rule.
+//! "Claude’s context": find a skill, stop a server, read a rule.
 
 use crate::common::*;
 use protocol::Attachment;
@@ -56,7 +56,7 @@ fn a_broken_server_gives_the_command_that_repairs_it() {
     let mut stage = open("tray");
     let broken = (0..12usize)
         .find(|at| {
-            stage.find(("broken", *at)).is_some_and(|row| row.label().is_some_and(|l| l.contains("démarre pas")))
+            stage.find(("broken", *at)).is_some_and(|row| row.label().is_some_and(|l| l.contains("Failed to start")))
         })
         .expect("a server that does not start");
     stage.click(("fix", broken));

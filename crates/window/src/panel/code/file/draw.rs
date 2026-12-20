@@ -150,7 +150,7 @@ impl FileView {
                 .child(label)
                 .child(key_hint(key, cx))
         };
-        let fix = card.problem.is_some().then(|| item("fix", "Corriger", "Alt Entrée").on_click(act(Self::fixes)));
+        let fix = card.problem.is_some().then(|| item("fix", "Fix", "Alt Enter").on_click(act(Self::fixes)));
         let known = card.hover.is_some();
         div()
             .row()
@@ -162,9 +162,9 @@ impl FileView {
             .border_color(c.line)
             .children(fix)
             .when(known, |el| {
-                el.child(item("definition", "Définition", "F12").on_click(act(Self::definition)))
-                    .child(item("see-references", "Références", "Maj F12").on_click(act(Self::references)))
-                    .child(item("rename", "Renommer", "F2").on_click(act(Self::rename)))
+                el.child(item("definition", "Definition", "F12").on_click(act(Self::definition)))
+                    .child(item("see-references", "References", "Shift F12").on_click(act(Self::references)))
+                    .child(item("rename", "Rename", "F2").on_click(act(Self::rename)))
             })
             .into_any_element()
     }
@@ -172,7 +172,7 @@ impl FileView {
     fn fixes_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Fixes { at, problem, fixes, chosen } = self.fixes.as_ref()?;
         let c = *cx.colors();
-        let ask = self.scope.thread.is_some().then_some("Demander à Claude");
+        let ask = self.scope.thread.is_some().then_some("Ask Claude");
         let labels = fixes.iter().map(|fix| fix.title.clone()).chain(ask.map(String::from));
         let rows: Vec<_> = labels
             .enumerate()
@@ -186,9 +186,8 @@ impl FileView {
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.pick_fix(index, window, cx)))
             })
             .collect();
-        let none = rows
-            .is_empty()
-            .then(|| div().px(px(8.)).py(px(4.)).text_color(c.text_faint).child("Aucune correction automatique ici"));
+        let none =
+            rows.is_empty().then(|| div().px(px(8.)).py(px(4.)).text_color(c.text_faint).child("No quick fixes here"));
         let menu = div()
             .id("fixes")
             .test_support()
@@ -245,8 +244,8 @@ impl FileView {
         let c = *cx.colors();
         let (tone, help) = match &rename.note {
             Some(note) => (c.signal_text, note.clone()),
-            None if rename.busy => (c.text_faint, "Recherche des usages".into()),
-            None => (c.text_faint, "Entrée renomme partout dans le repo".into()),
+            None if rename.busy => (c.text_faint, "Finding usages…".into()),
+            None => (c.text_faint, "Enter renames across the repo".into()),
         };
         let body = div()
             .id("rename-field")
@@ -259,7 +258,7 @@ impl FileView {
             .gap(px(4.))
             .w(px(300.))
             .p(px(6.))
-            .child(Field::new(&rename.field, "Le nouveau nom").code())
+            .child(Field::new(&rename.field, "New name").code())
             .child(div().type_small().px(px(6.)).pb(px(2.)).text_color(tone).child(help));
         let at = rename.at.bottom_left() + point(px(-8.), px(4.));
         let at = anchored().position(at).snap_to_window_with_margin(px(8.)).child(body);
@@ -280,8 +279,8 @@ impl FileView {
             .w(px(220.))
             .h(px(36.))
             .px(px(12.))
-            .child(div().flex_none().text_color(c.text_faint).child("Ligne"))
-            .child(Field::new(&line.field, "La ligne à voir").bare().code());
+            .child(div().flex_none().text_color(c.text_faint).child("Line"))
+            .child(Field::new(&line.field, "Line number").bare().code());
         Some(div().absolute().top(px(8.)).right(px(16.)).child(field).into_any_element())
     }
 
@@ -332,20 +331,18 @@ impl FileView {
         let copy = cx.listener(|this, _: &ClickEvent, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(this.path.clone()));
         });
-        let copy = Button::new("copy-path", "Copier le chemin").on_click(copy);
+        let copy = Button::new("copy-path", "Copy path").on_click(copy);
         match &self.state {
             State::Ready => div().into_any_element(),
             State::Loading => {
-                let text = div().p(px(16.)).text_color(cx.colors().text_faint).child("Lecture du fichier");
+                let text = div().p(px(16.)).text_color(cx.colors().text_faint).child("Reading file…");
                 waiting("file-wait", text, cx)
             }
-            State::Binary => {
-                Empty::new(Icon::File, name, "Ce fichier n’est pas du texte.").child(copy).into_any_element()
-            }
+            State::Binary => Empty::new(Icon::File, name, "Not a text file.").child(copy).into_any_element(),
             State::TooLarge => {
                 let open = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(Wish::Drawer(Tab::Terminal)));
-                Empty::new(Icon::File, name, "Ce fichier est trop grand pour l’éditeur. Lis-le dans un terminal.")
-                    .child(Button::new("open-terminal", "Ouvrir un terminal").on_click(open))
+                Empty::new(Icon::File, name, "Too large for the editor. Read it in a terminal.")
+                    .child(Button::new("open-terminal", "Open terminal").on_click(open))
                     .child(copy)
                     .into_any_element()
             }
@@ -353,16 +350,16 @@ impl FileView {
                 let diff = cx.listener(|this, _: &ClickEvent, _, cx| {
                     cx.emit(Wish::Diff { repo: this.repo.clone(), path: Some(this.path.clone()) });
                 });
-                let empty = Empty::new(Icon::Trash, name, "Ce fichier n’est plus sur le disque.");
+                let empty = Empty::new(Icon::Trash, name, "No longer on disk.");
                 let has_diff = self.scope.thread.is_some();
-                let diff = Button::new("see-diff", "Voir ce que Claude a changé").on_click(diff);
+                let diff = Button::new("see-diff", "View Claude’s changes").on_click(diff);
                 empty.when(has_diff, |el| el.child(diff)).into_any_element()
             }
             State::Failed(refusal) => {
                 let (title, detail) = words::refusal(refusal);
                 let again = cx.listener(|this, _: &ClickEvent, window, cx| this.check(Duration::ZERO, window, cx));
                 Empty::new(Icon::Warning, title, detail)
-                    .child(Button::new("again", "Réessayer").on_click(again))
+                    .child(Button::new("again", "Retry").on_click(again))
                     .into_any_element()
             }
         }
@@ -376,7 +373,7 @@ impl Render for FileView {
         if !matches!(self.state, State::Ready) {
             return root.track_focus(&self.focus).child(self.unread(cx));
         }
-        let name = format!("Le texte de {}", words::file_name(&self.path));
+        let name = format!("Text of {}", words::file_name(&self.path));
         let editor = div()
             .id("editor")
             .test_support()

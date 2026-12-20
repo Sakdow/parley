@@ -411,7 +411,7 @@ impl PanelTab for CodePanel {
         });
         let thread = self.scope.thread.as_ref().and_then(|thread| cx.replica().threads.get(thread));
         let shipped = thread.is_some_and(|thread| thread.activity == Activity::Shipped);
-        let deliver = Button::new("deliver", if shipped { "Livrer à nouveau" } else { "Livrer" });
+        let deliver = Button::new("deliver", if shipped { "Ship again" } else { "Ship" });
         let deliver = if shipped { deliver } else { deliver.primary() }.on_click(go::open(Overlay::Deliver));
         branch.map(IntoElement::into_any_element).into_iter().chain([deliver.into_any_element()]).collect()
     }

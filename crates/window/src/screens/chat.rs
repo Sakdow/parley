@@ -47,10 +47,10 @@ pub fn all() -> Vec<Screen> {
         Screen {
             steps: |stage| {
                 stage.click_in(("block", 1usize), 4usize);
-                stage.write("Importe seulement ce qu’il faut de ./page.");
+                stage.write("Import only what you need from ./page.");
                 stage.press("ctrl-enter");
                 stage.click_in(("block", 1usize), 6usize);
-                stage.write("Un délai par défaut ici ?");
+                stage.write("A default timeout here?");
                 stage.scroll("log", 12.);
                 stage.wait(PAUSE);
             },
@@ -71,7 +71,7 @@ pub fn all() -> Vec<Screen> {
                 stage.hover(("you", 1usize));
                 stage.click(("message-menu", 1usize));
                 stage.press("e");
-                stage.write(" Garde le texte des pages courtes tel quel.");
+                stage.write(" Keep the text of short pages as is.");
                 stage.wait(PAUSE);
             },
             ..screen("chat-edit", Demo::new, || Page::Thread("th_bug".into()))

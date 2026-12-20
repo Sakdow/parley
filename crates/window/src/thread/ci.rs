@@ -35,7 +35,7 @@ impl ThreadView {
             _ => Tone::Faint,
         };
         let url = pull.url.clone();
-        let open = Button::new(("checks-open", number), "Ouvrir la PR")
+        let open = Button::new(("checks-open", number), "Open PR")
             .small()
             .quiet()
             .after(Icon::External)
@@ -45,8 +45,8 @@ impl ThreadView {
         let rows: Vec<_> = sorted.into_iter().map(|(index, check)| check_line(index, check, cx)).collect();
         let note = match (all.is_empty(), checks.is_some()) {
             (false, _) => words::pull_life(&pull),
-            (true, true) => format!("Rien ne tourne sur ce commit. {}", words::pull_life(&pull)),
-            (true, false) => format!("Les checks ne sont pas encore lus. {}", words::pull_life(&pull)),
+            (true, true) => format!("No checks on this commit. {}", words::pull_life(&pull)),
+            (true, false) => format!("Checks not loaded yet. {}", words::pull_life(&pull)),
         };
         let card = StepCard::new(("pull-checks", number), Icon::Pull, tone, format!("PR #{}", pull.number))
             .detail(pull.title.clone())
@@ -57,9 +57,9 @@ impl ThreadView {
         let Some(failed) = failed.filter(|_| pull.state == PullState::Open) else { return card.into_any_element() };
         let id = pull.id.clone();
         let fix = cx.listener(move |this, _: &ClickEvent, _, cx| this.fix_checks(id.clone(), cx));
-        let fix = Button::new(("checks-fix", number), "Corriger avec Claude").small().primary().on_click(fix);
+        let fix = Button::new(("checks-fix", number), "Fix with Claude").small().primary().on_click(fix);
         let log = failed.url.clone();
-        let log = Button::new(("checks-log", number), "Voir le log")
+        let log = Button::new(("checks-log", number), "View log")
             .small()
             .after(Icon::External)
             .disabled(log.is_empty())

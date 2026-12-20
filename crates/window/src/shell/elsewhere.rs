@@ -6,7 +6,7 @@ use ui::prelude::*;
 /// The other build, as the user knows it.
 pub fn other_name(other: Edition, cx: &App) -> String {
     match other == Edition::of(cx) {
-        true => format!("Une autre version de {}", other.product()),
+        true => format!("Another version of {}", other.product()),
         false => other.product(),
     }
 }
@@ -23,19 +23,16 @@ pub fn cover(cx: &App) -> Option<AnyElement> {
     let (sign, title, detail) = match waits {
         true => (
             Waves::new().size(28.).into_any_element(),
-            format!("{name} finit son travail en cours"),
-            "Cette fenêtre prend la main juste après.".to_string(),
+            format!("{name} is finishing its work"),
+            "This window takes over next.".to_string(),
         ),
         false => (
             Mark::new(40.).edition(other).into_any_element(),
-            format!("{name} utilise tes données"),
-            format!(
-                "Une seule version de l’app travaille à la fois sur tes fils. Si tu reprends la main, {name} finit \
-                 d’abord son travail en cours."
-            ),
+            format!("{name} is using your data"),
+            format!("If you take over, {name} finishes its work first."),
         ),
     };
-    let take = Button::new("claim", "Reprendre ici").primary().on_click(|_, _, cx| cx.client().read(cx).claim());
+    let take = Button::new("claim", "Take over here").primary().on_click(|_, _, cx| cx.client().read(cx).claim());
     let page = div()
         .id("elsewhere")
         .test_support()

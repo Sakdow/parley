@@ -32,6 +32,7 @@ mod texts;
 mod thread;
 mod toasts;
 mod top_bar;
+mod update;
 pub mod warm;
 mod welcome;
 pub mod words;

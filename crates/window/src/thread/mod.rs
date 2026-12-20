@@ -416,7 +416,7 @@ impl ThreadView {
                     this.list.scroll_to_end();
                     cx.notify();
                 });
-                let button = Button::icon("to-end", Icon::ArrowDown, "Aller à la fin").on_click(below);
+                let button = Button::icon("to-end", Icon::ArrowDown, "Jump to end").on_click(below);
                 let c = cx.colors();
                 el.child(
                     div()
@@ -462,14 +462,14 @@ impl ThreadView {
         let queue = self.queue(cx);
         let interrupted = self.thread(cx).and_then(|thread| match &thread.status {
             ThreadStatus::Interrupted { at } => {
-                Some(format!("Interrompu à {}. Le moteur a redémarré pendant ce tour.", words::time(*at, cx.zone())))
+                Some(format!("Interrupted at {}. Engine restarted mid-turn.", words::time(*at, cx.zone())))
             }
             _ => None,
         });
         let resume = interrupted.map(|text| {
             let thread = self.id.clone();
             Banner::new("interrupted", text).child(
-                Button::new("resume", "Reprendre")
+                Button::new("resume", "Resume")
                     .small()
                     .on_click(move |_, _, cx| cx.command(Command::Resume { thread: thread.clone() })),
             )
@@ -494,7 +494,7 @@ impl ThreadView {
         let knows = self.knows.unwrap_or_default();
         let text = words::join([
             if knows.skills > 0 { words::count(knows.skills, "skill") } else { String::new() },
-            if knows.rules > 0 { words::count(knows.rules, "règle") } else { String::new() },
+            if knows.rules > 0 { words::count(knows.rules, "rule") } else { String::new() },
             if knows.servers > 0 { format!("{} MCP", knows.servers) } else { String::new() },
         ]);
         let fill = self.thread(cx).and_then(|thread| thread.fill).map(|fill| fill.percent());
@@ -523,10 +523,10 @@ impl ThreadView {
             .child(
                 line("knows")
                     .role(gpui_kit::accesskit::Role::Button)
-                    .aria_label("Ce que Claude sait")
+                    .aria_label("Claude’s context")
                     .min_w_0()
                     .child(icon(Icon::Layers).size(px(size::ICON_SMALL)))
-                    .child(div().flex_none().child("Ce que Claude sait"))
+                    .child(div().flex_none().child("Claude’s context"))
                     // The chip of the subagents takes the room of the detail.
                     .when(agents.is_none(), |el| {
                         el.child(div().min_w_0().truncate().text_color(c.text_faint).child(text))
@@ -537,7 +537,7 @@ impl ThreadView {
             .children(agents.map(|(text, first)| {
                 line("agents")
                     .role(gpui_kit::accesskit::Role::Button)
-                    .aria_label(format!("{text} au travail, ouvrir le premier"))
+                    .aria_label(format!("{text} working, open first"))
                     .flex_none()
                     .child(Waves::new())
                     .child(text)
@@ -547,11 +547,11 @@ impl ThreadView {
                 let full = percent >= cx.replica().settings.alerts.context;
                 line("fill")
                     .role(gpui_kit::accesskit::Role::Button)
-                    .aria_label(format!("Contexte du fil rempli à {percent} %"))
+                    .aria_label(format!("Thread context {percent}% full"))
                     .flex_none()
                     .when(full, |el| el.text_color(c.signal_text))
                     .child(icon(Icon::Gauge).size(px(size::ICON_SMALL)))
-                    .child(format!("Contexte {percent} %"))
+                    .child(format!("Context {percent}%"))
                     .on_click(go::open(Overlay::Tray))
             }))
     }

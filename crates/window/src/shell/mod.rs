@@ -195,6 +195,8 @@ impl Shell {
             }
             cx.client().update(cx, |client, _| client.count_window(true));
             cx.on_release(|_, cx| cx.client().update(cx, |client, _| client.count_window(false))).detach();
+            let update = crate::update::entity(cx);
+            cx.observe(&update, |_, _, cx| cx.notify()).detach();
             cx.observe_window_activation(window, |_, _, cx| {
                 let active = cx.active_window().is_some();
                 cx.client().update(cx, |client, _| client.focus(active));

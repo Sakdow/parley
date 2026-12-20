@@ -79,7 +79,7 @@ impl FileView {
         let same =
             editor.text().len() >= rename.range.end && editor.text().slice(rename.range.clone()) == word.as_str();
         if !same {
-            return self.refuse_name("Le fichier a changé. Recommence.", cx);
+            return self.refuse_name("File changed. Try again.", cx);
         }
         let (line, column) = text::place(editor.text(), start);
         let text = text::line(editor.text(), line as usize - 1);
@@ -88,7 +88,7 @@ impl FileView {
         self.thinking = cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| match answer {
-                Ok(Reply::Edits(edits)) if edits.is_empty() => this.refuse_name("Ce nom ne se renomme pas.", cx),
+                Ok(Reply::Edits(edits)) if edits.is_empty() => this.refuse_name("Can’t rename this.", cx),
                 Ok(Reply::Edits(edits)) => {
                     cx.emit(Wish::Edit { repo: this.repo.clone(), edits, old: Some(word) });
                     this.dismiss(window, cx);

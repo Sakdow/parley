@@ -24,16 +24,16 @@ pub fn need(claude: &ClaudeHealth) -> Option<Need> {
     if *ok || !claude.is_checked() {
         return None;
     }
-    let at_least = format!("Il faut la version {wanted} ou plus.");
+    let at_least = format!("Needs {wanted} or later.");
     Some(match (path, version) {
-        (None, _) => Need { title: "Claude Code est introuvable".into(), detail: at_least, command: INSTALL },
+        (None, _) => Need { title: "Claude Code not found".into(), detail: at_least, command: INSTALL },
         (Some(path), None) => Need {
-            title: "Claude Code ne donne pas sa version".into(),
-            detail: format!("Le programme est {}. {at_least}", words::path(path)),
+            title: "Claude Code gives no version".into(),
+            detail: format!("Program: {}. {at_least}", words::path(path)),
             command: INSTALL,
         },
         (Some(_), Some(version)) => {
-            Need { title: format!("Claude Code {version} est trop ancien"), detail: at_least, command: UPDATE }
+            Need { title: format!("Claude Code {version} is too old"), detail: at_least, command: UPDATE }
         }
     })
 }
@@ -82,11 +82,11 @@ impl Health {
 
     fn again(&self, cx: &mut Context<Self>) -> Button {
         let check = cx.listener(|this, _: &ClickEvent, _, cx| this.check(cx));
-        Button::new("claude-check", "Vérifier à nouveau").small().busy(self.is_checking()).on_click(check)
+        Button::new("claude-check", "Check again").small().busy(self.is_checking()).on_click(check)
     }
 
     fn note(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        let text = "Rien n’a changé. Lance la commande dans un terminal, puis vérifie.";
+        let text = "No change. Run the command in a terminal, then check again.";
         let note = div().id("claude-same").test_support().type_small().text_color(cx.colors().text_faint).child(text);
         self.same.then_some(note)
     }
@@ -130,7 +130,7 @@ mod tests {
             ok: false,
         };
         let old = need(&known).unwrap();
-        assert_eq!((old.title.as_str(), old.command), ("Claude Code 2.0.9 est trop ancien", UPDATE));
+        assert_eq!((old.title.as_str(), old.command), ("Claude Code 2.0.9 is too old", UPDATE));
         assert!(old.detail.contains("2.1"));
         assert_eq!(need(&ClaudeHealth { path: None, version: None, ..known.clone() }).unwrap().command, INSTALL);
         assert_eq!(need(&ClaudeHealth { ok: true, ..known }), None);

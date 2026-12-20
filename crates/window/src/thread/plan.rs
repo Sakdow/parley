@@ -17,13 +17,13 @@ impl ThreadView {
             .decision(cx)
             .filter(|decision| matches!(&decision.kind, DecisionKind::Permission { call, .. } if *call == tool.call));
         let (tone, detail) = match (tool.state, waits.is_some()) {
-            (_, true) => (Tone::Signal, "Claude attend ton accord"),
-            (ToolState::Refused, _) => (Tone::Plain, "À corriger, Claude le reprend"),
-            (ToolState::Running, _) => (Tone::Plain, "Plus attendu"),
-            _ => (Tone::Good, "Lancé en Auto"),
+            (_, true) => (Tone::Signal, "Waiting for approval"),
+            (ToolState::Refused, _) => (Tone::Plain, "Claude revising"),
+            (ToolState::Running, _) => (Tone::Plain, "No longer pending"),
+            _ => (Tone::Good, "Started in Auto"),
         };
-        let copy = CopyButton::new(SharedString::from(format!("plan-copy-{at}-{step}")), text, "Copier le plan");
-        let card = StepCard::new(("plan-card", step as usize), Icon::Goal, tone, "Plan proposé")
+        let copy = CopyButton::new(SharedString::from(format!("plan-copy-{at}-{step}")), text, "Copy plan");
+        let card = StepCard::new(("plan-card", step as usize), Icon::Goal, tone, "Proposed plan")
             .detail(detail)
             .end(copy)
             .body(body);
@@ -34,10 +34,10 @@ impl ThreadView {
         };
         let fix = cx.listener(|this, _: &ClickEvent, window, cx| this.composer.focus_handle(cx).focus(window, cx));
         card.actions([
-            Button::new("plan-run", "Lancer en Auto").small().primary().key("Entrée").on_click(accept),
-            Button::new("plan-fix", "Corriger le plan").small().on_click(fix),
+            Button::new("plan-run", "Run in Auto").small().primary().key("Enter").on_click(accept),
+            Button::new("plan-fix", "Fix plan").small().on_click(fix),
         ])
-        .note("Pour corriger, écris dans la saisie ce qu’il faut changer. Claude refait le plan.")
+        .note("Type what to change. Claude redoes the plan.")
         .into_any_element()
     }
 }

@@ -107,7 +107,7 @@ set `APP_STATE`.
 CAUTION: This app starts the real Claude Code. Use a repository that you can lose.
 
 ```bash
-./dev drive 'click Réglages' 'wait 300' 'texts' 'shot target/settings.png'
+./dev drive 'click Settings' 'wait 300' 'texts' 'shot target/settings.png'
 ./dev drive quit
 ```
 

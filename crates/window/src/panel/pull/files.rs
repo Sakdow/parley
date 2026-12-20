@@ -258,7 +258,7 @@ impl FilesView {
         let open = !self.closed.contains(&path);
         let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
         self.line(index, depth, cx)
-            .aria_label(format!("{name}, {}", if open { "ouvert" } else { "fermé" }))
+            .aria_label(format!("{name}, {}", if open { "open" } else { "closed" }))
             .text_color(c.text_soft)
             .child(icon(chevron).size(px(size::ICON_SMALL)).text_color(c.text_faint))
             .child(div().fill().truncate().child(name))
@@ -340,7 +340,7 @@ impl Render for FilesView {
             .id("files")
             .test_support()
             .role(Role::Tree)
-            .aria_label("Fichiers de la PR")
+            .aria_label("PR files")
             .track_focus(&self.focus)
             .tab_index(0)
             .on_key_down(cx.listener(Self::key_down))

@@ -161,10 +161,9 @@ pub fn fill(demo: &mut Demo) {
     readme(demo);
     spec(demo);
     review(demo);
-    let upgrade =
-        Thread { cwd: None, ..thread("th_upgrade", "Mise à jour de la stack", vec![repo("repo_stack")], 5 * HOUR) };
+    let upgrade = Thread { cwd: None, ..thread("th_upgrade", "Stack update", vec![repo("repo_stack")], 5 * HOUR) };
     demo.put(Change::Thread(Thread { activity: Activity::Shipped, ..upgrade }));
-    let notes = thread("th_notes", "Trier les notes de lecture", vec![repo("repo_notes")], DAY);
+    let notes = thread("th_notes", "Sort the reading notes", vec![repo("repo_notes")], DAY);
     demo.put(Change::Thread(Thread { workspace: "ws_perso".into(), ..notes }));
     demo.put(Change::Decision(Decision {
         id: "dec_stale".into(),
@@ -190,12 +189,12 @@ fn support(demo: &mut Demo) {
     let subjects = vec![repo("repo_nodes")];
     let thread = Thread {
         activity: Activity::ReadyToShip { files: 3 },
-        ..thread("th_bug", "Bot support, pages coupées", subjects, 2 * MINUTE)
+        ..thread("th_bug", "Support bot, truncated pages", subjects, 2 * MINUTE)
     };
     Script::new(demo, thread)
         .ask(
             Origin::You,
-            "Le bot support répond avec des pages coupées depuis ce matin. Trouve pourquoi.",
+            "Since this morning the support bot answers with truncated pages. Find out why.",
             20 * MINUTE,
             Some(17 * MINUTE),
         )
@@ -203,11 +202,11 @@ fn support(demo: &mut Demo) {
         .tool("Bash", ToolVerb::Run, "kubectl get pods -n support", "pages-7c9 1/1 Running 5h")
         .tool("Read", ToolVerb::Read, "search/operations.ts", "118 lines")
         .tool("Read", ToolVerb::Read, "search/db.ts", "96 lines")
-        .tool("show_proof", ToolVerb::App, "Le node lit une clé absente", "ok")
+        .tool("show_proof", ToolVerb::App, "The node reads a missing key", "ok")
         .say(
-            "La version de `pages` déployée à 08:50 n’écrit plus `full_text`. Le node cherche toujours cette clé, donc il rend une seule partie à la place de la page.",
+            "The `pages` version deployed at 08:50 no longer writes `full_text`. The node still looks for this key, so it returns a single part instead of the page.",
         )
-        .ask(Origin::You, "Corrige le node.", 4 * MINUTE, Some(3 * MINUTE + 12_000))
+        .ask(Origin::You, "Fix the node.", 4 * MINUTE, Some(3 * MINUTE + 12_000))
         .tool("Read", ToolVerb::Read, "search/db.ts", "96 lines")
         .tool("Read", ToolVerb::Read, "search/operations.ts", "118 lines")
         .tool("Read", ToolVerb::Read, "search/db.test.ts", "64 lines")
@@ -218,15 +217,15 @@ fn support(demo: &mut Demo) {
         .tool("Edit", ToolVerb::Edit, "search/operations.ts", "ok")
         .tool("Bash", ToolVerb::Run, "npm test -- search/page.test.ts", "14 passed")
         .say(
-            "Je lis les parties dans l’ordre de `part`. J’enlève l’en-tête de chacune, puis le texte que deux voisines ont en commun.",
+            "I read the parts in `part` order. I strip the header of each one, then the text that two neighbors share.",
         )
         .report(
             &[("search/db.ts", 32, 0), ("search/page.ts", 31, 0), ("search/operations.ts", 3, 2)],
             vec![
                 ReportItem {
                     kind: ReportKind::Done,
-                    title: "Le node reconstruit la page".into(),
-                    detail: "Une seule requête SQL pour toutes les pages trouvées".into(),
+                    title: "The node rebuilds the page".into(),
+                    detail: "One SQL query for all the pages found".into(),
                     ask: None,
                     files: ["search/db.ts", "search/page.ts", "search/operations.ts"].map(String::from).into(),
                     found: false,
@@ -234,9 +233,9 @@ fn support(demo: &mut Demo) {
                 },
                 ReportItem {
                     kind: ReportKind::NotDone,
-                    title: "Tests d’intégration pas lancés".into(),
-                    detail: "Ils démarrent un Postgres dans Docker".into(),
-                    ask: Some("Lance les tests d’intégration.".into()),
+                    title: "Integration tests not run".into(),
+                    detail: "They need Docker".into(),
+                    ask: Some("Run the integration tests.".into()),
                     files: Vec::new(),
                     found: false,
                     settled: false,
@@ -255,7 +254,7 @@ fn support(demo: &mut Demo) {
             text:
                 "The table keeps the parts of a page, never the whole page. Build the page again with `fetchPagesText`."
                     .into(),
-            reason: "Le node a lu une clé que `pages` ne promet pas.".into(),
+            reason: "The node read a key that `pages` does not promise.".into(),
             covers: 17,
         }),
         created_at: ago(3 * MINUTE),
@@ -270,29 +269,31 @@ fn readme(demo: &mut Demo) {
         status: ThreadStatus::Working,
         activity: Activity::Reading { files: 4 },
         cwd: Some("/home/you/dev/.worktrees/readme".into()),
-        ..thread("th_readme", "README du node", vec![repo("repo_nodes")], MINUTE)
+        ..thread("th_readme", "README for the node", vec![repo("repo_nodes")], MINUTE)
     };
     Script::new(demo, thread)
-        .ask(Origin::You, "Écris le README du node de recherche. Deux exemples suffisent.", MINUTE, None)
+        .ask(Origin::You, "Write the README of the search node. Two examples are enough.", MINUTE, None)
         .tool("Read", ToolVerb::Read, "search/Search.node.ts", "210 lines")
         .tool("Read", ToolVerb::Read, "search/description.ts", "180 lines")
         .tool("Read", ToolVerb::Read, "search/search.ts", "88 lines")
         .call("Read", ToolVerb::Read, "README.md", None, None);
     if let Some(page) = demo.pages.get_mut(&ThreadId::from("th_readme")) {
-        page.live = "Le README actuel décrit trois opérations. Le node en a quatre : je pars du code, pas du ".into();
+        page.live =
+            "The current README describes three operations. The node has four, so I start from the code, not the "
+                .into();
     }
 }
 
 /// A thread of `turns` turns, each with ten steps, for the measures of speed and of memory.
 pub fn long(demo: &mut Demo, turns: u32) {
-    let title = "Migration des pages vers le nouveau stockage";
+    let title = "Move the pages to the new storage";
     let mut script = Script::new(demo, thread("th_long", title, vec![repo("repo_pages")], 3 * DAY));
     for index in 0..turns {
         let from = 3 * DAY + i64::from(turns - index) * 10 * MINUTE;
         let table = format!("pages/tables/table_{index}.py");
         script
-            .ask(Origin::You, &format!("Passe la table {index} au nouveau format."), from, Some(from - 6 * MINUTE))
-            .think("Je lis la table, puis ses lecteurs, avant de changer le format.")
+            .ask(Origin::You, &format!("Move table {index} to the new format."), from, Some(from - 6 * MINUTE))
+            .think("I read the table, then its readers, before I change the format.")
             .tool("Read", ToolVerb::Read, &table, "160 lines")
             .tool("Grep", ToolVerb::Search, &format!("table_{index}"), "4 matches")
             .tool("Read", ToolVerb::Read, "pages/store.py", "212 lines")
@@ -302,23 +303,23 @@ pub fn long(demo: &mut Demo, turns: u32) {
             .tool("Read", ToolVerb::Read, "docs/storage.md", "64 lines")
             .tool("Edit", ToolVerb::Edit, "docs/storage.md", "ok")
             .say(&format!(
-                "La table {index} suit le nouveau format. Les 38 tests du stockage passent, et la doc décrit ses colonnes."
+                "Table {index} uses the new format. The 38 storage tests pass, and the doc describes its columns."
             ));
     }
 }
 
 fn spec(demo: &mut Demo) {
-    Script::new(demo, thread("th_spec", "Spec de l’app", vec![repo("repo_pages")], 2 * HOUR))
+    Script::new(demo, thread("th_spec", "App spec", vec![repo("repo_pages")], 2 * HOUR))
         .ask(
             Origin::You,
-            "Je veux un outil qui change la perspective sur le code.",
+            "I want a tool that changes how we look at code.",
             3 * HOUR,
             Some(3 * HOUR - 6 * MINUTE),
         )
         .call("Skill", ToolVerb::Skill, "docs", Some("ok"), None)
         .call("Skill", ToolVerb::Skill, "simple-french", Some("ok"), Some("writing.md"))
         .say(
-            "La proposition est prête. Elle prend la PR #7 de `pages` comme exemple.\n\nChaque fichier changé devient une carte, avec son chemin et ses lignes :\n\n```ts\ntype Card = {\n  path: string;\n  added: number;\n  removed: number;\n};\n```",
+            "The proposal is ready. It takes PR #7 of `pages` as an example.\n\nEach changed file becomes a card, with its path and its lines:\n\n```ts\ntype Card = {\n  path: string;\n  added: number;\n  removed: number;\n};\n```",
         );
 }
 
@@ -337,7 +338,7 @@ fn review(demo: &mut Demo) {
     Script::new(demo, thread)
         .ask(
             Origin::Objective { objective: "obj_readers".into() },
-            "Rien ne casse chez ceux qui lisent la table",
+            "Nothing breaks for table readers",
             16 * MINUTE,
             Some(14 * MINUTE),
         )
@@ -345,16 +346,16 @@ fn review(demo: &mut Demo) {
         .tool("Grep", ToolVerb::Search, "full_text", "3 matches")
         .tool("Read", ToolVerb::Read, "search/operations.ts", "118 lines")
         .say(
-            "Non, le node de recherche casse. Il lit encore une clé que la PR supprime. Il rend donc une seule partie au lieu de la page.",
+            "No, the search node breaks. It still reads a key that the PR removes. So it returns a single part instead of the page.",
         )
         .ask(
             Origin::Objective { objective: "obj_doc".into() },
-            "L’architecture suit la doc",
+            "The architecture follows the doc",
             13 * MINUTE,
             Some(12 * MINUTE),
         )
         .tool("Read", ToolVerb::Read, "CLAUDE.md", "80 lines")
         .say(
-            "Deux liens entre modules sont nouveaux. Un seul pose question : la recherche écrit maintenant dans le stockage.",
+            "Two links between modules are new. Only one is a concern: the search now writes to the storage.",
         );
 }

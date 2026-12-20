@@ -42,40 +42,36 @@ impl ThreadView {
             }
         };
         if let Some(editing) = self.editing.as_ref().filter(|editing| editing.turn == turn.id) {
-            let caption = if at == 0 { "Part à la fin du tour, en premier" } else { "Part à la fin du tour" };
+            let caption = if at == 0 { "Sends first after this turn" } else { "Sends after this turn" };
             let save = cx.listener(|this, _: &ClickEvent, window, cx| this.save_queued(window, cx));
             return QueuedMessage::new(("queued", at), caption, "")
-                .editor(text_area(&editing.input, "Message en attente"))
-                .hint("Entrée enregistre")
+                .editor(text_area(&editing.input, "Queued message"))
+                .hint("Enter saves")
                 .actions([
-                    Button::new(("queued-remove", at), "Retirer")
+                    Button::new(("queued-remove", at), "Remove")
                         .small()
                         .quiet()
                         .on_click(act(QueuedAction::Remove))
                         .into_any_element(),
-                    Button::new(("queued-now", at), "Envoyer maintenant")
+                    Button::new(("queued-now", at), "Send now")
                         .small()
                         .on_click(act(QueuedAction::SendNow))
                         .into_any_element(),
-                    Button::new(("queued-save", at), "Enregistrer").small().primary().on_click(save).into_any_element(),
+                    Button::new(("queued-save", at), "Save").small().primary().on_click(save).into_any_element(),
                 ])
                 .into_any_element();
         }
         let text = turn.text.clone();
         let id = turn.id.clone();
         let edit = cx.listener(move |this, _: &ClickEvent, window, cx| this.edit_queued(id.clone(), &text, window, cx));
-        QueuedMessage::new(("queued", at), if at == 0 { "Ensuite :" } else { "Puis :" }, turn.text.clone())
+        QueuedMessage::new(("queued", at), if at == 0 { "Next:" } else { "Then:" }, turn.text.clone())
             .actions([
-                Button::icon(("queued-edit", at), Icon::Edit, "Modifier").small().quiet().on_click(edit),
-                Button::icon(
-                    ("queued-now", at),
-                    Icon::ArrowUp,
-                    "Envoyer maintenant, Claude le lit à sa prochaine étape",
-                )
-                .small()
-                .quiet()
-                .on_click(act(QueuedAction::SendNow)),
-                Button::icon(("queued-remove", at), Icon::Close, "Retirer de l’attente")
+                Button::icon(("queued-edit", at), Icon::Edit, "Edit").small().quiet().on_click(edit),
+                Button::icon(("queued-now", at), Icon::ArrowUp, "Send now, Claude reads it at the next step")
+                    .small()
+                    .quiet()
+                    .on_click(act(QueuedAction::SendNow)),
+                Button::icon(("queued-remove", at), Icon::Close, "Remove from queue")
                     .small()
                     .quiet()
                     .on_click(act(QueuedAction::Remove)),
@@ -99,7 +95,7 @@ impl ThreadView {
         cx.notify();
     }
 
-    /// An empty text keeps the editor open. « Retirer » takes the message away.
+    /// An empty text keeps the editor open. "Remove" takes the message away.
     fn save_queued(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editing) = self.editing.as_ref() else { return };
         let text = editing.input.read(cx).value().trim().to_string();

@@ -139,15 +139,15 @@ impl FileView {
         let mut menu = Menu::new("gutter").width(240.);
         if let Some(test) = self.marks.test_at(line) {
             menu = menu
-                .item("Lancer le test", cx.listener(move |this, _: &ClickEvent, _, cx| this.run(test, cx)))
+                .item("Run test", cx.listener(move |this, _: &ClickEvent, _, cx| this.run(test, cx)))
                 .icon(Icon::Play)
                 .key(keys::of::<RunTest>(cx))
-                .item("Déboguer le test", cx.listener(move |this, _: &ClickEvent, _, cx| this.debug_test(test, cx)))
+                .item("Debug test", cx.listener(move |this, _: &ClickEvent, _, cx| this.debug_test(test, cx)))
                 .icon(Icon::Bug)
                 .key(keys::of::<DebugGo>(cx));
         }
         let has = Breakpoints::lines(&self.repo, &self.path, cx).is_some_and(|lines| lines.contains(&line));
-        let label = if has { "Enlever le point d’arrêt" } else { "S’arrêter à cette ligne" };
+        let label = if has { "Remove breakpoint" } else { "Add breakpoint" };
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| this.break_at(line, cx));
         menu = menu.item(label, toggle).icon(Icon::Breakpoint).key(keys::of::<Breakpoint>(cx));
         let close = move |_: &mut Window, cx: &mut App| {
@@ -180,9 +180,9 @@ impl FileView {
             .pl(px(16.))
             .pr(px(8.))
             .child(icon(Icon::Close).size(px(size::ICON_SMALL)).text_color(c.removed))
-            .child(div().fill().truncate().child(format!("« {} » échoue", failure.test.name)))
-            .child(Button::new("run-again", "Relancer").small().quiet().on_click(again))
-            .child(Button::icon("close-failure", Icon::Close, "Fermer").small().on_click(close));
+            .child(div().fill().truncate().child(format!("“{}” failed", failure.test.name)))
+            .child(Button::new("run-again", "Rerun").small().quiet().on_click(again))
+            .child(Button::icon("close-failure", Icon::Close, "Close").small().on_click(close));
         let output = div()
             .id("failure-output")
             .flex_1()

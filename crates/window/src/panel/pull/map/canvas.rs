@@ -50,9 +50,9 @@ impl MapView {
             .w(px(plan.width))
             .h(px(plan.height))
             .child(paths.absolute().size_full())
-            .when(plan.last.is_some(), |el| el.child(title(24., "Importe")))
-            .children(plan.last.map(|x| title(x, "Est importé")))
-            .children(plan.outside.filter(|_| self.version == Version::Change).map(|x| title(x, "Dehors")))
+            .when(plan.last.is_some(), |el| el.child(title(24., "Imports")))
+            .children(plan.last.map(|x| title(x, "Imported")))
+            .children(plan.outside.filter(|_| self.version == Version::Change).map(|x| title(x, "Outside")))
             .children(nodes);
         div()
             .relative()
@@ -174,9 +174,9 @@ impl MapView {
         let c = *cx.colors();
         let has = |kind: Kind| self.version == Version::Change && self.plan.edges.iter().any(|edge| edge.kind == kind);
         let kinds = [
-            (Kind::Added, c.link, "Lien ajouté"),
-            (Kind::Removed, c.removed, "Lien supprimé"),
-            (Kind::StillRead, c.signal, "Nom supprimé, encore lu"),
+            (Kind::Added, c.link, "Link added"),
+            (Kind::Removed, c.removed, "Link removed"),
+            (Kind::StillRead, c.signal, "Name removed, still read"),
         ];
         let kinds: Vec<_> = kinds.into_iter().filter(|(kind, ..)| has(*kind)).collect();
         let sample = |(kind, color, name): (Kind, Hsla, &'static str)| {
@@ -213,17 +213,17 @@ struct Look {
 }
 
 fn about(module: &Module, version: Version) -> String {
-    let lines = |lines: u32| words::count(lines as usize, "ligne");
-    let files = || words::count(module.files as usize, "fichier");
+    let lines = |lines: u32| words::count(lines as usize, "line");
+    let files = || words::count(module.files as usize, "file");
     match version {
         _ if module.files > 1 => files(),
         Version::Before => lines(module.lines_before),
         Version::After => lines(module.lines_after),
         Version::Change => match module.change {
             Change3::Same => lines(module.lines_after),
-            Change3::Added => format!("nouveau, {}", lines(module.lines_after)),
-            Change3::Removed => format!("supprimé, {}", lines(module.lines_before)),
-            Change3::Changed => format!("{} ajoutées, {} supprimées", lines(module.added), lines(module.removed)),
+            Change3::Added => format!("new, {}", lines(module.lines_after)),
+            Change3::Removed => format!("removed, {}", lines(module.lines_before)),
+            Change3::Changed => format!("{} added, {} removed", lines(module.added), lines(module.removed)),
         },
     }
 }
@@ -233,8 +233,8 @@ fn changed(module: &Module, largest: u32, cx: &App) -> Div {
     let c = cx.colors();
     let part = |count: u32| (BAR * count as f32 / largest as f32).max(if count > 0 { 1.5 } else { 0. });
     let mark = match module.change {
-        Change3::Added => Some("nouveau"),
-        Change3::Removed => Some("supprimé"),
+        Change3::Added => Some("new"),
+        Change3::Removed => Some("removed"),
         _ => None,
     };
     let bar = |count: u32, color: Hsla| div().h(px(4.)).w(px(part(count))).rounded(px(1.)).bg(color);

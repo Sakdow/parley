@@ -12,8 +12,8 @@ const FILES: f32 = 248.;
 impl PullPanel {
     pub(super) fn content(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(pull) = cx.replica().pulls.get(&self.pull).cloned() else {
-            let detail = "Elle est fermée, ou ce n’est plus une PR que tu relis.";
-            return Empty::new(Icon::Pull, "Cette PR n’est plus dans Reviews", detail).into_any_element();
+            let detail = "Closed, or no longer yours to review.";
+            return Empty::new(Icon::Pull, "PR no longer in Reviews", detail).into_any_element();
         };
         let body = match self.view {
             View::Files => self.diff_body(&pull, true, cx),
@@ -46,11 +46,11 @@ impl PullPanel {
         let counts = self.counts(cx);
         let files = self.diff.read(cx).files().len().max(pull.files as usize);
         let views = Segmented::new("pull-view", current)
-            .option("Infos")
-            .counted("Fichiers", files)
-            .counted("Commentaires", counts.all())
+            .option("Info")
+            .counted("Files", files)
+            .counted("Comments", counts.all())
             .waiting(counts.waits)
-            .option("Carte");
+            .option("Map");
         let views = views.on_pick(move |index, window, cx| {
             if let Some(view) = VIEWS.get(index) {
                 let _ = this.update(cx, |this, cx| this.set_view(*view, window, cx));
@@ -97,13 +97,13 @@ impl PullPanel {
         let mut parts = Vec::new();
         match talks {
             0 => {}
-            1 => parts.push("1 commentaire attend ta réponse".to_string()),
-            count => parts.push(format!("{count} commentaires attendent ta réponse")),
+            1 => parts.push("1 comment awaits your reply".to_string()),
+            count => parts.push(format!("{count} comments await your reply")),
         }
         match ready {
             0 => {}
-            1 => parts.push("1 brouillon à relire".to_string()),
-            count => parts.push(format!("{count} brouillons à relire")),
+            1 => parts.push("1 draft to review".to_string()),
+            count => parts.push(format!("{count} drafts to review")),
         }
         if parts.is_empty() {
             return None;
@@ -119,7 +119,7 @@ impl PullPanel {
             .gap(px(10.))
             .child(Dot::new(Tone::Signal))
             .child(div().min_w_0().truncate().child(parts.join(", ")))
-            .child(Button::new("see-comments", "Voir les commentaires").small().quiet().on_click(see));
+            .child(Button::new("see-comments", "Comments").small().quiet().on_click(see));
         Some(line.into_any_element())
     }
 
@@ -133,7 +133,7 @@ impl PullPanel {
 
     fn versions(&self, cx: &App) -> Option<Segmented> {
         const VERSIONS: [(Version, &str); 3] =
-            [(Version::Before, "Avant"), (Version::After, "Après"), (Version::Change, "Ce qui change")];
+            [(Version::Before, "Before"), (Version::After, "After"), (Version::Change, "Changes")];
         let map = self.map.clone()?;
         let current = VERSIONS.iter().position(|(version, _)| *version == map.read(cx).version())?;
         let choice = VERSIONS.iter().fold(Segmented::new("map-version", current), |all, (_, name)| all.option(*name));
@@ -148,7 +148,7 @@ impl PullPanel {
     fn progress(&self, pull: &Pull, cx: &App) -> Option<Div> {
         let files = self.diff.read(cx).files();
         let read = files.iter().filter(|file| pull.review.read.iter().any(|path| *path == *file.path)).count();
-        let text = format!("{read} sur {} lus", files.len());
+        let text = format!("{read}/{} viewed", files.len());
         (!files.is_empty()).then(|| div().flex_none().text_color(cx.colors().text_faint).child(text))
     }
 
@@ -164,13 +164,13 @@ impl PullPanel {
                     .p(px(14.))
                     .text_color(c.text_faint)
                     .child(Waves::new())
-                    .child("Lecture du diff")
+                    .child("Loading diff…")
                     .into_any_element();
             }
             Load::Failed(reason) => {
-                return Empty::new(Icon::Warning, "Le diff n’est pas arrivé", reason.clone())
+                return Empty::new(Icon::Warning, "Diff didn’t load", reason.clone())
                     .child(
-                        Button::new("load-again", "Réessayer")
+                        Button::new("load-again", "Retry")
                             .before(Icon::Refresh)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.load_diff(cx))),
                     )
@@ -179,8 +179,8 @@ impl PullPanel {
             Load::Ready => {}
         }
         if pull.files == 0 && self.diff.read(cx).files().is_empty() {
-            let detail = "Ses commits ne changent aucun fichier par rapport à la branche cible.";
-            return Empty::new(Icon::File, "Cette PR est vide", detail).into_any_element();
+            let detail = "No file differs from the target branch.";
+            return Empty::new(Icon::File, "Empty PR", detail).into_any_element();
         }
         let cached = || StyleRefinement::default().size_full();
         let diff = AnyView::from(self.diff.clone()).cached(cached());
@@ -216,7 +216,7 @@ impl PullPanel {
             .border_color(c.line_strong)
             .rounded(px(size::RADIUS_CARD))
             .bg(c.raised)
-            .child(two_lines("Message général", "En tête de la review", cx))
+            .child(two_lines("General message", "Top of the review", cx))
             .child(div().id("general").test_support().child(self.general.clone()))
     }
 }

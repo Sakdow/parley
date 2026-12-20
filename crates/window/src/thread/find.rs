@@ -57,7 +57,7 @@ impl ThreadView {
     /// Opens the bar, or gives it the focus back with its text selected.
     pub(super) fn open_find(&mut self, _: &FindInThread, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher dans le fil"));
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search thread"));
             let watch = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => this.search(true, cx),
                 InputEvent::PressEnter { shift, .. } => this.next_hit(if *shift { -1 } else { 1 }, window, cx),
@@ -248,8 +248,8 @@ impl ThreadView {
         let c = *cx.colors();
         let count = match find.hits.len() {
             _ if find.input.read(cx).value().is_empty() => String::new(),
-            0 => "Aucun résultat".into(),
-            total => format!("{} sur {total}", find.current + 1),
+            0 => "No results".into(),
+            total => format!("{} of {total}", find.current + 1),
         };
         let moves = !find.hits.is_empty();
         let step = |delta| cx.listener(move |this, _: &ClickEvent, window, cx| this.next_hit(delta, window, cx));
@@ -270,7 +270,7 @@ impl ThreadView {
             .border_1()
             .border_color(c.link)
             .on_action(cx.listener(Self::close_find))
-            .child(div().fill().child(Field::new(&find.input, "Chercher dans le fil").icon(Icon::Search).bare()))
+            .child(div().fill().child(Field::new(&find.input, "Search thread").icon(Icon::Search).bare()))
             .child(
                 div()
                     .id("find-count")
@@ -280,13 +280,9 @@ impl ThreadView {
                     .text_color(c.text_faint)
                     .child(count),
             )
-            .child(
-                Button::icon("find-previous", Icon::ChevronUp, "Résultat précédent")
-                    .disabled(!moves)
-                    .on_click(previous),
-            )
-            .child(Button::icon("find-next", Icon::ChevronDown, "Résultat suivant").disabled(!moves).on_click(next))
-            .child(Button::icon("find-close", Icon::Close, "Fermer la recherche").on_click(close));
+            .child(Button::icon("find-previous", Icon::ChevronUp, "Previous").disabled(!moves).on_click(previous))
+            .child(Button::icon("find-next", Icon::ChevronDown, "Next").disabled(!moves).on_click(next))
+            .child(Button::icon("find-close", Icon::Close, "Close search").on_click(close));
         // A band above the log, so the bar hides no line and the log can show a hit under it.
         Some(div().row().flex_none().justify_end().px(px(20.)).pt(px(8.)).pb(px(4.)).child(bar).into_any_element())
     }

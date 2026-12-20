@@ -17,9 +17,9 @@ const PAD: f32 = 6.;
 
 pub fn placeholder(mode: PaletteMode) -> &'static str {
     match mode {
-        PaletteMode::All => "Chercher dans tes fils, tes livrables et tes fichiers",
-        PaletteMode::Files => "Aller à un fichier",
-        PaletteMode::Text => "Chercher un texte dans les fichiers",
+        PaletteMode::All => "Search threads, work and files",
+        PaletteMode::Files => "Go to file",
+        PaletteMode::Text => "Search in files",
     }
 }
 
@@ -77,7 +77,7 @@ impl Palette {
                 .child(div().text_color(c.text_faint).child(count.to_string()))
                 .into_any_element(),
             Entry::Line { number, text, marks, .. } => Row::new(("result", at))
-                .name(format!("Ligne {number}, {text}"))
+                .name(format!("Line {number}, {text}"))
                 .selected(on)
                 .min_h(high)
                 .h(high)
@@ -133,11 +133,11 @@ impl Palette {
             .pr(px(15.))
             .border_b_1()
             .border_color(c.line)
-            .child(toggle("case", "Aa", "Respecter les majuscules", options.case).on_click(case))
-            .child(toggle("word", "Mot", "Chercher le mot entier", options.word).on_click(word))
-            .child(toggle("regex", ".*", "Lire le texte comme une expression régulière", options.regex).on_click(regex))
+            .child(toggle("case", "Aa", "Match case", options.case).on_click(case))
+            .child(toggle("word", "Word", "Match whole word", options.word).on_click(word))
+            .child(toggle("regex", ".*", "Use regular expression", options.regex).on_click(regex))
             .child(div().w(px(1.)).h(px(16.)).mx(px(8.)).bg(c.line_strong))
-            .child(div().fill().child(Field::new(&self.globs, "Fichiers à lire").bare()))
+            .child(div().fill().child(Field::new(&self.globs, "Files to search").bare()))
             .child(div().type_small().text_color(c.text_faint).whitespace_nowrap().child(self.count()))
     }
 
@@ -147,10 +147,10 @@ impl Palette {
             return String::new();
         }
         if lines >= grep::LIMIT as usize {
-            return format!("Les {} premières lignes", words::thousands(lines as u64));
+            return format!("First {} lines", words::thousands(lines as u64));
         }
         let files = self.entries.iter().filter(|entry| matches!(entry, Entry::File { .. })).count();
-        format!("{} dans {}", words::count(lines, "ligne"), words::count(files, "fichier"))
+        format!("{} in {}", words::count(lines, "line"), words::count(files, "file"))
     }
 
     /// Why the list is empty, or that the engine still searches.
@@ -160,17 +160,17 @@ impl Palette {
             return Some(refused.clone());
         }
         if self.slow {
-            return Some("Recherche en cours".into());
+            return Some("Searching…".into());
         }
         let done = self.answered.as_ref() == Some(&text);
         if !self.entries.is_empty() || !done {
             return None;
         }
         Some(match self.mode {
-            PaletteMode::Text if self.repos(cx).is_empty() => "Cet espace n’a pas encore de repo.".into(),
-            PaletteMode::Text if text.chars().count() < 2 => "Écris au moins deux lettres.".into(),
-            _ if self.scope.workspace.is_none() => "Ouvre un espace de travail pour chercher.".into(),
-            _ => format!("Aucun résultat pour « {text} »"),
+            PaletteMode::Text if self.repos(cx).is_empty() => "No repo in this workspace.".into(),
+            PaletteMode::Text if text.chars().count() < 2 => "Type at least 2 letters.".into(),
+            _ if self.scope.workspace.is_none() => "Open a workspace to search.".into(),
+            _ => format!("No results for “{text}”"),
         })
     }
 }
@@ -208,7 +208,7 @@ impl Render for Palette {
                     .child(
                         div().fill().child(Field::new(&self.input, placeholder(self.mode)).icon(Icon::Search).bare()),
                     )
-                    .child(Button::icon("close", Icon::Close, "Fermer").key("Échap").on_click(close)),
+                    .child(Button::icon("close", Icon::Close, "Close").key("Esc").on_click(close)),
             )
             .when(self.mode == PaletteMode::Text, |el| el.child(self.options(cx)))
             .when(!self.entries.is_empty(), |el| {

@@ -260,11 +260,11 @@ fn lines(map: &ArchMap, plan: &Plan, ignored: &[String]) -> Vec<Line> {
         .collect();
     let mut lines = Vec::new();
     if !points.is_empty() {
-        lines.push(Line::Title("Ce qui change entre modules"));
+        lines.push(Line::Title("Changes between modules"));
         lines.extend(points);
     }
     if !plan.rest.is_empty() {
-        lines.push(Line::Title("Aussi dans la PR"));
+        lines.push(Line::Title("Also in the PR"));
         lines.extend(plan.rest.iter().copied().map(Line::Module));
     }
     let notes = [say::ignored(ignored.len()), say::unread(&map.unread)];

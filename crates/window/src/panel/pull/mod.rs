@@ -97,7 +97,7 @@ impl PullPanel {
             let diff = DiffView::new(draw_note(cx.weak_entity()), cx);
             diff.update(cx, |diff, _| diff.can_write(true));
             let files = FilesView::new(cx);
-            let general = LiveText::new("Message général", &general, "Écrire un message général", window, cx);
+            let general = LiveText::new("General message", &general, "Write general message", window, cx);
             let client = cx.client();
             let subscriptions = vec![
                 cx.subscribe_in(&client, window, |this: &mut Self, _, news, window, cx| match news {
@@ -433,7 +433,7 @@ impl PullPanel {
     }
 }
 
-/// The message leaves with « Tout envoyer ».
+/// The message leaves with “Send all”.
 fn is_ready(message: &ReviewMessage) -> bool {
     !message.aside && message.state.is_editable() && message.state != MessageState::Lost
 }

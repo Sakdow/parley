@@ -63,7 +63,7 @@ fn the_app_asks_before_it_loses_a_text() {
     let mut stage = written();
     dispatch(&mut stage, Quit);
     assert_eq!(stage.windows().len(), 1);
-    assert_eq!(label(&mut stage, "unsaved-view"), "2 fichiers ne sont pas enregistrés");
+    assert_eq!(label(&mut stage, "unsaved-view"), "2 files not saved");
     assert!(label(&mut stage, ("unsaved", 0usize)).starts_with("db.ts"));
 
     stage.click("stay");
@@ -100,8 +100,8 @@ fn enter_saves_all_the_texts_then_quits() {
 fn a_text_that_does_not_save_keeps_the_app() {
     let mut stage = open("unsaved-refused");
     assert_eq!(stage.windows().len(), 1);
-    assert_eq!(label(&mut stage, "unsaved-view"), "ingest.ts n’est pas enregistré", "the other file is saved");
-    assert!(label(&mut stage, ("unsaved", 0usize)).contains("A changé sur le disque"));
+    assert_eq!(label(&mut stage, "unsaved-view"), "ingest.ts not saved", "the other file is saved");
+    assert!(label(&mut stage, ("unsaved", 0usize)).contains("Changed on disk"));
     stage.click(("unsaved", 0usize));
     stage.wait(LOAD);
     assert!(label(&mut stage, "path").starts_with("search/ingest.ts"));
@@ -118,7 +118,7 @@ fn a_window_of_many_closes_and_its_texts_wait_for_the_end() {
 
     stage.turn_to(other);
     dispatch(&mut stage, Quit);
-    assert_eq!(label(&mut stage, "unsaved-view"), "2 fichiers ne sont pas enregistrés");
+    assert_eq!(label(&mut stage, "unsaved-view"), "2 files not saved");
     stage.click("save-all");
     stage.wait(LOAD);
     stage.wait(LOAD);

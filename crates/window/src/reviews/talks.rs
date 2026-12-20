@@ -77,7 +77,7 @@ impl Talks {
                     }
                     _ => {}
                 })];
-            let comment = Answer::new(None, "Écrire un commentaire sur la PR", window, cx);
+            let comment = Answer::new(None, "Comment on the PR", window, cx);
             let mut this = Self {
                 pull,
                 load: Load::Started,
@@ -215,7 +215,7 @@ impl Talks {
     fn open_reply(&mut self, place: TalkPlace, window: &mut Window, cx: &mut Context<Self>) {
         let place = Some(place);
         if self.answer(&place).is_none() {
-            let answer = Answer::new(place.clone(), "Répondre sur cette ligne", window, cx);
+            let answer = Answer::new(place.clone(), "Reply on this line", window, cx);
             self.replies.push(answer);
         }
         if let Some(answer) = self.answer(&place) {
@@ -261,8 +261,8 @@ impl Render for Talks {
         };
         let waiting = (waiting > 0).then(|| {
             let text = match waiting {
-                1 => "1 attend ta réponse".to_string(),
-                count => format!("{count} attendent ta réponse"),
+                1 => "1 awaits your reply".to_string(),
+                count => format!("{count} await your reply"),
             };
             div().row().gap(px(6.)).text_color(c.text_soft).child(Dot::new(Tone::Signal)).child(text)
         });
@@ -272,7 +272,7 @@ impl Render for Talks {
             Load::Slow => skeleton(cx),
             Load::Failed(reason) => self.failed(reason, cx),
             Load::Ready(talks) if talks.is_empty() => {
-                div().text_color(c.text_faint).child("Personne n’a encore écrit sur cette PR.").into_any_element()
+                div().text_color(c.text_faint).child("No comments yet.").into_any_element()
             }
             Load::Ready(talks) => div()
                 .col()
@@ -297,10 +297,10 @@ impl Talks {
             .col()
             .gap(px(8.))
             .items_start()
-            .child(div().child("La discussion n’a pas pu être lue."))
+            .child(div().child("Couldn’t load the discussion."))
             .child(div().type_small().text_color(c.text_faint).child(reason.to_string()))
             .child(
-                Button::new("talks-retry", "Réessayer")
+                Button::new("talks-retry", "Retry")
                     .small()
                     .before(Icon::Refresh)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.read(cx))),
@@ -313,7 +313,7 @@ impl Talks {
             (Some(place), _) => self.line(index, place, talk, true, cx),
             (None, Some(remark)) => {
                 let author = remark.author.clone();
-                let reply = Button::new(("talk-reply", index), "Répondre")
+                let reply = Button::new(("talk-reply", index), "Reply")
                     .small()
                     .quiet()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.reply_to(&author, window, cx)));
@@ -349,7 +349,7 @@ impl Talks {
             .id(("talk-place", index))
             .test_support()
             .role(Role::Link)
-            .aria_label(format!("{} ligne {}", place.path, place.line))
+            .aria_label(format!("{} line {}", place.path, place.line))
             .row()
             .gap(px(8.))
             .min_w_0()
@@ -361,20 +361,17 @@ impl Talks {
             .hover(move |s| s.bg(c.hover))
             .child(icon(Icon::File).size(px(size::ICON_SMALL)).flex_none().text_color(c.text_faint))
             .child(div().min_w_0().truncate().type_code().child(place.path.clone()))
-            .child(div().flex_none().text_color(c.text_faint).child(format!("ligne {}", place.line)))
+            .child(div().flex_none().text_color(c.text_faint).child(format!("line {}", place.line)))
             .on_click(go::go(target));
         let state = match (talk.resolved, talk.waits) {
-            (true, _) => Some(div().text_color(c.text_faint).child("Résolue").into_any_element()),
+            (true, _) => Some(div().text_color(c.text_faint).child("Resolved").into_any_element()),
             (false, true) => Some(waits(cx).into_any_element()),
             (false, false) => None,
         };
         let fold = talk.resolved.then(|| {
             let place = place.clone();
-            let label = if folded {
-                format!("Afficher {}", words::count(talk.remarks.len(), "message"))
-            } else {
-                "Masquer".into()
-            };
+            let label =
+                if folded { format!("Show {}", words::count(talk.remarks.len(), "message")) } else { "Hide".into() };
             Button::new(("talk-fold", index), label).small().quiet().on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     if !this.unfolded.remove(&place) {
@@ -404,7 +401,7 @@ impl Talks {
             true => self.writer(open, cx).into_any_element(),
             false => {
                 let place = place.clone();
-                Button::new(("talk-answer", index), "Répondre")
+                Button::new(("talk-answer", index), "Reply")
                     .small()
                     .quiet()
                     .before(Icon::Message)
@@ -441,8 +438,8 @@ impl Talks {
             Some(_) => self.replies.iter().find(|answer| answer.place == place).unwrap_or(&self.comment),
         };
         let (id, label, name) = match place {
-            None => ("comment", "Commenter", "Commentaire sur la PR"),
-            Some(_) => ("send-answer", "Envoyer", "Réponse sur cette ligne"),
+            None => ("comment", "Comment", "Comment on the PR"),
+            Some(_) => ("send-answer", "Send", "Reply on this line"),
         };
         let keys = place.clone();
         let send = place.clone();
@@ -456,7 +453,7 @@ impl Talks {
                 .child(error)
         });
         let cancel = place.clone().map(|place| {
-            Button::new("drop-answer", "Annuler").small().quiet().on_click(cx.listener(
+            Button::new("drop-answer", "Cancel").small().quiet().on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     this.replies.retain(|answer| answer.place.as_ref() != Some(&place));
                     cx.notify();
@@ -484,7 +481,7 @@ impl Talks {
                             .small()
                             .disabled(answer.text(cx).is_empty())
                             .busy(answer.sending)
-                            .tip(format!("Envoie le texte sur Gitea  {}", keys::fixed("secondary-enter", cx)))
+                            .tip(format!("Posts to Gitea  {}", keys::fixed("secondary-enter", cx)))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.send(send.clone(), cx))),
                     ),
             )
@@ -496,9 +493,9 @@ fn said(remark: &Remark, waits: bool, cx: &App) -> Div {
     let c = *cx.colors();
     let verdict = remark.verdict.map(|verdict| {
         let (mark, color, text) = match verdict {
-            Verdict::Approve => (Icon::Check, c.added, "a approuvé"),
-            Verdict::RequestChanges => (Icon::Close, c.removed, "demande des changements"),
-            Verdict::Comment => (Icon::Message, c.text_faint, "a commenté"),
+            Verdict::Approve => (Icon::Check, c.added, "approved"),
+            Verdict::RequestChanges => (Icon::Close, c.removed, "requested changes"),
+            Verdict::Comment => (Icon::Message, c.text_faint, "commented"),
         };
         div().row().gap(px(4.)).flex_none().text_color(color).child(icon(mark).size(px(size::ICON_SMALL))).child(text)
     });
@@ -517,10 +514,7 @@ fn said(remark: &Remark, waits: bool, cx: &App) -> Div {
 fn open(id: (&'static str, usize), url: &str) -> Option<Button> {
     let url = url.to_string();
     (!url.is_empty()).then(|| {
-        Button::icon(id, Icon::External, "Ouvrir dans Gitea")
-            .small()
-            .quiet()
-            .on_click(move |_, _, cx| cx.open_url(&url))
+        Button::icon(id, Icon::External, "Open in Gitea").small().quiet().on_click(move |_, _, cx| cx.open_url(&url))
     })
 }
 
@@ -531,14 +525,14 @@ fn waits(cx: &App) -> Div {
         .flex_none()
         .text_color(cx.colors().text_soft)
         .child(Dot::new(Tone::Signal))
-        .child("Attend ta réponse")
+        .child("Awaits your reply")
 }
 
 fn body(remark: &Remark, cx: &App) -> impl IntoElement {
     div()
         .id(("remark", remark.id as usize))
         .test_support()
-        .aria_label(format!("{} a écrit : {}", remark.author, remark.body))
+        .aria_label(format!("{} wrote: {}", remark.author, remark.body))
         .type_message()
         .child(markdown(("remark-body", remark.id as usize), remark.body.clone(), cx))
 }

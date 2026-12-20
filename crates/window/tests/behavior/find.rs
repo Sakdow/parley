@@ -17,7 +17,7 @@ fn find(stage: &mut Stage, words: &str) -> String {
 
 /// The rank of the hit that the log shows, and the number of hits.
 fn place(count: &str) -> (usize, usize) {
-    let (here, total) = count.split_once(" sur ").unwrap_or_default();
+    let (here, total) = count.split_once(" of ").unwrap_or_default();
     (here.parse().unwrap_or_default(), total.parse().unwrap_or_default())
 }
 
@@ -40,7 +40,7 @@ fn the_bar_counts_the_words_in_the_messages_and_in_the_texts() {
 #[test]
 fn the_bar_says_when_nothing_is_found() {
     let mut stage = open("thread");
-    assert_eq!(find(&mut stage, "kubernetes"), "Aucun résultat");
+    assert_eq!(find(&mut stage, "kubernetes"), "No results");
 }
 
 #[test]

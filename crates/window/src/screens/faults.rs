@@ -1,4 +1,4 @@
-//! The states of « Erreurs de l’app »: the list, one error, the studies and the link.
+//! The states of “App errors”: the list, one error, the studies and the link.
 
 use super::{Page, Screen, settings_of, snapshot};
 use demo::Demo;

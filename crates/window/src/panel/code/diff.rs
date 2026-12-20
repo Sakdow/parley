@@ -129,19 +129,19 @@ impl Diff {
                 this.changes.update(cx, |changes, cx| changes.load(Duration::ZERO, cx));
             });
             return Empty::new(Icon::Warning, title, detail)
-                .child(Button::new("again", "Réessayer").on_click(again))
+                .child(Button::new("again", "Retry").on_click(again))
                 .into_any_element();
         }
         if !changes.loaded {
-            let text = div().p(px(16.)).text_color(cx.colors().text_faint).child("Lecture du diff");
+            let text = div().p(px(16.)).text_color(cx.colors().text_faint).child("Loading diff…");
             return waiting("diff-wait", text, cx);
         }
         let detail = if self.scope.thread.is_some() {
-            "Les fichiers que Claude change arrivent ici. Choisis un fichier à gauche pour le lire."
+            "Files that Claude changes appear here. Pick a file on the left."
         } else {
-            "Choisis un fichier à gauche pour le lire."
+            "Pick a file on the left."
         };
-        Empty::new(Icon::Changes, "Rien de modifié pour l’instant", detail).into_any_element()
+        Empty::new(Icon::Changes, "No changes yet", detail).into_any_element()
     }
 
     /// Over the head of the first file, which stays at the top of the view.
@@ -157,7 +157,7 @@ impl Diff {
         let open = cx.listener(move |_, _: &ClickEvent, _, cx| {
             cx.emit(Wish::File { repo: key.0.clone(), path: key.1.clone(), at });
         });
-        let button = Button::new("see-file", "Voir le fichier").quiet().small().on_click(open);
+        let button = Button::new("see-file", "View file").quiet().small().on_click(open);
         Some(div().absolute().top(px(2.)).right(px(14.)).type_small().child(button).into_any_element())
     }
 }

@@ -124,7 +124,7 @@ fn code_actions(block: &CodeBlock, _: &mut Window, cx: &mut App) -> Div {
         .pl(px(8.))
         .bg(c.window)
         .children(lang.map(|lang| div().type_small().text_color(c.text_faint).child(lang)))
-        .child(CopyButton::new("copy-code", block.code(), "Copier le code"))
+        .child(CopyButton::new("copy-code", block.code(), "Copy code"))
 }
 
 /// The language and the copy button of a code block sit above its first line, 8 px from its top.

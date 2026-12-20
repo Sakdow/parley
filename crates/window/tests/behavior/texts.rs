@@ -61,37 +61,37 @@ fn a_text_of_the_user_takes_the_place_of_the_original() {
     click(&mut stage, "prompt-message");
     assert_eq!(saved(&mut stage, "message").general, None);
     replace(&mut stage, "Voici ma demande : {{text}}");
-    assert!(label(&mut stage, "prompt-message").ends_with("pas enregistré"));
+    assert!(label(&mut stage, "prompt-message").ends_with("unsaved"));
     assert_eq!(saved(&mut stage, "message").general, None, "nothing is saved while the user types");
     press(&mut stage, "ctrl-s");
     assert_eq!(saved(&mut stage, "message").general.as_deref(), Some("Voici ma demande : {{text}}"));
-    assert!(label(&mut stage, "prompt-message").ends_with("modifié"));
+    assert!(label(&mut stage, "prompt-message").ends_with("edited"));
     assert!(stage.find("cancel").is_none(), "the text on the screen is the saved one");
 }
 
 #[test]
 fn a_problem_says_its_line_and_blocks_the_save() {
     let mut stage = open("texts-problem");
-    assert_eq!(label(&mut stage, "problem"), "Ligne 1 : aucune valeur ne s’appelle « langue »");
+    assert_eq!(label(&mut stage, "problem"), "Line 1: no value named “lang”");
     press(&mut stage, "ctrl-s");
     assert_eq!(saved(&mut stage, "message").general, None);
     click(&mut stage, "problem");
     stage.write("{{text}}");
     assert!(stage.find("problem").is_none(), "the click selected the wrong value, so the new one is in its place");
     press(&mut stage, "ctrl-s");
-    assert!(saved(&mut stage, "message").general.is_some_and(|text| text.starts_with("Réponds en {{text}}.")));
+    assert!(saved(&mut stage, "message").general.is_some_and(|text| text.starts_with("Answer in {{text}}.")));
 }
 
 #[test]
 fn a_click_on_a_value_writes_it_at_the_caret() {
     let mut stage = open("texts-missing");
-    assert_eq!(label(&mut stage, "text-note"), "Il manque {{message}} : le message de review");
+    assert_eq!(label(&mut stage, "text-note"), "Missing {{message}}: review message");
     stage.write(" ");
     click(&mut stage, ("value", 0usize));
     stage.write(" Merci.");
     assert_eq!(label(&mut stage, "text-note"), "");
     press(&mut stage, "ctrl-s");
-    assert_eq!(saved(&mut stage, "shorten").general.as_deref(), Some("Écris moins. {{message}} Merci."));
+    assert_eq!(saved(&mut stage, "shorten").general.as_deref(), Some("Write less. {{message}} Merci."));
 }
 
 #[test]
@@ -110,13 +110,13 @@ fn the_original_text_comes_back_only_after_the_save() {
 #[test]
 fn a_text_that_is_not_saved_waits_for_the_user() {
     let mut stage = open("texts-draft");
-    assert!(label(&mut stage, "prompt-shorten").ends_with("pas enregistré"));
+    assert!(label(&mut stage, "prompt-shorten").ends_with("unsaved"));
     click(&mut stage, "prompt-shorten");
     press(&mut stage, "ctrl-s");
     let text = saved(&mut stage, "shorten").general.expect("a text of the user");
-    assert!(text.starts_with("Garde le ton du message."));
+    assert!(text.starts_with("Keep the tone of the message."));
     assert_eq!(saved(&mut stage, "review").general, None, "the other text is still a draft");
-    assert!(label(&mut stage, "prompt-review").ends_with("pas enregistré"));
+    assert!(label(&mut stage, "prompt-review").ends_with("unsaved"));
 }
 
 #[test]
@@ -184,16 +184,16 @@ fn the_keyboard_is_enough_to_change_a_text() {
 #[test]
 fn a_change_outside_the_app_never_takes_the_words_of_the_user() {
     let mut stage = open("texts-moved");
-    assert!(label(&mut stage, "text-note").starts_with("Ce texte a changé hors de l’app"));
+    assert!(label(&mut stage, "text-note").starts_with("Changed outside the app"));
     press(&mut stage, "ctrl-s");
     let text = saved(&mut stage, "shorten").general.expect("a text of the user");
-    assert!(text.starts_with("Garde le ton du message."));
+    assert!(text.starts_with("Keep the tone of the message."));
 
     let other = Command::SavePrompt { key: "shorten".into(), repo: None, text: "Coupe : {{message}}".into() };
     stage.update(|cx| cx.command(other));
     stage.wait(ANSWER);
     stage.wait(ANSWER);
-    assert!(!label(&mut stage, "text-note").contains("hors de l’app"));
+    assert!(!label(&mut stage, "text-note").contains("outside the app"));
     stage.click("text");
     stage.press("ctrl-end");
     stage.write(" !");

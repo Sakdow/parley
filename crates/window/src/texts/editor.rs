@@ -76,7 +76,7 @@ impl TextEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let about = || PromptValue { name: GENERAL.into(), about: "Le texte de tous les repos".into(), needed: false };
+        let about = || PromptValue { name: GENERAL.into(), about: "The prompt for all repos".into(), needed: false };
         self.values = general.iter().map(|_| about()).chain(values.iter().cloned()).collect();
         self.general = general;
         self.state.update(cx, |state, cx| state.set_value(text.to_string(), window, cx));
@@ -134,12 +134,12 @@ impl TextEditor {
     fn value(&self, index: usize, value: &PromptValue, cx: &mut Context<Self>) -> AnyElement {
         let c = *cx.colors();
         let is_missing = self.verdict.missing.contains(&value.name);
-        let end = if is_missing { "manque" } else { "nécessaire" };
+        let end = if is_missing { "missing" } else { "required" };
         div()
             .id(("value", index))
             .test_support()
             .role(Role::Button)
-            .aria_label(format!("Insérer {}, {}", value.name, value.about))
+            .aria_label(format!("Insert {}, {}", value.name, value.about))
             .tab_index(0)
             .col()
             .px(px(8.))
@@ -168,12 +168,12 @@ impl TextEditor {
     fn values(&self, is_below: bool, cx: &mut Context<Self>) -> AnyElement {
         let c = *cx.colors();
         let values: Vec<_> = self.values.iter().enumerate().map(|(at, value)| self.value(at, value, cx)).collect();
-        let title = section_title("Valeurs", "clic pour insérer", cx).px(px(9.)).pt(px(12.)).pb(px(4.));
+        let title = section_title("Values", "click to insert", cx).px(px(9.)).pt(px(12.)).pb(px(4.));
         let all = div()
             .id("values")
             .test_support()
             .role(Role::List)
-            .aria_label("Valeurs que le texte peut utiliser")
+            .aria_label("Values the prompt can use")
             .flex_none()
             .px(px(6.))
             .pb(px(8.))
@@ -210,7 +210,7 @@ impl Render for TextEditor {
             .when(!is_below, |el| el.h_full())
             .pt(px(8.))
             .bg(cx.colors().pane)
-            .child(code_editor(&self.state, "Texte", cx).gutter_style(GutterStyle::default().with_gap(px(14.))));
+            .child(code_editor(&self.state, "Text", cx).gutter_style(GutterStyle::default().with_gap(px(14.))));
         div()
             .size_full()
             .min_h_0()

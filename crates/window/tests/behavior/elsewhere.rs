@@ -17,7 +17,7 @@ use window::{
 fn a_build_of_development_with_the_data_covers_the_window() {
     let mut stage = open("elsewhere");
     let dev = Edition::Dev.product();
-    assert_eq!(label(&mut stage, "elsewhere"), format!("{dev} utilise tes données"));
+    assert_eq!(label(&mut stage, "elsewhere"), format!("{dev} is using your data"));
     assert!(is_there(&mut stage, "claim"));
 }
 
@@ -25,7 +25,7 @@ fn a_build_of_development_with_the_data_covers_the_window() {
 fn the_window_waits_while_the_other_build_ends_its_work() {
     let mut stage = open("elsewhere-ends");
     let dev = Edition::Dev.product();
-    assert_eq!(label(&mut stage, "elsewhere"), format!("{dev} finit son travail en cours"));
+    assert_eq!(label(&mut stage, "elsewhere"), format!("{dev} is finishing its work"));
     assert!(!is_there(&mut stage, "claim"), "the user already took the data back");
 }
 
@@ -33,7 +33,7 @@ fn the_window_waits_while_the_other_build_ends_its_work() {
 fn the_top_bar_says_which_build_takes_the_data_after_the_turns() {
     let mut stage = open("handover");
     let dev = Edition::Dev.product();
-    assert_eq!(label(&mut stage, "engine-state"), format!("{dev} prend la main après ce travail"));
+    assert_eq!(label(&mut stage, "engine-state"), format!("{dev} takes over after this task"));
     assert!(!is_there(&mut stage, "elsewhere"), "this window works until the end of the turns");
 }
 
@@ -43,14 +43,14 @@ fn the_user_takes_the_data_back_and_the_window_opens_when_its_engine_answers() {
     let (mut stage, engine) = window(claims.clone());
     engine.try_send(Incoming::Elsewhere("2026.12.18.3".into())).unwrap();
     stage.wait(ANSWER);
-    let other = format!("Une autre version de {}", Edition::Release.product());
-    assert_eq!(label(&mut stage, "elsewhere"), format!("{other} utilise tes données"));
+    let other = format!("Another version of {}", Edition::Release.product());
+    assert_eq!(label(&mut stage, "elsewhere"), format!("{other} is using your data"));
 
     stage.click("claim");
     assert_eq!(claims.get(), 1);
     engine.try_send(Incoming::Handover("2026.12.18.3".into())).unwrap();
     stage.wait(ANSWER);
-    assert_eq!(label(&mut stage, "elsewhere"), format!("{other} finit son travail en cours"));
+    assert_eq!(label(&mut stage, "elsewhere"), format!("{other} is finishing its work"));
     engine.try_send(Incoming::Connected).unwrap();
     stage.wait(ANSWER);
     assert!(!is_there(&mut stage, "elsewhere"));

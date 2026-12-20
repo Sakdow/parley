@@ -103,7 +103,7 @@ pub fn language(path: &str) -> &'static str {
         "xml" => "XML",
         "graphql" | "gql" => "GraphQL",
         "tf" => "Terraform",
-        _ => "Texte",
+        _ => "Plain text",
     }
 }
 

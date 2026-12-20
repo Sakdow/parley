@@ -9,15 +9,15 @@ use std::{collections::BTreeMap, rc::Rc};
 
 /// The keys with a name of more than one letter, in the words of the toolkit, and how the screen writes them.
 const NAMED: [(&str, &str); 15] = [
-    ("escape", "Échap"),
-    ("enter", "Entrée"),
+    ("escape", "Esc"),
+    ("enter", "Enter"),
     ("tab", "Tab"),
-    ("space", "Espace"),
+    ("space", "Space"),
     ("backspace", "⌫"),
-    ("delete", "Suppr"),
-    ("insert", "Inser"),
-    ("home", "Début"),
-    ("end", "Fin"),
+    ("delete", "Del"),
+    ("insert", "Ins"),
+    ("home", "Home"),
+    ("end", "End"),
     ("pageup", "Page ↑"),
     ("pagedown", "Page ↓"),
     ("left", "←"),
@@ -127,7 +127,7 @@ impl Slot {
         KeyBinding::load(&self.text, action, context, false, None, cx).ok()
     }
 
-    /// Keys that the programs of a terminal use. `Ctrl ,`, `Ctrl Maj …` and the keys with Cmd stay with the app.
+    /// Keys that the programs of a terminal use. `Ctrl ,`, `Ctrl ⇧ …` and the keys with Cmd stay with the app.
     fn is_for_the_shell(&self) -> bool {
         self.strokes.first().is_some_and(|stroke| {
             let held = stroke.modifiers;
@@ -193,7 +193,7 @@ fn name(strokes: &[Keystroke], os: OperatingSystem) -> String {
         parts.push(label(&stroke.key).map_or_else(|| stroke.key.to_uppercase(), str::to_string));
         parts.join(" ")
     };
-    strokes.iter().map(one).collect::<Vec<_>>().join(" puis ")
+    strokes.iter().map(one).collect::<Vec<_>>().join(" then ")
 }
 
 #[cfg(test)]
@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn keys_that_start_like_other_keys_are_a_conflict() {
         let shortcuts = with(&[("search.text", "ctrl-k ctrl-s")]);
-        assert_eq!(keys_of(&shortcuts, "search.text").as_deref(), Some("Ctrl K puis Ctrl S"));
+        assert_eq!(keys_of(&shortcuts, "search.text").as_deref(), Some("Ctrl K then Ctrl S"));
         assert!(matches!(&shortcuts.problems[..], [Problem::Conflict { without: "search.all", .. }]));
     }
 
@@ -287,7 +287,7 @@ mod tests {
     fn the_screen_writes_the_keys_of_the_keyboard() {
         let linux = with(&[]);
         let names = ["search.text", "settings.open", "page.back", "overlay.close"].map(|id| keys_of(&linux, id));
-        assert_eq!(names.map(Option::unwrap), ["Ctrl ⇧ F", "Ctrl ,", "Alt ←", "Échap"]);
+        assert_eq!(names.map(Option::unwrap), ["Ctrl ⇧ F", "Ctrl ,", "Alt ←", "Esc"]);
         let mac = Shortcuts::new(ALL, &BTreeMap::new(), OperatingSystem::Mac);
         assert_eq!(keys_of(&mac, "search.text").as_deref(), Some("⌘ ⇧ F"));
     }

@@ -9,14 +9,14 @@ use crate::{client::Ask as _, health, thread::composer::MODELS, words};
 use protocol::{ClaudeHealth, Detail, Effort, Mode};
 use ui::{Place, prelude::*};
 
-const DETAILS: [(Detail, &str); 3] = [(Detail::Normal, "Résumé"), (Detail::Detailed, "Étapes"), (Detail::Full, "Tout")];
+const DETAILS: [(Detail, &str); 3] = [(Detail::Normal, "Summary"), (Detail::Detailed, "Steps"), (Detail::Full, "All")];
 const OUTPUT_LINES: [(u32, &str); 4] = [(6, "6"), (12, "12"), (24, "24"), (48, "48")];
 const EFFORTS: [(Option<Effort>, &str); 6] = [
-    (None, "Défaut"),
-    (Some(Effort::Low), "Bas"),
-    (Some(Effort::Medium), "Moyen"),
-    (Some(Effort::High), "Haut"),
-    (Some(Effort::Xhigh), "Très haut"),
+    (None, "Default"),
+    (Some(Effort::Low), "Low"),
+    (Some(Effort::Medium), "Medium"),
+    (Some(Effort::High), "High"),
+    (Some(Effort::Xhigh), "Extra high"),
     (Some(Effort::Max), "Max"),
 ];
 
@@ -24,7 +24,7 @@ const EFFORTS: [(Option<Effort>, &str); 6] = [
 fn known(claude: &ClaudeHealth) -> String {
     match (&claude.path, &claude.version) {
         (Some(path), Some(version)) => format!("Version {version}, {}", words::path(path)),
-        _ => "Recherche du programme…".into(),
+        _ => "Searching…".into(),
     }
 }
 
@@ -42,7 +42,7 @@ impl SettingsPage {
         let open = |menu| cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_menu(menu, cx));
         [
             program,
-            Line::new("Modèle d’un nouveau fil", "Tu peux le changer dans chaque fil.").control(
+            Line::new("New thread model", "Changeable in each thread.").control(
                 div()
                     .relative()
                     .child(
@@ -52,7 +52,7 @@ impl SettingsPage {
                     )
                     .children(models),
             ),
-            Line::new("Mode d’un nouveau fil", words::mode_detail(mode)).control(
+            Line::new("New thread mode", words::mode_detail(mode)).control(
                 div()
                     .relative()
                     .child(
@@ -60,36 +60,39 @@ impl SettingsPage {
                     )
                     .children(modes),
             ),
-            Line::new("Effort d’un nouveau fil", "Plus d’effort fait réfléchir Claude plus longtemps.").control(
-                choice("effort", &EFFORTS, settings.claude.effort, self.set(|s, effort| s.claude.effort = effort, cx)),
-            ),
-            Line::new("Travail de Claude dans un fil", "Ce que tu vois entre ta demande et sa réponse.")
-                .control(choice("detail", &DETAILS, settings.detail, self.set(|s, detail| s.detail = detail, cx))),
+            Line::new("New thread effort", "More effort, longer thinking.").control(choice(
+                "effort",
+                &EFFORTS,
+                settings.claude.effort,
+                self.set(|s, effort| s.claude.effort = effort, cx),
+            )),
+            Line::new("Claude’s work in a thread", "What shows between your request and the answer.").control(choice(
+                "detail",
+                &DETAILS,
+                settings.detail,
+                self.set(|s, detail| s.detail = detail, cx),
+            )),
             switch(
                 "group-tools",
-                "Regrouper les outils",
-                "Les outils entre deux textes de Claude tiennent sur une ligne qui s’ouvre.",
+                "Group tools",
+                "Tool calls between two Claude texts fold into one line.",
                 settings.group_tools,
                 self.set(|s, on| s.group_tools = on, cx),
             ),
-            Line::new("Lignes d’une sortie d’outil", "Une sortie plus longue s’ouvre en entier d’un clic.").control(
-                choice(
-                    "output-lines",
-                    &OUTPUT_LINES,
-                    nearest(&OUTPUT_LINES.map(|(value, _)| value), settings.output_lines),
-                    self.set(|s, lines| s.output_lines = lines, cx),
-                ),
-            ),
-            Line::new("Lignes d’un bloc de changements", "Un bloc plus long s’ouvre en entier d’un clic.").control(
-                choice(
-                    "block-lines",
-                    &OUTPUT_LINES,
-                    nearest(&OUTPUT_LINES.map(|(value, _)| value), settings.block_lines),
-                    self.set(|s, lines| s.block_lines = lines, cx),
-                ),
-            ),
-            Line::new("Textes envoyés à Claude", "Les reviews, les commits, les PR et les règles des outils.").control(
-                Button::new("texts", "Modifier les textes")
+            Line::new("Tool output lines", "Longer output expands on click.").control(choice(
+                "output-lines",
+                &OUTPUT_LINES,
+                nearest(&OUTPUT_LINES.map(|(value, _)| value), settings.output_lines),
+                self.set(|s, lines| s.output_lines = lines, cx),
+            )),
+            Line::new("Change block lines", "Longer blocks expand on click.").control(choice(
+                "block-lines",
+                &OUTPUT_LINES,
+                nearest(&OUTPUT_LINES.map(|(value, _)| value), settings.block_lines),
+                self.set(|s, lines| s.block_lines = lines, cx),
+            )),
+            Line::new("Prompts", "Reviews, commits, PRs and tool rules.").control(
+                Button::new("texts", "Edit prompts")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_texts(window, cx))),
             ),
         ]
@@ -104,7 +107,7 @@ impl SettingsPage {
         let Some(need) = need else {
             let check =
                 cx.listener(|this, _: &ClickEvent, _, cx| this.health.update(cx, |health, cx| health.check(cx)));
-            let check = Button::icon("claude-check", Icon::Refresh, "Vérifier à nouveau")
+            let check = Button::icon("claude-check", Icon::Refresh, "Check again")
                 .busy(self.health.read(cx).is_checking())
                 .on_click(check);
             let control = div().row().gap(px(6.)).child(div().w(px(280.)).child(field)).child(check);
@@ -119,7 +122,7 @@ impl SettingsPage {
 
     fn model_menu(&self, chosen: Option<&str>, cx: &Context<Self>) -> Menu {
         let pick = self.set(|s, model: Option<&'static str>| s.claude.model = model.map(String::from), cx);
-        let default = (None, "Celui des réglages de Claude Code");
+        let default = (None, "From Claude Code settings");
         let choices = MODELS.map(|(id, detail)| (Some(id), detail));
         std::iter::once(default).chain(choices).fold(Menu::new("models").width(300.), |menu, (id, detail)| {
             let pick = pick.clone();
@@ -151,6 +154,6 @@ mod tests {
             ok: true,
         };
         assert_eq!(known(&claude), "Version 2.1.3, /bin/claude");
-        assert_eq!(known(&ClaudeHealth::default()), "Recherche du programme…");
+        assert_eq!(known(&ClaudeHealth::default()), "Searching…");
     }
 }

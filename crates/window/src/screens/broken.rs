@@ -177,7 +177,7 @@ fn crashed() -> Demo {
 }
 
 fn partial() -> Demo {
-    let warning = "tsconfig.json, ligne 14 : l’option « moduleResolution » est inconnue".into();
+    let warning = "tsconfig.json, line 14: unknown option 'moduleResolution'".into();
     server(LanguageState::Ready { warning: Some(warning) })
 }
 
@@ -201,7 +201,7 @@ fn missing_system() -> Demo {
 
 fn no_network() -> Demo {
     let mut demo = missing();
-    demo.twist.no_install = Some("npm ne joint pas le registre".into());
+    demo.twist.no_install = Some("npm cannot reach the registry".into());
     demo
 }
 
@@ -223,5 +223,5 @@ fn old_claude() -> Demo {
 }
 
 fn no_reload() -> Demo {
-    with(|twist| twist.no_reload = Some(Refusal::new(RefusalCode::Failed, "le process de Claude ne s’arrête pas")))
+    with(|twist| twist.no_reload = Some(Refusal::new(RefusalCode::Failed, "the Claude process does not stop")))
 }

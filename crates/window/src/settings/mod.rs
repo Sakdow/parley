@@ -47,16 +47,16 @@ enum Part {
 
 impl Part {
     const ALL: [(Self, &'static str); 10] = [
-        (Self::Notify, "Te prévenir quand"),
+        (Self::Notify, "Notify me when"),
         (Self::Reviews, "Reviews"),
         (Self::Claude, "Claude"),
-        (Self::Places, "Espaces et repos"),
-        (Self::Look, "Apparence"),
-        (Self::Keys, "Raccourcis"),
-        (Self::Faults, "Erreurs de l’app"),
-        (Self::Engine, "Moteur"),
-        (Self::Memory, "Mémoire"),
-        (Self::About, "À propos"),
+        (Self::Places, "Workspaces and repos"),
+        (Self::Look, "Appearance"),
+        (Self::Keys, "Shortcuts"),
+        (Self::Faults, "App errors"),
+        (Self::Engine, "Engine"),
+        (Self::Memory, "Memory"),
+        (Self::About, "About"),
     ];
 }
 

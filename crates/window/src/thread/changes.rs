@@ -91,25 +91,19 @@ fn line_of(line: &DiffLine) -> Line {
 fn block_size(hunk: &Hunk) -> String {
     let added = hunk.lines.iter().filter(|line| line.old.is_none()).count();
     let removed = hunk.lines.iter().filter(|line| line.new.is_none()).count();
-    let done = |count: usize, word: &str| format!("{word}{}", if count > 1 { "s" } else { "" });
     match (added, removed) {
-        (added, 0) => format!("{} {}", words::count(added, "ligne"), done(added, "ajoutée")),
-        (0, removed) => format!("{} {}", words::count(removed, "ligne"), done(removed, "enlevée")),
-        _ => format!(
-            "{} {}, {removed} {}",
-            words::count(added, "ligne"),
-            done(added, "ajoutée"),
-            done(removed, "enlevée")
-        ),
+        (added, 0) => format!("{} added", words::count(added, "line")),
+        (0, removed) => format!("{} removed", words::count(removed, "line")),
+        _ => format!("{} added, {removed} removed", words::count(added, "line")),
     }
 }
 
 /// The message that carries the remarks, in the words of the user.
 fn remarks_message(remarks: &[Remark]) -> String {
-    let mut text = String::from("Mes remarques sur tes changements :\n");
+    let mut text = String::from("My comments on your changes:\n");
     for remark in remarks {
-        let place = if remark.before { " avant le changement" } else { "" };
-        text.push_str(&format!("\n- `{}`, ligne {}{place} : {}", remark.spot.path, remark.number, remark.text));
+        let place = if remark.before { " before the change" } else { "" };
+        text.push_str(&format!("\n- `{}`, line {}{place}: {}", remark.spot.path, remark.number, remark.text));
     }
     text
 }
@@ -173,8 +167,7 @@ impl ThreadView {
         if self.card.writing.as_ref().is_some_and(|(writing, _)| *writing == spot) {
             return;
         }
-        let input =
-            cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).placeholder("Ta remarque sur cette ligne"));
+        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).placeholder("Comment on this line"));
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
         input.focus_handle(cx).focus(window, cx);
         self.card.writing = Some((spot, input));
@@ -248,9 +241,9 @@ impl ThreadView {
                 let opened = first != self.card.toggled.contains(&key);
                 first = false;
                 let detail = match (file.binary, file.cut) {
-                    (true, _) => "fichier binaire".to_string(),
-                    (_, true) => "trop long pour le fil".to_string(),
-                    _ => words::count(file.hunks.len(), "bloc"),
+                    (true, _) => "binary file".to_string(),
+                    (_, true) => "too long to show".to_string(),
+                    _ => words::count(file.hunks.len(), "block"),
                 };
                 let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
                     if !this.card.toggled.remove(&key) {
@@ -310,15 +303,15 @@ impl ThreadView {
             block: block.clone(),
             old_path: file.old_path.clone(),
         };
-        let action = Button::new(("revert", id), "Annuler ce bloc")
+        let action = Button::new(("revert", id), "Revert block")
             .small()
             .quiet()
             .disabled(running)
-            .when(running, |button| button.tip("Claude travaille encore sur les fichiers"))
+            .when(running, |button| button.tip("Claude still working"))
             .on_click(move |_, _, cx| cx.command(revert.clone()));
         let key = (repo.clone(), file.path.clone(), hunk.new_start);
         let around = hunk.context.trim().to_string();
-        let mut view = ChangeBlock::new(("block", id), around, format!("ligne {}", hunk.new_start)).action(action);
+        let mut view = ChangeBlock::new(("block", id), around, format!("line {}", hunk.new_start)).action(action);
         if hunk.lines.len() > limit && !self.card.unfolded.contains(&key) {
             return view.folded(
                 block_size(hunk),
@@ -366,13 +359,13 @@ impl ThreadView {
             block: RevertedBlock { back: true, ..block.clone() },
             old_path: None,
         };
-        let action = Button::new(("back", id), "Rétablir")
+        let action = Button::new(("back", id), "Reapply")
             .small()
             .quiet()
             .disabled(running)
             .on_click(move |_, _, cx| cx.command(back.clone()));
-        ChangeBlock::new(("taken", id), around.to_string(), format!("ligne {}", block.line))
-            .taken("Bloc annulé")
+        ChangeBlock::new(("taken", id), around.to_string(), format!("line {}", block.line))
+            .taken("Block reverted")
             .action(action)
             .into_any_element()
     }
@@ -394,7 +387,7 @@ impl ThreadView {
             .bg(c.raised)
             .child(icon(Icon::Message).mt(px(2.)).size(px(size::ICON_SMALL)).text_color(c.text_faint))
             .child(div().fill().type_small().text_color(c.text).child(remark.text.clone()))
-            .child(Button::icon(("drop-remark", number), Icon::Close, "Retirer la remarque").small().on_click(drop))
+            .child(Button::icon(("drop-remark", number), Icon::Close, "Remove comment").small().on_click(drop))
             .into_any_element()
     }
 
@@ -415,7 +408,7 @@ impl ThreadView {
             .border_color(c.line_strong)
             .rounded(px(size::RADIUS_CARD))
             .bg(c.raised)
-            .child(div().px(px(10.)).pt(px(8.)).pb(px(4.)).child(text_area(input, "Remarque sur cette ligne")))
+            .child(div().px(px(10.)).pt(px(8.)).pb(px(4.)).child(text_area(input, "Comment on this line")))
             .child(
                 div()
                     .row()
@@ -423,9 +416,9 @@ impl ThreadView {
                     .gap(px(4.))
                     .px(px(6.))
                     .pb(px(6.))
-                    .child(Button::new("drop-writer", "Annuler").small().quiet().on_click(cancel))
+                    .child(Button::new("drop-writer", "Cancel").small().quiet().on_click(cancel))
                     .child(
-                        Button::new("add-remark", "Ajouter")
+                        Button::new("add-remark", "Add")
                             .small()
                             .disabled(empty)
                             .key(keys::fixed("secondary-enter", cx))
@@ -448,7 +441,7 @@ impl ThreadView {
         let remarked: HashSet<&str> = self.card.remarks.iter().map(|remark| remark.spot.path.as_str()).collect();
         let repo = self.card.repos.first().map(|changes| changes.repo.clone());
         let panel = repo.map(|repo| {
-            Button::new("changes-panel", "Ouvrir dans le panneau")
+            Button::new("changes-panel", "Open in panel")
                 .small()
                 .quiet()
                 .before(Icon::Panel)
@@ -464,25 +457,22 @@ impl ThreadView {
         };
         let undo_all = div()
             .relative()
-            .child(Button::new("undo-turn", "Tout annuler").small().quiet().on_click(toggle))
+            .child(Button::new("undo-turn", "Revert all").small().quiet().on_click(toggle))
             .when(self.card.restore, |el| el.child(self.restore_menu(checkpoint, close, cx)));
         let send = (remarks > 0).then(|| {
-            Button::new("send-remarks", "Envoyer les remarques")
+            Button::new("send-remarks", "Send comments")
                 .small()
                 .primary()
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.send_remarks(cx)))
         });
         let note = if remarks == 1 {
-            Some("1 remarque prête. Les suivantes partent avec elle, en un seul message.".to_string())
+            Some("1 comment ready. More go in the same message.".to_string())
         } else if remarks > 1 {
-            Some(format!(
-                "{remarks} remarques prêtes, sur {}. Elles partent ensemble, en un seul message.",
-                words::count(remarked.len(), "fichier"),
-            ))
+            Some(format!("{remarks} comments on {}. Sent as one message.", words::count(remarked.len(), "file")))
         } else {
-            taken.then(|| "Claude apprend à ton prochain message les blocs que tu as annulés.".to_string())
+            taken.then(|| "Claude learns of reverted blocks with your next message.".to_string())
         };
-        let note = note.unwrap_or_else(|| "Un clic sur une ligne y ajoute une remarque pour Claude.".into());
+        let note = note.unwrap_or_else(|| "Click a line to comment for Claude.".into());
         // The button that undoes the whole turn stays away from the others, and away while remarks wait.
         let undo_all = (remarks == 0 && self.card.writing.is_none()).then(|| undo_all.into_any_element());
         let actions = send
@@ -490,8 +480,8 @@ impl ThreadView {
             .into_iter()
             .chain(panel.map(IntoElement::into_any_element))
             .chain(undo_all.map(|undo_all| [div().fill().into_any_element(), undo_all]).into_iter().flatten());
-        StepCard::new(("changes", at as usize), Icon::Changes, Tone::Plain, "Changements du tour")
-            .detail(words::count(files, "fichier"))
+        StepCard::new(("changes", at as usize), Icon::Changes, Tone::Plain, "Turn changes")
+            .detail(words::count(files, "file"))
             .end(line_counts(added, removed, cx))
             .rows(rows)
             .actions(actions)
@@ -511,12 +501,12 @@ mod tests {
     #[test]
     fn a_long_block_says_what_it_holds() {
         let hunk = |lines| Hunk { old_start: 1, new_start: 1, context: String::new(), lines };
-        assert_eq!(block_size(&hunk(vec![line(None, Some(1)), line(None, Some(2))])), "2 lignes ajoutées");
-        assert_eq!(block_size(&hunk(vec![line(Some(1), None)])), "1 ligne enlevée");
-        assert_eq!(block_size(&hunk(vec![line(Some(1), Some(1)), line(None, Some(2))])), "1 ligne ajoutée");
+        assert_eq!(block_size(&hunk(vec![line(None, Some(1)), line(None, Some(2))])), "2 lines added");
+        assert_eq!(block_size(&hunk(vec![line(Some(1), None)])), "1 line removed");
+        assert_eq!(block_size(&hunk(vec![line(Some(1), Some(1)), line(None, Some(2))])), "1 line added");
         assert_eq!(
             block_size(&hunk(vec![line(Some(1), None), line(Some(2), None), line(None, Some(1))])),
-            "1 ligne ajoutée, 2 enlevées"
+            "1 line added, 2 removed"
         );
     }
 
@@ -524,13 +514,13 @@ mod tests {
     fn the_remarks_leave_in_one_message_with_their_place() {
         let spot = |path: &str| Spot { repo: "repo".into(), path: path.into(), block: 1, line: 0 };
         let remarks = [
-            Remark { spot: spot("a.rs"), number: 213, before: false, text: "Pourquoi une table ?".into() },
-            Remark { spot: spot("b.rs"), number: 14, before: true, text: "Garde cette ligne.".into() },
+            Remark { spot: spot("a.rs"), number: 213, before: false, text: "Why a table?".into() },
+            Remark { spot: spot("b.rs"), number: 14, before: true, text: "Keep this line.".into() },
         ];
         assert_eq!(
             remarks_message(&remarks),
-            "Mes remarques sur tes changements :\n\n- `a.rs`, ligne 213 : Pourquoi une table ?\n\
-             - `b.rs`, ligne 14 avant le changement : Garde cette ligne."
+            "My comments on your changes:\n\n- `a.rs`, line 213: Why a table?\n\
+             - `b.rs`, line 14 before the change: Keep this line."
         );
     }
 }

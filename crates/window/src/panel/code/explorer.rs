@@ -84,7 +84,7 @@ impl Explorer {
     pub fn new(scope: Rc<Scope>, changes: Entity<Changes>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let client = cx.client();
-            let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Aller à un fichier"));
+            let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Go to file"));
             let subscriptions = vec![
                 cx.observe(&changes, Self::show_changes),
                 cx.subscribe(&client, Self::hear),

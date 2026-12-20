@@ -48,18 +48,14 @@ fn is_wide(window: &Window) -> bool {
 /// What Claude does for the errors, under the title of the page.
 fn about(watch: Watch) -> String {
     match watch {
-        Watch::Off => "Ce que l’app a raté sur cette machine. Rien ne sort d’ici.".into(),
-        Watch::Paused => "En pause. Claude n’étudie plus les nouvelles erreurs.".into(),
-        Watch::Opening => "L’app ouvre le dossier du code. Les études commencent ensuite.".into(),
+        Watch::Off => "What failed on this machine. Nothing leaves it.".into(),
+        Watch::Paused => "Paused. New errors are not studied.".into(),
+        Watch::Opening => "Opening the source folder. Studies start next.".into(),
         Watch::Full(count) => {
-            format!(
-                "Claude a fini ses {} de l’heure. Les autres erreurs attendent.",
-                words::count(count as usize, "étude")
-            )
+            format!("Hourly limit reached ({}). Other errors wait.", words::count(count as usize, "study"))
         }
         Watch::On => {
-            "Claude classe chaque erreur, puis propose une correction pour celles de l’app. Rien ne change sans ton accord."
-                .into()
+            "Claude sorts each error and proposes a fix for app errors. Nothing changes until you accept.".into()
         }
     }
 }
@@ -68,7 +64,7 @@ impl FaultsPage {
     pub(super) fn page(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let c = *cx.colors();
         let title = div()
-            .child(div().type_page().child("Erreurs de l’app"))
+            .child(div().type_page().child("App errors"))
             .child(div().mt(px(2.)).text_color(c.text_faint).child(about(self.watch)));
         div()
             .col()
@@ -96,17 +92,17 @@ impl FaultsPage {
                 .pr(px(12.))
                 .child(icon(Icon::Link).text_color(c.text_faint))
                 .child(two_lines(
-                    "Aucune session liée",
-                    "Donne le dossier du code de l’app. Claude y cherche la cause de chaque erreur.",
+                    "No linked session",
+                    "Pick the app source folder. Claude finds the cause of each error there.",
                     cx,
                 ))
-                .child(Button::new("link", "Lier une session").primary().on_click(|_, _, cx| link::pick_source(cx)));
+                .child(Button::new("link", "Link session").primary().on_click(|_, _, cx| link::pick_source(cx)));
         };
         let resume = cx.listener(|this, _: &ClickEvent, _, cx| this.resume(cx));
         let session = maintainer.thread.filter(|thread| cx.replica().threads.contains_key(thread));
         strip
             .child(icon(Icon::Link).text_color(c.text_faint))
-            .child(div().flex_none().child("Session liée"))
+            .child(div().flex_none().child("Linked session"))
             .child(
                 div()
                     .id("source")
@@ -116,17 +112,15 @@ impl FaultsPage {
                     .text_color(c.text_faint)
                     .child(words::path(&maintainer.source)),
             )
-            .when(self.watch == Watch::Paused, |el| {
-                el.child(Button::new("resume", "Reprendre").small().on_click(resume))
-            })
+            .when(self.watch == Watch::Paused, |el| el.child(Button::new("resume", "Resume").small().on_click(resume)))
             .children(session.map(|thread| {
-                Button::new("session", "Ouvrir la session").small().quiet().on_click(go(Target::Thread(thread)))
+                Button::new("session", "Open session").small().quiet().on_click(go(Target::Thread(thread)))
             }))
             .child(
-                Button::new("unlink", "Délier")
+                Button::new("unlink", "Unlink")
                     .small()
                     .quiet()
-                    .tip("La liste reste. Claude arrête d’étudier les erreurs.")
+                    .tip("Keeps the list. Stops the studies.")
                     .on_click(|_, _, cx| cx.command(Command::UnlinkMaintainer)),
             )
     }
@@ -139,7 +133,7 @@ impl FaultsPage {
                 .id("fault-list")
                 .test_support()
                 .role(Role::List)
-                .aria_label("Les erreurs, de la plus grave à la moins grave")
+                .aria_label("Errors, worst first")
                 .size_full()
                 .child(list(self.list.clone(), item).size_full().pb(px(32.)))
                 .into_any_element();
@@ -148,16 +142,14 @@ impl FaultsPage {
             return div().into_any_element();
         }
         let detail = match self.watch {
-            Watch::Off => "La fenêtre, le moteur et le lien avec Claude vont bien. La prochaine erreur arrive ici.",
-            _ => {
-                "La fenêtre, le moteur et le lien avec Claude vont bien. Claude étudie la prochaine erreur dès qu’elle arrive."
-            }
+            Watch::Off => "Window, engine and Claude link are fine. The next error shows here.",
+            _ => "Window, engine and Claude link are fine. Claude studies the next error when it comes.",
         };
         div()
             .id("no-fault")
             .test_support()
             .size_full()
-            .child(Empty::new(Icon::Check, "Aucune erreur", detail))
+            .child(Empty::new(Icon::Check, "No errors", detail))
             .into_any_element()
     }
 
@@ -216,10 +208,10 @@ impl FaultsPage {
             .child(div().w(px(DOT)).flex_none())
             .child(div().fill().flex().child(title))
             .when(is_first, |el| {
-                el.child(column(COUNT, "Nombre"))
-                    .child(column(LAST, "Dernière fois"))
+                el.child(column(COUNT, "Count"))
+                    .child(column(LAST, "Last seen"))
                     .when(wide, |el| el.child(column(VERSION, "Version")))
-                    .child(column(STATE, "État"))
+                    .child(column(STATE, "Status"))
                     .child(div().w(px(ACTION)).flex_none())
             });
         page_line(head).into_any_element()
@@ -236,13 +228,13 @@ impl FaultsPage {
                     cx.stop_propagation();
                     this.select(Some(id.clone()), cx);
                 });
-                let button = Button::new(key, "Relire").small().tip("Lire la correction avant de l’accepter");
+                let button = Button::new(key, "Review").small().tip("Read the fix before you accept it");
                 (if first { button.primary() } else { button }).on_click(read)
             }
             Group::App if fault.state == FaultState::Fixing => {
                 let thread = fault.thread.clone().filter(|thread| cx.replica().threads.contains_key(thread))?;
                 let open = go(Target::Thread(thread));
-                Button::new(key, "Ouvrir le fil").small().on_click(move |event, window, cx| {
+                Button::new(key, "Open thread").small().on_click(move |event, window, cx| {
                     cx.stop_propagation();
                     open(event, window, cx);
                 })
@@ -252,7 +244,7 @@ impl FaultsPage {
                     cx.stop_propagation();
                     this.study(&id, cx);
                 });
-                Button::new(key, "Étudier").small().tip("Claude lit le code et cherche la cause").on_click(study)
+                Button::new(key, "Study").small().tip("Claude reads the code to find the cause").on_click(study)
             }
             _ => return None,
         })
@@ -330,5 +322,5 @@ impl FaultsPage {
 
 /// No build before the last one showed this error, so the last change of the code made it.
 fn new_tag() -> impl IntoElement {
-    div().flex_none().child(Tag::new("Nouvelle").tone(Tone::Signal))
+    div().flex_none().child(Tag::new("New").tone(Tone::Signal))
 }

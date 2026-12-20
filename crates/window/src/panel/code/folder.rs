@@ -149,7 +149,7 @@ impl FolderView {
 
     fn ask_claude(&mut self, cx: &mut Context<Self>) {
         let Some(thread) = self.scope.thread.clone() else { return };
-        let text = format!("Lis le code de `{}` puis propose une règle pour ce dossier.", self.name(cx));
+        let text = format!("Read the code of `{}`, then propose a rule for this folder.", self.name(cx));
         let when = SendWhen::AfterTurn;
         cx.command(Command::Send(Outgoing { thread, turn: TurnId::new(), text, attachments: Vec::new(), when }));
         self.asked = true;

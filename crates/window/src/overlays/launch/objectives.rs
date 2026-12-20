@@ -25,11 +25,11 @@ impl Editing {
     fn new(objective: &ObjectiveTemplate, window: &mut Window, cx: &mut Context<Launch>) -> Self {
         let ObjectiveTemplate { key, title, detail, builtin, changed, .. } = objective.clone();
         let title =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Une phrase vraie ou fausse").default_value(title));
+            cx.new(|cx| InputState::new(window, cx).placeholder("A true or false statement").default_value(title));
         let detail = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 7)
-                .placeholder("Où chercher, ce qui compte (facultatif)")
+                .placeholder("Where to look, what matters (optional)")
                 .default_value(detail)
         });
         title.focus_handle(cx).focus(window, cx);

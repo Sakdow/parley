@@ -282,7 +282,7 @@ impl Render for FaultsPage {
         div()
             .id("faults-page")
             .role(accesskit::Role::Main)
-            .aria_label("Erreurs de l’app")
+            .aria_label("App errors")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::pressed))
             .on_action(cx.listener(Self::close))

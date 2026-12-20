@@ -88,7 +88,7 @@ fn the_memory_names_each_program_of_the_app() {
     let line =
         |stage: &mut Stage, at: usize| stage.find(("memory-line", at)).and_then(|line| line.label().map(str::to_owned));
     let names: Vec<String> = (0..3).filter_map(|at| line(&mut stage, at)).collect();
-    assert_eq!(names, ["Fenêtres", "Moteur", "Claude · Bot support, pages coupées"]);
+    assert_eq!(names, ["Windows", "Engine", "Claude · Support bot, truncated pages"]);
     let first = stage.find(("memory-line", 0usize)).unwrap();
     assert!(first.visible(), "the part comes back to the screen when its numbers come");
 }

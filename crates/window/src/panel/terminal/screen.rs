@@ -402,15 +402,15 @@ impl ScreenView {
         let mut menu = Menu::new("terminal-menu").width(220.);
         if self.selection.is_some() {
             menu = menu
-                .item("Copier", act(|this, cx| this.copy(false, cx)))
+                .item("Copy", act(|this, cx| this.copy(false, cx)))
                 .icon(Icon::Copy)
                 .key(crate::keys::of::<input::Copy>(cx));
         }
         let menu = menu
-            .item("Coller", act(|this, cx| this.paste(cx)))
+            .item("Paste", act(|this, cx| this.paste(cx)))
             .icon(Icon::Attach)
             .key(crate::keys::of::<input::Paste>(cx))
-            .item("Effacer l’écran", act(|this, cx| this.type_bytes(vec![0x0c], cx)))
+            .item("Clear screen", act(|this, cx| this.type_bytes(vec![0x0c], cx)))
             .icon(Icon::Trash)
             .key("Ctrl L");
         floating_at(at, menu, move |_, cx| {
@@ -531,7 +531,7 @@ impl Render for ScreenView {
             .child(canvas(prepare, paint).size_full())
             .when(below > 0, |el| {
                 let newest = cx.listener(|this, _: &ClickEvent, _, cx| this.scroll(i32::MIN, cx));
-                let button = Button::new("newest", "Revenir en bas").small().before(Icon::ArrowDown).on_click(newest);
+                let button = Button::new("newest", "Jump to bottom").small().before(Icon::ArrowDown).on_click(newest);
                 let raised = cx.colors().raised;
                 el.child(
                     div()

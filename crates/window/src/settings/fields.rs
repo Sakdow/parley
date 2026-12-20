@@ -15,18 +15,18 @@ pub enum Slot {
 
 impl Slot {
     const ALL: [(Self, &'static str); 4] = [
-        (Self::Forge, "https://git.exemple.fr"),
-        (Self::Token, "Colle le jeton ici"),
-        (Self::Binary, "Celui du PATH"),
-        (Self::Hidden, "Ajouter, par exemple equipe/repo"),
+        (Self::Forge, "https://git.example.com"),
+        (Self::Token, "Paste the token"),
+        (Self::Binary, "From PATH"),
+        (Self::Hidden, "Add, like team/repo"),
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Forge => "Adresse de la forge",
-            Self::Token => "Jeton de la forge",
-            Self::Binary => "Chemin de Claude Code",
-            Self::Hidden => "Repo masqué",
+            Self::Forge => "Forge URL",
+            Self::Token => "Forge token",
+            Self::Binary => "Claude Code path",
+            Self::Hidden => "Hidden repo",
         }
     }
 
@@ -56,13 +56,13 @@ impl Slot {
         match self {
             Self::Forge => {
                 if value.is_some_and(|url| !(url.starts_with("https://") || url.starts_with("http://"))) {
-                    return Err("L’adresse commence par https://");
+                    return Err("The URL starts with https://");
                 }
                 settings.forge.url = value.map(|url| url.trim_end_matches('/').to_string());
             }
             Self::Binary => settings.claude.binary = value.map(Into::into),
             Self::Hidden if value.is_some_and(|slug| slug.split('/').count() != 2) => {
-                return Err("Écris le propriétaire et le repo, séparés par une barre.");
+                return Err("Use owner/repo.");
             }
             _ => {
                 if let (Some(words), Some(word)) = (self.words(settings), value)

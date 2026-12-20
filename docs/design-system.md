@@ -41,7 +41,8 @@ A quiet tool for long days. Greys make the structure and the text makes the orde
 | `hues` | The five mark hues. `hues.of(name)` gives the hue of a name, `hues.behind(hue)` its background |
 
 A theme is three values: a base, an accent and a contrast. The user can change all three. The app moves a text color
-until its contrast ratio is 4.5 on its background, so each choice stays readable. Tests measure these ratios.
+until its contrast ratio is 4.5 on its background, so each choice stays readable. Tests measure these ratios. The main
+text is not pure white or pure black: about 12 to 14 on the pane, so long reading does not tire the eyes.
 
 ## Text
 
@@ -147,6 +148,8 @@ If the system asks for less motion, nothing moves.
 
 ## Words
 
-- The text is in French and says « tu ». A button is a verb: « Corriger », not « OK ».
+- The text is in English and short. The users are engineers: a label has one to three words, a detail one short
+  sentence at most. Remove every word that adds nothing.
+- A button is a verb: "Fix", not "OK".
 - An error says what happened, then what to do.
 - A wait shows nothing for 300 ms, then one quiet line.

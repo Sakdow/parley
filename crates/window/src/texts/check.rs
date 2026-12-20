@@ -87,7 +87,7 @@ pub fn place(text: &str, problem: &Problem) -> Range<usize> {
 
 /// A value that the app only uses to open a section. Its content means nothing.
 pub fn is_flag(value: &PromptValue) -> bool {
-    value.about.starts_with("Présent si")
+    value.about.starts_with("Present if")
 }
 
 #[cfg(test)]

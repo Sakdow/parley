@@ -13,7 +13,7 @@ const LINE_INSET: f32 = 6.;
 
 /// A size in the same unit for all the rules, so the user can compare them.
 fn kilobytes(bytes: u32) -> String {
-    format!("{:.1} Ko", f64::from(bytes) / 1e3).replace('.', ",")
+    format!("{:.1} KB", f64::from(bytes) / 1e3)
 }
 
 fn sentence(text: &str) -> String {
@@ -39,20 +39,16 @@ impl FolderView {
         match &layer.kind {
             LayerKind::Personal => {
                 let count = layer.paths.len();
-                let name = if count > 1 { format!("Tes {count} règles perso") } else { "Ta règle perso".into() };
-                (name, "À chaque message, dans tous les repos".into())
+                let name = if count > 1 { format!("Your {count} personal rules") } else { "Your personal rule".into() };
+                (name, "Every message, all repos".into())
             }
             LayerKind::Repo => {
                 let repo = self.repo_name(cx);
-                (format!("{repo}/{path}"), format!("Dès que Claude lit un fichier de {repo}"))
+                (format!("{repo}/{path}"), format!("When Claude reads a file in {repo}"))
             }
-            LayerKind::Folder => (path.into(), "Dès que Claude lit un fichier de ce dossier".into()),
-            LayerKind::Pattern { globs } => {
-                (words::file_name(path).into(), format!("Pour les fichiers {}", globs.join(", ")))
-            }
-            LayerKind::Proposed => {
-                (words::file_name(path).into(), "Proposée par Claude, pas encore enregistrée".into())
-            }
+            LayerKind::Folder => (path.into(), "When Claude reads a file in this folder".into()),
+            LayerKind::Pattern { globs } => (words::file_name(path).into(), format!("For files {}", globs.join(", "))),
+            LayerKind::Proposed => (words::file_name(path).into(), "Proposed by Claude, not saved".into()),
         }
     }
 
@@ -116,23 +112,19 @@ impl FolderView {
         let (title, place, help) = match kind {
             DecisionKind::Rule(rule) => {
                 let when = if rule.folder.is_empty() {
-                    "à chaque message dans ce repo".to_string()
+                    "on every message in this repo".to_string()
                 } else {
                     format!(
-                        "seulement quand il touche un fichier de {}",
-                        if rule.folder == folder { "ce dossier" } else { &rule.folder }
+                        "only when it touches a file in {}",
+                        if rule.folder == folder { "this folder" } else { &rule.folder }
                     )
                 };
-                (
-                    "Règle proposée",
-                    rule.path.clone(),
-                    format!("Tu peux écrire directement dedans. Claude la lit {when}."),
-                )
+                ("Proposed rule", rule.path.clone(), format!("Edit it here. Claude reads it {when}."))
             }
             DecisionKind::Stale(line) => {
-                let place = format!("{}, ligne {}", line.path, line.line);
-                let help = format!("{} Corrige la ligne verte.", sentence(&finding(&line.finding)));
-                ("Une ligne est fausse", place, help)
+                let place = format!("{}, line {}", line.path, line.line);
+                let help = format!("{} Fix the green line.", sentence(&finding(&line.finding)));
+                ("Wrong line", place, help)
             }
             _ => return None,
         };
@@ -174,12 +166,12 @@ impl FolderView {
         let actions = div().row().flex_none().flex_wrap().gap(px(8.));
         let actions = if draft.old.is_some() {
             actions
-                .child(first("fix-line", "Corriger la ligne").on_click(save))
-                .child(Button::new("keep-line", "La garder").quiet().disabled(draft.sent).on_click(refuse))
+                .child(first("fix-line", "Fix line").on_click(save))
+                .child(Button::new("keep-line", "Keep").quiet().disabled(draft.sent).on_click(refuse))
         } else {
             actions
-                .child(first("save-rule", "Ajouter la règle").on_click(save))
-                .child(Button::new("refuse-rule", "Refuser").quiet().disabled(draft.sent).on_click(refuse))
+                .child(first("save-rule", "Add rule").on_click(save))
+                .child(Button::new("refuse-rule", "Decline").quiet().disabled(draft.sent).on_click(refuse))
         };
         let head = div()
             .row()
@@ -198,22 +190,22 @@ impl FolderView {
         let part = div().col().flex_none().items_start().pt(px(22.)).gap(px(12.));
         if self.asked {
             let text = div().row().gap(px(8.)).text_color(c.text_soft).child(Dot::new(Tone::Good));
-            return part.child(text.child("Claude a ta demande. Sa règle arrivera ici.")).into_any_element();
+            return part.child(text.child("Claude is on it. The rule appears here.")).into_any_element();
         }
         let has_thread = self.scope.thread.is_some();
         let text = match (self.has_own_rule(), has_thread) {
-            (false, true) => "Ce dossier n’a pas de règle à lui. Claude peut lire le code et t’en proposer une.",
-            (false, false) => "Ce dossier n’a pas de règle à lui.",
-            (true, true) => "Claude peut lire le code et proposer une autre règle.",
-            (true, false) => "Tu peux ajouter une règle pour ce dossier.",
+            (false, true) => "No rule for this folder. Claude can read the code and propose one.",
+            (false, false) => "No rule for this folder.",
+            (true, true) => "Claude can read the code and propose another rule.",
+            (true, false) => "Add a rule for this folder.",
         };
         let ask = cx.listener(|this, _: &ClickEvent, _, cx| this.ask_claude(cx));
         let write = cx.listener(|this, _: &ClickEvent, _, cx| this.write_rule(cx));
-        let write = Button::new("write-rule", "Écrire une règle").on_click(write);
+        let write = Button::new("write-rule", "Write rule").on_click(write);
         let actions = div()
             .row()
             .gap(px(8.))
-            .when(has_thread, |el| el.child(Button::new("ask-rule", "Proposer une règle").on_click(ask)))
+            .when(has_thread, |el| el.child(Button::new("ask-rule", "Propose rule").on_click(ask)))
             .child(if has_thread { write.quiet() } else { write });
         part.child(div().text_color(c.text_soft).child(text)).child(actions).into_any_element()
     }
@@ -229,11 +221,11 @@ impl Render for FolderView {
                 Some(refusal) => {
                     let (title, detail) = words::refusal(refusal);
                     let again = cx.listener(|this, _: &ClickEvent, window, cx| this.load(window, cx));
-                    let again = Button::new("again", "Réessayer").on_click(again);
+                    let again = Button::new("again", "Retry").on_click(again);
                     Empty::new(Icon::Warning, title, detail).child(again).into_any_element()
                 }
                 None => {
-                    let text = div().p(px(16.)).text_color(c.text_faint).child("Lecture des règles");
+                    let text = div().p(px(16.)).text_color(c.text_faint).child("Reading rules…");
                     waiting("folder-wait", text, cx)
                 }
             };
@@ -246,10 +238,10 @@ impl Render for FolderView {
             .items_baseline()
             .gap(px(5.))
             .type_title()
-            .child(div().flex_none().child("Ce que Claude lit dans"))
+            .child(div().flex_none().child("Claude’s context in"))
             .child(div().min_w_0().truncate().type_code().type_title().child(self.name(cx)));
         let about = div().flex_none().type_small().text_color(c.text_faint).pt(px(3.));
-        let about = about.child(format!("{total} au total, dans cet ordre"));
+        let about = about.child(format!("{total} total, in this order"));
         let layers: Vec<_> =
             context.layers.iter().enumerate().map(|(index, layer)| self.layer(index, layer, cx)).collect();
         let drafts: Vec<_> =
@@ -285,7 +277,7 @@ mod tests {
 
     #[test]
     fn all_the_sizes_have_one_unit() {
-        assert_eq!(kilobytes(400), "0,4 Ko");
-        assert_eq!(kilobytes(10_300), "10,3 Ko");
+        assert_eq!(kilobytes(400), "0.4 KB");
+        assert_eq!(kilobytes(10_300), "10.3 KB");
     }
 }

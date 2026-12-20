@@ -35,13 +35,13 @@ impl RuleView {
     fn texts(decision: &Decision) -> Option<(String, String, String, &'static str)> {
         match &decision.kind {
             DecisionKind::Rule(rule) => {
-                let folder = if rule.folder.is_empty() { "tout le repo" } else { rule.folder.as_str() };
-                let covers = format!("{}, lue pour {}", rule.path, words::count(rule.covers as usize, "fichier"));
-                Some((format!("Règle pour {folder}"), rule.reason.clone(), covers, "Ajouter la règle"))
+                let folder = if rule.folder.is_empty() { "the whole repo" } else { rule.folder.as_str() };
+                let covers = format!("{}, read for {}", rule.path, words::count(rule.covers as usize, "file"));
+                Some((format!("Rule for {folder}"), rule.reason.clone(), covers, "Add rule"))
             }
             DecisionKind::Stale(line) => {
-                let place = format!("{}, ligne {}", line.path, line.line);
-                Some(("Consigne à corriger".into(), sentence(&finding(&line.finding)), place, "Corriger la ligne"))
+                let place = format!("{}, line {}", line.path, line.line);
+                Some(("Outdated rule".into(), sentence(&finding(&line.finding)), place, "Fix line"))
             }
             _ => None,
         }
@@ -87,7 +87,7 @@ impl Render for RuleView {
                     .bg(c.pane)
                     .border_1()
                     .border_color(c.line_strong)
-                    .child(text_area(&self.text, "Texte de la règle")),
+                    .child(text_area(&self.text, "Rule text")),
             )
             .child(div().px(px(16.)).pt(px(6.)).type_small().text_color(c.text_faint).truncate().child(place))
             .child(
@@ -98,7 +98,7 @@ impl Render for RuleView {
                     .py(px(12.))
                     .child(div().fill())
                     .child(
-                        Button::new("refuse", "Refuser")
+                        Button::new("refuse", "Decline")
                             .quiet()
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.answer(Answer::Dismiss, cx))),
                     )

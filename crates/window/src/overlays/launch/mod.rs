@@ -66,9 +66,8 @@ impl EventEmitter<DismissEvent> for Launch {}
 impl Launch {
     pub fn new(pull: PullId, workspace: WorkspaceId, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx: &mut Context<Self>| {
-            let title = cx.new(|cx| InputState::new(window, cx).placeholder("Écrire une phrase vraie ou fausse"));
-            let detail =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Où chercher, ce qui compte (facultatif)"));
+            let title = cx.new(|cx| InputState::new(window, cx).placeholder("A true or false statement"));
+            let detail = cx.new(|cx| InputState::new(window, cx).placeholder("Where to look, what matters (optional)"));
             let typed = |_: &mut Self, _: Entity<InputState>, event: &InputEvent, cx: &mut Context<Self>| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -188,7 +187,7 @@ impl Launch {
                     Ok(_) => {}
                     Err(refusal) => {
                         let (_, detail) = words::refusal(&refusal);
-                        this.text_error = Some(words::join(["Le texte ne s’ouvre pas".into(), detail]).into());
+                        this.text_error = Some(words::join(["Text did not open".into(), detail]).into());
                     }
                 }
                 cx.notify();

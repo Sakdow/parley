@@ -39,15 +39,15 @@ file. The settings page shows the original text and the difference.
 | `summarize` | You start again from a summary |
 | `fresh` | The new thread starts from the summary |
 | `review` | A review starts. The app sends it one time for each objective |
-| `fix` | You click « Corriger » on a message |
-| `shorten` | You click « Raccourcir » on a message |
+| `fix` | You click "Fix" on a message |
+| `shorten` | You click "Shorten" on a message |
 | `treat` | You open a thread on a pull request of yours |
 | `branch` | The app proposes the name of a branch |
 | `commit` | The app proposes the message of a commit |
 | `pull_request_title` | The app proposes the title of a pull request |
 | `pull_request_body` | The app proposes the description of a pull request |
 | `submodule_commit` | A delivery moves a submodule in its parent |
-| `checks` | You click « Corriger avec Claude » on the checks of a pull request that failed |
+| `checks` | You click "Fix with Claude" on the checks of a pull request that failed |
 | `study` | Claude studies an error of the app |
 | `cure` | Claude corrects an error of the app |
 | `tool.<name>` | Claude reads the description of a tool of the app |
@@ -118,7 +118,7 @@ that started it continues. The app shows what stopped. The limits need systemd, 
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `setup_later` | `[]` | The needs that the app does not ask for at start: `identity`, `forge` or `language.<name>`, such as `language.go`. The page « Mise en route » still shows them |
+| `setup_later` | `[]` | The needs that the app does not ask for at start: `identity`, `forge` or `language.<name>`, such as `language.go`. The page "Setup" still shows them |
 
 ### Notifications
 

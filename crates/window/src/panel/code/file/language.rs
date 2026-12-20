@@ -299,7 +299,7 @@ impl FileView {
             |at| Query::Definition { at, text: None },
             cx,
             |this, range, word, mut places, cx| match places.len() {
-                0 => this.say(range, format!("Aucune définition pour « {word} »"), cx),
+                0 => this.say(range, format!("No definition for “{word}”"), cx),
                 1 => cx.emit(Wish::at(places.remove(0))),
                 _ => cx.emit(Wish::Found { word, places }),
             },
@@ -327,7 +327,7 @@ impl FileView {
         self.forget(cx);
         match problem {
             Some(problem) => self.fix(problem, cx),
-            None => self.say(cursor..cursor, "Aucun problème à corriger sur cette ligne", cx),
+            None => self.say(cursor..cursor, "No problem to fix on this line", cx),
         }
     }
 

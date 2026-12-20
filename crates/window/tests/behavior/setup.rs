@@ -1,4 +1,4 @@
-//! « Mise en route »: what the app needs, what the user puts off, and the toast at start.
+//! "Setup": what the app needs, what the user puts off, and the toast at start.
 
 use crate::common::*;
 use protocol::{Need, SetupState};
@@ -16,12 +16,12 @@ fn place(stage: &mut Stage, key: &str) -> usize {
 #[test]
 fn a_need_put_off_stays_on_the_page_without_the_count() {
     let mut stage = open("setup");
-    assert_eq!(label(&mut stage, "setup-status"), "4 points à régler.");
+    assert_eq!(label(&mut stage, "setup-status"), "4 items to set up.");
     let forge = place(&mut stage, "forge");
     stage.click(("setup-later", forge));
     stage.wait(ANSWER);
     assert!(replica(&mut stage, |replica| replica.settings.setup_later.contains(&"forge".to_string())));
-    assert_eq!(label(&mut stage, "setup-status"), "3 points à régler, 1 de côté.");
+    assert_eq!(label(&mut stage, "setup-status"), "3 items to set up, 1 deferred.");
     assert!(is_there(&mut stage, "setup-forge"), "the line keeps its button");
     assert!(!is_there(&mut stage, ("setup-later", forge)));
 }
@@ -75,7 +75,7 @@ fn the_app_asks_once_for_what_is_missing() {
 #[test]
 fn a_ready_computer_has_no_row_and_no_toast() {
     let mut stage = open("setup-ready");
-    assert_eq!(label(&mut stage, "setup-status"), "Tout est prêt.");
+    assert_eq!(label(&mut stage, "setup-status"), "All ready.");
     assert!(!is_there(&mut stage, "setup"));
     assert!(!is_there(&mut stage, "setup-open"));
     assert!(is_there(&mut stage, "setup-start"), "the page leads to a first thread");

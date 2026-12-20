@@ -5,37 +5,36 @@ use prompts::Values;
 use protocol::{Objective, ObjectiveTemplate, Pull, Repo, ReviewSettings};
 use std::fmt::Write;
 
-/// The objectives that the app always proposes. The user reads them, so they are in French.
+/// The objectives that the app always proposes.
 pub fn builtin() -> Vec<ObjectiveTemplate> {
     [
         (
             "readers",
-            "Rien ne casse chez ceux qui lisent la table",
-            "Cherche dans mes autres repos le code qui lit ce que la PR modifie ou supprime : une table, une colonne, \
-             une clé ou une route. Preuve attendue : la ligne du lecteur.",
+            "Nothing breaks for table readers",
+            "Search my other repos for the code that reads what the PR changes or removes: a table, a column, a key \
+             or a route. Proof: the line of the reader.",
         ),
         (
             "description",
-            "La description dit vrai",
-            "Vérifie dans le code chaque affirmation de la description. Preuve attendue : la ligne qui confirme ou \
-             contredit l’affirmation.",
+            "The description is accurate",
+            "Check each claim of the description in the code. Proof: the line that confirms or contradicts the claim.",
         ),
         (
             "architecture",
-            "L’architecture suit la doc",
-            "Compare les liens entre les modules avec la doc du repo. Preuve attendue : le passage de la doc et la \
-             ligne d’import.",
+            "The architecture follows the docs",
+            "Compare the links between the modules with the docs of the repo. Proof: the part of the docs and the \
+             import line.",
         ),
         (
             "tests",
-            "Les tests vérifient l’ajout",
-            "Retire l’ajout dans une copie du repo, puis relance les tests. Preuve attendue : les tests qui échouent \
-             sans l’ajout.",
+            "The tests cover the addition",
+            "Remove the addition in a copy of the repo, then run the tests again. Proof: the tests that fail without \
+             it.",
         ),
         (
             "general",
-            "Relecture générale",
-            "Cherche les bugs, les failles et les cas limites. Preuve attendue : la ligne et un cas qui casse.",
+            "General review",
+            "Look for bugs, security holes and edge cases. Proof: the line and a case that breaks.",
         ),
     ]
     .map(|(key, title, detail)| ObjectiveTemplate {
@@ -162,14 +161,14 @@ mod tests {
     fn the_five_objectives_have_a_title_and_a_proof() {
         let all = builtin();
         assert_eq!(all.len(), 5);
-        assert!(all.iter().all(|t| t.builtin && !t.title.is_empty() && t.detail.contains("Preuve attendue : ")));
+        assert!(all.iter().all(|t| t.builtin && !t.title.is_empty() && t.detail.contains("Proof: ")));
     }
 
     #[test]
     fn the_most_used_comes_first_and_a_tie_keeps_the_order() {
         let saved = [template("mine"), template("new")];
         let ask = |title: &str| Objective { title: title.into(), ..objective("ob", "pr_1", 0) };
-        let asked = [ask("mine"), ask("Les tests vérifient l’ajout"), ask("Les tests vérifient l’ajout")];
+        let asked = [ask("mine"), ask("The tests cover the addition"), ask("The tests cover the addition")];
         let keys: Vec<_> = proposed(&saved, &asked).into_iter().map(|t| t.key).collect();
         assert_eq!(keys, ["tests", "mine", "readers", "description", "architecture", "general", "new"]);
         assert_eq!(proposed(&saved, &asked)[0].uses, 2);
@@ -177,13 +176,10 @@ mod tests {
 
     #[test]
     fn the_user_can_change_the_text_of_a_built_in_objective() {
-        let saved = [ObjectiveTemplate { title: "Pas de requête lente".into(), ..template("tests") }];
+        let saved = [ObjectiveTemplate { title: "No slow query".into(), ..template("tests") }];
         let all = proposed(&saved, &[]);
         assert_eq!(all.len(), builtin().len());
-        assert!(
-            all[3].title == "Pas de requête lente" && all[3].builtin && all[3].changed,
-            "it keeps its place: {all:?}"
-        );
+        assert!(all[3].title == "No slow query" && all[3].builtin && all[3].changed, "it keeps its place: {all:?}");
     }
 
     #[test]

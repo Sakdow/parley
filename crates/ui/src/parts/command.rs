@@ -31,7 +31,7 @@ impl RenderOnce for CopyButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let copied = window.use_keyed_state(self.id.clone(), cx, |_, _| None::<Task<()>>);
         let (glyph, name) =
-            if copied.read(cx).is_some() { (Icon::Check, "Copié".into()) } else { (Icon::Copy, self.name) };
+            if copied.read(cx).is_some() { (Icon::Check, "Copied".into()) } else { (Icon::Copy, self.name) };
         let text = self.text;
         let copy = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
@@ -67,5 +67,5 @@ pub fn command_line(id: impl Into<ElementId>, command: impl Into<SharedString>, 
         .border_color(c.line)
         .child(icon(Icon::Terminal).size(px(size::ICON_SMALL)).text_color(c.text_faint))
         .child(div().fill().truncate().type_code().text_color(c.text).child(command.clone()))
-        .child(CopyButton::new(id, command, "Copier la commande"))
+        .child(CopyButton::new(id, command, "Copy command"))
 }

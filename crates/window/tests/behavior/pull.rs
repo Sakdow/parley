@@ -164,7 +164,7 @@ fn a_message_on_a_line_starts_from_the_diff() {
     press(&mut stage, "ctrl-enter");
     let all = messages(&mut stage);
     assert_eq!(all.len(), before + 1);
-    let new = all.iter().find(|message| message.text == "Pourquoi garder cette ligne ?").expect("the message exists");
+    let new = all.iter().find(|message| message.text == "Why keep this line?").expect("the message exists");
     assert!(new.anchor.line > 0 && !new.anchor.text.is_empty(), "the message knows its line");
     assert!(stage.find("add-message").is_none(), "the empty card closes");
 }
@@ -201,21 +201,21 @@ fn every_file_of_the_pull_request_is_in_the_tree_of_its_folders() {
     let mut stage = open("review");
     click(&mut stage, segment("pull-view", 1));
     let rows: Vec<_> = (0..7usize).map(|row| label(&mut stage, ("tree", row))).collect();
-    let tree = ["pages, ouvert", "pages/query.py", "pages/split.py", "pages/store.py", "tests, ouvert"];
+    let tree = ["pages, open", "pages/query.py", "pages/split.py", "pages/store.py", "tests, open"];
     assert_eq!(rows[..5], tree);
     assert_eq!(rows[5..], ["tests/test_split.py", "README.md"]);
     click(&mut stage, ("tree", 0usize));
-    assert_eq!(label(&mut stage, ("tree", 0usize)), "pages, fermé");
-    assert_eq!(label(&mut stage, ("tree", 1usize)), "tests, ouvert", "a closed folder hides its files");
+    assert_eq!(label(&mut stage, ("tree", 0usize)), "pages, closed");
+    assert_eq!(label(&mut stage, ("tree", 1usize)), "tests, open", "a closed folder hides its files");
 }
 
 #[test]
 fn the_panel_of_a_review_opens_on_the_infos() {
     let mut stage = open("review-info");
     assert!(stage.find("diff").is_none(), "the infos are the first view");
-    assert_eq!(label(&mut stage, "pull-state"), "Ouverte");
+    assert_eq!(label(&mut stage, "pull-state"), "Open");
     let people: Vec<_> = (0..3usize).map(|row| label(&mut stage, ("reviewer", row))).collect();
-    let said = ["sacha demande des changements, avant le dernier push", "you doit relire", "camille a approuvé"];
+    let said = ["sacha requested changes, before last push", "you review pending", "camille approved"];
     assert_eq!(people, said);
     assert_eq!(label(&mut stage, ("check", 1usize)), "tests");
     assert!(stage.find("pull-body").is_some());

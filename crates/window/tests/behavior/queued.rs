@@ -16,11 +16,11 @@ fn a_message_that_waits_changes_or_goes_above_the_message_box() {
     assert!(!is_there(&mut stage, ("you", 1usize)), "the thread does not show them twice");
 
     stage.click(("queued-edit", 0usize));
-    stage.write(" Avec un test.");
+    stage.write(" With a test.");
     stage.press("enter");
     stage.wait(ANSWER);
     let text = turn(&mut stage, "th_live_q1").unwrap().text;
-    assert!(text.ends_with("markdown. Avec un test."), "{text}");
+    assert!(text.ends_with("Markdown. With a test."), "{text}");
     assert!(!is_there(&mut stage, ("queued-save", 0usize)), "Enter saves and closes the editor");
 
     stage.click(("queued-remove", 1usize));

@@ -26,11 +26,10 @@ impl ThreadView {
             .count();
         let candidates = moved.candidates.iter().enumerate().map(|(index, found)| {
             let path = found.path.clone();
-            let use_it =
-                Button::new(("moved-use", index), "Utiliser ce dossier").primary().small().on_click(cx.listener({
-                    let repo = repo.id.clone();
-                    move |this, _, _, cx| this.move_repo(repo.clone(), path.clone(), cx)
-                }));
+            let use_it = Button::new(("moved-use", index), "Use folder").primary().small().on_click(cx.listener({
+                let repo = repo.id.clone();
+                move |this, _, _, cx| this.move_repo(repo.clone(), path.clone(), cx)
+            }));
             div()
                 .row()
                 .gap(px(10.))
@@ -38,29 +37,30 @@ impl ThreadView {
                 .rounded(px(size::RADIUS))
                 .bg(cx.colors().hover)
                 .child(icon(Icon::Folder).text_color(cx.colors().text_soft))
-                .child(two_lines(words::path(&found.path), "Même historique Git", cx))
+                .child(two_lines(words::path(&found.path), "Same Git history", cx))
                 .child(use_it)
         });
         let candidates: Vec<_> = candidates.collect();
-        let choose = Button::new(("moved-choose", at as usize), "Choisir le dossier").on_click(cx.listener({
+        let choose = Button::new(("moved-choose", at as usize), "Choose folder").on_click(cx.listener({
             let repo = repo.id.clone();
             move |this, _, _, cx| this.choose_folder(repo.clone(), cx)
         }));
         let choose = if candidates.is_empty() { choose.primary() } else { choose };
-        let remove = Button::new(("moved-remove", at as usize), "Retirer de l’espace").quiet().on_click(cx.listener({
-            let repo = repo.id.clone();
-            move |this, _, _, cx| {
-                let Some(thread) = this.thread(cx) else { return };
-                let workspace = thread.workspace.clone();
-                cx.command(Command::RemoveRepo { workspace, repo: repo.clone() });
-            }
-        }));
-        let detail = format!("Le dossier du dépôt « {} » n’existe plus : {}", repo.name, words::path(&repo.path));
+        let remove =
+            Button::new(("moved-remove", at as usize), "Remove from workspace").quiet().on_click(cx.listener({
+                let repo = repo.id.clone();
+                move |this, _, _, cx| {
+                    let Some(thread) = this.thread(cx) else { return };
+                    let workspace = thread.workspace.clone();
+                    cx.command(Command::RemoveRepo { workspace, repo: repo.clone() });
+                }
+            }));
+        let detail = format!("Folder of repo “{}” is gone: {}", repo.name, words::path(&repo.path));
         let note = format!(
-            "Le message repart dès que le dépôt a son dossier. {} et le maintainer suivent.",
-            if threads > 1 { format!("Ses {threads} fils") } else { "Son fil".into() }
+            "Message resends once the repo has a folder. {} and the maintainer move too.",
+            if threads > 1 { format!("Its {threads} threads") } else { "Its thread".into() }
         );
-        let mut card = StepCard::new(("moved", at as usize), Icon::Warning, Tone::Bad, "Le message n’est pas parti")
+        let mut card = StepCard::new(("moved", at as usize), Icon::Warning, Tone::Bad, "Message not sent")
             .detail(detail)
             .actions([choose, remove])
             .note(note);

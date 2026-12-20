@@ -19,14 +19,14 @@ pub fn tone(kind: MessageKind) -> Tone {
 
 pub fn state(message: &ReviewMessage) -> &'static str {
     match &message.state {
-        MessageState::Draft if message.aside => "hors objectif",
-        MessageState::Draft => "à relire",
-        MessageState::Held { .. } => "part dans quelques secondes",
-        MessageState::Sending => "envoi en cours",
-        MessageState::Sent { .. } => "envoyé",
-        MessageState::Discarded => "ignoré",
-        MessageState::Lost => "ligne disparue",
-        MessageState::Failed { .. } => "envoi échoué",
+        MessageState::Draft if message.aside => "out of scope",
+        MessageState::Draft => "to review",
+        MessageState::Held { .. } => "sends in a few seconds",
+        MessageState::Sending => "sending…",
+        MessageState::Sent { .. } => "sent",
+        MessageState::Discarded => "ignored",
+        MessageState::Lost => "line gone",
+        MessageState::Failed { .. } => "send failed",
     }
 }
 
@@ -39,10 +39,10 @@ impl ThreadView {
         let objectives: Vec<Objective> = replica.objectives_of(pull).into_iter().cloned().collect();
         let ready = messages.iter().filter(|m| m.state == MessageState::Draft && !m.aside).count();
         let detail = words::join([
-            words::count(objectives.len(), "objectif"),
-            if ready > 0 { format!("{} à relire", words::count(ready, "message")) } else { String::new() },
+            words::count(objectives.len(), "objective"),
+            if ready > 0 { format!("{} to review", words::count(ready, "message")) } else { String::new() },
         ]);
-        let title = format!("Review de la PR #{}, jointe", found.number);
+        let title = format!("Review of PR #{}, joined", found.number);
         let opened = self.joined_open;
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.joined_open = !this.joined_open;
@@ -68,7 +68,7 @@ impl ThreadView {
             )
             .when(opened, |el| {
                 el.children(objectives.into_iter().map(|objective| {
-                    let answer = objective.answer.map_or("Pas encore de réponse".to_string(), |answer| answer.text);
+                    let answer = objective.answer.map_or("No answer yet".to_string(), |answer| answer.text);
                     div()
                         .col()
                         .gap(px(2.))
@@ -96,10 +96,10 @@ impl ThreadView {
         let messages: Vec<ReviewMessage> = cx.replica().messages_of(pull).into_iter().cloned().collect();
         let ready = messages.iter().filter(|m| m.state == MessageState::Draft && !m.aside).count();
         let after = match ready {
-            0 => "Il ne reste aucun message à relire.".to_string(),
-            1 => "Un message est prêt. Relis-le à droite, puis envoie-le.".into(),
+            0 => "No messages left to review.".to_string(),
+            1 => "1 message ready. Review it on the right, then send.".into(),
             count => {
-                format!("{count} messages sont prêts. Relis-les à droite, puis envoie-les un par un ou tous ensemble.")
+                format!("{count} messages ready. Review on the right, then send one or all.")
             }
         };
         let rows = messages.into_iter().enumerate().map(|(index, message)| {

@@ -74,7 +74,7 @@ impl RenderOnce for ChangedFile {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = *cx.colors();
         let chevron = if self.open { Icon::ChevronDown } else { Icon::ChevronRight };
-        let name = format!("{}, {}", self.name, if self.open { "ouvert" } else { "fermé" });
+        let name = format!("{}, {}", self.name, if self.open { "open" } else { "closed" });
         div()
             .id(self.id)
             .test_support()

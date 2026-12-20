@@ -87,7 +87,7 @@ impl TerminalPanel {
     pub fn plus(&self, cx: &mut Context<Self>) -> Option<Button> {
         self.repo.as_ref()?;
         let add = cx.listener(|this, _: &ClickEvent, window, cx| this.add(window, cx));
-        Some(Button::icon("new-terminal", Icon::Plus, "Nouveau terminal").small().on_click(add))
+        Some(Button::icon("new-terminal", Icon::Plus, "New terminal").small().on_click(add))
     }
 
     fn relaunch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -106,9 +106,9 @@ impl TerminalPanel {
         let code = cx.live().terminals.get(id)?.ended?;
         let c = *cx.colors();
         let (tone, text) = match code {
-            Some(0) => (Tone::Good, "Le shell est fermé".to_string()),
-            Some(code) => (Tone::Bad, format!("Le shell est fermé avec le code {code}")),
-            None => (Tone::Bad, "Le shell s’est arrêté".to_string()),
+            Some(0) => (Tone::Good, "Shell exited".to_string()),
+            Some(code) => (Tone::Bad, format!("Shell exited with code {code}")),
+            None => (Tone::Bad, "Shell stopped".to_string()),
         };
         let relaunch = cx.listener(|this, _: &ClickEvent, window, cx| this.relaunch(window, cx));
         Some(
@@ -123,7 +123,7 @@ impl TerminalPanel {
                 .border_color(c.line)
                 .child(Dot::new(tone))
                 .child(div().fill().truncate().text_color(c.text_soft).child(text))
-                .child(Button::new("relaunch", "Relancer").small().key("Entrée").on_click(relaunch))
+                .child(Button::new("relaunch", "Restart").small().key("Enter").on_click(relaunch))
                 .into_any_element(),
         )
     }
@@ -168,7 +168,7 @@ impl TerminalPanel {
                     .end(
                         div()
                             .when(!selected, |el| el.invisible().group_hover("shell", |s| s.visible()))
-                            .child(Button::icon(("close-shell", index), Icon::Close, "Fermer").small().on_click(close)),
+                            .child(Button::icon(("close-shell", index), Icon::Close, "Close").small().on_click(close)),
                     )
                     .on_click(pick),
             )
@@ -197,7 +197,7 @@ impl PanelTab for TerminalPanel {
             return Vec::new();
         }
         let add = cx.listener(|this, _: &ClickEvent, window, cx| this.add(window, cx));
-        vec![Button::new("new-terminal", "Nouveau terminal").small().on_click(add).into_any_element()]
+        vec![Button::new("new-terminal", "New terminal").small().on_click(add).into_any_element()]
     }
 }
 
@@ -211,15 +211,13 @@ impl Render for TerminalPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.open {
             Some((_, view, _)) => div().flex_1().min_h_0().child(view.clone()).into_any_element(),
-            None if self.repo.is_none() => Empty::new(
-                Icon::Terminal,
-                "Aucun repo dans ce fil",
-                "Un terminal s’ouvre dans le dossier d’un repo. Ajoute un repo à ce fil.",
-            )
-            .into_any_element(),
-            None => Empty::new(Icon::Terminal, "Aucun terminal ouvert", "")
+            None if self.repo.is_none() => {
+                Empty::new(Icon::Terminal, "No repo in this thread", "A terminal opens in a repo folder. Add a repo.")
+                    .into_any_element()
+            }
+            None => Empty::new(Icon::Terminal, "No terminal open", "")
                 .child(
-                    Button::new("first-terminal", "Ouvrir un terminal")
+                    Button::new("first-terminal", "Open terminal")
                         .before(Icon::Plus)
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.add(window, cx))),
                 )

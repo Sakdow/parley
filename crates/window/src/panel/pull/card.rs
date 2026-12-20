@@ -21,8 +21,8 @@ const KINDS: [MessageKind; 5] =
 /// The label that the forge shows before the message.
 pub fn kind_label(kind: MessageKind) -> &'static str {
     match kind {
-        MessageKind::Blocking => "issue (bloquant)",
-        MessageKind::Issue => "issue (non bloquant)",
+        MessageKind::Blocking => "issue (blocking)",
+        MessageKind::Issue => "issue (non-blocking)",
         MessageKind::Question => "question",
         MessageKind::Suggestion => "suggestion",
         MessageKind::Nitpick => "nitpick",
@@ -47,7 +47,7 @@ pub fn kind_button(id: SharedString, kind: MessageKind, cx: &App) -> Stateful<Di
     div()
         .id(id)
         .role(Role::Button)
-        .aria_label(format!("Genre : {}", kind_label(kind)))
+        .aria_label(format!("Kind: {}", kind_label(kind)))
         .tab_index(0)
         .row()
         .flex_none()
@@ -88,7 +88,7 @@ impl Card {
     pub fn new(id: MessageId, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let text = cx.replica().messages.get(&id).map(|message| message.text.clone()).unwrap_or_default();
         cx.new(|cx| {
-            let text = LiveText::new("Texte du message", &text, "Écrire le message", window, cx);
+            let text = LiveText::new("Message text", &text, "Write message", window, cx);
             Self {
                 _text: cx.subscribe(&text, |this: &mut Self, _, Save(text), cx| {
                     cx.command(Command::EditMessage { message: this.id.clone(), text: Some(text.clone()), kind: None });
@@ -221,9 +221,9 @@ impl Card {
             .child(div().fill().truncate().type_small().text_color(c.text_faint).child(message.title.clone()))
             .when(is_changed, |el| {
                 el.child(
-                    Button::new(self.id("reset"), "Modifié")
+                    Button::new(self.id("reset"), "Edited")
                         .before(Icon::Restore)
-                        .tip("Remettre le texte de Claude")
+                        .tip("Restore Claude’s text")
                         .quiet()
                         .small()
                         .on_click(reset),
@@ -234,7 +234,7 @@ impl Card {
     fn proof(&self, proof: &Proof, cx: &mut Context<Self>) -> Div {
         let c = *cx.colors();
         let file = words::file_name(&proof.path);
-        let label = format!("Preuve : {file}, ligne {}", proof.line);
+        let label = format!("Proof: {file}, line {}", proof.line);
         let target = self.message(cx).and_then(|message| proof_target(proof, &message.pull, cx));
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.proof = !this.proof;
@@ -289,12 +289,12 @@ impl Card {
                 el.child(match target {
                     Some(target) => quote
                         .role(Role::Link)
-                        .aria_label(format!("Ouvrir {repo}{} à la ligne {}", proof.path, proof.line))
+                        .aria_label(format!("Open {repo}{} at line {}", proof.path, proof.line))
                         .tab_index(0)
                         .cursor_pointer()
                         .hover(move |s| s.text_color(c.text))
                         .focus_visible(move |s| s.border_color(c.link))
-                        .tooltip(tip(format!("Ouvrir {repo}{}", proof.path)))
+                        .tooltip(tip(format!("Open {repo}{}", proof.path)))
                         .on_click(crate::go::go(target)),
                     None => quote,
                 })
@@ -311,55 +311,54 @@ impl Card {
         });
         let menu = (self.open == Some(Open::Fix)).then(|| {
             let (id, close) = (self.id.clone(), cx.weak_entity());
-            let menu =
-                join::threads_menu(self.id("fix-in"), "Corriger dans", &message.pull, cx, move |picked, window, cx| {
-                    Self::close(close.clone())(window, cx);
-                    let (target, thread) = match picked {
-                        join::Picked::Thread(thread) => (FixTarget::Thread { thread: thread.clone() }, thread),
-                        join::Picked::New(workspace) => {
-                            let thread = ThreadId::new();
-                            (FixTarget::New { workspace, thread: thread.clone() }, thread)
-                        }
-                    };
-                    let answer = cx.command_result(Command::Fix { message: id.clone(), thread: target });
-                    join::follow(answer, thread, window, cx);
-                });
+            let menu = join::threads_menu(self.id("fix-in"), "Fix in", &message.pull, cx, move |picked, window, cx| {
+                Self::close(close.clone())(window, cx);
+                let (target, thread) = match picked {
+                    join::Picked::Thread(thread) => (FixTarget::Thread { thread: thread.clone() }, thread),
+                    join::Picked::New(workspace) => {
+                        let thread = ThreadId::new();
+                        (FixTarget::New { workspace, thread: thread.clone() }, thread)
+                    }
+                };
+                let answer = cx.command_result(Command::Fix { message: id.clone(), thread: target });
+                join::follow(answer, thread, window, cx);
+            });
             floating(Place::AboveRight, menu, Self::close(cx.weak_entity()))
         });
         div()
             .row()
             .gap(px(4.))
             .child(
-                Button::new(self.id("send"), if failed { "Réessayer" } else { "Envoyer" })
+                Button::new(self.id("send"), if failed { "Retry" } else { "Send" })
                     .small()
                     .disabled(is_empty)
-                    .tip(format!("Envoyer ce message seul  {}", keys::fixed("secondary-enter", cx)))
+                    .tip(format!("Send this one only  {}", keys::fixed("secondary-enter", cx)))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.send(cx))),
             )
             .child(
-                Button::new(self.id("discard"), if is_mine { "Supprimer" } else { "Ignorer" })
+                Button::new(self.id("discard"), if is_mine { "Delete" } else { "Ignore" })
                     .quiet()
                     .small()
                     .on_click(discard),
             )
             .child(div().flex_1())
             .child(
-                Button::new(self.id("shorten"), "Plus court")
+                Button::new(self.id("shorten"), "Shorten")
                     .quiet()
                     .small()
                     .busy(self.shortens.is_some())
-                    .tip("Claude garde l’idée et enlève le reste")
+                    .tip("Claude keeps the point, cuts the rest")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.shorten(cx))),
             )
             .child(
                 div()
                     .relative()
                     .child(
-                        Button::new(self.id("fix"), "Corriger")
+                        Button::new(self.id("fix"), "Fix")
                             .quiet()
                             .small()
                             .selected(self.open == Some(Open::Fix))
-                            .tip("Claude corrige le code dans un fil")
+                            .tip("Claude fixes the code in a thread")
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.fix(window, cx))),
                     )
                     .children(menu),
@@ -398,7 +397,7 @@ impl Card {
                     .type_small()
                     .text_color(c.signal_text)
                     .child(icon(Icon::Warning).size(px(13.)).mt(px(2.)).flex_none())
-                    .child(div().min_w_0().child(format!("Envoi échoué. {reason}")))
+                    .child(div().min_w_0().child(format!("Send failed. {reason}")))
             }))
             .child(self.actions(message, cx).px(px(6.)).pb(px(6.)))
     }
@@ -414,18 +413,18 @@ impl Card {
         };
         let action = match &message.state {
             MessageState::Draft => {
-                Some(button("Ajouter", Some("Il part avec les autres messages"), Command::Include { message: id }))
+                Some(button("Add", Some("Sent with the other messages"), Command::Include { message: id }))
             }
             MessageState::Held { .. } => {
-                Some(button("Annuler", None, Command::CancelSend { pull: message.pull.clone() }))
+                Some(button("Cancel", None, Command::CancelSend { pull: message.pull.clone() }))
             }
             MessageState::Sent { .. } => Some(button(
-                "Reprendre",
-                Some("Supprime cette review sur Gitea. Ses messages redeviennent des brouillons."),
+                "Take back",
+                Some("Deletes this review on Gitea. Its messages become drafts again."),
                 Command::TakeBack { message: id },
             )),
-            MessageState::Discarded => Some(button("Reprendre", None, Command::Recover { message: id })),
-            MessageState::Lost => Some(button("Ignorer", None, Command::Discard { message: id })),
+            MessageState::Discarded => Some(button("Restore", None, Command::Recover { message: id })),
+            MessageState::Lost => Some(button("Ignore", None, Command::Discard { message: id })),
             MessageState::Sending | MessageState::Failed { .. } => None,
         };
         let is_lost = message.state == MessageState::Lost;
@@ -469,7 +468,7 @@ impl Card {
                         .px(px(12.))
                         .pb(px(10.))
                         .when(is_lost, |el| {
-                            let place = format!("{}, ligne {}", message.anchor.path, message.anchor.line);
+                            let place = format!("{}, line {}", message.anchor.path, message.anchor.line);
                             el.child(div().type_small().text_color(c.text_faint).child(place)).child(
                                 div()
                                     .type_code()

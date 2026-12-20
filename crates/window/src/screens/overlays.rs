@@ -1,4 +1,4 @@
-//! The states of the palette, of « Ce que Claude sait » and of « Livrer ».
+//! The states of the palette, of “Claude’s context” and of “Ship”.
 
 use super::{Page, Screen, settings_of};
 use crate::go::{Open, Overlay, PaletteMode};

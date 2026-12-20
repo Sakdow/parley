@@ -36,9 +36,9 @@ pub fn names(items: &[&SetupItem]) -> String {
         match &item.need {
             Need::Claude => names.push("Claude Code".into()),
             Need::Git => names.push("Git".into()),
-            Need::Workspace => names.push("un espace de travail".into()),
-            Need::Identity => names.push("ton nom pour les commits".into()),
-            Need::Forge => names.push("la forge".into()),
+            Need::Workspace => names.push("a workspace".into()),
+            Need::Identity => names.push("your name for commits".into()),
+            Need::Forge => names.push("the forge".into()),
             Need::Language { language, .. } => {
                 languages.insert(language.clone());
             }
@@ -46,8 +46,8 @@ pub fn names(items: &[&SetupItem]) -> String {
     }
     match languages.len() {
         0 => {}
-        1 => names.push(format!("le programme pour {}", words::and(languages))),
-        _ => names.push(format!("les programmes pour {}", words::and(languages))),
+        1 => names.push(format!("the {} server", words::and(languages))),
+        _ => names.push(format!("the {} servers", words::and(languages))),
     }
     words::and(names)
 }
@@ -76,16 +76,14 @@ pub fn seen(cx: &mut App) {
 /// The title of the line of a need, and what works with it.
 fn title(need: &Need, replica: &Replica) -> (String, &'static str) {
     match need {
-        Need::Claude => ("Claude Code".into(), "Sans lui, aucun fil ne part."),
-        Need::Git => ("Git".into(), "Sans lui, pas de repo, pas de changements ni de livraison."),
-        Need::Workspace => ("Un espace de travail".into(), "Il réunit les repos où Claude travaille."),
-        Need::Identity => {
-            ("Ton nom et ton email pour les commits".into(), "Sans eux, « Livrer » ne fait pas le commit.")
-        }
-        Need::Forge => ("La forge".into(), "Sans elle, pas de review, de PR ni de suivi de la CI."),
+        Need::Claude => ("Claude Code".into(), "No threads without it."),
+        Need::Git => ("Git".into(), "No repos, changes or shipping without it."),
+        Need::Workspace => ("A workspace".into(), "Groups the repos Claude works in."),
+        Need::Identity => ("Your name and email for commits".into(), "“Ship” can’t commit without them."),
+        Need::Forge => ("The forge".into(), "No reviews, PRs or CI without it."),
         Need::Language { language, repo } => {
             let repo = replica.repos.get(repo).map(|repo| format!(" · {}", repo.name)).unwrap_or_default();
-            (format!("{language}{repo}"), "Sans lui, pas de définitions ni d’erreurs dans le code.")
+            (format!("{language}{repo}"), "No definitions or code errors without it.")
         }
     }
 }
@@ -107,8 +105,8 @@ impl SetupPage {
         cx.new(|cx| {
             let client = cx.client();
             Self {
-                name: cx.new(|cx| InputState::new(window, cx).placeholder("Prénom Nom")),
-                email: cx.new(|cx| InputState::new(window, cx).placeholder("toi@example.com")),
+                name: cx.new(|cx| InputState::new(window, cx).placeholder("First Last")),
+                email: cx.new(|cx| InputState::new(window, cx).placeholder("you@example.com")),
                 saving: None,
                 refused: false,
                 checking: None,
@@ -157,13 +155,13 @@ impl SetupPage {
         let replica = cx.replica();
         let (missing, asked) = (not_ready(replica), to_ask(replica).len());
         let status = match (missing, asked) {
-            (0, _) => "Tout est prêt.".to_string(),
-            (_, 0) => format!("{} mis de côté. Le reste est prêt.", words::count(missing, "point")),
-            (_, asked) if asked == missing => format!("{} à régler.", words::count(missing, "point")),
-            (_, asked) => format!("{} à régler, {} de côté.", words::count(asked, "point"), missing - asked),
+            (0, _) => "All ready.".to_string(),
+            (_, 0) => format!("{} deferred. The rest is ready.", words::count(missing, "item")),
+            (_, asked) if asked == missing => format!("{} to set up.", words::count(missing, "item")),
+            (_, asked) => format!("{} to set up, {} deferred.", words::count(asked, "item"), missing - asked),
         };
         let check = cx.listener(|this, _: &ClickEvent, _, cx| this.check(cx));
-        let again = Button::new("setup-check", "Vérifier à nouveau")
+        let again = Button::new("setup-check", "Check again")
             .quiet()
             .before(Icon::Refresh)
             .busy(self.checking.is_some())
@@ -173,10 +171,10 @@ impl SetupPage {
             .col()
             .gap(px(4.))
             .pt(px(28.))
-            .child(div().row().justify_between().child(div().type_page().child("Mise en route")).child(again))
-            .child(div().text_color(c.text_soft).child(
-                "Ce que l’app utilise sur cet ordinateur. Seul le requis bloque, le reste ajoute des fonctions.",
-            ))
+            .child(div().row().justify_between().child(div().type_page().child("Setup")).child(again))
+            .child(
+                div().text_color(c.text_soft).child("What the app uses on this computer. Only required items block."),
+            )
             .child(
                 div()
                     .id("setup-status")
@@ -207,7 +205,7 @@ impl SetupPage {
         if !item.is_ready() {
             if !item.need.is_required() && !later {
                 let put_off = move |_: &ClickEvent, _: &mut Window, cx: &mut App| put_off(key.clone(), cx);
-                actions = actions.child(Button::new(("setup-later", index), "Plus tard").quiet().on_click(put_off));
+                actions = actions.child(Button::new(("setup-later", index), "Later").quiet().on_click(put_off));
             }
             let (action, more) = self.fix(item, index, cx);
             actions = actions.children(action);
@@ -239,29 +237,27 @@ impl SetupPage {
         };
         let ready = match &item.need {
             Need::Claude | Need::Git => format!("Version {found}"),
-            Need::Workspace => format!("{} avec des repos", words::count(found.parse().unwrap_or(1), "espace")),
+            Need::Workspace => format!("{} with repos", words::count(found.parse().unwrap_or(1), "workspace")),
             Need::Identity => match found.rsplit_once(" <") {
                 Some((name, email)) => format!("{name} · {}", email.trim_end_matches('>')),
                 None => found.to_string(),
             },
-            Need::Forge if found.starts_with("http") => format!("{found} ne répond pas pour l’instant"),
-            Need::Forge => format!("Connecté en tant que {found}"),
-            Need::Language { .. } => "Définitions, survol et erreurs dans le code.".into(),
+            Need::Forge if found.starts_with("http") => format!("{found} not responding"),
+            Need::Forge => format!("Signed in as {found}"),
+            Need::Language { .. } => "Definitions, hover and code errors.".into(),
         };
         let wrong = match (&item.need, &item.state) {
             (_, SetupState::Ready { .. }) => return ready,
             (Need::Claude, _) => health::need(&replica.claude).map(|need| need.title).unwrap_or_default(),
-            (Need::Forge, SetupState::Broken { .. }) => {
-                "La forge répond par une erreur. Vérifie l’adresse et le jeton.".into()
-            }
-            (Need::Forge, _) if replica.settings.forge.url.is_some() => "Il manque le jeton.".into(),
-            (Need::Language { .. }, SetupState::Installable { tool, .. }) => format!("{tool} n’est pas installé."),
-            (Need::Workspace, _) => "Aucun espace n’a de repo.".into(),
-            (Need::Identity, _) => "Git ne connaît pas ton nom.".into(),
-            (_, SetupState::Broken { .. }) => "Ne marche pas.".into(),
-            _ => "Introuvable.".into(),
+            (Need::Forge, SetupState::Broken { .. }) => "Forge returns an error. Check the URL and token.".into(),
+            (Need::Forge, _) if replica.settings.forge.url.is_some() => "Token missing.".into(),
+            (Need::Language { .. }, SetupState::Installable { tool, .. }) => format!("{tool} not installed."),
+            (Need::Workspace, _) => "No workspace has a repo.".into(),
+            (Need::Identity, _) => "Git doesn’t know your name.".into(),
+            (_, SetupState::Broken { .. }) => "Not working.".into(),
+            _ => "Not found.".into(),
         };
-        let wrong = if later { format!("Mis de côté. {wrong}") } else { wrong };
+        let wrong = if later { format!("Deferred. {wrong}") } else { wrong };
         format!("{wrong} {effect}").trim().to_string()
     }
 
@@ -274,20 +270,20 @@ impl SetupPage {
                 (None, vec![actions.into_any_element()])
             }
             (Need::Workspace, _) => {
-                let create = Button::new("setup-workspace", "Créer un espace").primary();
+                let create = Button::new("setup-workspace", "Create workspace").primary();
                 (Some(create.on_click(go::go(Target::Workspace(None)))), Vec::new())
             }
             (Need::Forge, _) => {
-                let open = Button::new("setup-forge", "Régler la forge");
+                let open = Button::new("setup-forge", "Set up forge");
                 (Some(open.on_click(go::go(Target::Settings(Section::Reviews)))), Vec::new())
             }
             (Need::Identity, _) => (None, vec![self.identity_form(cx).into_any_element()]),
             (Need::Language { language, repo }, SetupState::Installable { command, megabytes, private: true, .. }) => {
                 let install = Command::InstallLanguage { repo: repo.clone(), language: language.clone() };
-                let label = format!("Installer ({megabytes} Mo)");
+                let label = format!("Install ({megabytes} MB)");
                 let id = ("setup-install", index);
                 let button = Button::new(id, label).on_click(move |_, _, cx| cx.command(install.clone()));
-                let note = format!("L’app lance {command} dans son propre dossier.");
+                let note = format!("Runs {command} in the app’s own folder.");
                 let note = div().type_small().text_color(cx.colors().text_faint).child(note);
                 (Some(button), vec![note.into_any_element()])
             }
@@ -301,14 +297,14 @@ impl SetupPage {
 
     fn again(&self, index: usize, cx: &mut Context<Self>) -> Button {
         let check = cx.listener(|this, _: &ClickEvent, _, cx| this.check(cx));
-        Button::new(("setup-again", index), "Vérifier").busy(self.checking.is_some()).on_click(check)
+        Button::new(("setup-again", index), "Check").busy(self.checking.is_some()).on_click(check)
     }
 
     fn identity_form(&self, cx: &mut Context<Self>) -> Div {
         let save = cx.listener(|this, _: &ClickEvent, _, cx| this.save_identity(cx));
-        let button = Button::new("identity-save", "Enregistrer").primary().busy(self.saving.is_some()).on_click(save);
+        let button = Button::new("identity-save", "Save").primary().busy(self.saving.is_some()).on_click(save);
         let refused = self.refused.then(|| {
-            let text = "Écris un nom et un email complet, par exemple prenom@example.com.";
+            let text = "Enter a name and a full email, like name@example.com.";
             div().id("identity-refused").test_support().type_small().text_color(cx.colors().signal_text).child(text)
         });
         div()
@@ -320,7 +316,7 @@ impl SetupPage {
                     .flex_wrap()
                     .items_end()
                     .gap(px(8.))
-                    .child(div().id("identity-name").test_support().w(px(200.)).child(Field::new(&self.name, "Nom")))
+                    .child(div().id("identity-name").test_support().w(px(200.)).child(Field::new(&self.name, "Name")))
                     .child(
                         div().id("identity-email").test_support().w(px(240.)).child(Field::new(&self.email, "Email")),
                     )
@@ -331,7 +327,7 @@ impl SetupPage {
                 div()
                     .type_small()
                     .text_color(cx.colors().text_faint)
-                    .child("Git les garde pour tous tes repos. Un repo qui a les siens les garde."),
+                    .child("Git uses them for all repos. A repo with its own keeps them."),
             )
     }
 
@@ -368,12 +364,12 @@ impl Focusable for SetupPage {
 impl Render for SetupPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let looking = cx.replica().setup.is_empty();
-        let required = self.group("Requis", true, cx);
-        let more = self.group("Pour aller plus loin", false, cx);
-        let wait = looking.then(|| div().pt(px(24.)).text_color(cx.colors().text_faint).child("L’app regarde…"));
+        let required = self.group("Required", true, cx);
+        let more = self.group("Optional", false, cx);
+        let wait = looking.then(|| div().pt(px(24.)).text_color(cx.colors().text_faint).child("Checking…"));
         let ready = cx.replica().setup.iter().filter(|item| item.need.is_required()).all(SetupItem::is_ready);
         let start = (!looking && ready).then(|| {
-            let start = Button::new("setup-start", "Nouveau fil").on_click(go::run(NewThread));
+            let start = Button::new("setup-start", "New thread").on_click(go::run(NewThread));
             div()
                 .row()
                 .justify_between()
@@ -382,7 +378,7 @@ impl Render for SetupPage {
                 .pt(px(16.))
                 .border_t_1()
                 .border_color(cx.colors().line)
-                .child(div().text_color(cx.colors().text_soft).child("Le requis est prêt. Claude peut travailler."))
+                .child(div().text_color(cx.colors().text_soft).child("Required items ready. Claude can work."))
                 .child(start)
         });
         div().id("setup-page").track_focus(&self.focus).size_full().overflow_y_scroll().child(

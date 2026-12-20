@@ -49,12 +49,12 @@ impl Render for Overview {
         let _span = tracing::debug_span!("render.overview").entered();
         let page = div().id("overview").test_support().track_focus(&self.focus).size_full().overflow_y_scroll();
         let Some(pull) = cx.replica().pulls.get(&self.pull).cloned() else { return page };
-        let launch = Button::new("start-review", "Lancer une review")
+        let launch = Button::new("start-review", "Start review")
             .primary()
             .key(keys::of::<LaunchReview>(cx))
-            .tip("Tu choisis un objectif. Claude relit la PR pour y répondre, puis te propose des messages.")
+            .tip("Pick a goal. Claude reviews the PR against it and drafts messages.")
             .on_click(go::open(Overlay::Launch(self.pull.clone())));
-        let diff = Button::new("see-diff", "Voir le diff")
+        let diff = Button::new("see-diff", "View diff")
             .before(Icon::Changes)
             .key(keys::of::<TogglePanel>(cx))
             .on_click(go::go(Target::Pull { pull: self.pull.clone(), path: None, line: None }));

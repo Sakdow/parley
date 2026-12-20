@@ -186,12 +186,12 @@ impl Shell {
                 None => Default::default(),
             },
             Page::Reviews => ("Reviews".into(), String::new()),
-            Page::New => ("Nouveau fil".into(), String::new()),
-            Page::Settings(_) => ("Réglages".into(), String::new()),
-            Page::Faults => ("Erreurs de l’app".into(), String::new()),
-            Page::Setup => ("Mise en route".into(), String::new()),
-            Page::Files => ("Fichiers".into(), String::new()),
-            Page::Welcome => ("Nouvel espace de travail".into(), String::new()),
+            Page::New => ("New thread".into(), String::new()),
+            Page::Settings(_) => ("Settings".into(), String::new()),
+            Page::Faults => ("App errors".into(), String::new()),
+            Page::Setup => ("Setup".into(), String::new()),
+            Page::Files => ("Files".into(), String::new()),
+            Page::Welcome => ("New workspace".into(), String::new()),
         }
     }
 
@@ -265,6 +265,7 @@ impl Render for Shell {
             })
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(Self::quit))
+            .on_action(cx.listener(Self::restart))
             .on_mouse_move(cx.listener(Self::resize))
             .on_mouse_up(
                 MouseButton::Left,
@@ -311,9 +312,9 @@ impl Render for Shell {
 /// What stays of a folded thread: the button that brings it back, and a mark when Claude works or waits.
 fn rail(status: Option<ThreadStatus>, cx: &App) -> impl IntoElement + use<> {
     let mark = match status {
-        Some(ThreadStatus::Working) => Some((Waves::new().into_any_element(), "Claude travaille")),
-        Some(ThreadStatus::Waiting) => Some((Dot::new(Tone::Signal).into_any_element(), "Une question t’attend")),
-        Some(ThreadStatus::Failed { .. }) => Some((Dot::new(Tone::Bad).into_any_element(), "Le tour a échoué")),
+        Some(ThreadStatus::Working) => Some((Waves::new().into_any_element(), "Claude working")),
+        Some(ThreadStatus::Waiting) => Some((Dot::new(Tone::Signal).into_any_element(), "Question waiting")),
+        Some(ThreadStatus::Failed { .. }) => Some((Dot::new(Tone::Bad).into_any_element(), "Turn failed")),
         _ => None,
     };
     div()
@@ -332,7 +333,7 @@ fn rail(status: Option<ThreadStatus>, cx: &App) -> impl IntoElement + use<> {
 /// The band of the button that folds the thread. It has the height of the tabs of the panel, and the button keeps
 /// its place when the thread folds.
 fn fold_bar(folded: bool, cx: &App) -> Div {
-    let name = if folded { "Montrer le fil" } else { "Replier le fil" };
+    let name = if folded { "Show thread" } else { "Collapse thread" };
     let button = Button::icon("toggle-thread", Icon::Message, name)
         .key(keys::of::<ToggleThread>(cx))
         .on_click(run(ToggleThread));

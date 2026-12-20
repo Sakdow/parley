@@ -87,7 +87,7 @@ impl RenderOnce for Tabs {
                         .id(ElementId::NamedInteger(format!("{}-close", self.id).into(), index as u64))
                         .test_support()
                         .role(gpui_kit::accesskit::Role::Button)
-                        .aria_label(format!("Fermer l’onglet {}", tab.label))
+                        .aria_label(format!("Close tab {}", tab.label))
                         .flex()
                         .items_center()
                         .justify_center()

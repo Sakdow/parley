@@ -26,57 +26,54 @@ impl ThreadView {
                 div()
                     .child(
                         Banner::new(key, permission_text(tool, *verb, target, cx))
-                            .child(button("deny", "Refuser").quiet().on_click(answer(Answer::Deny { reason: None })))
+                            .child(button("deny", "Decline").quiet().on_click(answer(Answer::Deny { reason: None })))
                             .when(always, |banner| {
-                                banner.child(
-                                    button("always", "Toujours").on_click(answer(Answer::Allow { always: true })),
-                                )
+                                banner
+                                    .child(button("always", "Always").on_click(answer(Answer::Allow { always: true })))
                             })
                             .child(
-                                button("allow", "Autoriser")
+                                button("allow", "Allow")
                                     .primary()
-                                    .key("Entrée")
+                                    .key("Enter")
                                     .on_click(answer(Answer::Allow { always: false })),
                             ),
                     )
                     .into_any_element()
             }
             DecisionKind::Question { text, choices, many } => self.question(decision, text, choices, *many, cx),
-            DecisionKind::Rule(rule) => Banner::new(key, sentence("Règle proposée pour", &rule.folder, ""))
-                .child(button("deny", "Refuser").quiet().on_click(answer(Answer::Dismiss)))
-                .child(button("read", "Lire la règle").on_click(go::open(Overlay::Rule(decision.id.clone()))))
+            DecisionKind::Rule(rule) => Banner::new(key, sentence("Proposed rule for", &rule.folder, ""))
+                .child(button("deny", "Decline").quiet().on_click(answer(Answer::Dismiss)))
+                .child(button("read", "Read rule").on_click(go::open(Overlay::Rule(decision.id.clone()))))
                 .into_any_element(),
             DecisionKind::Stale(line) => {
-                let place = format!("{}, ligne {}", line.path, line.line);
-                Banner::new(key, sentence("Une consigne pour Claude semble fausse :", &place, &finding(&line.finding)))
-                    .child(button("deny", "Ignorer").quiet().on_click(answer(Answer::Dismiss)))
-                    .child(button("read", "Corriger").on_click(go::open(Overlay::Rule(decision.id.clone()))))
+                let place = format!("{}, line {}", line.path, line.line);
+                Banner::new(key, sentence("Instruction looks wrong:", &place, &finding(&line.finding)))
+                    .child(button("deny", "Ignore").quiet().on_click(answer(Answer::Dismiss)))
+                    .child(button("read", "Fix").on_click(go::open(Overlay::Rule(decision.id.clone()))))
                     .into_any_element()
             }
             DecisionKind::Conflict { repo, path } => {
                 let target = Target::File { repo: repo.clone(), path: path.clone(), line: None };
-                Banner::new(key, sentence("Claude et toi avez modifié", words::file_name(path), ""))
-                    .child(button("see", "Voir").quiet().on_click(go::go(target)))
-                    .child(button("mine", "Garder le mien").on_click(answer(Answer::Keep { side: Side::Yours })))
-                    .child(
-                        button("his", "Garder celui de Claude").on_click(answer(Answer::Keep { side: Side::Claude })),
-                    )
+                Banner::new(key, sentence("You and Claude both edited", words::file_name(path), ""))
+                    .child(button("see", "View").quiet().on_click(go::go(target)))
+                    .child(button("mine", "Keep mine").on_click(answer(Answer::Keep { side: Side::Yours })))
+                    .child(button("his", "Keep Claude’s").on_click(answer(Answer::Keep { side: Side::Claude })))
                     .into_any_element()
             }
             DecisionKind::MessagesReady { pull, count } => {
-                let text = format!("{} à relire", words::count(*count as usize, "message"));
+                let text = format!("{} to review", words::count(*count as usize, "message"));
                 let target = Target::Pull { pull: pull.clone(), path: None, line: None };
                 let close = answer(Answer::Dismiss);
                 Banner::new(key, text)
-                    .child(button("read", "Relire").on_click(move |event, window, cx| {
+                    .child(button("read", "Review").on_click(move |event, window, cx| {
                         close(event, window, cx);
                         window.dispatch_action(Box::new(go::Go(target.clone())), cx);
                     }))
                     .into_any_element()
             }
             DecisionKind::PullArrived { .. } | DecisionKind::FaultStudied { .. } => {
-                Banner::new(key, "Une nouveauté attend dans la barre de gauche")
-                    .child(button("deny", "Fermer").quiet().on_click(answer(Answer::Dismiss)))
+                Banner::new(key, "New item in the sidebar")
+                    .child(button("deny", "Close").quiet().on_click(answer(Answer::Dismiss)))
                     .into_any_element()
             }
         }
@@ -154,13 +151,11 @@ impl ThreadView {
             cx.command(Command::Decide { decision: id.clone(), answer: Answer::Dismiss });
         });
         let help = match (choices.len(), many) {
-            (0, _) => "Écris ta réponse dans le champ ci-dessous.".to_string(),
+            (0, _) => "Type your answer below.".to_string(),
             (count, false) => {
-                format!("Clique une réponse ou tape 1 à {}. Tu peux aussi écrire la tienne ci-dessous.", count.min(9))
+                format!("Pick an answer or press 1–{}. Or type your own below.", count.min(9))
             }
-            (_, true) => {
-                "Coche une ou plusieurs réponses, puis Répondre. Tu peux aussi écrire la tienne ci-dessous.".to_string()
-            }
+            (_, true) => "Check one or more, then Reply. Or type your own below.".to_string(),
         };
         div()
             .id("question")
@@ -182,12 +177,12 @@ impl ThreadView {
                     .type_small()
                     .text_color(c.signal_text)
                     .child(icon(Icon::Message).size(px(size::ICON_SMALL)))
-                    .child(div().fill().child("Claude te pose une question"))
+                    .child(div().fill().child("Question from Claude"))
                     .child(
-                        Button::new("skip", "Ne pas répondre")
+                        Button::new("skip", "Skip")
                             .small()
                             .quiet()
-                            .tip("Claude continue sans ta réponse")
+                            .tip("Claude goes on without an answer")
                             .on_click(skip),
                     ),
             )
@@ -199,7 +194,7 @@ impl ThreadView {
                 many,
                 |el| {
                     el.child(
-                        Button::new("answer", "Répondre")
+                        Button::new("answer", "Reply")
                             .small()
                             .primary()
                             .disabled(self.picked.is_empty())
@@ -223,11 +218,11 @@ fn sentence(before: &str, name: &str, after: &str) -> Div {
 
 fn permission_text(tool: &str, verb: ToolVerb, target: &str, cx: &App) -> Div {
     let words = match verb {
-        ToolVerb::Run => "Claude veut lancer",
-        ToolVerb::Edit | ToolVerb::Write => "Claude veut modifier",
-        ToolVerb::Read => "Claude veut lire",
-        ToolVerb::Fetch => "Claude veut ouvrir",
-        _ => "Claude veut utiliser",
+        ToolVerb::Run => "Claude wants to run",
+        ToolVerb::Edit | ToolVerb::Write => "Claude wants to edit",
+        ToolVerb::Read => "Claude wants to read",
+        ToolVerb::Fetch => "Claude wants to open",
+        _ => "Claude wants to use",
     };
     let target = if target.is_empty() { tool } else { target };
     div().col().gap(px(4.)).child(words).child(
@@ -243,9 +238,9 @@ fn permission_text(tool: &str, verb: ToolVerb, target: &str, cx: &App) -> Div {
 
 pub fn finding(finding: &Finding) -> String {
     match finding {
-        Finding::MissingFile { name } => format!("le fichier {name} n’existe pas"),
-        Finding::MissingCommand { name } => format!("la commande {name} n’existe pas"),
-        Finding::NeverLoaded { days } => format!("elle n’est jamais lue depuis {days} jours"),
-        Finding::Contradicted { by } => format!("{by} dit le contraire"),
+        Finding::MissingFile { name } => format!("file {name} is missing"),
+        Finding::MissingCommand { name } => format!("command {name} is missing"),
+        Finding::NeverLoaded { days } => format!("unread for {days} days"),
+        Finding::Contradicted { by } => format!("{by} says otherwise"),
     }
 }

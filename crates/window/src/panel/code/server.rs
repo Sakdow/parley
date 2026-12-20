@@ -32,10 +32,10 @@ fn of((repo, path): &Key) -> Option<Server> {
 /// What the server does by itself, for the bar under the code.
 pub fn work(repo: &RepoId, language: &str, cx: &App) -> Option<AnyElement> {
     let (what, detail) = match cx.live().languages.get(&(repo.clone(), language.to_string()))? {
-        LanguageState::Starting => (format!("{language} démarre"), String::new()),
-        LanguageState::Loading { detail, percent: None } => (format!("{language} lit le repo"), detail.clone()),
+        LanguageState::Starting => (format!("{language} starting…"), String::new()),
+        LanguageState::Loading { detail, percent: None } => (format!("{language} indexing…"), detail.clone()),
         LanguageState::Loading { detail, percent: Some(percent) } => {
-            (format!("{language} lit le repo, {percent} %"), detail.clone())
+            (format!("{language} indexing… {percent}%"), detail.clone())
         }
         _ => return None,
     };
@@ -89,7 +89,7 @@ impl CodePanel {
             let _ = this.update(cx, |this, cx| {
                 this.help.asked = None;
                 if matches!(cx.live().languages.get(&server), Some(LanguageState::Missing { .. })) {
-                    this.help.failed = Some((server, format!("{tool} est toujours introuvable")));
+                    this.help.failed = Some((server, format!("{tool} still not found")));
                 }
                 cx.notify();
             });
@@ -120,33 +120,33 @@ impl CodePanel {
         };
         let (mark, title, detail, actions) = match &state {
             LanguageState::Missing { tool, command, megabytes, private: true } => {
-                let install = again("Installer").tip(command.clone());
-                let detail = format!("Pour les définitions, les références et les problèmes. {megabytes} Mo");
-                (Self::mark(Icon::Warning, cx), format!("Il manque {tool}"), detail, vec![install.into_any_element()])
+                let install = again("Install").tip(command.clone());
+                let detail = format!("For definitions, references and problems. {megabytes} MB");
+                (Self::mark(Icon::Warning, cx), format!("{tool} missing"), detail, vec![install.into_any_element()])
             }
             LanguageState::Missing { tool, command, private: false, .. } => {
                 let look = {
                     let (server, tool) = (server.clone(), tool.clone());
                     cx.listener(move |this, _: &ClickEvent, _, cx| this.look_again(server.clone(), tool.clone(), cx))
                 };
-                let copy = CopyButton::new("server-copy", command.clone(), "Copier la commande").label();
-                let look = Button::new("server-look", "Vérifier").small().busy(busy).on_click(look);
+                let copy = CopyButton::new("server-copy", command.clone(), "Copy command").label();
+                let look = Button::new("server-look", "Check again").small().busy(busy).on_click(look);
                 let actions = vec![copy.into_any_element(), look.into_any_element()];
-                (Self::mark(Icon::Warning, cx), format!("Il manque {tool}"), command.clone(), actions)
+                (Self::mark(Icon::Warning, cx), format!("{tool} missing"), command.clone(), actions)
             }
             LanguageState::Installing => {
                 let tool = cx.live().tools.get(&language).cloned();
-                let (tool, megabytes) = tool.unwrap_or_else(|| (format!("du serveur {language}"), 0));
-                let size = if megabytes > 0 { format!("{megabytes} Mo") } else { String::new() };
-                (Waves::new().into_any_element(), format!("Installation de {tool}"), size, Vec::new())
+                let (tool, megabytes) = tool.unwrap_or_else(|| (format!("{language} server"), 0));
+                let size = if megabytes > 0 { format!("{megabytes} MB") } else { String::new() };
+                (Waves::new().into_any_element(), format!("Installing {tool}…"), size, Vec::new())
             }
             LanguageState::Crashed { reason } => {
-                let title = format!("Le serveur {language} s’est arrêté");
-                let restart = again("Relancer").into_any_element();
+                let title = format!("{language} server stopped");
+                let restart = again("Restart").into_any_element();
                 (Dot::new(Tone::Bad).into_any_element(), title, reason.clone(), vec![restart])
             }
             LanguageState::Ready { warning: Some(warning) } => {
-                let title = format!("Le serveur {language} ne lit pas tout");
+                let title = format!("{language} server skips some files");
                 (Self::mark(Icon::Warning, cx), title, warning.clone(), Vec::new())
             }
             LanguageState::Starting
@@ -159,7 +159,7 @@ impl CodePanel {
                 cx.default_global::<Closed>().0.insert(key.clone(), state.clone());
                 cx.notify();
             });
-            Button::icon("server-close", Icon::Close, "Masquer").small().on_click(hide)
+            Button::icon("server-close", Icon::Close, "Hide").small().on_click(hide)
         });
         let c = *cx.colors();
         let is_bad = failed.is_some();

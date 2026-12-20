@@ -17,12 +17,8 @@ pub(super) enum Filter {
     Others,
 }
 
-pub(super) const FILTERS: [(Filter, &str); 4] = [
-    (Filter::All, "Tout"),
-    (Filter::Drafts, "Brouillons"),
-    (Filter::Mine, "Les tiens"),
-    (Filter::Others, "Les autres"),
-];
+pub(super) const FILTERS: [(Filter, &str); 4] =
+    [(Filter::All, "All"), (Filter::Drafts, "Drafts"), (Filter::Mine, "Mine"), (Filter::Others, "Others")];
 
 pub(super) fn talk_key(talk: &Talk) -> Option<SharedString> {
     talk.remarks.first().map(|remark| format!("talk {}", remark.id).into())
@@ -59,9 +55,9 @@ impl Filter {
     /// What the list says when the filter keeps nothing.
     pub(super) fn nothing(self) -> (&'static str, &'static str) {
         match self {
-            Self::All | Self::Drafts => ("Aucun brouillon", "Claude écrit ses brouillons pendant une review."),
-            Self::Mine => ("Tu n’as rien écrit sur cette PR", "Tes commentaires publiés sur Gitea viennent ici."),
-            Self::Others => ("Personne d’autre n’a écrit", "Les commentaires des relecteurs viennent ici."),
+            Self::All | Self::Drafts => ("No drafts", "Claude writes drafts during a review."),
+            Self::Mine => ("No comments from you", "Your Gitea comments appear here."),
+            Self::Others => ("No comments from others", "Reviewer comments appear here."),
         }
     }
 }
@@ -118,7 +114,7 @@ impl PullPanel {
             outside.push(Item::Note(COMPOSER.into()));
         }
         if !outside.is_empty() {
-            items.push(Item::Title("Sur la PR".into()));
+            items.push(Item::Title("On the PR".into()));
             items.extend(outside);
         }
         let order: HashMap<&str, usize> =
@@ -138,7 +134,7 @@ impl PullPanel {
         }
         placed.sort_by_key(|(at, _)| *at);
         if !placed.is_empty() {
-            items.push(Item::Title("Dans le code".into()));
+            items.push(Item::Title("In the code".into()));
             items.extend(placed.into_iter().map(|(_, key)| Item::Excerpt(key)));
         }
         let mut group = |title: &'static str, group: Vec<SharedString>| {
@@ -147,8 +143,8 @@ impl PullPanel {
                 items.extend(group.into_iter().map(Item::Note));
             }
         };
-        group("Hors objectif", drafts.iter().filter(is_aside).map(|message| key_of(message)).collect());
-        group("La ligne a disparu de la PR", drafts.iter().filter(is_lost).map(|message| key_of(message)).collect());
+        group("Outside the goal", drafts.iter().filter(is_aside).map(|message| key_of(message)).collect());
+        group("Line gone from the PR", drafts.iter().filter(is_lost).map(|message| key_of(message)).collect());
         items
     }
 

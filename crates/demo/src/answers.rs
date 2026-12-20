@@ -188,7 +188,7 @@ impl Demo {
             ),
             Query::Sessions { .. } => Reply::Sessions(vec![PastSession {
                 session: "5f0c".into(),
-                title: "Recherche hybride dans les pages".into(),
+                title: "Hybrid search in pages".into(),
                 cwd: "/home/you/dev/pages".into(),
                 at: Timestamp(NOW.0 - 26 * 3_600_000),
                 turns: 12,

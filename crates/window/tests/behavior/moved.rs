@@ -10,7 +10,7 @@ use std::path::PathBuf;
 fn the_folder_with_the_same_history_takes_the_place_of_the_old_one() {
     let mut stage = open("chat-moved");
     assert!(is_there(&mut stage, ("moved-choose", 1usize)), "the card proposes to choose the folder");
-    assert_eq!(label(&mut stage, ("moved-use", 0usize)), "Utiliser ce dossier");
+    assert_eq!(label(&mut stage, ("moved-use", 0usize)), "Use folder");
 
     stage.click(("moved-use", 0usize));
     stage.wait(EFFECT);

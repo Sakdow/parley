@@ -216,8 +216,7 @@ pub fn fill(demo: &mut Demo) {
         match row.stage {
             ReviewStage::Ready => {
                 review.thread = Some("th_review".into());
-                review.general =
-                    "La recherche par mots est utile. Un point bloque : le node lit encore la clé supprimée.".into();
+                review.general = "The word search is useful. One blocker: the node still reads the removed key.".into();
                 review.read = vec!["pages/split.py".into()];
             }
             ReviewStage::Sent => review.sent_at = Some(ago(DAY)),
@@ -249,7 +248,7 @@ pub fn fill(demo: &mut Demo) {
             closed_at: None,
             merged_by: None,
             assignees: vec![if row.mine { "you" } else { "robin" }.into()],
-            milestone: Some("Recherche v2".into()),
+            milestone: Some("Search v2".into()),
             reviewers: reviewers(row.mine),
             checks: Some(checks(row.number == 31)),
             repo: Some(format!("repo_{}", row.repo).into()),
@@ -267,17 +266,17 @@ fn objectives(demo: &mut Demo) {
     let answers = [
         (
             "obj_readers",
-            "Rien ne casse chez ceux qui lisent la table",
-            "Cherche les lecteurs dans tes autres repos",
+            "Nothing breaks for table readers",
+            "Find readers in your other repos",
             Truth::No,
-            "Le node de recherche lit encore une clé que la PR supprime.",
+            "The search node still reads a key that the PR removes.",
         ),
         (
             "obj_doc",
-            "L’architecture suit la doc",
-            "Compare les liens entre modules avec la doc du repo",
+            "The architecture follows the doc",
+            "Compare module links with the repo doc",
             Truth::Unproven,
-            "Un lien nouveau n’est pas dans la doc.",
+            "A new link is not in the doc.",
         ),
     ];
     for (index, (id, title, detail, verdict, text)) in answers.into_iter().enumerate() {
@@ -309,8 +308,8 @@ fn messages(demo: &mut Demo) {
             readers.clone(),
             anchor("pages/store.py", DiffSide::Old, 94, "            \"full_text\": page.text,"),
             MessageKind::Blocking,
-            "Le node lit encore cette clé",
-            "La PR supprime cette clé, et le node de recherche la lit encore. Il prend alors une seule partie à la place de la page. Il faut livrer la correction du node avant cette PR.",
+            "The node still reads this key",
+            "The PR removes this key, and the search node still reads it. It then takes a single part instead of the page. Ship the node fix before this PR.",
             proof(Some("nodes"), "search/operations.ts", 48, "const text = row.metadata.full_text ?? row.text;"),
             false,
         ),
@@ -319,8 +318,8 @@ fn messages(demo: &mut Demo) {
             doc.clone(),
             anchor("pages/store.py", DiffSide::New, 100, "        cur.execute(\"SET LOCAL synchronous_commit = off\")"),
             MessageKind::Issue,
-            "Une coupure de courant perd les dernières pages",
-            "Postgres confirme l’écriture avant qu’elle soit sur le disque. Une coupure perd les dernières pages sans erreur.",
+            "A power cut loses the last pages",
+            "Postgres confirms the write before it is on the disk. A power cut loses the last pages with no error.",
             None,
             false,
         ),
@@ -334,8 +333,8 @@ fn messages(demo: &mut Demo) {
                 "        cur.execute(f\"CREATE INDEX IF NOT EXISTS {table}_tsv ON {table} USING gin (tsv)\")",
             ),
             MessageKind::Suggestion,
-            "L’index se crée à chaque page",
-            "Cette ligne tourne pour chaque page. Elle a sa place dans la création de la table.",
+            "The index is created for each page",
+            "This line runs for each page. It belongs where the table is created.",
             None,
             false,
         ),
@@ -349,8 +348,8 @@ fn messages(demo: &mut Demo) {
                 "    return [Hit(text=rows[key][1][:280], **rows[key][2]) for key in best]",
             ),
             MessageKind::Question,
-            "L’extrait coupe à 280 caractères",
-            "Le node affiche ce texte en entier. Est-ce voulu de le couper ici ?",
+            "The excerpt stops at 280 characters",
+            "The node shows this text in full. Is the cut here on purpose?",
             proof(Some("nodes"), "search/search.ts", 31, "return { json: { content: hit.text } };"),
             false,
         ),
@@ -359,8 +358,8 @@ fn messages(demo: &mut Demo) {
             readers,
             anchor("tests/test_split.py", DiffSide::New, 11, "def test_an_empty_page_has_no_part():"),
             MessageKind::Nitpick,
-            "Il manque une page sans titre",
-            "Une page sans titre est le cas le plus fréquent. Aucun test ne la couvre.",
+            "No test for a page without a title",
+            "A page without a title is the most frequent case. No test covers it.",
             None,
             true,
         ),
@@ -385,11 +384,11 @@ fn messages(demo: &mut Demo) {
 
 pub fn templates() -> Vec<ObjectiveTemplate> {
     [
-        ("own-readers", "Rien ne casse chez ceux qui lisent la table", "Cherche les lecteurs dans tes autres repos", 4),
-        ("truth", "La description dit vrai", "Vérifie chaque affirmation dans le code", 3),
-        ("doc", "L’architecture suit la doc", "Compare les liens entre modules avec la doc du repo", 2),
-        ("tests", "Les tests vérifient l’ajout", "Retire l’ajout et regarde quels tests échouent", 0),
-        ("general", "Relecture générale", "Cherche les bugs, les failles et les cas limites", 0),
+        ("own-readers", "Nothing breaks for table readers", "Find readers in your other repos", 4),
+        ("truth", "The description is accurate", "Check each claim in the code", 3),
+        ("doc", "The architecture follows the doc", "Compare module links with the repo doc", 2),
+        ("tests", "The tests cover the addition", "Remove the addition and see which tests fail", 0),
+        ("general", "General review", "Look for bugs, flaws and edge cases", 0),
     ]
     .map(|(key, title, detail, uses)| ObjectiveTemplate {
         key: key.into(),
@@ -457,7 +456,7 @@ pub fn map() -> ArchMap {
             },
             Point {
                 kind: PointKind::NewLink { from: "pages/query".into(), to: "pages/split".into(), against: true },
-                subject: "La recherche charge le découpage des pages".into(),
+                subject: "The search loads the page splitting".into(),
                 anchor: Some(at(
                     "pages/query.py",
                     DiffSide::New,
@@ -469,7 +468,7 @@ pub fn map() -> ArchMap {
             },
             Point {
                 kind: PointKind::NewLink { from: "pages/query".into(), to: "pages/store".into(), against: false },
-                subject: "La recherche dépend du stockage".into(),
+                subject: "The search depends on the storage".into(),
                 anchor: Some(at(
                     "pages/query.py",
                     DiffSide::New,

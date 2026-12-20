@@ -331,7 +331,7 @@ impl Texts {
         self.open(window, cx);
     }
 
-    /// Puts the original text in the editor. Only « Enregistrer » keeps it, so a wrong click loses nothing.
+    /// Puts the original text in the editor. Only "Save" keeps it, so a wrong click loses nothing.
     fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.prompt().map(|prompt| original(prompt, self.repo())) else { return };
         self.editor.update(cx, |editor, cx| editor.replace(&text, window, cx));

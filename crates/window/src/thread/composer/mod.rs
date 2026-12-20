@@ -18,10 +18,10 @@ const SUGGESTIONS: usize = 8;
 
 /// The models that Claude Code names. An empty choice leaves the decision to its settings.
 pub const MODELS: [(&str, &str); 4] = [
-    ("claude-opus-5-5", "Le plus complet"),
-    ("claude-sonnet-5-5", "Rapide, pour le travail courant"),
-    ("claude-fable-5-2", "Pour les longues tâches. Limite à part"),
-    ("claude-haiku-5-5", "Le plus rapide"),
+    ("claude-opus-5-5", "Most capable"),
+    ("claude-sonnet-5-5", "Fast, for daily work"),
+    ("claude-fable-5-2", "Long tasks. Separate limit"),
+    ("claude-haiku-5-5", "Fastest"),
 ];
 
 pub enum ComposerEvent {
@@ -410,7 +410,7 @@ impl Composer {
     fn model_menu(&self, selected: Option<&str>, effort: Option<Effort>, cx: &mut Context<Self>) -> Menu {
         let mut menu = Menu::new("models").width(300.);
         let choices = MODELS.map(|(id, detail)| (Some(id), words::model(Some(id)), detail));
-        let default = (None, words::model(None), "Celui des réglages de Claude Code");
+        let default = (None, words::model(None), "From Claude Code settings");
         for (id, label, detail) in std::iter::once(default).chain(choices) {
             let this = cx.weak_entity();
             menu = menu
@@ -460,11 +460,11 @@ impl Composer {
 
 fn placeholder(exists: bool, waiting: Waiting) -> &'static str {
     match (exists, waiting) {
-        (false, _) => "Décris ce que tu veux",
-        (true, Waiting::Nothing) => "Demander, / pour un skill, @ pour un fichier",
-        (true, Waiting::Permission) => "Entrée autorise, ou écris à Claude quoi faire",
-        (true, Waiting::Plan) => "Entrée lance le plan, ou écris quoi y changer",
-        (true, Waiting::Question) => "Ta réponse à Claude",
+        (false, _) => "Describe the task",
+        (true, Waiting::Nothing) => "Ask, / for a skill, @ for a file",
+        (true, Waiting::Permission) => "Enter allows, or tell Claude what to do",
+        (true, Waiting::Plan) => "Enter runs the plan, or type changes",
+        (true, Waiting::Question) => "Your answer",
     }
 }
 
@@ -574,13 +574,13 @@ impl Render for Composer {
                     )
                     .child(div().fill())
                     .child(
-                        Button::icon("attach", Icon::Attach, "Joindre un fichier")
+                        Button::icon("attach", Icon::Attach, "Attach file")
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_files(cx))),
                     )
                     .child(if working && is_empty {
-                        Button::round("stop", Icon::Stop, "Arrêter Claude").on_click(stop)
+                        Button::round("stop", Icon::Stop, "Stop Claude").on_click(stop)
                     } else {
-                        Button::round("send", Icon::ArrowUp, "Envoyer").on_click(send)
+                        Button::round("send", Icon::ArrowUp, "Send").on_click(send)
                     }),
             )
             .on_action(cx.listener(|_, _: &AddSelection, _, cx| cx.propagate()))
@@ -595,10 +595,10 @@ pub fn chip(id: impl Into<ElementId>, attachment: &Attachment, remove: Option<Re
     let (glyph, text) = match attachment {
         Attachment::File { path, .. } => (Icon::File, words::file_name(path).to_string()),
         Attachment::Lines { path, from, to, .. } if from == to => {
-            (Icon::File, format!("{}, ligne {from}", words::file_name(path)))
+            (Icon::File, format!("{}, line {from}", words::file_name(path)))
         }
         Attachment::Lines { path, from, to, .. } => {
-            (Icon::File, format!("{}, lignes {from} à {to}", words::file_name(path)))
+            (Icon::File, format!("{}, lines {from}–{to}", words::file_name(path)))
         }
         Attachment::Skill { name } => (Icon::Skill, name.clone()),
         Attachment::Image { path } => {
@@ -624,7 +624,7 @@ pub fn chip(id: impl Into<ElementId>, attachment: &Attachment, remove: Option<Re
                 div()
                     .id("remove")
                     .role(gpui_kit::accesskit::Role::Button)
-                    .aria_label(format!("Retirer {text}"))
+                    .aria_label(format!("Remove {text}"))
                     .tab_index(0)
                     .p(px(3.))
                     .rounded(px(4.))

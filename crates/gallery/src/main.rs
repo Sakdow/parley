@@ -31,11 +31,10 @@ impl Gallery {
             switch: true,
             tab: 1,
             menu: true,
-            field: cx.new(|cx| InputState::new(window, cx).placeholder("Aller à un fichier")),
-            area: cx
-                .new(|cx| TextareaState::new(window, cx).placeholder("Demander, / pour un skill, @ pour un fichier")),
+            field: cx.new(|cx| InputState::new(window, cx).placeholder("Go to file")),
+            area: cx.new(|cx| TextareaState::new(window, cx).placeholder("Ask, / for a skill, @ for a file")),
             queued: cx.new(|cx| {
-                TextareaState::new(window, cx).default_value("Fais pareil pour les réponses de Claude, en markdown.")
+                TextareaState::new(window, cx).default_value("Do the same for Claude’s answers, in Markdown.")
             }),
         })
     }
@@ -55,70 +54,70 @@ impl Gallery {
     /// does now, what waits, what a command printed.
     fn chat(&self, cx: &App) -> Div {
         let plan = [
-            ("Rendre tes messages sélectionnables", PlanMark::Done),
-            ("Bouton Copier sur tes messages", PlanMark::Done),
-            ("Tester la copie dans la fenêtre de test", PlanMark::Doing),
-            ("Bouton Copier sur les textes de Claude", PlanMark::Todo),
+            ("Make your messages selectable", PlanMark::Done),
+            ("Copy button on your messages", PlanMark::Done),
+            ("Test the copy in the test window", PlanMark::Doing),
+            ("Copy button on Claude’s texts", PlanMark::Todo),
         ];
-        let card = StepCard::new("step-card", Icon::Goal, Tone::Signal, "Plan proposé")
-            .detail("Claude attend ton accord")
-            .body(markdown("plan-text", "1. Lire le dossier déplacé\n2. Proposer le nouveau chemin", cx))
+        let card = StepCard::new("step-card", Icon::Goal, Tone::Signal, "Proposed plan")
+            .detail("Waiting for your OK")
+            .body(markdown("plan-text", "1. Read the moved folder\n2. Propose the new path", cx))
             .actions([
-                Button::new("plan-run", "Lancer en Auto").primary().small().key("Entrée").into_any_element(),
-                Button::new("plan-fix", "Corriger le plan").small().into_any_element(),
+                Button::new("plan-run", "Run in Auto").primary().small().key("Enter").into_any_element(),
+                Button::new("plan-fix", "Edit plan").small().into_any_element(),
             ])
-            .note("Pour corriger, écris dans la saisie ce qu’il faut changer.");
-        let strip = LiveStrip::new("live", "Lance")
+            .note("Type the changes in the message box.");
+        let strip = LiveStrip::new("live", "Running")
             .target("cargo test -p window --test copy")
-            .since("41 s")
-            .turn("2 min 14 s")
+            .since("41s")
+            .turn("2m 14s")
             .end(Button::new("plan-toggle", "2 / 4").small().quiet().before(Icon::Goal));
         let queued = div()
             .col()
             .gap(px(6.))
             .child(
-                QueuedMessage::new("queued-edit", "Part à la fin du tour, en premier", "")
-                    .editor(text_area(&self.queued, "Message en attente"))
-                    .hint("Entrée enregistre")
+                QueuedMessage::new("queued-edit", "Sends first, at the end of the turn", "")
+                    .editor(text_area(&self.queued, "Queued message"))
+                    .hint("Enter saves")
                     .actions([
-                        Button::new("queued-remove", "Retirer").small().quiet(),
-                        Button::new("queued-now", "Envoyer maintenant").small(),
-                        Button::new("queued-save", "Enregistrer").small().primary(),
+                        Button::new("queued-remove", "Remove").small().quiet(),
+                        Button::new("queued-now", "Send now").small(),
+                        Button::new("queued-save", "Save").small().primary(),
                     ]),
             )
-            .child(QueuedMessage::new("queued", "Puis :", "Lance clippy et tous les tests.").actions([
-                Button::icon("queued-edit-1", Icon::Edit, "Modifier").small().quiet(),
-                Button::icon("queued-now-1", Icon::ArrowUp, "Envoyer maintenant").small().quiet(),
-                Button::icon("queued-remove-1", Icon::Close, "Retirer de l’attente").small().quiet(),
+            .child(QueuedMessage::new("queued", "Then:", "Run clippy and all the tests.").actions([
+                Button::icon("queued-edit-1", Icon::Edit, "Edit").small().quiet(),
+                Button::icon("queued-now-1", Icon::ArrowUp, "Send now").small().quiet(),
+                Button::icon("queued-remove-1", Icon::Close, "Remove from queue").small().quiet(),
             ]));
         let printed: String = (1..=12).map(|n| format!("    Checking crate-{n:02} v0.1.0\n")).collect();
         let printed = format!("{printed}error: could not compile `window` (lib) due to 2 previous errors");
         let output = OutputBlock::new("output", printed, 4).tail().whole(false, |_, _, _| {}).actions([
-            Button::new("join-output", "Joindre à la saisie").small().quiet().into_any_element(),
-            CopyButton::new("copy-output", "", "Copier la sortie").into_any_element(),
+            Button::new("join-output", "Add to message").small().quiet().into_any_element(),
+            CopyButton::new("copy-output", "", "Copy output").into_any_element(),
         ]);
         let tags = Self::line()
             .gap(px(8.))
-            .child(Tag::new("Erreur de l’app").tone(Tone::Bad))
-            .child(Tag::new("Dossier déplacé"))
-            .child(Tag::new("Corrigée").tone(Tone::Good));
+            .child(Tag::new("App error").tone(Tone::Bad))
+            .child(Tag::new("Moved folder"))
+            .child(Tag::new("Fixed").tone(Tone::Good));
         let column = || div().col().fill();
         div()
             .flex()
             .gap(px(40.))
             .child(
                 column()
-                    .child(Self::part("Carte dans le fil", card, cx))
+                    .child(Self::part("Card in a thread", card, cx))
                     .child(Self::part("Plan", PlanList::new("plan", plan.map(|(text, mark)| (text.into(), mark))), cx))
-                    .child(Self::part("Changements du tour", Self::changes(cx), cx))
-                    .child(Self::part("Checks d’une PR", Self::checks(cx), cx))
-                    .child(Self::part("Étiquettes", tags, cx)),
+                    .child(Self::part("Turn changes", Self::changes(cx), cx))
+                    .child(Self::part("PR checks", Self::checks(cx), cx))
+                    .child(Self::part("Tags", tags, cx)),
             )
             .child(
                 column()
-                    .child(Self::part("Ce que Claude fait", strip, cx))
-                    .child(Self::part("Messages en attente", queued, cx))
-                    .child(Self::part("Sortie d’une commande en échec", output, cx)),
+                    .child(Self::part("Claude at work", strip, cx))
+                    .child(Self::part("Queued messages", queued, cx))
+                    .child(Self::part("Failed command output", output, cx)),
             )
     }
 
@@ -148,16 +147,16 @@ impl Gallery {
         let states = div()
             .row()
             .gap(px(16.))
-            .child(state(Dot::new(Tone::Good), "Ouverte"))
-            .child(state(Dot::hue(c.hues.violet), "Fusionnée"))
-            .child(state(Dot::new(Tone::Bad), "Fermée"))
-            .child(state(Dot::new(Tone::Plain).hollow(), "Brouillon"));
+            .child(state(Dot::new(Tone::Good), "Open"))
+            .child(state(Dot::hue(c.hues.violet), "Merged"))
+            .child(state(Dot::new(Tone::Bad), "Closed"))
+            .child(state(Dot::new(Tone::Plain).hollow(), "Draft"));
         let tabs = Segmented::new("pull-tabs", 0)
-            .option("Infos")
-            .counted("Fichiers", 5)
-            .counted("Commentaires", 11)
+            .option("Info")
+            .counted("Files", 5)
+            .counted("Comments", 11)
             .waiting(true)
-            .option("Carte");
+            .option("Map");
         div().col().gap(px(14.)).child(people).child(repos).child(changes).child(states).child(div().row().child(tabs))
     }
 
@@ -167,25 +166,25 @@ impl Gallery {
         let rows = [
             StatusLine::new("check-failed", icon(Icon::Close).text_color(c.removed), "integration / postgres")
                 .detail("FAILED tests/test_split.py::test_whole_page - AssertionError: 3 != 4")
-                .state("Échec", Tone::Bad)
+                .state("Failed", Tone::Bad)
                 .failed(true),
-            StatusLine::new("check-running", Waves::new(), "image").state("En cours", Tone::Faint),
+            StatusLine::new("check-running", Waves::new(), "image").state("Running", Tone::Faint),
             StatusLine::new("check-passed", icon(Icon::Check).text_color(c.added), "lint")
                 .detail("Ruff and mypy pass")
-                .state("Réussi", Tone::Good),
+                .state("Passed", Tone::Good),
             StatusLine::new("check-skipped", icon(Icon::StepOver).text_color(c.text_faint), "deploy")
                 .detail("Waits for the tests")
-                .state("Ignoré", Tone::Faint),
+                .state("Skipped", Tone::Faint),
         ];
         StepCard::new("checks", Icon::Pull, Tone::Bad, "PR #42")
             .detail("fix(pages): keep the whole text of a page")
-            .end(Button::new("checks-open", "Ouvrir la PR").small().quiet().after(Icon::External))
+            .end(Button::new("checks-open", "Open PR").small().quiet().after(Icon::External))
             .rows(rows)
             .actions([
-                Button::new("checks-fix", "Corriger avec Claude").small().primary().into_any_element(),
-                Button::new("checks-log", "Voir le log").small().after(Icon::External).into_any_element(),
+                Button::new("checks-fix", "Fix with Claude").small().primary().into_any_element(),
+                Button::new("checks-log", "View log").small().after(Icon::External).into_any_element(),
             ])
-            .note("Suivie jusqu’au merge")
+            .note("Watched until merged")
     }
 
     /// The card of a turn that changed files: a file open on its block, a remark under a line, a block taken out.
@@ -213,34 +212,30 @@ impl Gallery {
             .gap(px(8.))
             .type_small()
             .child(icon(Icon::Message).size(px(size::ICON_SMALL)).text_color(cx.colors().text_faint))
-            .child("Importe seulement ce qu’il faut.");
-        let revert = || Button::new("revert", "Annuler ce bloc").small().quiet();
+            .child("Import only what you need.");
+        let revert = || Button::new("revert", "Revert block").small().quiet();
         let rows = [
-            ChangedFile::new("file-open", "search/db.ts", 32, 1).detail("2 blocs").open(true).into_any_element(),
-            ChangeBlock::new("block", "", "ligne 3").action(revert()).lines(lines).under(1, remark).into_any_element(),
-            ChangeBlock::new("folded", "export async function fetchPagesText(", "ligne 104")
+            ChangedFile::new("file-open", "search/db.ts", 32, 1).detail("2 blocks").open(true).into_any_element(),
+            ChangeBlock::new("block", "", "line 3").action(revert()).lines(lines).under(1, remark).into_any_element(),
+            ChangeBlock::new("folded", "export async function fetchPagesText(", "line 104")
                 .action(revert())
-                .folded("30 lignes ajoutées", |_, _, _| {})
+                .folded("30 lines added", |_, _, _| {})
                 .into_any_element(),
-            ChangeBlock::new("taken", "export function readModel(", "ligne 140")
-                .taken("Bloc annulé")
-                .action(Button::new("back", "Rétablir").small().quiet())
+            ChangeBlock::new("taken", "export function readModel(", "line 140")
+                .taken("Block reverted")
+                .action(Button::new("back", "Restore").small().quiet())
                 .into_any_element(),
-            ChangedFile::new("file-closed", "search/page.ts", 31, 0).detail("1 bloc").into_any_element(),
+            ChangedFile::new("file-closed", "search/page.ts", 31, 0).detail("1 block").into_any_element(),
         ];
-        StepCard::new("changes", Icon::Changes, Tone::Plain, "Changements du tour")
-            .detail("2 fichiers")
+        StepCard::new("changes", Icon::Changes, Tone::Plain, "Turn changes")
+            .detail("2 files")
             .end(line_counts(63, 1, cx))
             .rows(rows)
             .actions([
-                Button::new("send-remarks", "Envoyer les remarques").small().primary().into_any_element(),
-                Button::new("changes-panel", "Ouvrir dans le panneau")
-                    .small()
-                    .quiet()
-                    .before(Icon::Panel)
-                    .into_any_element(),
+                Button::new("send-remarks", "Send comments").small().primary().into_any_element(),
+                Button::new("changes-panel", "Open in panel").small().quiet().before(Icon::Panel).into_any_element(),
             ])
-            .note("1 remarque prête. Les suivantes partent avec elle, en un seul message.")
+            .note("1 comment ready. The next ones go with it, in one message.")
     }
 
     /// The mark at the sizes of the app, the name beside it and under it, and the waits.
@@ -262,26 +257,25 @@ impl Gallery {
 
     /// The model of a page that the user reads: the head with its actions, the text, and the facts on the right.
     fn page(cx: &App) -> Div {
-        let state = div().row().gap(px(7.)).child(Dot::new(Tone::Signal)).child("Correction sûre");
+        let state = div().row().gap(px(7.)).child(Dot::new(Tone::Signal)).child("Safe fix");
         let place = page_link("page-link", "crates/engine/src/lanes.rs:212", cx).type_code();
         let title = div()
             .col()
             .child(div().type_page().child("The size of a turn is not known"))
             .child(div().mt(px(4.)).text_color(cx.colors().text_soft).child("ambiguous argument 'HEAD'"))
             .child(page_marks().child(state).child(place));
-        let actions =
-            [Button::new("page-ignore", "Ignorer"), Button::new("page-fix", "Corriger dans un fil").primary()];
+        let actions = [Button::new("page-ignore", "Ignore"), Button::new("page-fix", "Fix in a thread").primary()];
         let text = div()
             .col()
-            .child(page_section("Correction proposée", cx))
-            .child("Comparer avec l’arbre vide quand le repo n’a aucun commit.");
+            .child(page_section("Proposed fix", cx))
+            .child("Diff against the empty tree when the repo has no commit.");
         let facts = div()
             .col()
             .gap(px(6.))
-            .child(page_section("Faits", cx).mb(px(6.)))
-            .child(fact("Nombre", "14 fois", cx))
-            .child(fact("Partie", "Moteur", cx))
-            .child(fact_group("Opérations en cours", cx).child(div().type_code().child("git.diff")));
+            .child(page_section("Facts", cx).mb(px(6.)))
+            .child(fact("Count", "14 times", cx))
+            .child(fact("Part", "Engine", cx))
+            .child(fact_group("Running operations", cx).child(div().type_code().child("git.diff")));
         div().col().gap(px(28.)).child(page_title(title, actions)).child(page_body(text, facts))
     }
 
@@ -339,51 +333,55 @@ impl Render for Gallery {
         let left = div()
             .col()
             .w(px(660.))
-            .child(Self::part("Couleurs", Self::palette(cx), cx))
+            .child(Self::part("Colors", Self::palette(cx), cx))
             .child(Self::part(
-                "Texte",
+                "Text",
                 div()
                     .col()
                     .gap(px(4.))
-                    .child(div().type_page().child("Titre de page, 22 px"))
-                    .child(div().type_title().child("Titre, 14 px"))
-                    .child(div().type_message().child("Message, 14 px. Le ragger déployé à 08:50 n’écrit plus la clé."))
+                    .child(div().type_page().child("Page title, 22 px"))
+                    .child(div().type_title().child("Title, 14 px"))
+                    .child(
+                        div()
+                            .type_message()
+                            .child("Message, 14 px. The ragger deployed at 08:50 no longer writes the key."),
+                    )
                     .child("Interface, 13 px")
-                    .child(div().type_small().text_color(c.text_faint).child("Aide, 12 px"))
+                    .child(div().type_small().text_color(c.text_faint).child("Help, 12 px"))
                     .child(div().type_code().child("let code = 12.5; // Geist Mono != ligature")),
                 cx,
             ))
             .child(Self::part(
-                "Boutons",
+                "Buttons",
                 div()
                     .col()
                     .gap(px(10.))
                     .child(
                         Self::line()
-                            .child(Button::new("b1", "Livrer").primary())
-                            .child(Button::new("b2", "Lire la règle"))
-                            .child(Button::new("b3", "Refuser").quiet())
-                            .child(Button::new("b4", "Lancer une review").before(Icon::Goal))
+                            .child(Button::new("b1", "Ship").primary())
+                            .child(Button::new("b2", "Read rule"))
+                            .child(Button::new("b3", "Decline").quiet())
+                            .child(Button::new("b4", "Start review").before(Icon::Goal))
                             .child(Button::new("b5", "Opus 5.5").quiet().after(Icon::ChevronDown))
-                            .child(Button::new("b6", "Lancer").primary().key("Entrée")),
+                            .child(Button::new("b6", "Run").primary().key("Enter")),
                     )
                     .child(
                         Self::line()
-                            .child(Button::new("b7", "Petit").small())
-                            .child(Button::new("b8", "En cours").busy(true))
-                            .child(Button::new("b9", "Impossible").disabled(true))
-                            .child(Button::icon("b10", Icon::Sidebar, "Masquer les fils"))
-                            .child(Button::icon("b11", Icon::Attach, "Joindre un fichier"))
-                            .child(Button::icon("b12", Icon::Panel, "Panneau").selected(true))
-                            .child(Button::round("b13", Icon::ArrowUp, "Envoyer")),
+                            .child(Button::new("b7", "Small").small())
+                            .child(Button::new("b8", "Busy").busy(true))
+                            .child(Button::new("b9", "Disabled").disabled(true))
+                            .child(Button::icon("b10", Icon::Sidebar, "Hide threads"))
+                            .child(Button::icon("b11", Icon::Attach, "Attach file"))
+                            .child(Button::icon("b12", Icon::Panel, "Panel").selected(true))
+                            .child(Button::round("b13", Icon::ArrowUp, "Send")),
                     ),
                 cx,
             ))
             .child(Self::part(
-                "Contrôles",
+                "Controls",
                 Self::line()
                     .gap(px(18.))
-                    .child(Segmented::new("seg", self.segment).option("Diff").counted("Fichier", 3).on_pick({
+                    .child(Segmented::new("seg", self.segment).option("Diff").counted("Files", 3).on_pick({
                         let this = cx.weak_entity();
                         move |index, _, cx| {
                             let _ = this.update(cx, |this, cx| {
@@ -401,28 +399,28 @@ impl Render for Gallery {
                             });
                         }
                     }))
-                    .child(Switch::new("sw2", "Coupé", false))
+                    .child(Switch::new("sw2", "Off", false))
                     .child(Waves::new())
                     .children([Tone::Signal, Tone::Good, Tone::Bad, Tone::Plain, Tone::Faint].map(Dot::new))
                     .child(Dot::new(Tone::Plain).hollow())
-                    .child(div().row().gap(px(6.)).child("5 h").child(Meter::new(42.).width(26.)).child("42 %"))
+                    .child(div().row().gap(px(6.)).child("5h").child(Meter::new(42.).width(26.)).child("42%"))
                     .child(key_hint("Ctrl K", cx)),
                 cx,
             ))
-            .child(Self::part("Marque", Self::brand(), cx))
-            .child(Self::part("Icônes", Self::line().gap(px(14.)).children(Icon::ALL.iter().map(|i| icon(*i))), cx));
+            .child(Self::part("Brand", Self::brand(), cx))
+            .child(Self::part("Icons", Self::line().gap(px(14.)).children(Icon::ALL.iter().map(|i| icon(*i))), cx));
         let right = div()
             .col()
             .fill()
-            .child(Self::part("Champs", Field::new(&self.field, "Fichier").icon(Icon::Search).key("Ctrl P"), cx))
+            .child(Self::part("Fields", Field::new(&self.field, "File").icon(Icon::Search).key("Ctrl P"), cx))
             .child(Self::part(
-                "Question et message",
+                "Question and message",
                 div()
                     .col()
                     .child(
-                        Banner::new("banner", "Règle proposée pour nodes/Ragger")
-                            .child(Button::new("no", "Refuser").quiet().small())
-                            .child(Button::new("read", "Lire la règle").small()),
+                        Banner::new("banner", "Proposed rule for nodes/Ragger")
+                            .child(Button::new("no", "Decline").quiet().small())
+                            .child(Button::new("read", "Read rule").small()),
                     )
                     .child(
                         div()
@@ -436,31 +434,31 @@ impl Render for Gallery {
                 cx,
             ))
             .child(Self::part(
-                "Lignes",
+                "Rows",
                 div()
                     .col()
                     .child(Row::new("r1").start(icon(Icon::Pull)).child("Reviews").end(div().text_color(c.signal_text).child("5")))
-                    .child(Row::new("r2").start(icon(Icon::Plus)).child("Nouveau fil").end(key_hint("Ctrl N", cx)).on_click(|_, _, _| {}))
+                    .child(Row::new("r2").start(icon(Icon::Plus)).child("New thread").end(key_hint("Ctrl N", cx)).on_click(|_, _, _| {}))
                     .child(
                         Row::new("r3")
                             .selected(true)
                             .start(Dot::new(Tone::Signal))
                             .py(px(5.))
-                            .child(two_lines("Bot support, pages coupées", "custom-nodes, prêt à livrer", cx)),
+                            .child(two_lines("Support bot, truncated pages", "custom-nodes, ready to ship", cx)),
                     ),
                 cx,
             ))
-            .child(Self::part("Repères de couleur", Self::hues(cx), cx))
+            .child(Self::part("Color marks", Self::hues(cx), cx))
             .child(Self::part(
-                "Onglets et code",
+                "Tabs and code",
                 div()
                     .card(cx)
                     .child(
                         Tabs::new("tabs", self.tab)
                             .tab(Tab::new(Icon::Pull, "PR #7", cx.listener(|this, _, _, cx| { this.tab = 0; cx.notify() })))
                             .tab(Tab::new(Icon::Folder, "Code", cx.listener(|this, _, _, cx| { this.tab = 1; cx.notify() })).count(3))
-                            .after(Button::icon("add", Icon::Plus, "Ajouter un sujet"))
-                            .child(Button::new("ship", "Livrer").primary()),
+                            .after(Button::icon("add", Icon::Plus, "Add subject"))
+                            .child(Button::new("ship", "Ship").primary()),
                     )
                     .child(div().col().py(px(6.)).children(SOURCE.split('\n').enumerate().map(|(index, text)| {
                         let kind = [LineKind::Same, LineKind::Same, LineKind::Added, LineKind::Added, LineKind::Removed, LineKind::Same][index];
@@ -484,20 +482,20 @@ impl Render for Gallery {
             .child(Self::part("Page", Self::page(cx), cx))
             .child(Self::part(
                 "Markdown",
-                markdown("md", "Le node cherche `full_text`. **Deux causes** :\n\n1. le déploiement de 08:50\n2. une clé absente\n\n```rust\nlet page = read(id)?;\n```", cx),
+                markdown("md", "The node looks for `full_text`. **Two causes**:\n\n1. the 08:50 deploy\n2. a missing key\n\n```rust\nlet page = read(id)?;\n```", cx),
                 cx,
             ))
             .child(Self::part(
-                "Commande à copier",
+                "Command to copy",
                 div()
                     .col()
                     .gap(px(8.))
                     .child(command_line("command", "claude update", cx))
-                    .child(div().row().child(CopyButton::new("copy", "claude update", "Copier la commande").label())),
+                    .child(div().row().child(CopyButton::new("copy", "claude update", "Copy command").label())),
                 cx,
             ))
             .child(Self::part(
-                "Menu et notification",
+                "Menu and toast",
                 div()
                     .flex()
                     .flex_wrap()
@@ -506,24 +504,24 @@ impl Render for Gallery {
                     .child(
                         Menu::new("menu")
                             .title("Permissions")
-                            .item("Auto", |_, _, _| {}).detail("Demande avant une commande risquée").checked(self.menu)
-                            .item("Plan", |_, _, _| {}).detail("Ne change aucun fichier")
-                            .item("Copier", |_, _, _| {}).icon(Icon::Copy).key("Ctrl C").apart(),
+                            .item("Auto", |_, _, _| {}).detail("Asks before a risky command").checked(self.menu)
+                            .item("Plan", |_, _, _| {}).detail("Changes no file")
+                            .item("Copy", |_, _, _| {}).icon(Icon::Copy).key("Ctrl C").apart(),
                     )
                     .child(
                         Menu::new("message-actions")
                             .width(300.)
-                            .item("Modifier et relancer", |_, _, _| {}).icon(Icon::Edit).key("E")
-                            .detail("Le nouveau texte remplace celui-ci")
-                            .item("Reprendre d’ici", |_, _, _| {}).icon(Icon::Restore).key("R")
-                            .detail("Arrête d’abord le travail de Claude").disabled(true)
-                            .item("Nouveau fil d’ici", |_, _, _| {}).icon(Icon::Branch).key("N")
-                            .detail("Ce fil reste tel quel"),
+                            .item("Edit and rerun", |_, _, _| {}).icon(Icon::Edit).key("E")
+                            .detail("The new text replaces this one")
+                            .item("Resume from here", |_, _, _| {}).icon(Icon::Restore).key("R")
+                            .detail("Stop Claude first").disabled(true)
+                            .item("New thread from here", |_, _, _| {}).icon(Icon::Branch).key("N")
+                            .detail("This thread stays as is"),
                     )
                     .child(
-                        Toast::new("toast", Tone::Signal, "PR #12 à relire", "nodes, 4 fichiers, +63 −2")
-                            .child(Button::new("later", "Plus tard").quiet().small())
-                            .child(Button::new("go", "Lancer une review").small()),
+                        Toast::new("toast", Tone::Signal, "PR #12 to review", "nodes, 4 files, +63 −2")
+                            .child(Button::new("later", "Later").quiet().small())
+                            .child(Button::new("go", "Start review").small()),
                     ),
                 cx,
             ));
@@ -539,14 +537,14 @@ impl Render for Gallery {
             .child(
                 div().row().justify_between().pt(px(24.)).child(div().type_page().child("Design system")).child(
                     Segmented::new("theme", usize::from(!self.look.dark))
-                        .option("Sombre")
-                        .option("Clair")
+                        .option("Dark")
+                        .option("Light")
                         .on_pick(move |index, window, cx| theme(&(index == 0), window, cx)),
                 ),
             )
             .child(div().flex().gap(px(40.)).child(left).child(right))
             .child(self.chat(cx))
-            .when(window.viewport_size().width < px(900.), |el| el.child("Élargir la fenêtre"))
+            .when(window.viewport_size().width < px(900.), |el| el.child("Widen the window"))
     }
 }
 

@@ -120,7 +120,7 @@ fn a_pasted_link_opens_its_pull_request() {
 fn a_bad_link_says_why_on_the_page() {
     let mut stage = open("reviews-link-failed");
     let row = stage.find("pasted").expect("the row of the link stays");
-    assert!(row.label().is_some_and(|label| label.contains("Gitea ne la trouve pas")), "{row:?}");
+    assert!(row.label().is_some_and(|label| label.contains("Not found on Gitea")), "{row:?}");
     assert!(stage.find("watch").is_some(), "the user can try again");
 }
 
@@ -151,14 +151,14 @@ fn the_keyboard_is_enough_to_launch() {
     press(&mut stage, "enter");
     let after = titles(&mut stage);
     assert_eq!(after.len(), before + 1, "the first one was unchecked");
-    assert_eq!(after.last().map(String::as_str), Some("Les tests vérifient l’ajout"));
+    assert_eq!(after.last().map(String::as_str), Some("The tests cover the addition"));
 }
 
 #[test]
 fn a_sentence_of_the_user_is_an_objective() {
     let mut stage = open("launch-own");
     press(&mut stage, "enter");
-    assert_eq!(titles(&mut stage).last().map(String::as_str), Some("Une page vide ne casse pas l’import"));
+    assert_eq!(titles(&mut stage).last().map(String::as_str), Some("An empty page does not break the import"));
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn a_kept_sentence_is_checked_and_an_own_one_can_go() {
     click(&mut stage, "keep");
     stage.wait(LOAD);
     let first = stage.find(("objective", 0usize)).expect("the new objective is first");
-    assert!(first.label().is_some_and(|label| label.starts_with("Une page vide")));
+    assert!(first.label().is_some_and(|label| label.starts_with("An empty page")));
     assert_eq!(first.checked(), Some(true));
 
     press(&mut stage, "down");
@@ -175,7 +175,7 @@ fn a_kept_sentence_is_checked_and_an_own_one_can_go() {
     click(&mut stage, "forget-yes");
     stage.wait(LOAD);
     let first = stage.find(("objective", 0usize)).expect("the others stay");
-    assert!(first.label().is_some_and(|label| !label.starts_with("Une page vide")));
+    assert!(first.label().is_some_and(|label| !label.starts_with("An empty page")));
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn a_new_pull_request_starts_its_review_without_a_change_of_page() {
     };
     let objectives = launched(&mut stage);
     assert_eq!(objectives.len(), 1);
-    assert_eq!(objectives[0].title, "Relecture générale");
+    assert_eq!(objectives[0].title, "General review");
     assert!(!objectives[0].repos.is_empty(), "Claude can read the other repositories");
     assert!(stage.find("send").is_some(), "the thread stays on the screen");
     assert!(stage.find("arrived-launch").is_none());
@@ -313,7 +313,7 @@ fn the_objective_of_the_settings_comes_first() {
     let mut stage = open("review");
     set(&mut stage, |settings| settings.review.objective = Some("general".into()));
     click(&mut stage, "launch-review");
-    assert!(label(&mut stage, ("objective", 0usize)).starts_with("Relecture générale"));
+    assert!(label(&mut stage, ("objective", 0usize)).starts_with("General review"));
     assert_eq!(stage.find(("objective", 0usize)).and_then(|one| one.checked()), Some(true));
 }
 
@@ -330,7 +330,7 @@ fn a_text_for_one_review_goes_with_this_review_only() {
     assert!(stage.find("sent-drop").is_some(), "the dialog says that the text is not the usual one");
     click(&mut stage, "launch");
     let prompt = last(&mut stage, "pr_7").prompt.expect("a text for this review");
-    assert!(prompt.starts_with("Cette PR part ce soir.") && prompt.contains("{{objectives}}"));
+    assert!(prompt.starts_with("This PR ships tonight.") && prompt.contains("{{objectives}}"));
     assert_eq!(saved(&mut stage).general, None);
 }
 
@@ -346,7 +346,7 @@ fn the_usual_text_comes_back_with_one_click() {
 fn a_text_for_all_the_reviews_is_saved() {
     let mut stage = open("launch-text-changed");
     click(&mut stage, "sent-always");
-    assert!(saved(&mut stage).general.is_some_and(|text| text.starts_with("Cette PR part ce soir.")));
+    assert!(saved(&mut stage).general.is_some_and(|text| text.starts_with("This PR ships tonight.")));
     assert!(stage.find("launch").is_some() && stage.find("sent-drop").is_none());
     click(&mut stage, "launch");
     assert_eq!(last(&mut stage, "pr_7").prompt, None, "the engine uses the saved text");
@@ -366,7 +366,7 @@ fn a_text_without_the_objectives_goes_nowhere() {
 #[test]
 fn a_text_with_a_problem_has_no_preview() {
     let mut stage = open("launch-text-problem");
-    assert!(label(&mut stage, "problem").starts_with("Ligne 1"));
+    assert!(label(&mut stage, "problem").starts_with("Line 1"));
     click(&mut stage, segment("sent-view", 1));
     assert!(stage.find("text").is_some() && stage.find("preview").is_none());
 }
@@ -392,7 +392,7 @@ fn the_text_of_a_repository_stays_in_this_repository() {
     press(&mut stage, "ctrl-enter");
     press(&mut stage, "enter");
     let prompt = last(&mut stage, "pr_12").prompt.expect("a text for this review");
-    assert!(prompt.starts_with("D’abord les noms.") && prompt.contains("une migration sans retour"));
+    assert!(prompt.starts_with("D’abord les noms.") && prompt.contains("a migration without a rollback"));
     assert!(prompt.contains("{{objectives}}") && !prompt.contains("{{general}}"), "{prompt}");
 
     let mut stage = open("launch-text-repo");

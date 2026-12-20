@@ -1,4 +1,4 @@
-//! The original texts. The titles are in French, because the user reads them in the settings.
+//! The original texts, with the title and the description that the settings page shows.
 
 use protocol::PromptGroup;
 
@@ -44,163 +44,163 @@ macro_rules! originals {
 
 originals! {
     SYSTEM "system" Threads
-    "Consignes de chaque fil"
-    "Ajouté au prompt système de Claude Code au démarrage d’un fil."
-    [value("config", "Le dossier des réglages et des prompts")]
+    "Thread instructions"
+    "Added to the Claude Code system prompt when a thread starts."
+    [value("config", "Folder of the settings and prompts")]
 
     MESSAGE "message" Threads
-    "Ton message et ses pièces jointes"
-    "La forme de ce que Claude reçoit quand tu envoies un message."
+    "Your message"
+    "What Claude gets when you send a message."
     [
-        needed("text", "Ton message"),
-        value("skills", "Les skills que tu as choisis"),
-        value("attached", "Les fichiers et les lignes joints"),
+        needed("text", "Your message"),
+        value("skills", "Skills you picked"),
+        value("attached", "Attached files and lines"),
     ]
 
     NOTE "note" Threads
-    "Ce qui a changé entre deux messages"
-    "Placé avant ton message quand une review rejoint le fil, le quitte, ou quand tu restaures des fichiers ou des blocs."
+    "Changes between messages"
+    "Sent before your message when a review joins or leaves the thread, or when you restore files or blocks."
     [
-        value("joined", "La PR qui rejoint le fil"),
-        value("detached", "La PR qui quitte le fil"),
-        value("restored", "Le nombre de fichiers restaurés"),
-        value("blocks", "Les blocs de changements que tu as annulés, avec leur fichier et leur ligne"),
+        value("joined", "PR that joins the thread"),
+        value("detached", "PR that leaves the thread"),
+        value("restored", "Number of restored files"),
+        value("blocks", "Reverted blocks, with their file and line"),
     ]
 
     RECAP "recap" Threads
-    "Reprendre un fil sans sa conversation"
-    "Placé avant ton message quand Claude Code n’a plus la conversation du fil, par exemple après le déplacement de son dépôt."
-    [needed("turns", "Les derniers échanges du fil")]
+    "Resume without history"
+    "Sent before your message when Claude Code lost the conversation, for example after the repo moved."
+    [needed("turns", "Last turns of the thread")]
 
     SUMMARIZE "summarize" Threads
-    "Résumer un fil trop long"
-    "Envoyé quand tu choisis de repartir à neuf."
+    "Summarize a long thread"
+    "Sent when you start fresh."
     []
 
     FRESH "fresh" Threads
-    "Reprendre à partir d’un résumé"
-    "Premier message du nouveau fil."
-    [needed("summary", "Le résumé de l’ancien fil")]
+    "Resume from a summary"
+    "First message of the new thread."
+    [needed("summary", "Summary of the old thread")]
 
     REVIEW "review" Review
-    "Lancer une review"
-    "Envoyé pour chaque objectif d’une review."
+    "Start review"
+    "Sent for each objective of a review."
     [
-        needed("objectives", "Les objectifs, avec leur identifiant"),
-        needed("pull_request", "Le titre, l’auteur, les branches et la description"),
-        value("pull", "Le repo et le numéro"),
-        value("base", "Le commit de départ"),
-        value("head", "Le commit de la PR"),
-        value("repos", "Les autres repos à lire"),
-        value("short", "Présent si le réglage « messages courts » est actif"),
-        value("language", "La langue des messages"),
+        needed("objectives", "Objectives, with their id"),
+        needed("pull_request", "Title, author, branches and description"),
+        value("pull", "Repo and number"),
+        value("base", "Base commit"),
+        value("head", "PR commit"),
+        value("repos", "Other repos to read"),
+        value("short", "Present if “Short messages” is on"),
+        value("language", "Language of the messages"),
     ]
 
     FIX "fix" Review
-    "Corriger un message de review"
-    "Envoyé par le bouton « Corriger »."
+    "Fix a review message"
+    "Sent by the Fix button."
     [
-        needed("message", "Le message de review"),
-        value("pull", "Le repo et le numéro"),
-        value("branch", "La branche de la PR"),
-        value("place", "Le fichier et la ligne"),
-        value("line", "Le texte de la ligne"),
-        value("proof", "La ligne qui prouve le message"),
-        value("kind", "Le type du message"),
-        value("question", "Présent si le message est une question"),
+        needed("message", "Review message"),
+        value("pull", "Repo and number"),
+        value("branch", "PR branch"),
+        value("place", "File and line"),
+        value("line", "Text of the line"),
+        value("proof", "Line that proves the message"),
+        value("kind", "Message type"),
+        value("question", "Present if the message is a question"),
     ]
 
     SHORTEN "shorten" Review
-    "Raccourcir un message de review"
-    "Envoyé par le bouton « Raccourcir »."
-    [needed("message", "Le message de review")]
+    "Shorten a review message"
+    "Sent by the Shorten button."
+    [needed("message", "Review message")]
 
     TREAT "treat" Review
-    "Finir une de mes PR"
-    "Premier message du fil ouvert depuis une PR dont tu es l’auteur."
+    "Finish my PR"
+    "First message of a thread opened from your own PR."
     [
-        needed("pull_request", "Le titre, l’auteur, les branches et la description"),
-        value("remarks", "Les remarques qui attendent une réponse"),
-        value("pull", "Le repo et le numéro"),
-        value("branch", "La branche de la PR"),
-        value("base", "La branche de destination"),
-        value("conflict", "Présent si la PR a un conflit"),
+        needed("pull_request", "Title, author, branches and description"),
+        value("remarks", "Comments that wait for an answer"),
+        value("pull", "Repo and number"),
+        value("branch", "PR branch"),
+        value("base", "Target branch"),
+        value("conflict", "Present if the PR has a conflict"),
     ]
 
     BRANCH "branch" Delivery
-    "Nom d’une branche"
-    "Utilisé pour un worktree et pour une livraison depuis la branche principale."
+    "Branch name"
+    "Used for a worktree, and to ship from the main branch."
     [
-        needed("slug", "Le titre du fil en minuscules, avec un identifiant"),
-        value("repo", "Le nom du repo"),
+        needed("slug", "Thread title in lowercase, with an id"),
+        value("repo", "Repo name"),
     ]
 
     COMMIT "commit" Delivery
-    "Message de commit"
-    "Proposé dans « Livrer ». Tu peux le changer avant l’envoi."
+    "Commit message"
+    "Proposed in Ship. You can edit it before sending."
     [
-        value("title", "Le titre du fil"),
-        value("done", "Ce que Claude dit avoir fait"),
-        value("repo", "Le nom du repo"),
-        value("branch", "La branche"),
+        value("title", "Thread title"),
+        value("done", "What Claude says it did"),
+        value("repo", "Repo name"),
+        value("branch", "Branch"),
     ]
 
     PULL_TITLE "pull_request_title" Delivery
-    "Titre de la PR"
-    "Proposé dans « Livrer »."
+    "PR title"
+    "Proposed in Ship."
     [
-        value("title", "Le titre du fil"),
-        value("repo", "Le nom du repo"),
-        value("branch", "La branche"),
+        value("title", "Thread title"),
+        value("repo", "Repo name"),
+        value("branch", "Branch"),
     ]
 
     PULL_BODY "pull_request_body" Delivery
-    "Description de la PR"
-    "Proposée dans « Livrer »."
+    "PR description"
+    "Proposed in Ship."
     [
-        value("done", "Ce que Claude dit avoir fait"),
-        value("not_done", "Ce qui reste à faire"),
-        value("title", "Le titre du fil"),
-        value("repo", "Le nom du repo"),
-        value("branch", "La branche"),
+        value("done", "What Claude says it did"),
+        value("not_done", "What is left to do"),
+        value("title", "Thread title"),
+        value("repo", "Repo name"),
+        value("branch", "Branch"),
     ]
 
     SUBMODULE_COMMIT "submodule_commit" Delivery
-    "Commit du repo parent"
-    "Utilisé quand une livraison avance un submodule."
+    "Parent repo commit"
+    "Used when shipping moves a submodule."
     [
-        value("name", "Le nom du submodule"),
-        value("commit", "Le début du commit"),
+        value("name", "Submodule name"),
+        value("commit", "Start of the commit"),
     ]
 
     CHECKS "checks" Delivery
-    "Corriger la CI"
-    "Envoyé par le bouton « Corriger avec Claude » d’une PR dont la CI échoue."
+    "Fix CI"
+    "Sent by Fix with Claude on a PR with failing CI."
     [
-        needed("failed", "Les checks en échec, ce qu’en dit la forge et l’adresse de leur log"),
-        value("pull", "Le repo et le numéro"),
-        value("branch", "La branche de la PR"),
+        needed("failed", "Failing checks, what the forge says and the URL of their log"),
+        value("pull", "Repo and number"),
+        value("branch", "PR branch"),
     ]
 
     STUDY "study" Maintainer
-    "Étudier une erreur de l’app"
-    "Envoyé à la session qui surveille les erreurs."
+    "Study an app error"
+    "Sent to the session that watches the errors."
     [
-        needed("report", "Le rapport de l’erreur"),
-        value("crash", "Présent si l’app s’est arrêtée"),
-        value("memory", "Présent si la mémoire de l’app n’est pas normale"),
-        value("slow", "Présent si l’app a fait attendre l’utilisateur"),
+        needed("report", "Error report"),
+        value("crash", "Present if the app stopped"),
+        value("memory", "Present if the app memory is not normal"),
+        value("slow", "Present if the app made the user wait"),
     ]
 
     CURE "cure" Maintainer
-    "Appliquer une correction de l’app"
-    "Premier message du fil qui corrige une erreur."
+    "Apply an app fix"
+    "First message of the thread that fixes an error."
     [
-        needed("change", "La correction acceptée"),
-        value("code", "Le code de l’erreur"),
-        value("cause", "La cause"),
-        value("test", "Le test qui montre l’erreur"),
-        value("diff", "Le diff proposé"),
+        needed("change", "Accepted fix"),
+        value("code", "Error code"),
+        value("cause", "Cause"),
+        value("test", "Test that shows the error"),
+        value("diff", "Proposed diff"),
     ]
 }
 
