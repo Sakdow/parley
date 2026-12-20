@@ -44,17 +44,62 @@ cmd_setup() {
     step "ready. Run ./dev check"
 }
 
-cmd_lint() {
-    step "format"; cargo fmt --all --check
-    step "rules"; rules
-    step "clippy"; cargo clippy --quiet --workspace --all-targets -- -D warnings
-    if [ "${1:-}" != --quick ]; then
-        has typos && { step "words"; typos; }
-        has cargo-machete && { step "unused dependencies"; cargo machete --skip-target-dir >/dev/null; }
-        has cargo-deny && { step "licences and advisories"; cargo deny --log-level error check; }
-    fi
-    return 0
+# The steps of the gate, in their order. `./dev check --from <step>` starts at one of them.
+gate=(format rules clippy words dependencies licences crashes tests monkey bench)
+
+step_format() { cargo fmt --all --check; }
+step_rules() { rules; }
+step_clippy() { cargo clippy --quiet --workspace --all-targets -- -D warnings; }
+step_words() { ! has typos || typos; }
+step_dependencies() { ! has cargo-machete || cargo machete --skip-target-dir >/dev/null; }
+step_licences() { ! has cargo-deny || cargo deny --log-level error check; }
+step_crashes() { cmd_crashes; }
+step_tests() { cmd_test; }
+step_monkey() { cmd_monkey; }
+step_bench() { cmd_bench; }
+
+# All the files that a step reads, so a step that passed on them passes again without a run.
+sources() {
+    find . \( -path ./target -o -path ./.git -o -path ./.data -o -path ./.sysroot \) -prune -o -type f -print0 |
+        sort -z | xargs -0 sha1sum | sha1sum | cut -c1-16
 }
+
+# Runs the steps in their order, with the time of each. A step that passed on the same sources does not run again, so
+# a check after a failure that no file caused starts at the failed step.
+run_steps() {
+    local name start status sources
+    sources=$(sources)
+    mkdir -p target/.gate
+    for name in "$@"; do
+        if [ "$(cat "target/.gate/$name" 2>/dev/null)" = "$sources" ]; then
+            step "$name: passed on these sources"
+            continue
+        fi
+        step "$name"
+        start=$SECONDS
+        set +e
+        (set -e; "step_$name")
+        status=$?
+        set -e
+        [ $status -eq 0 ] || fail "$name failed after $((SECONDS - start)) s. ./dev check --from $name skips the steps before it."
+        printf '\033[2m  %s s\033[0m\n' "$((SECONDS - start))" >&2
+        printf '%s\n' "$sources" >"target/.gate/$name"
+    done
+}
+
+# Whether each step of the gate passed on the sources of now.
+gate_passed() {
+    local name sources
+    sources=$(sources)
+    for name in "${gate[@]}"; do [ "$(cat "target/.gate/$name" 2>/dev/null)" = "$sources" ] || return 1; done
+}
+
+cmd_lint() {
+    if [ "${1:-}" = --quick ]; then run_steps format rules clippy; else run_steps format rules clippy words dependencies licences; fi
+}
+
+# What a change breaks most often, in minutes and without the tests. Run it before `./dev check`.
+cmd_quick() { run_steps format rules clippy words crashes; }
 
 cmd_fix() {
     cargo clippy --quiet --workspace --all-targets --fix --allow-dirty --allow-staged
@@ -62,14 +107,45 @@ cmd_fix() {
     rules
 }
 
+# The tests of one crate, or of all crates. Both build the tests of the whole workspace: with `-p`, the features of the
+# crates are not the same, so the gate would compile and link everything a second time.
 cmd_test() {
-    local scope=(--workspace)
-    [ $# -gt 0 ] && { scope=(-p "$1"); shift; }
-    step "tests"
-    if has cargo-nextest; then cargo nextest run "${scope[@]}" "$@"; else cargo test "${scope[@]}" "$@"; fi
+    has cargo-nextest || fail "cargo-nextest is missing. Run ./dev setup"
+    local filter=()
+    if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then filter=(-E "package($1)"); shift; fi
+    cargo nextest run --workspace "${filter[@]}" "$@"
 }
 
-cmd_check() { cmd_lint "$@"; cmd_test; step "all is correct"; }
+# The whole gate. The free CI runs only the lint and the debug tests, so the agent runs this one before it says that a
+# task is done. The stamp tells the hook before a push that these sources passed.
+cmd_check() {
+    local from=${gate[0]} name steps=()
+    [ "${1:-}" = --from ] && from=${2:-}
+    for name in "${gate[@]}"; do
+        [ "$name" = "$from" ] && from=
+        [ -z "$from" ] && steps+=("$name")
+    done
+    [ ${#steps[@]} -gt 0 ] || fail "No step has this name. The steps: ${gate[*]}"
+    run_steps "${steps[@]}"
+    gate_passed || fail "The steps from ${steps[0]} passed. The steps before it did not pass on these sources: run ./dev check."
+    stamp >target/.passed
+    step "all is correct"
+}
+
+# The calls that can stop a program: `expect`, `panic!` and an index that can go out. The fake programs of the tests do
+# not count. The number of each file can only go down, so a file that loses some must lose them in the list too.
+cmd_crashes() {
+    local known=tools/crashes.known found
+    found=$(cargo clippy --quiet --workspace --lib --bins --message-format short -- \
+        -W clippy::expect_used -W clippy::panic -W clippy::indexing_slicing 2>&1 |
+        grep -E '^crates/.*: warning: (used `expect\(\)`|`panic` should not|(indexing|slicing) may panic)' |
+        cut -d: -f1 | grep -vE 'fake|/tests/' | sort | uniq -c | awk '{print $1, $2}')
+    local changes
+    changes=$(diff <(grep -v '^#' "$known") <(echo "$found") | grep -E '^[<>]' || true)
+    [ -z "$changes" ] && return 0
+    printf '%s\n' "$changes" | sed -e 's/^</  known:/' -e 's/^>/  found:/' >&2
+    fail "The calls that can stop a program changed. A new one needs a reason. Write the lower counts in $known."
+}
 
 # The same for the window and for the engine, so a window replaces an engine of other sources.
 stamp() { find crates Cargo.lock -type f -print0 | sort -z | xargs -0 sha1sum | sha1sum | cut -c1-10; }
@@ -125,8 +201,26 @@ cmd_drive() {
     exec target/debug/window --tell "$socket" "$@"
 }
 cmd_gallery() { cargo build --quiet -p gallery; exec target/debug/gallery "$@"; }
-cmd_images() { APP_IMAGES=write cargo test --quiet -p window --test images; }
-cmd_bench() { cargo bench --quiet -p window "$@"; }
+cmd_images() { APP_IMAGES=write cmd_test -E 'binary_id(window::behavior) & test(/^images::/)'; }
+# The tests that measure a time check it only in a release build. One at a time, so they do not share the processor.
+# The tests before them can leave the computer busy, so a measure that misses the budget runs once more. The report
+# shows it as flaky. A slow frame misses the budget twice and fails.
+cmd_bench() {
+    cargo nextest run --release --features window/stage -p window -p graph -p search \
+        --test speed --test timing --test-threads 1 --retries 1 "$@"
+}
+cmd_monkey() { MONKEY_SEED="${1:-1}" cmd_test --run-ignored only -E 'binary_id(window::behavior) & test(/^monkey::/)'; }
+
+# The lines of `core` that no test reaches, and the changes of its rules that no test sees.
+cmd_coverage() {
+    has cargo-llvm-cov || fail "Install it with: cargo install --locked cargo-llvm-cov"
+    cargo llvm-cov nextest --quiet -p core-logic --summary-only
+}
+cmd_mutants() {
+    has cargo-mutants || fail "Install it with: cargo install --locked cargo-mutants"
+    cargo mutants --package core-logic --in-place --no-shuffle "$@"
+}
+
 cmd_startup() { build; exec target/release/window --startup "${1:-10}"; }
 cmd_engine() { cargo build --quiet --release -p engine; exec target/release/engine "$@"; }
 cmd_trace() { cmd_engine trace "$@"; }
@@ -160,7 +254,8 @@ cmd_hook() {
 usage() {
     cat <<'TEXT'
 ./dev setup              installs the tools, links the native libraries, connects the Git hook
-./dev check              lint and all the tests. Run it before you say that a task is done
+./dev check [--from s]   the whole gate. Run it before you say that a task is done. --from starts at the step s
+./dev quick              format, rules, clippy, words and the calls that can stop a program, without the tests
 ./dev lint [--quick]     format, rules of the repository, clippy, words, dependencies
 ./dev fix                corrects what the tools can correct
 ./dev test [crate] [..]  the tests of one crate, or of all crates
@@ -168,11 +263,15 @@ usage() {
 ./dev install            installs a build of these sources as Parley Dev, beside the app of the releases
 ./dev package            the archive of a release in target/package, as the CI makes it
 ./dev demo [screen]      opens the window on demonstration data, without the engine
-./dev shot <screen> [f]  draws a screen without a display, writes a PNG
+./dev shot <screen> [f]  draws a screen without a display, writes a PNG. Options: --light, --small
 ./dev drive <command>..  the real app without a display: clicks, keys, images
 ./dev images             saves the images of reference of the screens again
 ./dev gallery            all the components of the design system
-./dev bench              measures the frames against the budget of 144 Hz
+./dev bench              measures the frames against the budget of 144 Hz, in a release build
+./dev monkey [seed]      random clicks, keys and text on each screen. No screen may stop
+./dev crashes            the calls that can stop a program, against tools/crashes.known
+./dev coverage           the lines of core that no test reaches
+./dev mutants            the changes of the rules of core that no test sees
 ./dev startup [runs]     opens the app many times, gives the time of each step of the start
 ./dev trace [file]       the last seconds of the engine, in Perfetto format
 ./dev logs [process]     the log of the engine or of the window

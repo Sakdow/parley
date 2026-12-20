@@ -12,6 +12,11 @@ impl Frames {
         Self(times)
     }
 
+    /// The frames of several measures, as one measure.
+    pub fn join(all: impl IntoIterator<Item = Frames>) -> Self {
+        Self::new(all.into_iter().flat_map(|frames| frames.0).collect())
+    }
+
     pub fn percentile(&self, percent: f64) -> Duration {
         let index = (self.0.len() as f64 * percent / 100.).ceil() as usize;
         self.0.get(index.saturating_sub(1)).copied().unwrap_or_default()

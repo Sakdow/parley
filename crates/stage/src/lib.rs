@@ -142,6 +142,12 @@ impl Stage {
         self.in_window(|window, cx| window.click(id, cx));
     }
 
+    /// Clicks an element whose id repeats on the screen, inside the element `scope`.
+    pub fn click_in(&mut self, scope: impl Into<ElementId>, id: impl Into<ElementId>) {
+        let scope = scope.into();
+        self.in_window(|window, cx| window.within(scope).click(id, cx));
+    }
+
     /// Opens the menu of an element.
     pub fn right_click(&mut self, id: impl Into<ElementId>) {
         let right = ClickOptions::new().with_button(MouseButton::Right);

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# The CI is light. The whole gate runs here, unless these sources passed it already.
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+stamp() { find crates Cargo.lock -type f -print0 | sort -z | xargs -0 sha1sum | sha1sum | cut -c1-10; }
+[ "$(cat target/.passed 2>/dev/null)" = "$(stamp)" ] && exit 0
+exec ./dev check

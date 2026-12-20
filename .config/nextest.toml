@@ -1,3 +1,6 @@
-# The CI shows each failed test in one run.
-[profile.ci]
+# Each test of a window or of the engine starts processes of its own. More tests at a time fill the memory of a laptop,
+# and the system then stops the editor. `NEXTEST_TEST_THREADS` changes the number for one run.
+[profile.default]
+test-threads = 6
+# A run shows each failed test, not only the first one.
 fail-fast = false

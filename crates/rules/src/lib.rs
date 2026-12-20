@@ -1,14 +1,16 @@
 //! The rules of this repository that rustfmt and clippy do not know: the borders between crates, the bans
-//! of `rules.toml`, the codes of the errors, the prose of the comments and the text of the interface.
+//! of `rules.toml`, the counts that only go down, the codes of the errors, the prose of the comments and the text of
+//! the interface.
 //!
 //! Each finding says what is wrong, then what to do, so that an agent corrects it without a question.
 
 mod check;
 mod config;
 mod manifest;
+mod ratchet;
 mod source;
 
-pub use config::{Ban, Config};
+pub use config::{Ban, Config, Ratchet};
 pub use source::Source;
 
 use anyhow::{Context as _, Result};
@@ -88,6 +90,11 @@ pub fn run(root: &Path, only: &[PathBuf]) -> Result<Vec<Finding>> {
         check::source(&config, product.as_deref(), source, &mut findings);
     }
     check::codes(&sources, &mut findings);
+    for ratchet in &config.ratchets {
+        let list = std::fs::read_to_string(root.join(&ratchet.known));
+        let list = list.with_context(|| format!("cannot read {}", ratchet.known.display()))?;
+        ratchet::check(ratchet, &list, &sources, only.is_empty(), &mut findings);
+    }
 
     if !only.is_empty() {
         let only: Vec<PathBuf> = only.iter().map(|path| relative(root, path)).collect();

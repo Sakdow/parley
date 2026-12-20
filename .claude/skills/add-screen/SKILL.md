@@ -13,6 +13,6 @@ description: Add or change a screen, a panel, an overlay or a page of the app. U
 6. Add the action that opens it to `go.rs`, and its key to `keys.rs`.
 7. Add the screen to `screens`, then run `./dev shot <screen> out.png` and `./dev shot <screen> light.png --light`.
 8. Open the two images. Compare them with the picture and correct the differences.
-9. Write a test in `crates/window/tests` for its clicks and keys. Read the command that the screen sends.
+9. Write a test in `crates/window/tests/behavior` for its clicks and keys. Add its module to `main.rs`. Read the command that the screen sends.
 10. If it has a list that can grow, add it to `frames.rs`.
 11. Run `./dev images`, then `./dev check`.

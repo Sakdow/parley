@@ -114,3 +114,11 @@ name = "prompt"
 code = ["You are ", "Your task is", "Answer with ", "Reply with "]
 except = ["prompts", "fake-claude", "demo", "gallery", "rules"]
 why = "The user can change each text that Claude receives. Write it in `crates/prompts/texts`."
+
+# Code that a file can only have less of. `known` gives the count of each file today, and a file outside it has none.
+[[ratchet]]
+name = "div"
+code = "div()"
+only = ["window"]
+known = "tools/divs.known"
+why = "A screen builds on the parts of `ui`, so a change of the look stays in `ui`. Use a part, or add one to `ui` and to the gallery with its states."

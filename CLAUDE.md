@@ -14,8 +14,10 @@ Read [docs/architecture.md](docs/architecture.md) before you change a crate boun
 |---|---|
 | `tools/gently <command>` | Runs a build in its own memory group, one at a time. `./dev` uses it. Never call `cargo` without it. |
 | `./dev setup` | Installs the toolchain. Makes `.sysroot` if the `-dev` packages are missing. |
-| `./dev check` | Format, clippy, unit tests, boundary check. Run it before you say that a task is done. |
-| `./dev test [crate]` | Unit tests and integration tests of one crate, or of all crates. |
+| `./dev check` | Format, rules, clippy, the calls that can stop a program, all the tests, random clicks on each screen, and the timing tests in release. Run it before you say that a task is done. The CI runs only the light part. |
+| `./dev check --from <step>` | The same, from one step. The message of a failed step gives the command. |
+| `./dev quick` | The fast steps of the gate, without the tests, in about one minute. |
+| `./dev test [crate] [name]` | Unit tests and integration tests of one crate, or of all crates. A name keeps the tests that contain it. |
 | `./dev run` | Starts the engine and opens the window. |
 | `./dev install` | Installs a build of the sources as Parley Dev, beside Parley. Both apps use the same data. |
 | `./dev package` | Makes the archive of a release in `target/package`. Each push on `main` makes a release in the CI. |
@@ -23,9 +25,29 @@ Read [docs/architecture.md](docs/architecture.md) before you change a crate boun
 | `./dev shot <screen> [out.png]` | Draws a screen on the GPU without a display. Writes a PNG. |
 | `./dev drive [--demo]` | Opens the real window and reads one command on each line of the standard input. See `docs/testing.md`. |
 | `./dev gallery` | Opens all the components of the design system. |
-| `./dev bench` | Measures the frames and compares them with the budget. |
+| `./dev bench` | Runs the timing tests in a release build, one at a time, against the budget of 144 Hz. |
+| `./dev monkey [seed]` | Random clicks, keys and text on each screen. A stop prints the steps. |
 | `./dev trace` | Opens the last trace in Perfetto format. |
 | `./dev logs [engine\|window]` | Shows the last log. |
+
+## How to work fast
+
+Each step of an agent costs time, and the gate takes minutes. These rules keep a task short.
+
+1. Read in batches. One command can read several files, or a large part of one file.
+2. Plan all the edits of a task before the first one. Write all the edits of one file in one step.
+3. While you work, run only the tests that the change touches, for example `./dev test window find::`. A task ends
+   with the tests of the crates that it changed and `./dev quick`.
+4. Run the tests through `./dev test`. A `cargo test -p` builds with other features, so the gate builds everything again.
+5. Before the gate, run `./dev quick`. It finds the format, the words and the calls that can stop a program.
+6. Run `./dev check` once, at the end of the conversation, before the report. Do not run it between two tasks: the
+   last run covers all of them. Run it in the background, and never wait for a build with `sleep`.
+7. Do not edit a crate while `./dev check` runs. Write the report and the handoff note in this time.
+8. A run shows all the failed tests. If the change did not cause a failure, correct the test at once and write the cause.
+9. `./dev check` does not run again a step that passed on the same files. After a failure without a change, it starts at
+   the failed step.
+10. Use one conversation for each lot of tasks. Before the end, write the state and the next steps in
+    `target/notes/REPRISE.md`.
 
 ## Where code goes
 
@@ -36,7 +58,7 @@ Read [docs/architecture.md](docs/architecture.md) before you change a crate boun
 | SQL | `store` |
 | A message of the Claude Code stream | `claude` |
 | A `git` call | `git` |
-| A call to Gitea | `review` |
+| A call to the forge | `review`, behind the `Forge` trait |
 | A call to the GitHub releases | `update` |
 | A text that Claude receives | `prompts/texts`, one file for each text |
 | A search of files or of text | `search` |
@@ -80,7 +102,7 @@ build writes. Read [decision 019](docs/decisions/019-two-apps-share-the-data.md)
 - A new rule in `core` needs a test in the same file.
 - A new effect in `engine` needs a scenario in `crates/engine/tests/engine`. The scenarios use the false Claude and the
   false Gitea of the crates `fake-claude` and `fake-gitea`.
-- A new screen needs an entry in `window::screens` and a behavior test in `crates/window/tests`.
+- A new screen needs an entry in `window::screens` and a behavior test, as a module of `crates/window/tests/behavior`.
 - Tests never call the real Claude, the network or the real home folder.
 - The CI runs `crates/engine/tests/engine/release.rs` with the engine of the last release. Run it with
   `APP_RELEASE_ENGINE=<path of an engine>` when you change a stored type.

@@ -77,12 +77,12 @@ fn bans(config: &Config, source: &Source, report: &mut Report) {
     }
 }
 
-fn split(text: &str) -> Vec<String> {
+pub(crate) fn split(text: &str) -> Vec<String> {
     static PIECE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+|[^\w\s]").expect("a correct pattern"));
     PIECE.find_iter(text).map(|piece| piece.as_str().to_string()).collect()
 }
 
-fn matches(tokens: &[Token], pattern: &[String]) -> bool {
+pub(crate) fn matches(tokens: &[Token], pattern: &[String]) -> bool {
     tokens.len() >= pattern.len() && pattern.iter().zip(tokens).all(|(wanted, token)| *wanted == token.text)
 }
 

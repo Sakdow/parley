@@ -1,6 +1,9 @@
 use anyhow::{Context as _, Result};
 use serde::Deserialize;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -12,6 +15,8 @@ pub struct Config {
     pub history: History,
     #[serde(default, rename = "ban")]
     pub bans: Vec<Ban>,
+    #[serde(default, rename = "ratchet")]
+    pub ratchets: Vec<Ratchet>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,6 +51,18 @@ pub struct Ban {
     pub only: Vec<String>,
     #[serde(default)]
     pub except: Vec<String>,
+}
+
+/// Code that a file of some crates can only have less of.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ratchet {
+    pub name: String,
+    pub code: String,
+    pub only: Vec<String>,
+    /// The count of each file, from the root of the repository.
+    pub known: PathBuf,
+    pub why: String,
 }
 
 impl Ban {
