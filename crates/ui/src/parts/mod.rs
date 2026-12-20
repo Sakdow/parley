@@ -12,6 +12,7 @@ mod note;
 mod output;
 mod page;
 mod row;
+mod sign;
 mod tabs;
 
 pub use badge::{Avatar, ChangeLetter, FileChange, RepoMark};
@@ -27,10 +28,11 @@ pub use mark::{Mark, Waves, Wordmark, dev_badge};
 pub use note::{Banner, Empty, Toast, section_title};
 pub use output::{OutputBlock, shown_lines};
 pub use page::{
-    fact, fact_action, fact_group, fact_line, page_body, page_column, page_line, page_link, page_marks, page_section,
-    page_title,
+    fact, fact_action, fact_group, fact_line, label_line, page_body, page_column, page_line, page_link, page_marks,
+    page_section, page_title,
 };
 pub use row::{Row, card_rows, two_lines};
+pub use sign::{Band, Drawing, Emblem, HuePicker, Sign, crumb, drawing, look_editor, tinted, top_line};
 pub use tabs::{Tab, Tabs};
 
 use gpui_kit::{App, ClickEvent, Window};

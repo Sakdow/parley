@@ -45,7 +45,13 @@ pub fn fill(demo: &mut Demo) {
         ("ws_perso", "Personal", vec!["repo_notes"]),
     ] {
         let repos = repos.into_iter().map(RepoId::from).collect();
-        demo.put(Change::Workspace(Workspace { id: id.into(), name: name.into(), repos, opened_at: ago(DAY) }));
+        demo.put(Change::Workspace(Workspace {
+            id: id.into(),
+            name: name.into(),
+            repos,
+            opened_at: ago(DAY),
+            look: WorkspaceLook::default(),
+        }));
     }
     let settings = Settings {
         roots: vec!["/home/you/dev".into()],

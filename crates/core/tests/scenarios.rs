@@ -25,6 +25,7 @@ impl Play {
             name: "Work".into(),
             repos: vec!["repo".into()],
             opened_at: Timestamp(0),
+            look: WorkspaceLook::default(),
         }));
         state.apply(&Change::Repo(repo("repo", "/code/repo")));
         Self { state, ids: IdGen::sequence(), now: Timestamp(1_000_000), effects: Vec::new() }
@@ -1437,4 +1438,15 @@ fn a_branch_is_a_new_thread_that_continues_the_old_conversation() {
     assert_eq!(new.branched_from, Some(Branched { thread: "a".into(), turn: 0 }));
     play.command(branch());
     assert!(!play.took(|e| matches!(e, Effect::Branch { .. })), "the same branch opens once");
+}
+
+#[test]
+fn a_workspace_keeps_the_look_that_the_user_chose() {
+    let mut play = Play::new();
+    let look = WorkspaceLook { hue: Some(2), art: Some(Art::Dots), emblem: 3, top_line: false };
+    play.command(Command::SetWorkspaceLook { workspace: "ws".into(), look: look.clone() });
+    play.command(Command::RenameWorkspace { workspace: "ws".into(), name: "Lab".into() });
+    assert_eq!(play.state.workspaces[&"ws".into()].look, look);
+    let gone = Command::SetWorkspaceLook { workspace: "gone".into(), look };
+    assert_eq!(play.refused(gone), RefusalCode::NotFound);
 }

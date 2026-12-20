@@ -54,6 +54,13 @@ impl SettingsPage {
             let id = id.clone();
             cx.listener(move |this, _: &ClickEvent, _, cx| this.add_repo(id.clone(), cx))
         };
+        let style = {
+            let id = id.clone();
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.styling = (this.styling.as_ref() != Some(&id)).then(|| id.clone());
+                cx.notify();
+            })
+        };
         let ask = {
             let id = id.clone();
             cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -66,14 +73,22 @@ impl SettingsPage {
             Some(renaming) => {
                 Line::new("", "").child(div().w(px(320.)).child(Field::new(&renaming.input, "Workspace name")))
             }
-            None => Line::new(known.name.clone(), detail).control(
-                div()
-                    .row()
-                    .gap(px(2.))
-                    .child(Button::new(("add-repo", at), "Add repo").quiet().on_click(add))
-                    .child(Button::icon(("rename", at), Icon::Edit, "Rename workspace").on_click(rename))
-                    .child(Button::icon(("remove", at), Icon::Trash, "Delete workspace").on_click(ask)),
-            ),
+            None => Line::new(known.name.clone(), detail)
+                .lead(Emblem::new(&crate::sign::of(known)).size(size::EMBLEM))
+                .control(
+                    div()
+                        .row()
+                        .gap(px(2.))
+                        .child(
+                            Button::new(("look", at), "Look")
+                                .quiet()
+                                .selected(self.styling.as_ref() == Some(&id))
+                                .on_click(style),
+                        )
+                        .child(Button::new(("add-repo", at), "Add repo").quiet().on_click(add))
+                        .child(Button::icon(("rename", at), Icon::Edit, "Rename workspace").on_click(rename))
+                        .child(Button::icon(("remove", at), Icon::Trash, "Delete workspace").on_click(ask)),
+                ),
         };
         let repos = repos.into_iter().enumerate().map(|(index, repo)| {
             let (workspace, id) = (known.id.clone(), repo.id.clone());
@@ -101,7 +116,8 @@ impl SettingsPage {
                         .on_click(remove),
                 )
         });
-        line.child(div().col().children(repos)).when(self.removing.as_ref() == Some(&id), |line| {
+        let look = (self.styling.as_ref() == Some(&id)).then(|| self.sign_editor(known, cx));
+        line.children(look).child(div().col().children(repos)).when(self.removing.as_ref() == Some(&id), |line| {
             let keep = cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.removing = None;
                 cx.notify();

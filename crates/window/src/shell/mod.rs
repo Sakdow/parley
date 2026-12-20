@@ -15,7 +15,7 @@ use crate::{
     reviews::{Overview, ReviewsPage},
     settings::SettingsPage,
     setup::{self, SetupPage},
-    sidebar::Sidebar,
+    sidebar::{Sidebar, Wish},
     startup,
     thread::ThreadView,
     toasts::Toasts,
@@ -197,6 +197,12 @@ impl Shell {
             cx.on_release(|_, cx| cx.client().update(cx, |client, _| client.count_window(false))).detach();
             let update = crate::update::entity(cx);
             cx.observe(&update, |_, _, cx| cx.notify()).detach();
+            let sidebar = this.sidebar.clone();
+            cx.subscribe_in(&sidebar, window, |this: &mut Self, _, wish: &Wish, window, cx| match wish {
+                Wish::Workspace(workspace) => this.go(&Go(Target::Workspace(workspace.clone())), window, cx),
+                Wish::Window(workspace) => open_window(Some(workspace.clone()), None, cx),
+            })
+            .detach();
             cx.observe_window_activation(window, |_, _, cx| {
                 let active = cx.active_window().is_some();
                 cx.client().update(cx, |client, _| client.focus(active));
@@ -213,6 +219,10 @@ impl Shell {
     fn first_page(&self, cx: &App) -> Page {
         let Some(workspace) = &self.workspace else { return Page::Welcome };
         cx.replica().latest_thread(workspace).map_or(Page::New, |thread| Page::Thread(thread.id.clone()))
+    }
+
+    pub(crate) fn workspace(&self) -> Option<&WorkspaceId> {
+        self.workspace.as_ref()
     }
 
     pub(crate) fn page(&self) -> &Page {

@@ -190,7 +190,8 @@ impl Draft<'_> {
         match command {
             CreateWorkspace { name, roots } => {
                 let id = self.id();
-                self.put(Change::Workspace(Workspace { id, name, repos: Vec::new(), opened_at: self.now }));
+                let look = WorkspaceLook::default();
+                self.put(Change::Workspace(Workspace { id, name, repos: Vec::new(), opened_at: self.now, look }));
                 if !roots.is_empty() {
                     let mut settings = self.state.settings.clone();
                     settings.roots.extend(roots.into_iter().filter(|r| !self.state.settings.roots.contains(r)));
@@ -200,6 +201,10 @@ impl Draft<'_> {
             RenameWorkspace { workspace, name } => {
                 let workspace = self.workspace(&workspace)?;
                 self.put(Change::Workspace(Workspace { name, ..workspace }));
+            }
+            SetWorkspaceLook { workspace, look } => {
+                let workspace = self.workspace(&workspace)?;
+                self.put(Change::Workspace(Workspace { look, ..workspace }));
             }
             AddRepo { workspace, path } => {
                 self.workspace(&workspace)?;

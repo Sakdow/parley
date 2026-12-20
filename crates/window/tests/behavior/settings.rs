@@ -122,3 +122,26 @@ fn check_now_asks_the_engine_and_says_that_the_app_is_up_to_date() {
     stage.wait(ANSWER);
     assert!(stage.find("update-latest").is_some(), "the engine found no newer version");
 }
+
+fn look(stage: &mut Stage) -> protocol::WorkspaceLook {
+    replica(stage, |replica| replica.workspaces[&"ws_perso".into()].look.clone())
+}
+
+#[test]
+fn the_look_of_a_workspace_changes_from_its_line() {
+    let mut stage = open("settings-workspace-look");
+    assert!(is_there(&mut stage, "look-band"), "the band shows as in the sidebar");
+    stage.click(("look-hue", 2usize));
+    stage.wait(ANSWER);
+    assert_eq!(look(&mut stage).hue, Some(2));
+    stage.click(("look-art", 3usize));
+    stage.click("look-shuffle");
+    stage.click("look-top-line");
+    stage.wait(ANSWER);
+    let changed = look(&mut stage);
+    assert_eq!((changed.art, changed.emblem, changed.top_line), (Some(protocol::Art::Dots), 1, false));
+    stage.click("look-hue-auto");
+    stage.click("look-reset");
+    stage.wait(ANSWER);
+    assert_eq!((look(&mut stage).hue, look(&mut stage).emblem), (None, 0), "the name gives them again");
+}

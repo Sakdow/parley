@@ -60,6 +60,7 @@ impl Story {
             name: "Work".into(),
             repos: vec!["repo".into()],
             opened_at: Timestamp(0),
+            look: WorkspaceLook::default(),
         }));
         state.apply(&Change::Repo(repo("repo", "/code/repo")));
         let mut story = Self { state, ids: IdGen::sequence(), now: Timestamp(1_000_000), sent: 0 };

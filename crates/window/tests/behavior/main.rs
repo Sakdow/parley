@@ -34,6 +34,7 @@ mod rewind;
 mod screens;
 mod settings;
 mod setup;
+mod signs;
 mod talks;
 mod terminal;
 mod texts;

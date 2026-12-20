@@ -2,7 +2,7 @@
 
 use crate::{
     client::{Ask as _, News},
-    go::{self, FindAll, NewThread, OpenCode, OpenReviews, OpenSettings, OpenWorkspace, Target},
+    go::{self, FindAll, NewThread, OpenCode, OpenReviews, OpenSettings, Target},
     keys, setup,
     shell::Page,
     words,
@@ -18,6 +18,15 @@ use ui::prelude::*;
 const OLDER: usize = 12;
 /// A wait longer than this one changes the text of a row without any event.
 const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What the list of the workspaces asks of the shell. It goes as an event: the list leaves the screen with the click.
+#[derive(Clone)]
+pub enum Wish {
+    Workspace(Option<WorkspaceId>),
+    Window(WorkspaceId),
+}
+
+impl EventEmitter<Wish> for Sidebar {}
 
 pub struct Sidebar {
     workspace: Option<WorkspaceId>,
@@ -199,40 +208,49 @@ impl Sidebar {
         Some(ui::floating_at(at, menu, close))
     }
 
-    fn workspace_row(&self, cx: &mut Context<Self>) -> Div {
-        let c = *cx.colors();
-        let replica = cx.replica();
-        let name = self.workspace.as_ref().and_then(|id| replica.workspaces.get(id)).map(|w| w.name.clone());
-        let name = name.unwrap_or_else(|| "No workspace".into());
+    /// The workspace of the window at the top. A click lists the others.
+    fn band(&self, cx: &mut Context<Self>) -> AnyElement {
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.workspaces = !this.workspaces;
             cx.notify();
         });
-        let row = Row::new("workspace")
-            .name(format!("Workspace: {name}"))
-            .selected(self.workspaces)
-            .text_color(c.text_soft)
-            .start(icon(Icon::Layers))
-            .child(div().fill().truncate().child(name))
-            .end(icon(Icon::ChevronUp).size(px(12.)).text_color(c.text_faint))
-            .on_click(toggle);
         let menu = self.workspaces.then(|| self.workspace_menu(cx));
-        div().relative().child(row).children(menu)
+        let Some((workspace, sign)) = crate::sign::here(self.workspace.as_ref(), cx) else {
+            let row = Row::new("workspace")
+                .name("Workspace: none")
+                .selected(self.workspaces)
+                .text_color(cx.colors().text_soft)
+                .start(icon(Icon::Layers))
+                .child("No workspace")
+                .on_click(toggle);
+            return div().relative().px(px(8.)).pt(px(4.)).child(row).children(menu).into_any_element();
+        };
+        let band = Band::new("workspace", &sign)
+            .detail(words::count(workspace.repos.len(), "repo"))
+            .open(self.workspaces)
+            .on_click(toggle);
+        div().relative().child(band).children(menu).into_any_element()
     }
 
     fn workspace_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.weak_entity();
-        let close = move |_: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| {
-                this.workspaces = false;
-                cx.notify();
-            });
+        let close = {
+            let this = this.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| {
+                    this.workspaces = false;
+                    cx.notify();
+                });
+            }
         };
-        let act = |action: Box<dyn Action>| {
-            let close = close.clone();
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                close(window, cx);
-                window.dispatch_action(action.boxed_clone(), cx);
+        let act = |wish: Wish| {
+            let this = this.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| {
+                    this.workspaces = false;
+                    cx.emit(wish.clone());
+                    cx.notify();
+                });
             }
         };
         let replica = cx.replica();
@@ -240,9 +258,9 @@ impl Sidebar {
         workspaces.sort_by(|a, b| a.name.cmp(&b.name));
         let mut menu = Menu::new("workspaces").width(260.).title("In this window");
         for workspace in &workspaces {
-            let target = Target::Workspace(Some(workspace.id.clone()));
             menu = menu
-                .item(workspace.name.clone(), act(Box::new(go::Go(target))))
+                .item(workspace.name.clone(), act(Wish::Workspace(Some(workspace.id.clone()))))
+                .lead(Emblem::new(&crate::sign::of(workspace)))
                 .detail(words::count(workspace.repos.len(), "repo"))
                 .checked(Some(&workspace.id) == self.workspace.as_ref());
         }
@@ -253,16 +271,16 @@ impl Sidebar {
                 Row::new(("window", index))
                     .start(icon(Icon::Window).text_color(cx.colors().text_faint))
                     .child(div().fill().truncate().child(format!("{} in another window", workspace.name)))
-                    .on_click(act(Box::new(OpenWorkspace(workspace.id.clone())))),
+                    .on_click(act(Wish::Window(workspace.id.clone()))),
             );
         }
         more = more.child(
             Row::new("new-workspace")
                 .start(icon(Icon::Plus).text_color(cx.colors().text_faint))
                 .child("New workspace")
-                .on_click(act(Box::new(go::Go(Target::Workspace(None))))),
+                .on_click(act(Wish::Workspace(None))),
         );
-        floating(Place::Above, menu.footer(more), close)
+        floating(Place::Below, menu.footer(more), close)
     }
 }
 
@@ -299,10 +317,11 @@ impl Render for Sidebar {
             .id("sidebar")
             .col()
             .size_full()
+            .child(self.band(cx))
             .child(
                 div()
                     .px(px(8.))
-                    .pt(px(4.))
+                    .pt(px(8.))
                     .pb(px(12.))
                     .child(
                         self.nav(
@@ -371,7 +390,6 @@ impl Render for Sidebar {
                                 .on_click(go::go(Target::Setup)),
                         )
                     })
-                    .child(self.workspace_row(cx))
                     .child(
                         self.nav("settings", Icon::Settings, "Settings", matches!(self.page, Page::Settings(_)), cx)
                             .end(key_hint(keys::of::<OpenSettings>(cx), cx))

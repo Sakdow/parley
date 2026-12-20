@@ -26,6 +26,7 @@ mod settings;
 mod setup;
 mod shell;
 mod sidebar;
+mod sign;
 mod slow;
 pub mod startup;
 mod texts;

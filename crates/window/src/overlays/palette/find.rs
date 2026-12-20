@@ -36,6 +36,8 @@ pub struct Row {
     /// The same row keeps the selection when the results change.
     pub key: SharedString,
     pub icon: Icon,
+    /// The sign of a workspace, in place of the icon.
+    pub sign: Option<Sign>,
     pub label: SharedString,
     pub marks: Vec<Range<usize>>,
     pub detail: SharedString,
@@ -60,6 +62,7 @@ impl Row {
         Self {
             key: key.into(),
             icon,
+            sign: None,
             label: label.into(),
             marks: Vec::new(),
             detail: SharedString::default(),
@@ -169,8 +172,9 @@ pub fn actions(scope: &Scope, cx: &App) -> Vec<Row> {
     let about = format!("About {}", Edition::of(cx).product());
     rows.push(row(Icon::Settings, &about, Act::Go(Target::Settings(Section::About))));
     let others = cx.replica().workspaces.values().filter(|workspace| Some(&workspace.id) != scope.workspace.as_ref());
-    rows.extend(others.map(|workspace| {
-        row(
+    rows.extend(others.map(|workspace| Row {
+        sign: Some(crate::sign::of(workspace)),
+        ..row(
             Icon::Layers,
             &format!("Switch to workspace {}", workspace.name),
             Act::Go(Target::Workspace(Some(workspace.id.clone()))),

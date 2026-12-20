@@ -27,6 +27,8 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
         (Connection::Ready, Some(next)) => Some(format!("{} takes over after this task", other_name(next, cx)).into()),
         _ => None,
     };
+    let here = crate::sign::here(shell.workspace(), cx).map(|(_, sign)| sign);
+    let then = !title.is_empty() || matches!(shell.page(), Page::Review(_));
     let side = shell.side();
     let toggle = if side == Side::Hidden { "Show threads" } else { "Hide threads" };
     div()
@@ -76,6 +78,7 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
                 .row()
                 .fill()
                 .gap(px(10.))
+                .children(here.map(|sign| crumb(&sign, then, cx)))
                 .when(matches!(shell.page(), Page::Review(_)), |el| {
                     el.child(
                         div()

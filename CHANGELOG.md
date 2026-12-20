@@ -7,6 +7,10 @@ day ship in the first release after them. The newest day comes first.
 
 ### Added
 
+- **Workspace signs.** Each workspace has a hue, a drawing and an emblem that come from its name. A band at the top of
+  the sidebar shows them. The emblem is also before the title in the top bar, in the palette and in the list of
+  workspaces. A line of 2 px in the hue runs along the top of the window. "Look", in Settings > Workspaces, changes
+  the hue, the drawing and the emblem, and turns off the line.
 - **Update notice.** When a new version is installed, a message tells it once. A mark then stays in the top bar until
   a restart. "Restart" opens the new version at once. The app looks for a new version 15 s after its launch.
 - **Check now** in Settings > About looks for a new version at once.
@@ -28,6 +32,7 @@ day ship in the first release after them. The newest day comes first.
 
 ### Changed
 
+- The band at the top of the sidebar opens the list of workspaces. The row at the bottom of the sidebar is gone.
 - All the texts of the window are in English, and shorter.
 - The main text color is softer, in the dark and the light theme.
 

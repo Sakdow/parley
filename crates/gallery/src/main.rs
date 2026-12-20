@@ -160,6 +160,45 @@ impl Gallery {
         div().col().gap(px(14.)).child(people).child(repos).child(changes).child(states).child(div().row().child(tabs))
     }
 
+    /// The signs of workspaces: each drawing in its band, an open band, emblems and the choice of a hue.
+    fn signs(cx: &App) -> impl IntoElement {
+        let sign = |name: &'static str, drawing: Drawing| Sign { drawing, ..Sign::of(name) };
+        let band = |index: usize, sign: Sign, open: bool| {
+            div().w(px(size::SIDEBAR)).child(Band::new(("band", index), &sign).detail("3 repos").open(open))
+        };
+        let bands = div()
+            .row()
+            .flex_wrap()
+            .gap(px(12.))
+            .child(band(0, sign("Orbit", Drawing::Waves), false))
+            .child(band(1, sign("Atlas", Drawing::Contours), true))
+            .child(band(2, sign("Lab", Drawing::Dots), false))
+            .child(band(3, sign("Docs", Drawing::None), false));
+        let names = ["Orbit", "Atlas", "Lab", "Infra", "Design", "Mobile", "Docs", "Data"];
+        let emblems =
+            |size: f32| div().row().gap(px(12.)).children(names.map(|name| Emblem::new(&Sign::of(name)).size(size)));
+        let shuffled =
+            div().row().gap(px(12.)).children((0..8).map(|emblem| Emblem::new(&Sign { emblem, ..Sign::of("Lab") })));
+        let rose = Sign { hue: 2, ..sign("Atlas", Drawing::Contours) };
+        let emblem = [
+            Button::new("look-shuffle", "Shuffle").small().before(Icon::Shuffle),
+            Button::new("look-reset", "Reset").small().quiet().disabled(true),
+        ];
+        let editor = look_editor(Band::new("look-band", &rose).detail("1 repo"), cx)
+            .child(label_line("Color", [HuePicker::new("hue-rose", Some(2))], cx))
+            .child(label_line("Emblem", emblem, cx));
+        div()
+            .col()
+            .gap(px(14.))
+            .child(bands)
+            .child(emblems(size::EMBLEM))
+            .child(emblems(size::EMBLEM_SMALL))
+            .child(shuffled)
+            .child(HuePicker::new("hue-auto", None))
+            .child(editor)
+            .text_color(cx.colors().text)
+    }
+
     /// The checks of a pull request in a thread, one line for each state.
     fn checks(cx: &App) -> impl IntoElement {
         let c = *cx.colors();
@@ -465,6 +504,7 @@ impl Render for Gallery {
                 cx,
             ))
             .child(Self::part("Color marks", Self::hues(cx), cx))
+            .child(Self::part("Workspace signs", Self::signs(cx), cx))
             .child(Self::part(
                 "Tabs and code",
                 div()

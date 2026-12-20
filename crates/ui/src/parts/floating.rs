@@ -103,6 +103,7 @@ pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> A
 
 struct Item {
     icon: Option<Icon>,
+    lead: Option<AnyElement>,
     label: SharedString,
     detail: Option<SharedString>,
     key: Option<SharedString>,
@@ -145,6 +146,7 @@ impl Menu {
     ) -> Self {
         self.items.push(Item {
             icon: None,
+            lead: None,
             label: label.into(),
             detail: None,
             key: None,
@@ -166,6 +168,11 @@ impl Menu {
     /// The icon of the last item.
     pub fn icon(self, icon: Icon) -> Self {
         self.last(|item| item.icon = Some(icon))
+    }
+
+    /// An element before the label of the last item, in place of its icon.
+    pub fn lead(self, lead: impl IntoElement) -> Self {
+        self.last(|item| item.lead = Some(lead.into_any_element()))
     }
 
     pub fn detail(self, detail: impl Into<SharedString>) -> Self {
@@ -266,6 +273,7 @@ impl RenderOnce for Menu {
                         |el| el.cursor_pointer().hover(move |s| s.bg(c.hover)),
                     )
                     .focus_visible(move |s| s.bg(c.hover))
+                    .children(item.lead)
                     .children(item.icon.map(|i| icon(i).mt(px(2.)).text_color(c.text_faint)))
                     .child(
                         div()

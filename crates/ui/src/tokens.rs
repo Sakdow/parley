@@ -19,6 +19,10 @@ pub mod size {
     pub const BUTTON_SMALL: f32 = 26.;
     pub const ICON: f32 = 16.;
     pub const ICON_SMALL: f32 = 14.;
+    /// The band of the workspace at the top of the sidebar.
+    pub const BAND: f32 = 84.;
+    pub const EMBLEM: f32 = 32.;
+    pub const EMBLEM_SMALL: f32 = 20.;
     pub const TAG: f32 = 20.;
     /// The width of a message. A longer line is hard to read.
     pub const READING: f32 = 640.;
@@ -92,6 +96,8 @@ pub struct Hues {
     pub sage: Hsla,
     /// The opacity of a hue behind its text.
     pub back: f32,
+    /// The opacity of a hue over a large surface, such as the band of a workspace.
+    pub tint: f32,
 }
 
 impl Hues {
@@ -101,13 +107,23 @@ impl Hues {
 
     /// The same name has the same hue in each window and after each start.
     pub fn of(&self, name: &str) -> Hsla {
+        self.at(Self::index_of(name))
+    }
+
+    /// The place of the hue of a name among the five.
+    pub fn index_of(name: &str) -> usize {
         let hash = name.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
             (hash ^ u32::from(byte.to_ascii_lowercase())).wrapping_mul(0x0100_0193)
         });
         // Short names differ in few bits. The mix spreads them over the five hues.
         let hash = (hash ^ (hash >> 16)).wrapping_mul(0x85eb_ca6b);
         let hash = (hash ^ (hash >> 13)).wrapping_mul(0xc2b2_ae35);
-        match (hash ^ (hash >> 16)) % 5 {
+        ((hash ^ (hash >> 16)) % 5) as usize
+    }
+
+    /// The five hues in a fixed order. A larger index starts again from the first.
+    pub fn at(&self, index: usize) -> Hsla {
+        match index % 5 {
             0 => self.blue,
             1 => self.violet,
             2 => self.rose,
@@ -179,6 +195,7 @@ impl Palette {
                 amber: hex(0xD6B25A),
                 sage: hex(0x79BE9A),
                 back: 0.16,
+                tint: 0.05,
             },
             keyword: hex(0xD291B7),
             string: hex(0xA3C98A),
@@ -222,6 +239,7 @@ impl Palette {
                 amber: hex(0x7D600F),
                 sage: hex(0x2A714C),
                 back: 0.1,
+                tint: 0.05,
             },
             keyword: hex(0x9A2F70),
             string: hex(0x3A6F1D),

@@ -17,6 +17,12 @@ pub fn all() -> Vec<Screen> {
         screen("settings-token", || Page::Settings(Section::Reviews), |stage| stage.click("token")),
         screen("settings-claude", || Page::Settings(Section::Claude), |_| {}),
         screen("settings-workspaces", || Page::Settings(Section::Workspaces), |stage| stage.click(("remove", 0usize))),
+        screen(
+            "settings-workspace-look",
+            || Page::Settings(Section::Workspaces),
+            |stage| stage.click(("look", 0usize)),
+        ),
+        screen("workspaces", || Page::Thread("th_bug".into()), switcher),
         screen("settings-appearance", || Page::Settings(Section::Appearance), |_| {}),
         screen("settings-maintainer", || Page::Settings(Section::Maintainer), |_| {}),
         screen("settings-engine", || Page::Settings(Section::Engine), |stage| stage.wait(ANSWER)),
@@ -67,4 +73,13 @@ fn installed(stage: &mut Stage) {
 fn ready(stage: &mut Stage) {
     stage.update(|cx| crate::update::entity(cx).update(cx, |update, cx| update.pretend("2026.12.20.8", cx)));
     stage.wait(ANSWER);
+}
+
+/// The list of workspaces under the band. A narrow window opens its sidebar first.
+fn switcher(stage: &mut Stage) {
+    if stage.find("workspace").is_none() {
+        stage.click("toggle-sidebar");
+        stage.wait(ANSWER);
+    }
+    stage.click("workspace");
 }

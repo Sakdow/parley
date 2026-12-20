@@ -14,6 +14,10 @@ pub enum Command {
         workspace: WorkspaceId,
         name: String,
     },
+    SetWorkspaceLook {
+        workspace: WorkspaceId,
+        look: WorkspaceLook,
+    },
     AddRepo {
         workspace: WorkspaceId,
         path: PathBuf,

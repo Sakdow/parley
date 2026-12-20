@@ -8,6 +8,7 @@ type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub struct Line {
     title: SharedString,
     detail: SharedString,
+    lead: Option<AnyElement>,
     wrong: Option<SharedString>,
     control: Option<AnyElement>,
     below: Vec<AnyElement>,
@@ -16,7 +17,14 @@ pub struct Line {
 
 impl Line {
     pub fn new(title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), detail: detail.into(), wrong: None, control: None, below: Vec::new(), click: None }
+        let (title, detail) = (title.into(), detail.into());
+        Self { title, detail, lead: None, wrong: None, control: None, below: Vec::new(), click: None }
+    }
+
+    /// An element before the title, such as the emblem of a workspace.
+    pub fn lead(mut self, lead: impl IntoElement) -> Self {
+        self.lead = Some(lead.into_any_element());
+        self
     }
 
     pub fn control(mut self, control: impl IntoElement) -> Self {
@@ -54,7 +62,12 @@ impl RenderOnce for Line {
                 el.child(div().type_small().text_color(c.text_faint).child(self.detail))
             })
             .children(self.wrong.map(|text| div().type_small().text_color(c.signal_text).child(text)));
-        let line = div().row().gap(px(16.)).child(text).children(self.control.map(|el| div().flex_none().child(el)));
+        let line = div()
+            .row()
+            .gap(px(16.))
+            .children(self.lead)
+            .child(text)
+            .children(self.control.map(|el| div().flex_none().child(el)));
         div()
             .col()
             .justify_center()

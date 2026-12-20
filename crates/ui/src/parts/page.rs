@@ -100,6 +100,17 @@ pub fn fact_line(name: impl Into<SharedString>, value: impl IntoElement, cx: &Ap
     div().flex().gap(px(12.)).child(name).child(div().fill().flex().justify_end().child(value))
 }
 
+/// A name in a column of fixed width, then its controls. The controls of a group line up.
+pub fn label_line(
+    name: impl Into<SharedString>,
+    controls: impl IntoIterator<Item = impl IntoElement>,
+    cx: &App,
+) -> Div {
+    let name = div().flex_none().w(px(96.)).text_color(cx.colors().text_soft).child(name.into());
+    let controls = div().row().gap(px(4.)).children(controls);
+    div().flex().items_center().gap(px(16.)).min_h(px(size::BUTTON)).child(name).child(controls)
+}
+
 /// A fact with an action after its value, such as a button that looks again. A wrong value has the color of a signal.
 pub fn fact_action(
     id: impl Into<ElementId>,

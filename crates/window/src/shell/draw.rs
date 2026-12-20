@@ -215,6 +215,9 @@ impl Render for Shell {
         let side = self.side();
         let content = self.content(window, cx);
         let overlay = self.overlay(cx);
+        let here = crate::sign::here(self.workspace.as_ref(), cx);
+        let top_line = here.filter(|(workspace, _)| workspace.look.top_line).map(|(_, sign)| sign);
+        let dev = Edition::of(cx) == Edition::Dev;
         div()
             .id("shell")
             .key_context("Shell")
@@ -298,11 +301,10 @@ impl Render for Shell {
                     ),
             )
             .when(side == Side::Over, |el| el.child(self.sidebar_over(cx)))
+            .when_some(top_line, |el, sign| el.child(ui::top_line(&sign, if dev { 2. } else { 0. }, cx)))
             .children(super::elsewhere::cover(cx))
             .child(self.toasts.clone())
-            .when(Edition::of(cx) == Edition::Dev, |el| {
-                el.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(c.dev_build))
-            })
+            .when(dev, |el| el.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(c.dev_build)))
             .children(overlay)
             .when(self.frames, |el| el.child(crate::meter::meter(start, window, cx)))
             .child(crate::slow::watch(start, self.page()))

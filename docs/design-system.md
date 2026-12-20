@@ -18,6 +18,8 @@ A quiet tool for long days. Greys make the structure and the text makes the orde
 - **Five mark hues.** Blue, violet, rose, amber and sage tell people and repositories apart. A name always gets the
   same hue. A hue is never the only sign: the name or the letter stays beside it. Only the orange says that something
   waits.
+- **Workspace signs.** A hue, a drawing and an emblem tell the windows apart. They come from the name, and the user can
+  change them. They stay quiet: the drawing fades before the name, and the band takes 5 % of the hue.
 
 ## Colors
 
@@ -38,7 +40,7 @@ A quiet tool for long days. Greys make the structure and the text makes the orde
 | `added`, `removed` and their `_back` | A diff |
 | `link`, `selection` | A link, a selected text |
 | `keyword`, `string`, `function`, `number`, `type_name`, `comment`, `punctuation` | Code |
-| `hues` | The five mark hues. `hues.of(name)` gives the hue of a name, `hues.behind(hue)` its background |
+| `hues` | The five mark hues. `hues.of(name)` gives the hue of a name, `hues.at(index)` a hue that the user chose, `hues.behind(hue)` its background |
 
 A theme is three values: a base, an accent and a contrast. The user can change all three. The app moves a text color
 until its contrast ratio is 4.5 on its background, so each choice stays readable. Tests measure these ratios. The main
@@ -92,12 +94,16 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `Empty` | A page with nothing: the reason and what to do |
 | `Meter`, `Dot`, `Waves` | A gauge, a state, a wait |
 | `Avatar`, `RepoMark`, `ChangeLetter` | A person or Claude in a disc, a repository in a square, the letter of a changed file. The first two take the hue of the name |
+| `Sign`, `Band`, `Emblem` | The signs of a workspace, the band at the top of the sidebar, the emblem in a square of four cells |
+| `crumb`, `top_line` | The emblem and the name of the workspace in the top bar, the line of its hue along the top of the window |
+| `HuePicker`, `look_editor` | The choice of a hue (Auto, then the five hues), the band in a card over the controls of the look |
 | `Mark`, `Wordmark`, `dev_badge` | The mark of the app, the mark with the name, the badge of a build for development |
 | `icon`, `key_hint`, `section_title` | Small parts |
 | `page_column`, `page_line` | The column of a page in the middle of the window, a line of a list in this column |
 | `page_title`, `page_marks`, `page_link` | The head of a page: the title and its actions, the marks under the title, a link that opens elsewhere |
 | `page_body`, `page_section` | The text of a page with its facts on the right, the title of a part of the text |
 | `fact`, `fact_line`, `fact_group` | A fact in words, a fact with a part as its value, a group of facts with a small title |
+| `label_line` | A name in a column of fixed width, then its controls. The controls of a group line up |
 | `StepCard` | A card in the thread. Its buttons are right under what they act on. Its rows go from edge to edge |
 | `ChangedFile`, `line_counts` | A file that a turn changed, with its added and removed lines. A click opens its blocks |
 | `ChangeBlock` | A block of a diff, with its place and its action. A long block opens with a click, a line takes a click, and a remark shows under its line |

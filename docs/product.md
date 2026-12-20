@@ -24,6 +24,12 @@ A workspace is a named set of repositories. One window shows one workspace, and 
 windows share one engine, so a thread continues when one of its windows closes. When the user closes the last window,
 the work stops: Claude, the language servers and the terminals.
 
+Each workspace has three signs, so the user knows a window at a glance: a hue, a drawing and an emblem. They come from
+the name of the workspace. The user can change them in the settings, under "Look". The band at the top of the sidebar
+shows the three signs and opens the list of workspaces. The emblem is also before the title in the top bar, in the
+palette and in the list of workspaces. A line of 2 px in the hue runs along the top of the window, and the user can turn
+it off.
+
 A text that is not saved stays in the app when one of many windows closes. When the last window closes, the app lists these
 files. The user then saves them, leaves them or stays.
 

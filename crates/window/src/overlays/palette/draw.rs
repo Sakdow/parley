@@ -107,7 +107,10 @@ impl Palette {
             .selected(on)
             .h(px(size::NAV_ROW))
             .gap(px(10.))
-            .start(icon(row.icon).text_color(if on { c.text } else { c.text_soft }))
+            .start(match &row.sign {
+                Some(sign) => Emblem::new(sign).size(size::ICON).into_any_element(),
+                None => icon(row.icon).text_color(if on { c.text } else { c.text_soft }).into_any_element(),
+            })
             .child(div().max_w_full().flex_shrink_1().truncate().child(marked(&row.label, &row.marks, cx)))
             .when(!row.detail.is_empty(), |el| {
                 el.child(div().fill().truncate().text_color(c.text_faint).child(row.detail.clone()))
