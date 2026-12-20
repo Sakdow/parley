@@ -5,6 +5,7 @@ use protocol::{Heavy, MemoryStop};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 pub const EVENTS: &str = "memory.events";
@@ -18,6 +19,8 @@ const FULL: &str = "oom";
 const PF_EXITING: u32 = 0x4;
 /// Signal 9 in the masks of `/proc/<pid>/status`.
 const SIGKILL_BIT: u64 = 1 << 8;
+/// Longer than the step between the kill that a process takes and its flag of exit.
+const RECHECK: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub struct Counts {
@@ -108,8 +111,16 @@ impl Counts {
 }
 
 /// The kernel counts a kill before the program ends. A kill that ended the program waits for [`Counts::ended`], which
-/// tells it once, with the whole program. The program is the process that this engine started.
+/// tells it once, with the whole program. The program is the process that this engine started. A look can fall between
+/// two steps of the exit, so a program that seems to live gets a second look.
 fn program_ended(folder: &Path) -> bool {
+    program_gone(folder) || {
+        std::thread::sleep(RECHECK);
+        program_gone(folder)
+    }
+}
+
+fn program_gone(folder: &Path) -> bool {
     let Ok(procs) = std::fs::read_to_string(folder.join(PROCS)) else { return false };
     let engine = std::process::id();
     !procs.lines().any(|pid| is_program(pid.trim(), engine))
@@ -118,12 +129,16 @@ fn program_ended(folder: &Path) -> bool {
 /// A process that the engine started and that the kernel does not end. The kernel sends its kill before it counts
 /// it, and a large process takes time to give its memory back, so a killed program still has its parent for a while.
 fn is_program(pid: &str, engine: u32) -> bool {
+    // The process takes its kill out of the pending signals, then sets its flag of exit. In this order, one read sees one.
+    if has_kill(pid) {
+        return false;
+    }
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     let fields: Vec<&str> = stat.rsplit_once(')').map_or("", |(_, rest)| rest).split_whitespace().collect();
     let number = |at: usize| fields.get(at).and_then(|field| field.parse::<u32>().ok());
     let (state, parent, flags) = (fields.first().copied(), number(1), number(6));
     let exits = state == Some("Z") || flags.is_some_and(|flags| flags & PF_EXITING != 0);
-    parent == Some(engine) && !exits && !has_kill(pid)
+    parent == Some(engine) && !exits
 }
 
 /// A `SIGKILL` waits for the process.
