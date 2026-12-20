@@ -6,7 +6,7 @@ use std::{process::Stdio, time::Duration};
 use ui::prelude::*;
 
 /// The engine looks for a version every few hours. A look at the link of the installation costs almost nothing.
-const LOOK: Duration = Duration::from_secs(60);
+const LOOK: Duration = Duration::from_secs(15);
 
 /// Opens the new version, then closes this one. The new window takes the data when the engine ends its work.
 #[derive(Clone, Debug, PartialEq, Default, Action)]

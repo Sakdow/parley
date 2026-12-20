@@ -5,8 +5,9 @@ use crate::Shared;
 use std::{process::Stdio, time::Duration};
 use update::{Found, GITHUB, Source};
 
-/// The first look waits, so the start of the app has the network and the disk for itself.
-const FIRST_LOOK: Duration = Duration::from_secs(2 * 60);
+/// The first look waits, so the start of the app has the network and the disk for itself. The start takes less than
+/// a second, and the user expects the notice soon after the launch.
+const FIRST_LOOK: Duration = Duration::from_secs(15);
 /// When the updates are off, the engine reads the settings again after this time.
 const OFF_PAUSE: Duration = Duration::from_secs(3600);
 const TOKEN_LIMIT: Duration = Duration::from_secs(5);

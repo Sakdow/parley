@@ -1,14 +1,14 @@
 # Changelog
 
-A release starts by hand and takes the number `vYYYY.MM.DD.N` from the UTC date of its run. The entries of a day ship
-in the first release after them. The newest day comes first.
+A release starts by hand and takes the number `vYYYY.MM.DD.HHMM` from the UTC time of its build. The entries of a
+day ship in the first release after them. The newest day comes first.
 
 ## 2026-12-20
 
 ### Added
 
 - **Update notice.** When a new version is installed, a message tells it once. A mark then stays in the top bar until
-  a restart. "Restart" opens the new version at once.
+  a restart. "Restart" opens the new version at once. The app looks for a new version 15 s after its launch.
 - **Setup page.** At each start, the app looks for Claude Code, Git and a workspace. If one is missing, a notification
   names it and opens the page.
 - **Checks in the thread.** When a delivery opens a pull request, a card under it shows the checks. "Fix with Claude"
@@ -46,7 +46,7 @@ in the first release after them. The newest day comes first.
 - [docs/mockups.md](docs/mockups.md) lists the mockup of each screen.
 - This changelog. `./dev quick` and `./dev check` say when the sources changed and the changelog did not.
 - A release starts by hand, with the workflow `release`. An option turns off the lint and the tests. A push on `main`
-  runs only the checks.
+  runs only the checks. The number of a release ends with the UTC hour and minute of its build.
 
 ## 2026-12-18
 
