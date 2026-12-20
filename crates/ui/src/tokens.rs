@@ -155,7 +155,8 @@ impl Palette {
             active: hex(0x292B2F),
             line: hex(0x27292D),
             line_strong: hex(0x3B3E44),
-            text: hex(0xECEDEF),
+            // Pure white tires the eyes on a dark pane. This stays above 12 on the pane.
+            text: hex(0xD5D7DB),
             text_soft: hex(0xA8ACB3),
             text_faint: hex(0x9297A0),
             signal: hex(0xFF6A2B),
@@ -198,7 +199,7 @@ impl Palette {
             active: hex(0xD3D8DC),
             line: hex(0xDCDFE2),
             line_strong: hex(0xBFC4C9),
-            text: hex(0x16181B),
+            text: hex(0x272A2F),
             text_soft: hex(0x4E545B),
             text_faint: hex(0x5C626A),
             signal: hex(0xF24E0C),
