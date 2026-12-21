@@ -35,6 +35,7 @@ day ship in the first release after them. The newest day comes first.
 - A question that waits for the forge no longer counts as a slow answer of the app.
 - At each start, a repository learns the first commit and the remote that it did not have when you added it. A moved
   folder and its pull requests are then found again.
+- After "Restart", the new version starts without the launch variables of the old window.
 
 ## 2026-12-20
 

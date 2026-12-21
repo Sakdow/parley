@@ -134,6 +134,12 @@ pub fn open_new() -> bool {
     // rules: allow(frame) a click on Restart starts the new window, then this window quits and draws no frame
     let mut command = std::process::Command::new(install.version(&version).join("window"));
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // These name the launch of this window by the desktop, which is over. The new window is not that launch.
+    for name in
+        ["DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", "GIO_LAUNCHED_DESKTOP_FILE", "GIO_LAUNCHED_DESKTOP_FILE_PID"]
+    {
+        command.env_remove(name);
+    }
     // The new window outlives this one.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
