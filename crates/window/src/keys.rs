@@ -7,6 +7,7 @@ use crate::{
     go::*,
     panel::{
         code::keys::{self as code, files},
+        pull,
         terminal::input as terminal,
     },
     thread::{composer, find, rewind as message},
@@ -113,6 +114,13 @@ pub const ALL: &[Group] = &[
             "entry.rename" "f2" files::Rename, "Rename file or folder";
             "entry.remove" "delete" / "cmd-backspace" files::Remove, "Move to trash";
             "entry.menu" "shift-f10" files::OpenMenu, "Open menu";
+        ],
+    },
+    Group {
+        context: Some(pull::CONTEXT),
+        title: "Review",
+        keys: keys![
+            "review.send" "secondary-shift-enter" pull::SendReview, "Check and send review";
         ],
     },
     Group {

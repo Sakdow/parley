@@ -2,6 +2,7 @@ use super::{
     Load, PullPanel, Version, View,
     comments::{FILTERS, Filter},
     info::info,
+    send::CONTEXT,
 };
 use crate::client::Ask as _;
 use protocol::Pull;
@@ -26,9 +27,12 @@ impl PullPanel {
                     .into_any_element()
             }
             View::Info => info(&pull, self.waits(cx), cx),
+            View::Review => self.review_body(&pull, cx),
         };
         div()
             .id("pull")
+            .key_context(CONTEXT)
+            .on_action(cx.listener(Self::send_key))
             .track_focus(&self.focus)
             .col()
             .size_full()
@@ -41,7 +45,7 @@ impl PullPanel {
     fn head(&self, pull: &Pull, cx: &mut Context<Self>) -> Div {
         let c = *cx.colors();
         let this = cx.weak_entity();
-        const VIEWS: [View; 4] = [View::Info, View::Files, View::Comments, View::Map];
+        const VIEWS: [View; 5] = [View::Info, View::Files, View::Comments, View::Map, View::Review];
         let current = VIEWS.iter().position(|view| *view == self.view).unwrap_or_default();
         let counts = self.counts(cx);
         let files = self.diff.read(cx).files().len().max(pull.files as usize);
@@ -50,7 +54,8 @@ impl PullPanel {
             .counted("Files", files)
             .counted("Comments", counts.all())
             .waiting(counts.waits)
-            .option("Map");
+            .option("Map")
+            .option("Review");
         let views = views.on_pick(move |index, window, cx| {
             if let Some(view) = VIEWS.get(index) {
                 let _ = this.update(cx, |this, cx| this.set_view(*view, window, cx));
@@ -71,7 +76,7 @@ impl PullPanel {
                     View::Files => self.progress(pull, cx).map(IntoElement::into_any_element),
                     View::Comments => Some(self.filters(cx).into_any_element()),
                     View::Map => self.versions(cx).map(IntoElement::into_any_element),
-                    View::Info => None,
+                    View::Info | View::Review => None,
                 },
             ))
     }

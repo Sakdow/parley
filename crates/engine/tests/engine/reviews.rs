@@ -129,9 +129,8 @@ impl Desk {
         self.window.until(what, |window| is(&window.replica.messages[message].state).then_some(()));
     }
 
-    fn send(&mut self, messages: &[&MessageId], whole: bool) -> Result<(), Refusal> {
-        let messages = messages.iter().map(|id| (*id).clone()).collect();
-        self.window.command(Command::SendMessages { pull: self.pull.clone(), messages, whole })
+    fn send(&mut self) -> Result<(), Refusal> {
+        self.window.command(Command::SendReview { pull: self.pull.clone() })
     }
 }
 
@@ -231,25 +230,21 @@ fn a_pass_proposes_a_verdict_and_the_user_sends_one_message_then_the_others() {
     let first = desk.message("This divides by zero.");
     let text = Some("`half` divides by zero for each value.".to_string());
     desk.window.command(Command::EditMessage { message: first.id.clone(), text, kind: None }).unwrap();
-    desk.send(&[&first.id], false).unwrap();
-    desk.wait(&first.id, "the first message on the forge", is_sent);
-    let sent = desk.remote.reviews(7);
-    assert_eq!(sent.len(), 1);
-    assert_eq!((sent[0].0.as_str(), sent[0].2.len()), ("COMMENT", 1));
-    assert!(sent[0].2[0].contains("`half` divides by zero for each value."), "{sent:?}");
-
+    let second = desk.message("Add a test of this function.");
+    desk.window.command(Command::Discard { message: second.id.clone() }).unwrap();
     let pull = desk.pull.clone();
     let (general, verdict) = (Some("One function is wrong.".to_string()), Some(Verdict::RequestChanges));
     desk.window.command(Command::EditReview { pull, general, verdict }).unwrap();
-    desk.send(&[], true).unwrap();
-    let second = desk.message("Add a test of this function.");
-    desk.wait(&second.id, "the other messages on the forge", is_sent);
+    desk.send().unwrap();
+    desk.wait(&first.id, "the review on the forge", is_sent);
     let sent = desk.remote.reviews(7);
-    assert_eq!(sent.len(), 2);
+    assert_eq!(sent.len(), 1, "one review for the pass");
     assert_eq!(
-        (sent[1].0.as_str(), sent[1].1.as_str(), sent[1].2.len()),
+        (sent[0].0.as_str(), sent[0].1.as_str(), sent[0].2.len()),
         ("REQUEST_CHANGES", "One function is wrong.", 1)
     );
+    assert!(sent[0].2[0].contains("`half` divides by zero for each value."), "{sent:?}");
+    assert_eq!(desk.message("Add a test of this function.").state, MessageState::Discarded, "it stays here");
     let stage = |w: &Window| w.replica.pulls.values().next().map(|pull| pull.review.stage);
     desk.window.until("the end", |window| (stage(window) == Some(ReviewStage::Sent)).then_some(()));
 }
@@ -258,7 +253,7 @@ fn a_pass_proposes_a_verdict_and_the_user_sends_one_message_then_the_others() {
 fn a_cancel_keeps_the_messages() {
     let mut desk = Desk::new(review(), 30);
     desk.launch();
-    desk.send(&[], true).unwrap();
+    desk.send().unwrap();
     let message = desk.message("This divides by zero.");
     assert!(matches!(message.state, MessageState::Held { .. }), "{message:?}");
     desk.window.command(Command::CancelSend { pull: desk.pull.clone() }).unwrap();
@@ -273,7 +268,7 @@ fn a_crash_after_the_send_does_not_send_twice() {
     let mut desk = Desk::new(review(), 0);
     desk.launch();
     desk.remote.gitea.fail(Fault::new("POST", "/reviews", Effect::Lost));
-    desk.send(&[], true).unwrap();
+    desk.send().unwrap();
     crate::app::until("the review on the forge", || (!desk.remote.reviews(7).is_empty()).then_some(()));
     desk.app.kill();
     desk.app.start();

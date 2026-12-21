@@ -204,7 +204,7 @@ impl PullPanel {
                 let items = self.comment_items(cx);
                 self.diff.update(cx, |diff, cx| diff.set_short(Some(items), cx));
             }
-            View::Info | View::Files => {}
+            View::Info | View::Files | View::Review => {}
         }
         self.view = view;
         cx.notify();

@@ -133,6 +133,7 @@ pub fn install(demo: Demo, cx: &mut App) {
     let zone = TimeZone::get(ZONE).unwrap_or(TimeZone::UTC);
     let demo = link::demo(demo, cx);
     Client::install(demo, Some(NOW), zone, cx);
+    cx.set_global(crate::Pastes(std::env::temp_dir().join(format!("{}-demo-pastes", ::link::FOLDER))));
     crate::bind_keys(cx);
 }
 

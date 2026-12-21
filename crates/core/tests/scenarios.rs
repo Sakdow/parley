@@ -148,8 +148,9 @@ impl Play {
 
     fn draft(&mut self, thread: &str, line: u32) -> MessageId {
         let reply = self.tool(thread, "add_point", message_input(line, "let x = row.full_text;"));
-        assert_eq!(reply, Some(ToolReply::Text("Draft saved.".into())));
-        self.state.messages.values().find(|m| m.anchor.line == line).expect("the draft exists").id.clone()
+        let id = self.state.messages.values().find(|m| m.anchor.line == line).expect("the draft exists").id.clone();
+        assert_eq!(reply, Some(ToolReply::Text(format!("Draft saved. Its id is `{}`.", id.as_str()))));
+        id
     }
 }
 
@@ -956,17 +957,17 @@ fn messages_leave_after_the_delay() {
     play.see_pull(pull("p"));
     let thread = play.launch();
     let message = play.draft(&thread, 316);
-    play.command(Command::SendMessages { pull: "p".into(), messages: vec![message.clone()], whole: false });
+    play.command(Command::SendReview { pull: "p".into() });
     play.fact(Fact::HoldElapsed { pull: "p".into() });
     assert!(!play.took(|e| matches!(e, Effect::SendReview { .. })), "five seconds did not pass");
     play.command(Command::CancelSend { pull: "p".into() });
     assert_eq!(play.state.messages[&message].state, MessageState::Draft);
 
-    play.command(Command::SendMessages { pull: "p".into(), messages: Vec::new(), whole: true });
+    play.command(Command::SendReview { pull: "p".into() });
     play.now = play.now + Duration::from_secs(6);
     play.fact(Fact::HoldElapsed { pull: "p".into() });
-    assert!(play.took(|e| matches!(e, Effect::SendReview { whole: true, messages, .. } if messages.len() == 1)));
-    play.fact(Fact::MessagesSent { pull: "p".into(), sent: vec![(message.clone(), 99)], whole: true });
+    assert!(play.took(|e| matches!(e, Effect::SendReview { messages, .. } if messages.len() == 1)));
+    play.fact(Fact::MessagesSent { pull: "p".into(), sent: vec![(message.clone(), 99)] });
     assert!(matches!(play.state.messages[&message].state, MessageState::Sent { remote: 99, .. }));
     assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Sent);
     let late = play.refused(Command::EditMessage { message, text: Some("Other".into()), kind: None });
@@ -979,7 +980,7 @@ fn a_refused_send_gives_the_draft_back() {
     play.see_pull(pull("p"));
     let thread = play.launch();
     let message = play.draft(&thread, 316);
-    play.command(Command::SendMessages { pull: "p".into(), messages: Vec::new(), whole: true });
+    play.command(Command::SendReview { pull: "p".into() });
     play.now = play.now + Duration::from_secs(6);
     play.fact(Fact::HoldElapsed { pull: "p".into() });
     play.fact(Fact::SendFailed { pull: "p".into(), messages: vec![message.clone()], reason: "422".into() });
@@ -992,40 +993,34 @@ fn an_approval_leaves_without_a_message() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
     play.command(Command::EditReview { pull: "p".into(), general: None, verdict: Some(Verdict::Approve) });
-    play.command(Command::SendMessages { pull: "p".into(), messages: Vec::new(), whole: true });
+    play.command(Command::SendReview { pull: "p".into() });
     play.command(Command::CancelSend { pull: "p".into() });
     play.now = play.now + Duration::from_secs(6);
     play.fact(Fact::HoldElapsed { pull: "p".into() });
     assert!(!play.took(|e| matches!(e, Effect::SendReview { .. })), "the user canceled");
 
-    play.command(Command::SendMessages { pull: "p".into(), messages: Vec::new(), whole: true });
+    play.command(Command::SendReview { pull: "p".into() });
     play.now = play.now + Duration::from_secs(6);
     play.fact(Fact::HoldElapsed { pull: "p".into() });
-    assert!(play.took(|e| matches!(e, Effect::SendReview { whole: true, messages, .. } if messages.is_empty())));
-    play.fact(Fact::MessagesSent { pull: "p".into(), sent: Vec::new(), whole: true });
+    assert!(play.took(|e| matches!(e, Effect::SendReview { messages, .. } if messages.is_empty())));
+    play.fact(Fact::MessagesSent { pull: "p".into(), sent: Vec::new() });
     let review = &play.state.pulls[&"p".into()].review;
     assert_eq!((review.stage, &review.send), (ReviewStage::Sent, &SendState::Idle));
 }
 
 #[test]
-fn the_last_message_sent_alone_does_not_take_the_verdict() {
+fn a_message_left_out_stays_out_of_the_review() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
     let thread = play.launch();
     let (first, second) = (play.draft(&thread, 316), play.draft(&thread, 320));
-    let one =
-        |message: &MessageId| Command::SendMessages { pull: "p".into(), messages: vec![message.clone()], whole: false };
-    play.command(one(&first));
-    play.now = play.now + Duration::from_secs(2);
-    play.command(one(&second));
-    play.now = play.now + Duration::from_secs(3);
+    play.command(Command::Discard { message: second.clone() });
+    play.command(Command::SendReview { pull: "p".into() });
+    assert_eq!(play.refused(Command::SendReview { pull: "p".into() }), RefusalCode::WrongState, "one send at a time");
+    play.now = play.now + Duration::from_secs(6);
     play.fact(Fact::HoldElapsed { pull: "p".into() });
-    assert!(matches!(play.state.messages[&second].state, MessageState::Held { .. }), "it has its own delay");
-    play.now = play.now + Duration::from_secs(2);
-    play.fact(Fact::HoldElapsed { pull: "p".into() });
-    assert!(!play.took(|e| matches!(e, Effect::SendReview { whole: true, .. })));
-    play.fact(Fact::SendFailed { pull: "p".into(), messages: vec![first], reason: "offline".into() });
-    assert_eq!(play.state.messages[&second].state, MessageState::Sending, "only the first send failed");
+    assert!(play.took(|e| matches!(e, Effect::SendReview { messages, .. } if *messages == [first.clone()])));
+    assert_eq!(play.state.messages[&second].state, MessageState::Discarded);
 }
 
 #[test]
@@ -1035,11 +1030,7 @@ fn a_message_taken_back_is_a_draft_with_the_others_of_its_review() {
     let thread = play.launch();
     let (first, second) = (play.draft(&thread, 316), play.draft(&thread, 320));
     assert_eq!(play.refused(Command::TakeBack { message: first.clone() }), RefusalCode::WrongState);
-    play.fact(Fact::MessagesSent {
-        pull: "p".into(),
-        sent: vec![(first.clone(), 7), (second.clone(), 8)],
-        whole: true,
-    });
+    play.fact(Fact::MessagesSent { pull: "p".into(), sent: vec![(first.clone(), 7), (second.clone(), 8)] });
     play.command(Command::TakeBack { message: first });
     assert!(play.took(|e| matches!(e, Effect::TakeBack { remote: 7, .. })));
     play.fact(Fact::TakenBack { pull: "p".into(), remotes: vec![7, 8] });
@@ -1058,7 +1049,7 @@ fn my_own_pull_request_accepts_only_a_comment() {
         text: "Why?".into(),
     });
     play.command(Command::EditReview { pull: "p".into(), general: None, verdict: Some(Verdict::Approve) });
-    let code = play.refused(Command::SendMessages { pull: "p".into(), messages: Vec::new(), whole: true });
+    let code = play.refused(Command::SendReview { pull: "p".into() });
     assert_eq!(code, RefusalCode::WrongState);
 }
 
@@ -1633,4 +1624,86 @@ fn claude_cannot_withdraw_a_point_of_the_user() {
     let reply = play.tool(&thread, "withdraw_point", json!({ "point": mine.as_str(), "reason": "It holds no more." }));
     assert!(matches!(reply, Some(ToolReply::Error(text)) if text.contains("the user wrote this point")));
     assert!(!play.state.decisions.values().any(|d| matches!(d.kind, DecisionKind::Withdraw { .. })));
+}
+
+fn update(point: &MessageId, text: &str) -> Value {
+    json!({ "point": point.as_str(), "text": text, "kind": "suggestion", "reason": "The user explained the code." })
+}
+
+#[test]
+fn claude_rewrites_at_once_a_point_that_the_user_did_not_touch() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    let point = play.draft(&thread, 316);
+    let empty = json!({ "point": point.as_str(), "text": " ", "reason": "It reads better." });
+    assert!(matches!(play.tool(&thread, "update_point", empty), Some(ToolReply::Error(_))), "a text is needed");
+
+    let reply = play.tool(&thread, "update_point", update(&point, "The node reads the key twice."));
+    assert_eq!(reply, Some(ToolReply::Text("Point changed.".into())));
+    let message = &play.state.messages[&point];
+    assert_eq!(message.text, "The node reads the key twice.");
+    assert_eq!(message.original.as_deref(), Some("The node reads the key twice."), "Restore brings back this text");
+    assert_eq!((message.kind, message.title.as_str()), (MessageKind::Suggestion, "A reader remains"));
+    assert!(!play.state.decisions.values().any(|d| matches!(d.kind, DecisionKind::Rewrite { .. })));
+}
+
+#[test]
+fn claude_asks_before_it_replaces_the_words_of_the_user() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    let point = play.draft(&thread, 316);
+    play.command(Command::EditMessage { message: point.clone(), text: Some("My words.".into()), kind: None });
+
+    assert_eq!(play.tool(&thread, "update_point", update(&point, "New words.")), None, "Claude waits for the user");
+    assert_eq!(play.state.messages[&point].text, "My words.");
+    assert_eq!(play.thread(&thread).status, ThreadStatus::Waiting);
+
+    play.command(Command::Decide { decision: "call".into(), answer: Answer::Allow { always: false } });
+    let message = &play.state.messages[&point];
+    assert_eq!((message.text.as_str(), message.original.as_deref()), ("New words.", Some("New words.")));
+    assert_eq!(message.kind, MessageKind::Suggestion);
+    let agreed = ToolReply::Text("The user agreed. The point has your text.".into());
+    assert!(play.took(|e| matches!(e, Effect::AnswerTool { reply, .. } if *reply == agreed)));
+}
+
+#[test]
+fn the_user_keeps_their_words_and_tells_claude_why() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    let point = play.draft(&thread, 316);
+    play.command(Command::EditMessage { message: point.clone(), text: Some("My words.".into()), kind: None });
+    play.tool(&thread, "update_point", update(&point, "New words."));
+    let answer = Answer::Deny { reason: Some(" Mine say it better ".into()) };
+    play.command(Command::Decide { decision: "call".into(), answer });
+    assert_eq!(play.state.messages[&point].text, "My words.");
+    let kept = ToolReply::Text("The point keeps the text of the user. The user says: Mine say it better".into());
+    assert!(play.took(|e| matches!(e, Effect::AnswerTool { reply, .. } if *reply == kept)));
+}
+
+#[test]
+fn claude_cannot_rewrite_a_point_of_the_user_or_block_without_proof() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    play.command(Command::AddMessage {
+        pull: "p".into(),
+        anchor: Anchor { path: "a".into(), side: DiffSide::New, line: 1, text: String::new() },
+        kind: MessageKind::Question,
+        text: "Why?".into(),
+    });
+    let mine = play.state.messages.keys().next().expect("the point of the user").clone();
+    let reply = play.tool(&thread, "update_point", update(&mine, "Why this?"));
+    assert!(matches!(reply, Some(ToolReply::Error(text)) if text.contains("only the user changes it")));
+
+    let mut input = message_input(316, "let x = row.full_text;");
+    input["kind"] = json!("question");
+    input["proof"]["proven"] = json!("unconfirmed");
+    play.tool(&thread, "add_point", input);
+    let guess = play.state.messages.values().find(|m| m.anchor.line == 316).expect("the point").id.clone();
+    let block = json!({ "point": guess.as_str(), "text": "It breaks.", "kind": "blocking", "reason": "Worse." });
+    let reply = play.tool(&thread, "update_point", block);
+    assert!(matches!(reply, Some(ToolReply::Error(text)) if text.contains("does not block")));
 }

@@ -7,12 +7,14 @@ mod files;
 pub mod info;
 mod join;
 mod map;
+mod review;
 mod send;
 mod text;
 mod writing;
 
 pub use files::lines;
 pub use join::{other_repos, treat, workspace_of};
+pub use send::{CONTEXT, SendReview};
 
 use super::{
     PanelTab,
@@ -50,6 +52,8 @@ enum View {
     Files,
     Comments,
     Map,
+    /// The review as it leaves, before the send.
+    Review,
 }
 
 #[derive(Clone, PartialEq)]
@@ -69,8 +73,8 @@ pub struct PullPanel {
     /// The commit that the diff shows.
     sha: String,
     filter: Filter,
-    /// The user asked to write the general message of the review.
-    general_open: bool,
+    /// Where “Back” goes from the review.
+    back: View,
     joining: bool,
     /// When the messages on hold leave. The clock of the app can be fixed, this one is not.
     leaves: Option<Instant>,
@@ -129,7 +133,7 @@ impl PullPanel {
                 load: Load::Started,
                 sha: String::new(),
                 filter: Filter::All,
-                general_open: false,
+                back: View::Comments,
                 joining: false,
                 leaves: None,
                 diff,
@@ -226,11 +230,9 @@ impl PullPanel {
     /// A message that the forge already shows comes from the forge, so it does not show twice.
     fn place_notes(&mut self, cx: &mut Context<Self>) {
         let talks = self.talks.read(cx).all();
-        let published: HashSet<u64> =
-            talks.iter().flat_map(|talk| talk.remarks.iter().map(|remark| remark.id)).collect();
-        let is_shown = |message: &&ReviewMessage| match message.state {
-            MessageState::Sent { remote, .. } => !published.contains(&remote),
-            _ => true,
+        let published = comments::published(talks);
+        let is_shown = |message: &&ReviewMessage| {
+            !matches!(message.state, MessageState::Sent { .. }) || comments::is_on_its_way(message, &published)
         };
         let on_lines = talks.iter().filter_map(|talk| {
             let place = talk.place.as_ref()?;
@@ -433,7 +435,7 @@ impl PullPanel {
     }
 }
 
-/// The message leaves with “Send all”.
+/// The message leaves with the review.
 fn is_ready(message: &ReviewMessage) -> bool {
     message.state.is_editable() && message.state != MessageState::Lost
 }
@@ -463,7 +465,7 @@ impl Focusable for PullPanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match (&self.map, self.view) {
             (Some(map), View::Map) => map.focus_handle(cx),
-            (_, View::Info | View::Map) => self.focus.clone(),
+            (_, View::Info | View::Map | View::Review) => self.focus.clone(),
             (_, View::Files | View::Comments) => self.diff.focus_handle(cx),
         }
     }

@@ -232,7 +232,7 @@ fn ready_messages_open_their_review() {
     let mut stage = open("review-ready");
     click(&mut stage, "ready-read");
     stage.wait(LOAD);
-    assert!(stage.find("send-all").is_some());
+    assert!(stage.find("check-review").is_some());
     assert!(stage.find("ready-read").is_none());
 }
 
@@ -264,6 +264,29 @@ fn keep_or_a_typed_answer_leaves_the_point() {
     assert!(has_point(&mut stage, "rm_cut"));
     let answer = stage.update(|cx| cx.replica().decisions[&DecisionId::from("dec_withdraw")].answer.clone());
     assert_eq!(answer, Some(Answer::Deny { reason: Some("The cut is on purpose".into()) }));
+}
+
+fn text_of(stage: &mut Stage, id: &str) -> (String, Option<String>) {
+    let id = MessageId::from(id);
+    stage.update(|cx| cx.replica().messages.get(&id).map(|m| (m.text.clone(), m.original.clone())).unwrap_or_default())
+}
+
+#[test]
+fn replace_puts_the_new_text_of_claude_in_the_point() {
+    let mut stage = open("review-rewrite");
+    click(&mut stage, "replace-text");
+    let new = "A power cut loses the pages of the last second, with no error. Say it in the docstring.";
+    assert_eq!(text_of(&mut stage, "rm_commit"), (new.to_string(), Some(new.to_string())));
+    assert!(stage.find("replace-text").is_none(), "the question closes");
+}
+
+#[test]
+fn keep_mine_leaves_the_text_of_the_point() {
+    let mut stage = open("review-rewrite");
+    let before = text_of(&mut stage, "rm_commit");
+    click(&mut stage, "keep-text");
+    assert_eq!(text_of(&mut stage, "rm_commit"), before);
+    assert!(stage.find("replace-text").is_none());
 }
 
 #[test]

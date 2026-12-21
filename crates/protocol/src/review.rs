@@ -198,7 +198,6 @@ pub enum SendState {
     /// The send starts at `at`. The user can cancel until then.
     Held {
         at: Timestamp,
-        whole: bool,
     },
     Sending,
     Failed {
@@ -234,7 +233,7 @@ pub struct ReviewMessage {
     pub kind: MessageKind,
     pub title: String,
     pub text: String,
-    /// What Claude wrote first. `None` for a message of the user.
+    /// The last text that Claude wrote. A text that differs is an edit of the user. `None` for a message of the user.
     pub original: Option<String>,
     pub proof: Option<Proof>,
     pub state: MessageState,

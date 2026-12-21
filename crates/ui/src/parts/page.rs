@@ -138,6 +138,16 @@ pub fn fact_group(title: impl Into<SharedString>, cx: &App) -> Div {
     div().col().gap(px(6.)).pt(px(10.)).child(title)
 }
 
+/// A part of a form: its title and its help, then its controls under them. Each control keeps its own width.
+pub fn form_part(title: impl Into<SharedString>, help: impl Into<SharedString>, cx: &App) -> Div {
+    let help = div().type_small().text_color(cx.colors().text_faint).child(help.into());
+    div()
+        .col()
+        .items_start()
+        .gap(px(10.))
+        .child(div().col().gap(px(2.)).child(div().strong().child(title.into())).child(help))
+}
+
 /// A line of a list in the column of the page. A line of a list has no automatic margin, so the box around it
 /// centers it.
 pub fn page_line(content: impl IntoElement) -> Div {

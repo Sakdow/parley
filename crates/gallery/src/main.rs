@@ -67,11 +67,6 @@ impl Gallery {
                 Button::new("plan-fix", "Edit plan").small().into_any_element(),
             ])
             .note("Type the changes in the message box.");
-        let strip = LiveStrip::new("live", "Running")
-            .target("cargo test -p window --test copy")
-            .since("41s")
-            .turn("2m 14s")
-            .end(Button::new("plan-toggle", "2 / 4").small().quiet().before(Icon::Goal));
         let queued = div()
             .col()
             .gap(px(6.))
@@ -109,16 +104,36 @@ impl Gallery {
                 column()
                     .child(Self::part("Card in a thread", card, cx))
                     .child(Self::part("Plan", PlanList::new("plan", plan.map(|(text, mark)| (text.into(), mark))), cx))
+                    .child(Self::part("Check rows", Self::checks_rows(cx), cx))
                     .child(Self::part("Turn changes", Self::changes(cx), cx))
                     .child(Self::part("PR checks", Self::checks(cx), cx))
                     .child(Self::part("Tags", tags, cx)),
             )
-            .child(
-                column()
-                    .child(Self::part("Claude at work", strip, cx))
-                    .child(Self::part("Queued messages", queued, cx))
-                    .child(Self::part("Failed command output", output, cx)),
-            )
+            .child(column().child(Self::part("Queued messages", queued, cx)).child(Self::part(
+                "Failed command output",
+                output,
+                cx,
+            )))
+    }
+
+    fn checks_rows(cx: &App) -> impl IntoElement {
+        let rows = [
+            CheckRow::new("check-on", "The node still reads this key", true)
+                .mark(Dot::new(Tone::Signal))
+                .name("issue (blocking)")
+                .end("store.py:94")
+                .on_toggle(|_, _, _| {}),
+            CheckRow::new("check-off", "The excerpt stops at 280 characters", false)
+                .mark(Dot::new(Tone::Faint))
+                .name("question")
+                .end("query.py:61")
+                .on_toggle(|_, _, _| {}),
+            CheckRow::new("check-gone", "No test for a page without a title", false)
+                .mark(Dot::new(Tone::Faint))
+                .name("nitpick")
+                .end("Line gone from the PR"),
+        ];
+        card_rows(rows, cx)
     }
 
     /// The hues tell people, repositories and changes apart. Each one comes with its word.

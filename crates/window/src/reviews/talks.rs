@@ -49,7 +49,7 @@ pub struct Talks {
     pull: PullId,
     load: Load,
     /// The date and the count of remarks of the pull request at the last reading. A change reads again.
-    seen: Option<(Timestamp, u32)>,
+    seen: Option<(Timestamp, u32, Option<Timestamp>)>,
     comment: Answer,
     /// The answers that the user opened under the discussions of the diff.
     replies: Vec<Answer>,
@@ -92,9 +92,11 @@ impl Talks {
         })
     }
 
-    /// The forge polls the pull request. A new remark changes its date or its count.
+    /// The forge polls the pull request. A new remark changes its date or its count. A review that the user sends
+    /// is on the forge at once, without a poll.
     fn moved(&mut self, cx: &mut Context<Self>) {
-        let seen = cx.replica().pulls.get(&self.pull).map(|pull| (pull.updated_at, pull.remarks));
+        let pulls = &cx.replica().pulls;
+        let seen = pulls.get(&self.pull).map(|pull| (pull.updated_at, pull.remarks, pull.review.sent_at));
         if seen.is_some() && seen != self.seen {
             self.seen = seen;
             self.read(cx);

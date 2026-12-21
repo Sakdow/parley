@@ -398,7 +398,7 @@ impl Demo {
                 self.after(delay, Later::Fact(Box::new(Fact::HoldElapsed { pull })));
                 return Vec::new();
             }
-            Effect::SendReview { pull, messages, whole: _ } if self.twist.send_fails.is_some() => {
+            Effect::SendReview { pull, messages } if self.twist.send_fails.is_some() => {
                 Fact::SendFailed { pull, messages, reason: self.twist.send_fails.clone().unwrap_or_default() }
             }
             Effect::FindPull { url } => {
@@ -409,9 +409,9 @@ impl Demo {
                 self.answer_talk(pull, place, text);
                 return Vec::new();
             }
-            Effect::SendReview { pull, messages, whole } => {
+            Effect::SendReview { pull, messages } => {
                 let sent = messages.into_iter().zip(501..).collect();
-                Fact::MessagesSent { pull, sent, whole }
+                Fact::MessagesSent { pull, sent }
             }
             Effect::TakeBack { pull, remote } => Fact::TakenBack { pull, remotes: vec![remote] },
             Effect::Shorten { message } => {
@@ -602,10 +602,10 @@ mod tests {
     }
 
     #[test]
-    fn a_message_of_a_review_goes_after_its_delay() {
+    fn a_review_goes_after_its_delay() {
         let mut demo = Demo::new();
         let message = MessageId::from("rm_text");
-        let send = Command::SendMessages { pull: "pr_7".into(), messages: vec![message.clone()], whole: false };
+        let send = Command::SendReview { pull: "pr_7".into() };
         demo.handle(ToEngine::Command { id: CommandId::new(), command: send });
         assert!(matches!(demo.state.messages[&message].state, MessageState::Held { .. }));
         demo.tick(Duration::from_secs(2));

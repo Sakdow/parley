@@ -7,7 +7,6 @@ use super::{
 use crate::{
     client::Ask as _,
     go::{Go, Target},
-    keys,
     thread::{message_state, message_tone},
     words,
 };
@@ -124,12 +123,6 @@ impl Card {
         cx.replica().messages.get(&self.id)
     }
 
-    fn send(&mut self, cx: &mut Context<Self>) {
-        self.save(cx);
-        let Some(pull) = self.message(cx).filter(|m| m.state.is_editable()).map(|m| m.pull.clone()) else { return };
-        cx.command(Command::SendMessages { pull, messages: vec![self.id.clone()], whole: false });
-    }
-
     fn shorten(&mut self, cx: &mut Context<Self>) {
         self.save(cx);
         self.shortens = Some(self.text.read(cx).value(cx));
@@ -176,13 +169,6 @@ impl Card {
 
     fn id(&self, part: &str) -> SharedString {
         format!("{part}-{}", self.id).into()
-    }
-
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "enter" && event.keystroke.modifiers.secondary(cx) {
-            self.send(cx);
-            cx.stop_propagation();
-        }
     }
 
     fn kind(&self, message: &ReviewMessage, cx: &mut Context<Self>) -> Div {
@@ -303,8 +289,6 @@ impl Card {
 
     fn actions(&self, message: &ReviewMessage, cx: &mut Context<Self>) -> Div {
         let is_mine = message.original.is_none();
-        let failed = matches!(message.state, MessageState::Failed { .. });
-        let is_empty = self.text.read(cx).value(cx).trim().is_empty();
         let discard = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.save(cx);
             cx.command(Command::Discard { message: this.id.clone() });
@@ -329,16 +313,10 @@ impl Card {
             .row()
             .gap(px(4.))
             .child(
-                Button::new(self.id("send"), if failed { "Retry" } else { "Send" })
-                    .small()
-                    .disabled(is_empty)
-                    .tip(format!("Send this one only  {}", keys::fixed("secondary-enter", cx)))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.send(cx))),
-            )
-            .child(
-                Button::new(self.id("discard"), if is_mine { "Delete" } else { "Ignore" })
+                Button::new(self.id("discard"), if is_mine { "Delete" } else { "Leave out" })
                     .quiet()
                     .small()
+                    .tip("It stays here, out of the review")
                     .on_click(discard),
             )
             .child(div().flex_1())
@@ -412,16 +390,14 @@ impl Card {
             button.on_click(move |_, _, cx| cx.command(command.clone()))
         };
         let action = match &message.state {
-            MessageState::Held { .. } => {
-                Some(button("Cancel", None, Command::CancelSend { pull: message.pull.clone() }))
-            }
+            MessageState::Held { .. } => Some(button("Undo", None, Command::CancelSend { pull: message.pull.clone() })),
             MessageState::Sent { .. } => Some(button(
                 "Take back",
                 Some("Deletes this review on Gitea. Its messages become drafts again."),
                 Command::TakeBack { message: id },
             )),
-            MessageState::Discarded => Some(button("Restore", None, Command::Recover { message: id })),
-            MessageState::Lost => Some(button("Ignore", None, Command::Discard { message: id })),
+            MessageState::Discarded => Some(button("Put back", None, Command::Recover { message: id })),
+            MessageState::Lost => Some(button("Leave out", None, Command::Discard { message: id })),
             MessageState::Draft | MessageState::Sending | MessageState::Failed { .. } => None,
         };
         let is_lost = message.state == MessageState::Lost;
@@ -505,6 +481,6 @@ impl Render for Card {
         let Some(message) = self.message(cx).cloned() else { return div() };
         let is_open = message.state.is_editable() && message.state != MessageState::Lost;
         let content = if is_open { self.full(&message, cx) } else { self.line(&message, cx) };
-        div().capture_key_down(cx.listener(Self::key_down)).child(content)
+        div().child(content)
     }
 }

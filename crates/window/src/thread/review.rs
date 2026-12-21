@@ -30,13 +30,13 @@ pub fn state(message: &ReviewMessage) -> &'static str {
 }
 
 /// The verdict that Claude proposes, as a short label.
-fn verdict(verdict: Verdict) -> String {
+/// What Claude proposes to send.
+pub fn proposal(verdict: Verdict) -> &'static str {
     match verdict {
         Verdict::Approve => "Claude proposes to approve",
         Verdict::RequestChanges => "Claude proposes to request changes",
         Verdict::Comment => "Claude proposes a comment",
     }
-    .into()
 }
 
 impl ThreadView {
@@ -77,7 +77,8 @@ impl ThreadView {
                     .on_click(toggle),
             )
             .when(opened, |el| {
-                let verdict = conclusion.map_or_else(|| "No verdict yet".to_string(), |end| verdict(end.verdict));
+                let verdict =
+                    conclusion.map_or_else(|| "No verdict yet".to_string(), |end| proposal(end.verdict).to_string());
                 let general = (!general.trim().is_empty()).then_some(general);
                 el.child(
                     div()
@@ -114,10 +115,11 @@ impl ThreadView {
         let input = |name: &str| tool.input.get(name).cloned().unwrap_or_default();
         let field = |name: &str| input(name).as_str().unwrap_or_default().to_string();
         let (path, text) = (field("path"), field("text"));
-        let found = replica
-            .messages_of(pull)
-            .into_iter()
-            .find(|message| message.anchor.path == path && message.original.as_deref() == Some(text.as_str()));
+        let id = tool.output.as_ref().and_then(|output| point_id(&output.head));
+        let found = replica.messages_of(pull).into_iter().find(|message| match id {
+            Some(id) => message.id.as_str() == id,
+            None => message.anchor.path == path && message.original.as_deref() == Some(text.as_str()),
+        });
         let kind = serde_json::from_value(input("kind")).unwrap_or(MessageKind::Issue);
         let title = found.map_or_else(|| field("title"), |message| message.title.clone());
         let line = found.map(|message| message.anchor.line).or(input("line").as_u64().map(|line| line as u32));
@@ -139,4 +141,9 @@ impl ThreadView {
             .on_click(go::go(target))
             .into_any_element()
     }
+}
+
+/// The id of the point in the reply of `add_point`: the last word between backticks.
+fn point_id(reply: &str) -> Option<&str> {
+    reply.rsplit('`').nth(1)
 }

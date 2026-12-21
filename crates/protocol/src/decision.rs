@@ -67,6 +67,15 @@ pub enum DecisionKind {
         title: String,
         reason: String,
     },
+    /// Claude asks to put its new text in one of its points, which the user changed.
+    Rewrite {
+        pull: PullId,
+        point: MessageId,
+        kind: MessageKind,
+        title: String,
+        text: String,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

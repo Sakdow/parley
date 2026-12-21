@@ -86,6 +86,23 @@ impl ThreadView {
                     .child(button("remove-point", "Remove").primary().on_click(answer(Answer::Allow { always: false })))
                     .into_any_element()
             }
+            DecisionKind::Rewrite { pull, point, title, text, reason, .. } => {
+                let anchor = cx.replica().messages.get(point).map(|message| message.anchor.clone());
+                let target = Target::Pull {
+                    pull: pull.clone(),
+                    path: anchor.as_ref().map(|anchor| anchor.path.clone()),
+                    line: anchor.map(|anchor| anchor.line),
+                };
+                Banner::new(key, format!("Replace your text of “{title}”?"))
+                    .detail(format!("{reason} New text: “{text}”"))
+                    .stacked()
+                    .child(button("see-point", "View").quiet().on_click(go::go(target)))
+                    .child(button("keep-text", "Keep mine").on_click(answer(Answer::Deny { reason: None })))
+                    .child(
+                        button("replace-text", "Replace").primary().on_click(answer(Answer::Allow { always: false })),
+                    )
+                    .into_any_element()
+            }
             DecisionKind::PullArrived { .. } | DecisionKind::FaultStudied { .. } => {
                 Banner::new(key, "New item in the sidebar")
                     .child(button("deny", "Close").quiet().on_click(answer(Answer::Dismiss)))

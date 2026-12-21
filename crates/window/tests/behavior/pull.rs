@@ -48,6 +48,12 @@ fn segment(id: &'static str, index: u64) -> ElementId {
     ElementId::NamedInteger(id.into(), index)
 }
 
+/// Opens the check of the review, then sends it.
+fn send(stage: &mut Stage) {
+    click(stage, "check-review");
+    click(stage, "send-review");
+}
+
 fn wait(stage: &mut Stage, seconds: u32) {
     for _ in 0..seconds {
         stage.wait(SECOND);
@@ -60,11 +66,10 @@ fn an_edited_message_leaves_with_its_new_text() {
     click_card(&mut stage, "text-rm_text");
     press(&mut stage, "ctrl-a");
     stage.write("Le node lit encore cette clé.");
-    click_card(&mut stage, "send-rm_text");
+    send(&mut stage);
     let sent = message(&mut stage, "rm_text");
     assert_eq!(sent.text, "Le node lit encore cette clé.");
     assert!(matches!(sent.state, MessageState::Held { .. }));
-    assert!(matches!(message(&mut stage, "rm_commit").state, MessageState::Draft), "the others stay");
 
     wait(&mut stage, 7);
     assert!(matches!(message(&mut stage, "rm_text").state, MessageState::Sent { .. }));
@@ -84,18 +89,36 @@ fn a_pause_is_enough_to_keep_the_text() {
 }
 
 #[test]
-fn the_keyboard_sends_one_message() {
+fn the_key_checks_the_review_then_sends_it() {
     let mut stage = open("review");
     click_card(&mut stage, "text-rm_commit");
-    press(&mut stage, "ctrl-enter");
-    assert!(matches!(message(&mut stage, "rm_commit").state, MessageState::Held { .. }));
-    assert!(matches!(message(&mut stage, "rm_text").state, MessageState::Draft));
+    press(&mut stage, "ctrl-shift-enter");
+    assert!(stage.find("send-review").is_some(), "the check opens first");
+    assert!(matches!(message(&mut stage, "rm_commit").state, MessageState::Draft));
+    press(&mut stage, "ctrl-shift-enter");
+    let all = messages(&mut stage);
+    assert!(all.iter().all(|m| !m.state.is_editable() || m.state == MessageState::Lost), "{all:#?}");
+}
+
+#[test]
+fn a_comment_left_out_in_the_check_stays_here() {
+    let mut stage = open("review");
+    click(&mut stage, "check-review");
+    click(&mut stage, "check-rm_text");
+    assert_eq!(message(&mut stage, "rm_text").state, MessageState::Discarded);
+    click(&mut stage, "check-rm_text");
+    assert_eq!(message(&mut stage, "rm_text").state, MessageState::Draft, "the user puts it back");
+    click(&mut stage, "check-rm_text");
+    click(&mut stage, "send-review");
+    wait(&mut stage, 7);
+    assert_eq!(message(&mut stage, "rm_text").state, MessageState::Discarded, "it did not leave");
+    assert!(matches!(message(&mut stage, "rm_commit").state, MessageState::Sent { .. }));
 }
 
 #[test]
 fn a_cancel_in_the_five_seconds_sends_nothing() {
     let mut stage = open("review");
-    click(&mut stage, "send-all");
+    send(&mut stage);
     wait(&mut stage, 3);
     assert!(matches!(pull(&mut stage).review.send, SendState::Held { .. }));
 
@@ -104,17 +127,18 @@ fn a_cancel_in_the_five_seconds_sends_nothing() {
     assert_eq!(pull(&mut stage).review.send, SendState::Idle);
     let all = messages(&mut stage);
     assert!(all.iter().all(|message| !matches!(message.state, MessageState::Sent { .. } | MessageState::Held { .. })));
-    assert!(stage.find("send-all").is_some(), "the review can leave again");
+    assert!(stage.find("check-review").is_some(), "the review can leave again");
 }
 
 #[test]
 fn a_whole_review_leaves_after_five_seconds() {
     let mut stage = open("review");
-    click(&mut stage, "send-all");
+    send(&mut stage);
     wait(&mut stage, 7);
     let all = messages(&mut stage);
     assert!(all.iter().all(|m| matches!(m.state, MessageState::Sent { .. })));
     assert!(stage.find("see-forge").is_some());
+    assert!(stage.find("take-back").is_some(), "one review, which the user can take back");
 }
 
 #[test]
@@ -123,12 +147,13 @@ fn a_failed_send_keeps_the_messages() {
     assert!(matches!(pull(&mut stage).review.send, SendState::Failed { .. }));
     let text = message(&mut stage, "rm_text");
     assert!(matches!(text.state, MessageState::Failed { .. }) && !text.text.is_empty());
-    assert!(stage.find("send-all").is_some(), "the user can try again");
+    assert!(stage.find("send-review").is_some(), "the user can try again");
 }
 
 #[test]
 fn the_verdict_goes_to_the_engine() {
     let mut stage = open("review");
+    click(&mut stage, "check-review");
     click(&mut stage, segment("verdict", 2));
     assert_eq!(pull(&mut stage).review.verdict, Verdict::RequestChanges);
     click(&mut stage, segment("verdict", 0));
@@ -139,6 +164,7 @@ fn the_verdict_goes_to_the_engine() {
 fn the_user_cannot_approve_their_own_pull_request() {
     let mut stage = open("review-mine");
     click(&mut stage, "see-diff");
+    click(&mut stage, "check-review");
     click(&mut stage, segment("verdict", 1));
     let verdict = stage.update(|cx| cx.replica().pulls[&PullId::from("pr_4")].review.verdict);
     assert_eq!(verdict, Verdict::Comment);
@@ -222,4 +248,16 @@ fn the_panel_of_a_review_opens_on_the_infos() {
     click(&mut stage, segment("pull-view", 1));
     assert!(stage.find("pull-info").is_none());
     assert!(stage.find("diff").is_some());
+}
+
+#[test]
+fn a_sent_message_stays_in_the_list_until_the_forge_gives_it_back() {
+    let mut stage = open("review");
+    send(&mut stage);
+    wait(&mut stage, 7);
+    assert!(matches!(message(&mut stage, "rm_commit").state, MessageState::Sent { .. }));
+
+    click(&mut stage, segment("pull-view", 2));
+    window::screens::bring(&mut stage, "again-rm_commit");
+    assert_eq!(label(&mut stage, "again-rm_commit"), "Take back", "the forge did not give the comment back yet");
 }

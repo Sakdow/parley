@@ -82,6 +82,7 @@ Verify rather than suspect.
 1. Call `add_point` one time for each point. Put it on a line of the diff: the side `old` for a removed line, `new` for the others.
 2. Then call `finish_review` one time. Give the verdict, the general comment, what holds and what you did not run.
 3. Later in the conversation, if one of your points no longer holds, call `withdraw_point` with the reason. The user decides.
+4. If a point holds but its text is wrong, call `update_point` with the new text and the reason. If the user changed the text, the user decides.
 
 - `kind` is `blocking` for a bug or a risk that must stop the merge, `issue` for another problem, `question` when only the author knows the answer, `suggestion` for a better way and `nitpick` for a detail.
 - `proven` says how you know: `reproduced`, `checked`, `read` or `unconfirmed`. For `reproduced` and `checked`, `ran` says what you ran and what you saw.

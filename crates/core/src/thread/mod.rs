@@ -343,7 +343,7 @@ impl Draft<'_> {
             }
             Fact::PullSeen { pull, notice, workspace } => self.pull_seen(pull, notice, workspace)?,
             Fact::HoldElapsed { pull } => self.hold_elapsed(&pull)?,
-            Fact::MessagesSent { pull, sent, whole } => self.messages_sent(&pull, sent, whole)?,
+            Fact::MessagesSent { pull, sent } => self.messages_sent(&pull, sent)?,
             Fact::SendFailed { pull, messages, reason } => self.send_failed(&pull, messages, &reason)?,
             Fact::TakenBack { pull, remotes } => self.taken_back(&pull, &remotes)?,
             Fact::Shortened { message, text } => {
@@ -521,7 +521,10 @@ impl Draft<'_> {
         let waits = self.open_decisions(id).iter().any(|d| {
             matches!(
                 d.kind,
-                DecisionKind::Permission { .. } | DecisionKind::Question { .. } | DecisionKind::Withdraw { .. }
+                DecisionKind::Permission { .. }
+                    | DecisionKind::Question { .. }
+                    | DecisionKind::Withdraw { .. }
+                    | DecisionKind::Rewrite { .. }
             )
         });
         let status = match (&thread.status, waits) {

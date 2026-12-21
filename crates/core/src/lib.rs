@@ -370,7 +370,7 @@ impl Draft<'_> {
                 self.run(Effect::Shorten { message: message.id });
             }
             Fix { message, thread } => self.fix(&message, thread)?,
-            SendMessages { pull, messages, whole } => self.hold_messages(&pull, messages, whole)?,
+            SendReview { pull } => self.hold_review(&pull)?,
             CancelSend { pull } => self.cancel_send(&pull)?,
             TakeBack { message } => self.take_back(&message)?,
             AnswerTalk { pull, place, text } => {

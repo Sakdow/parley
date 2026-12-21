@@ -100,7 +100,7 @@ impl<'a> Script<'a> {
 
     /// A call of `add_point` that wrote a point of a review.
     pub(super) fn point(&mut self, draft: &super::reviews::Draft) -> &mut Self {
-        let (_, anchor, kind, title, text, _) = draft;
+        let (id, anchor, kind, title, text, _) = draft;
         let call = format!("call_{}_{}", self.turns, self.step);
         let input = json!({ "path": anchor.path, "line": anchor.line, "side": anchor.side, "kind": kind, "title": title, "text": text });
         self.step(StepBody::Tool(ToolStep {
@@ -109,7 +109,7 @@ impl<'a> Script<'a> {
             verb: ToolVerb::App,
             target: "app.add_point".into(),
             input,
-            output: Some(Blob::inline("Draft saved.")),
+            output: Some(Blob::inline(format!("Draft saved. Its id is `{id}`."))),
             state: ToolState::Done,
             ended_at: Some(NOW),
             parent: None,

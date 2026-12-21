@@ -89,21 +89,28 @@ pub fn all() -> Vec<Screen> {
             bring(stage, "kind-rm_text");
             stage.click("kind-rm_text");
         }),
+        screen("review-check", review, Demo::new, |stage| {
+            open_drafts(stage);
+            command(stage, Command::Discard { message: "rm_cut".into() });
+            stage.click("check-review");
+        }),
         screen("review-held", review, Demo::new, |stage| {
             open_drafts(stage);
-            stage.click("send-all");
+            stage.click("check-review");
+            stage.click("send-review");
         }),
         screen("review-failed", review, refused, |stage| {
             open_drafts(stage);
-            stage.click("send-all");
+            stage.click("check-review");
+            stage.click("send-review");
             stage.wait(Duration::from_secs(6));
             stage.wait(Duration::from_secs(1));
         }),
         screen("review-sent", review, Demo::new, |stage| {
             open_drafts(stage);
             command(stage, Command::Discard { message: "rm_cut".into() });
-            bring(stage, "send-rm_text");
-            stage.click("send-rm_text");
+            stage.click("check-review");
+            stage.click("send-review");
             stage.wait(Duration::from_secs(6));
             stage.wait(Duration::from_secs(1));
         }),
@@ -149,6 +156,7 @@ pub fn all() -> Vec<Screen> {
         screen("review-map", review, Demo::new, open_map),
         screen("review-info", review, Demo::new, |stage| stage.wait(PAUSE)),
         screen("review-withdraw", review, withdraw, |stage| stage.wait(PAUSE)),
+        screen("review-rewrite", review, rewrite, |stage| stage.wait(PAUSE)),
         screen("review-wide", review, Demo::new, |stage| {
             stage.in_window(|window, cx| window.dispatch_action(Box::new(ToggleThread), cx));
             stage.wait(PAUSE);
@@ -322,6 +330,30 @@ fn withdraw() -> Demo {
             point: "rm_cut".into(),
             title: "The excerpt stops at 280 characters".into(),
             reason: "The node cuts the text at 280 characters too, so this cut changes nothing.".into(),
+        },
+        created_at: demo::NOW,
+        answer: None,
+        answered_at: None,
+        expired: false,
+    }));
+    demo
+}
+
+/// Claude asks to put its new text in a point that the user changed.
+fn rewrite() -> Demo {
+    let mut demo = Demo::new();
+    demo.put(Change::Decision(Decision {
+        id: "dec_rewrite".into(),
+        workspace: "ws_support".into(),
+        thread: Some("th_review".into()),
+        turn: None,
+        kind: DecisionKind::Rewrite {
+            pull: "pr_7".into(),
+            point: "rm_commit".into(),
+            kind: MessageKind::Suggestion,
+            title: "Say what a power cut loses".into(),
+            text: "A power cut loses the pages of the last second, with no error. Say it in the docstring.".into(),
+            reason: "You said that only the last second is at risk.".into(),
         },
         created_at: demo::NOW,
         answer: None,

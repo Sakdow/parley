@@ -17,6 +17,7 @@ pub enum AppTool {
     FinishReview(FinishReview),
     ReadReview(ReadReview),
     WithdrawPoint(WithdrawPoint),
+    UpdatePoint(UpdatePoint),
     AskDecision(AskDecision),
     ReportTurn(ReportTurn),
     ClassifyError(ClassifyError),
@@ -97,6 +98,17 @@ pub struct WithdrawPoint {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UpdatePoint {
+    pub point: String,
+    pub text: String,
+    #[serde(default)]
+    pub kind: Option<MessageKind>,
+    #[serde(default)]
+    pub title: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct AskDecision {
     pub question: String,
     #[serde(default)]
@@ -151,7 +163,7 @@ impl AppTool {
 pub fn list(thread: &Thread) -> Vec<Value> {
     let mut tools = vec![open_in_face(), ask_decision()];
     if thread.is_review() {
-        tools.extend([add_point(), finish_review(), read_review(), withdraw_point()]);
+        tools.extend([add_point(), finish_review(), read_review(), withdraw_point(), update_point()]);
         return tools;
     }
     if thread.kind == ThreadKind::Maintain {
@@ -176,6 +188,7 @@ pub fn descriptions() -> Vec<(String, String)> {
         finish_review(),
         read_review(),
         withdraw_point(),
+        update_point(),
         classify_error(),
         propose_fix(),
     ];
@@ -345,6 +358,21 @@ fn withdraw_point() -> Value {
     )
 }
 
+fn update_point() -> Value {
+    tool(
+        "update_point",
+        "Puts a new text in one of your points. Call it when a point holds but its text is wrong, for example after the user explains the code. If the user changed the text of the point, the user decides.",
+        &["point", "text", "reason"],
+        json!({
+            "point": text("The `id` of the point, as `add_point` or `read_review` gives it."),
+            "text": text("The new message, without a label. Two to four sentences: the fact, the consequence, the request."),
+            "kind": one_of(&["blocking", "issue", "question", "suggestion", "nitpick"], "Only if the kind changes."),
+            "title": text("Only if the title changes. At most 8 words."),
+            "reason": text("Why the point changes. One sentence, in the language of the user."),
+        }),
+    )
+}
+
 fn review_of(thread: &Thread) -> Result<&PullId, Refusal> {
     match &thread.kind {
         ThreadKind::Review { pull } => Ok(pull),
@@ -426,8 +454,9 @@ impl Draft<'_> {
                     return done("This point exists already.");
                 }
                 let ran = if ran { proof.ran.trim().into() } else { String::new() };
+                let id: MessageId = self.id();
                 self.put(Change::Message(ReviewMessage {
-                    id: self.id(),
+                    id: id.clone(),
                     pull: pull.clone(),
                     anchor,
                     kind: input.kind,
@@ -445,7 +474,7 @@ impl Draft<'_> {
                     state: MessageState::Draft,
                     at: self.now,
                 }));
-                done("Draft saved.")
+                done(&format!("Draft saved. Its id is `{}`.", id.as_str()))
             }
             AppTool::FinishReview(input) => {
                 let mut pull = self.pull(review_of(thread)?)?;
@@ -491,17 +520,7 @@ impl Draft<'_> {
                 if reason.is_empty() {
                     return Err(invalid("say why the point no longer holds, in `reason`"));
                 }
-                let point = self
-                    .all_messages(pull)
-                    .into_iter()
-                    .find(|message| message.id.as_str() == input.point.trim())
-                    .ok_or_else(|| invalid("no point has this id: call `read_review`"))?;
-                if point.original.is_none() {
-                    return Err(invalid("the user wrote this point: only the user removes it"));
-                }
-                if !point.state.is_editable() {
-                    return Err(invalid("this point is no longer a draft: it stays"));
-                }
+                let point = self.point_of_claude(pull, &input.point, "removes")?;
                 let kind = DecisionKind::Withdraw {
                     pull: pull.clone(),
                     point: point.id,
@@ -509,6 +528,32 @@ impl Draft<'_> {
                     reason: reason.into(),
                 };
                 self.wait_for(thread, call, kind)?;
+                Ok(None)
+            }
+            AppTool::UpdatePoint(input) => {
+                let pull = review_of(thread)?;
+                let (text, reason) = (input.text.trim(), input.reason.trim());
+                if text.is_empty() || reason.is_empty() {
+                    return Err(invalid("give the new text in `text`, and why it changes in `reason`"));
+                }
+                let point = self.point_of_claude(pull, &input.point, "changes")?;
+                let kind = input.kind.unwrap_or(point.kind);
+                let unconfirmed = point.proof.as_ref().is_some_and(|proof| proof.proven == Proven::Unconfirmed);
+                if kind == MessageKind::Blocking && unconfirmed {
+                    return Err(invalid("an unconfirmed point does not block: make it an issue or a question"));
+                }
+                let title = input.title.as_deref().map(str::trim).filter(|title| !title.is_empty());
+                let title = title.map_or_else(|| point.title.clone(), String::from);
+                if point.original.as_deref() == Some(point.text.as_str()) {
+                    self.rewrite(point, kind, title, text.into());
+                    return done("Point changed.");
+                }
+                let (point, text, reason) = (point.id, text.into(), reason.into());
+                self.wait_for(
+                    thread,
+                    call,
+                    DecisionKind::Rewrite { pull: pull.clone(), point, kind, title, text, reason },
+                )?;
                 Ok(None)
             }
             AppTool::AskDecision(input) => {
@@ -588,6 +633,23 @@ impl Draft<'_> {
                 done("The user sees the report.")
             }
         }
+    }
+
+    /// A draft point that Claude wrote. Only the user `verb` a point of the user.
+    fn point_of_claude(&self, pull: &PullId, id: &str, verb: &str) -> Result<ReviewMessage, Refusal> {
+        let invalid = |detail: String| Refusal::new(RefusalCode::Invalid, detail);
+        let point = self
+            .all_messages(pull)
+            .into_iter()
+            .find(|message| message.id.as_str() == id.trim())
+            .ok_or_else(|| invalid("no point has this id: call `read_review`".into()))?;
+        if point.original.is_none() {
+            return Err(invalid(format!("the user wrote this point: only the user {verb} it")));
+        }
+        if !point.state.is_editable() {
+            return Err(invalid("this point is no longer a draft: it stays".into()));
+        }
+        Ok(point)
     }
 
     /// A decision that answers the tool call `call`. Claude waits for it.

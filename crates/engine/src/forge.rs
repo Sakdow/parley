@@ -525,24 +525,16 @@ fn neighbours(engine: &Engine, repo: &RepoId) -> Vec<(String, PathBuf)> {
     ids.into_iter().filter_map(|id| state.repos.get(id)).map(|repo| (repo.name.clone(), repo.path.clone())).collect()
 }
 
-/// Sends the messages one time only, also after a crash in the middle.
-#[tracing::instrument(name = "forge.send", skip_all, fields(messages = messages.len(), whole, again))]
-pub async fn send(
-    engine: &Shared,
-    id: &PullId,
-    messages: &[MessageId],
-    whole: bool,
-    again: bool,
-) -> Result<(), Refusal> {
+/// Sends the review one time only, also after a crash in the middle.
+#[tracing::instrument(name = "forge.send", skip_all, fields(messages = messages.len(), again))]
+pub async fn send(engine: &Shared, id: &PullId, messages: &[MessageId], again: bool) -> Result<(), Refusal> {
     let (pull, chosen, settings) = {
         let state = engine.state();
         let pull = state.pulls.get(id).cloned().ok_or_else(|| not_found("this pull request is not known"))?;
         let chosen: Vec<ReviewMessage> = messages.iter().filter_map(|id| state.messages.get(id)).cloned().collect();
         (pull, chosen, state.settings.review.clone())
     };
-    let (verdict, general) =
-        if whole { (pull.review.verdict, pull.review.general.as_str()) } else { (Verdict::Comment, "") };
-    let payload = send::plan(&pull, &chosen, verdict, general, &settings)
+    let payload = send::plan(&pull, &chosen, pull.review.verdict, &pull.review.general, &settings)
         .map_err(|error| Refusal::new(RefusalCode::Invalid, error.to_string()))?;
     let last: Option<Payload> = engine.forge.load(id, "send");
     let attempt = if again || last.is_some() { Attempt::Again } else { Attempt::First };
@@ -552,7 +544,7 @@ pub async fn send(
         Ok(receipt) => {
             engine.forge.forget(id, "send");
             let sent = receipt.remarks.into_iter().map(|(message, remote)| (message, remote.unwrap_or(0))).collect();
-            engine.brain.told(Fact::MessagesSent { pull: id.clone(), sent, whole }).await
+            engine.brain.told(Fact::MessagesSent { pull: id.clone(), sent }).await
         }
         Err(error) => {
             if !matches!(error, SendError::Unsure(_)) {

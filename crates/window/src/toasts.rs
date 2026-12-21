@@ -161,9 +161,10 @@ impl Toasts {
                 decision.thread.is_none() || decision.thread != self.thread
             }
             DecisionKind::FaultStudied { .. } => true,
-            DecisionKind::Permission { .. } | DecisionKind::Question { .. } | DecisionKind::Withdraw { .. } => {
-                cx.replica().settings.notify.decisions && decision.thread != self.thread
-            }
+            DecisionKind::Permission { .. }
+            | DecisionKind::Question { .. }
+            | DecisionKind::Withdraw { .. }
+            | DecisionKind::Rewrite { .. } => cx.replica().settings.notify.decisions && decision.thread != self.thread,
             _ => decision.thread.is_none(),
         }
     }
@@ -189,23 +190,16 @@ impl Toasts {
                 cx.command(Command::Decide { decision: id.clone(), answer: Answer::Dismiss });
             }
         };
-        let then = |target: Target| {
-            let close = close();
-            let go = go::go(target);
-            move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
-                close(event, window, cx);
-                go(event, window, cx);
-            }
-        };
         let button = |id: &'static str, label: &'static str| Button::new(id, label).small();
         let replica = cx.replica();
         Some(match &decision.kind {
             DecisionKind::FaultStudied { fault } => {
                 let fault = replica.faults.get(fault)?;
                 let cause = fault.cure.as_ref().map_or("Claude found no cause.".into(), |cure| cure.cause.clone());
+                // The page of the error closes the notification when it shows the error, so View only goes there.
                 Toast::new(key, Tone::Signal, "App fix proposed", cause)
                     .child(button("later", "Later").quiet().on_click(close()))
-                    .child(button("read", "View").on_click(then(Target::Faults(Some(fault.id.clone())))))
+                    .child(button("read", "View").on_click(go::go(Target::Faults(Some(fault.id.clone())))))
             }
             DecisionKind::Permission { target, .. } => {
                 self.question(key, decision, "Claude asks for permission", target.clone(), cx)?
@@ -215,6 +209,9 @@ impl Toasts {
             }
             DecisionKind::Withdraw { title, .. } => {
                 self.question(key, decision, "Claude wants to remove a point", title.clone(), cx)?
+            }
+            DecisionKind::Rewrite { title, .. } => {
+                self.question(key, decision, "Claude wants to change a point", title.clone(), cx)?
             }
             DecisionKind::Stale(line) => {
                 let repo = replica.repos.get(&line.repo).map(|repo| repo.name.as_str()).unwrap_or_default();

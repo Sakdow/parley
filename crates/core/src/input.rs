@@ -96,7 +96,6 @@ pub enum Fact {
     MessagesSent {
         pull: PullId,
         sent: Vec<(MessageId, u64)>,
-        whole: bool,
     },
     SendFailed {
         pull: PullId,
@@ -353,7 +352,6 @@ pub enum Effect {
     SendReview {
         pull: PullId,
         messages: Vec<MessageId>,
-        whole: bool,
     },
     TakeBack {
         pull: PullId,

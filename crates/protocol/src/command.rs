@@ -221,10 +221,10 @@ pub enum Command {
         turn: TurnId,
         pull: PullId,
     },
-    SendMessages {
+    /// Sends the review as one review of the forge, after a delay: each message that the user did not leave out, the
+    /// general message and the verdict.
+    SendReview {
         pull: PullId,
-        messages: Vec<MessageId>,
-        whole: bool,
     },
     CancelSend {
         pull: PullId,

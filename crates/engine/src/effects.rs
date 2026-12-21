@@ -88,8 +88,8 @@ async fn execute(engine: &Shared, effect: Effect, again: bool) -> Result<(), Ref
             tokio::time::sleep(Duration::from_millis(wait)).await;
             engine.brain.told(Fact::HoldElapsed { pull }).await
         }
-        Effect::SendReview { pull, messages, whole } => {
-            if let Err(refusal) = forge::send(engine, &pull, &messages, whole, again).await {
+        Effect::SendReview { pull, messages } => {
+            if let Err(refusal) = forge::send(engine, &pull, &messages, again).await {
                 let reason = refusal.detail;
                 engine.brain.told(Fact::SendFailed { pull, messages, reason }).await?;
             }

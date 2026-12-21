@@ -129,6 +129,7 @@ fn review(engine: &Engine, pull: &PullId) -> String {
                 "line_text": message.anchor.text, "kind": message.kind, "title": message.title, "text": message.text,
                 "proof": message.proof, "sent": matches!(message.state, MessageState::Sent { .. }),
                 "by": if message.original.is_some() { "claude" } else { "user" },
+                "edited_by_user": message.original.as_ref().is_some_and(|original| *original != message.text),
             })
         })
         .collect();

@@ -86,6 +86,7 @@ fn start(demo: bool, folder: PathBuf, engine: PathBuf, cx: &mut App) -> Result<(
     if demo {
         screens::install_demo(cx);
     } else {
+        cx.set_global(window::Pastes(folder.join("pastes")));
         let link = link::engine(folder, engine, cx);
         Client::install(link, None, TimeZone::system(), cx);
         window::bind_keys(cx);

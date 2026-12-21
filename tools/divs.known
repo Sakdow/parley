@@ -39,7 +39,7 @@
 20 crates/window/src/panel/pull/map/canvas.rs
 20 crates/window/src/panel/pull/map/detail.rs
 1 crates/window/src/panel/pull/mod.rs
-6 crates/window/src/panel/pull/send.rs
+4 crates/window/src/panel/pull/send.rs
 5 crates/window/src/panel/pull/writing.rs
 10 crates/window/src/panel/terminal.rs
 2 crates/window/src/panel/terminal/screen.rs
@@ -71,7 +71,7 @@
 14 crates/window/src/thread/decision.rs
 30 crates/window/src/thread/draw.rs
 4 crates/window/src/thread/find.rs
-1 crates/window/src/thread/live.rs
+1 crates/window/src/thread/progress.rs
 15 crates/window/src/thread/mod.rs
 2 crates/window/src/thread/moved.rs
 3 crates/window/src/thread/plan.rs

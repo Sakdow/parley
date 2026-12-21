@@ -2,6 +2,7 @@ mod badge;
 mod button;
 mod changes;
 mod chat;
+mod check;
 mod command;
 mod control;
 mod editor;
@@ -18,7 +19,8 @@ mod tabs;
 pub use badge::{Avatar, ChangeLetter, FileChange, RepoMark};
 pub use button::Button;
 pub use changes::{ChangeBlock, ChangedFile, line_counts};
-pub use chat::{LiveStrip, PlanList, PlanMark, QueuedMessage, StatusLine, StepCard};
+pub use chat::{PlanList, PlanMark, QueuedMessage, StatusLine, StepCard};
+pub use check::CheckRow;
 pub use command::{CopyButton, command_line};
 pub use control::{Dot, Meter, Segmented, Stepper, Switch, Tag, Tone, icon, key_hint};
 pub use editor::code_editor;
@@ -28,8 +30,8 @@ pub use mark::{Mark, Waves, Wordmark, dev_badge};
 pub use note::{Banner, Empty, Toast, section_title};
 pub use output::{OutputBlock, shown_lines};
 pub use page::{
-    fact, fact_action, fact_group, fact_line, label_line, page_body, page_column, page_line, page_link, page_marks,
-    page_section, page_title, sub_line,
+    fact, fact_action, fact_group, fact_line, form_part, label_line, page_body, page_column, page_line, page_link,
+    page_marks, page_section, page_title, sub_line,
 };
 pub use row::{Row, card_rows, two_lines};
 pub use sign::{

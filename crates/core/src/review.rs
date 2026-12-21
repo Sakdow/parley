@@ -97,6 +97,11 @@ impl Draft<'_> {
         Ok(())
     }
 
+    /// Puts a new text of Claude in one of its points. Restore brings back this text from now on.
+    pub(crate) fn rewrite(&mut self, point: ReviewMessage, kind: MessageKind, title: String, text: String) {
+        self.put(Change::Message(ReviewMessage { kind, title, original: Some(text.clone()), text, ..point }));
+    }
+
     pub fn all_messages(&self, pull: &PullId) -> Vec<ReviewMessage> {
         let mut ids: Vec<MessageId> =
             self.state.messages.values().filter(|m| &m.pull == pull).map(|m| m.id.clone()).collect();
@@ -250,29 +255,26 @@ impl Draft<'_> {
         )
     }
 
-    /// The messages leave after a delay, so the user can cancel.
-    pub fn hold_messages(&mut self, pull: &PullId, ids: Vec<MessageId>, whole: bool) -> Result<(), Refusal> {
+    /// The review leaves after a delay, so the user can cancel. A message whose line left the pull request stays.
+    pub fn hold_review(&mut self, pull: &PullId) -> Result<(), Refusal> {
         let pull = self.pull(pull)?;
-        if pull.mine && whole && pull.review.verdict != Verdict::Comment {
+        if matches!(pull.review.send, SendState::Held { .. } | SendState::Sending) {
+            return Err(wrong_state("the review is leaving already"));
+        }
+        if pull.mine && pull.review.verdict != Verdict::Comment {
             return Err(wrong_state("the forge refuses this verdict on your own pull request"));
         }
-        let at = self.now + Duration::from_secs(self.state.settings.review.hold_secs.into());
-        let ids = if whole {
-            self.drafts_of(&pull.id).into_iter().filter(|m| m.state != MessageState::Lost).map(|m| m.id).collect()
-        } else {
-            ids
-        };
-        let empty =
-            ids.is_empty() && !(whole && (!pull.review.general.is_empty() || pull.review.verdict != Verdict::Comment));
-        if empty {
-            return Err(Refusal::new(RefusalCode::Invalid, "no message is ready"));
+        let ids: Vec<MessageId> =
+            self.drafts_of(&pull.id).into_iter().filter(|m| m.state != MessageState::Lost).map(|m| m.id).collect();
+        if ids.is_empty() && pull.review.general.trim().is_empty() && pull.review.verdict == Verdict::Comment {
+            return Err(Refusal::new(RefusalCode::Invalid, "the review is empty"));
         }
+        let at = self.now + Duration::from_secs(self.state.settings.review.hold_secs.into());
         for id in ids {
             self.edit_message(&id, |m| m.state = MessageState::Held { at })?;
         }
-        let whole = whole || matches!(pull.review.send, SendState::Held { whole: true, .. });
         self.run(Effect::Hold { pull: pull.id.clone(), at });
-        self.set_send(pull, SendState::Held { at, whole });
+        self.set_send(pull, SendState::Held { at });
         Ok(())
     }
 
@@ -299,29 +301,21 @@ impl Draft<'_> {
 
     pub fn hold_elapsed(&mut self, pull: &PullId) -> Result<(), Refusal> {
         let pull = self.pull(pull)?;
-        let SendState::Held { at, whole } = pull.review.send else { return Ok(()) };
-        let last = at <= self.now;
-        let due: Vec<_> = self
-            .held_messages(&pull.id)
-            .into_iter()
-            .filter(|m| matches!(m.state, MessageState::Held { at } if at <= self.now))
-            .collect();
-        let whole = whole && last;
-        if due.is_empty() && !whole {
+        let SendState::Held { at } = pull.review.send else { return Ok(()) };
+        if at > self.now {
             return Ok(());
         }
-        let messages = due.iter().map(|m| m.id.clone()).collect();
-        for message in due {
+        let held = self.held_messages(&pull.id);
+        let messages = held.iter().map(|m| m.id.clone()).collect();
+        for message in held {
             self.put(Change::Message(ReviewMessage { state: MessageState::Sending, ..message }));
         }
-        self.run(Effect::SendReview { pull: pull.id.clone(), messages, whole });
-        if last {
-            self.set_send(pull, SendState::Sending);
-        }
+        self.run(Effect::SendReview { pull: pull.id.clone(), messages });
+        self.set_send(pull, SendState::Sending);
         Ok(())
     }
 
-    pub fn messages_sent(&mut self, pull: &PullId, sent: Vec<(MessageId, u64)>, whole: bool) -> Result<(), Refusal> {
+    pub fn messages_sent(&mut self, pull: &PullId, sent: Vec<(MessageId, u64)>) -> Result<(), Refusal> {
         for (id, remote) in sent {
             let message = self.message(&id)?;
             self.put(Change::Message(ReviewMessage { state: MessageState::Sent { at: self.now, remote }, ..message }));
@@ -331,9 +325,7 @@ impl Draft<'_> {
         if pull.review.send == SendState::Sending {
             pull.review.send = SendState::Idle;
         }
-        if whole {
-            pull.review.general.clear();
-        }
+        pull.review.general.clear();
         if self.drafts_of(&pull.id).iter().all(|m| m.state == MessageState::Lost) {
             pull.review.stage = ReviewStage::Sent;
             self.close_notices(&pull.id);

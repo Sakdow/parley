@@ -3,7 +3,7 @@
 use super::{GENERAL, PullPanel, key_of};
 use crate::panel::diff::Item;
 use protocol::{MessageState, ReviewMessage, Talk};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use ui::prelude::*;
 
 /// Where the user writes on the pull request, outside the code.
@@ -31,6 +31,17 @@ pub(super) fn talk_id(key: &str) -> Option<u64> {
 /// A message of the review that is not on the forge yet.
 pub(super) fn is_draft(message: &ReviewMessage) -> bool {
     !matches!(message.state, MessageState::Sent { .. } | MessageState::Discarded)
+}
+
+/// The ids of the comments that the forge gives back.
+pub(super) fn published(talks: &[Talk]) -> HashSet<u64> {
+    talks.iter().flat_map(|talk| talk.remarks.iter().map(|remark| remark.id)).collect()
+}
+
+/// A sent message stays in the list until the forge gives its comment back. A forge that does not answer can keep it
+/// there a long time.
+pub(super) fn is_on_its_way(message: &ReviewMessage, published: &HashSet<u64>) -> bool {
+    matches!(message.state, MessageState::Sent { remote, .. } if !published.contains(&remote))
 }
 
 /// A discussion belongs to the one who opened it.
@@ -90,7 +101,9 @@ impl PullPanel {
         let talks = self.talks.read(cx).all();
         let mine = talks.iter().filter(|talk| is_mine(talk)).count();
         let waits = talks.iter().any(|talk| talk.waits) || self.ready(cx) > 0;
-        let drafts = self.messages(cx).into_iter().filter(|message| is_draft(message)).count();
+        let published = published(talks);
+        let listed = |message: &&ReviewMessage| is_draft(message) || is_on_its_way(message, &published);
+        let drafts = self.messages(cx).into_iter().filter(listed).count();
         Counts { drafts, mine, others: talks.len() - mine, waits }
     }
 
@@ -99,13 +112,15 @@ impl PullPanel {
     pub(super) fn comment_items(&self, cx: &App) -> Vec<Item> {
         let filter = self.filter;
         let talks = self.talks.read(cx).all();
+        let published = published(talks);
+        let listed = |message: &&ReviewMessage| is_draft(message) || is_on_its_way(message, &published);
         let drafts: Vec<&ReviewMessage> = match filter.takes_drafts() {
-            true => self.messages(cx).into_iter().filter(|message| is_draft(message)).collect(),
+            true => self.messages(cx).into_iter().filter(listed).collect(),
             false => Vec::new(),
         };
         let mut items = Vec::new();
         let mut outside = Vec::new();
-        if filter.takes_drafts() && (self.general_open || self.has_review(cx)) {
+        if filter.takes_drafts() && self.has_review(cx) {
             outside.push(Item::Note(GENERAL.into()));
         }
         let talks_outside = talks.iter().filter(|talk| talk.place.is_none() && filter.takes(talk));
