@@ -10,6 +10,9 @@ pub struct Go(pub Target);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
     Thread(ThreadId),
+    /// A thread that the user starts from the new thread page. It opens without the panel: the user opens it when
+    /// needed.
+    Started(ThreadId),
     Reviews,
     /// The review of a pull request: its conversation on the left, the diff on the right.
     Review(PullId),

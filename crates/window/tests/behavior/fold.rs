@@ -1,7 +1,7 @@
 //! The thread folds to a rail, so the panel takes the width, and comes back.
 
 use crate::common::{ANSWER, dispatch, is_there, label, open};
-use window::go::{TogglePanel, ToggleThread};
+use window::go::{Go, Target, TogglePanel, ToggleThread};
 
 /// The button that sends a message stands for the thread.
 const THREAD: &str = "send";
@@ -52,4 +52,20 @@ fn the_rail_says_that_claude_works() {
     let mut stage = open("working");
     dispatch(&mut stage, ToggleThread);
     assert_eq!(label(&mut stage, "thread-mark"), "Claude working");
+}
+
+#[test]
+fn a_thread_that_the_user_starts_opens_without_the_panel() {
+    let mut stage = open("thread");
+    assert!(is_there(&mut stage, ("panel-tabs", 0usize)));
+    dispatch(&mut stage, Go(Target::New));
+    stage.write("Find why the pages are cut");
+    stage.press("enter");
+    stage.wait(ANSWER);
+    assert!(!is_there(&mut stage, "new-thread"));
+    assert!(is_there(&mut stage, "stop"), "the new thread shows, and Claude works");
+    assert!(!is_there(&mut stage, ("panel-tabs", 0usize)), "the user opens the panel when needed");
+
+    dispatch(&mut stage, TogglePanel);
+    assert!(is_there(&mut stage, ("panel-tabs", 0usize)));
 }

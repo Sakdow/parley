@@ -20,6 +20,10 @@ impl Shell {
             }
             Target::Reviews => self.show(Page::Reviews, window, cx),
             Target::Review(pull) => self.show(Page::Review(pull), window, cx),
+            Target::Started(thread) => {
+                self.panel_open = false;
+                self.show(Page::Thread(thread), window, cx);
+            }
             Target::New => self.show(Page::New, window, cx),
             Target::Files => self.show(Page::Files, window, cx),
             Target::Settings(section) => self.show(Page::Settings(section), window, cx),
