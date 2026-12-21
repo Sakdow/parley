@@ -12,6 +12,9 @@ can open them, so the repository keeps their links and not their content.
 | [PR and Code panels](https://claude.ai/artifact/FYhfXrUvEpzTvLQb67U6s8) | The PR panel (Info, Files, Comments, Map), the Code panel (Uncommitted, Whole thread) and the mark hues | Built |
 | [Workspace marks](https://claude.ai/artifact/Nwzc3jww6xRJLyAVmfN7XS) | A hue, a generated art band and an emblem for each workspace, with their settings | Built |
 | [Review](https://claude.ai/artifact/Pqawr7WBW2snU7iE5N82W2) | The review: start, the passes at work, the result with its verdict, the second pass after a push, the prompt and its tools | To build |
+| [Agent teams](https://claude.ai/artifact/8zXAyZPhDY7im9nuf9F27p) | Three ways to follow a team of agents (a card, a feed, a board), the messages between agents, the debrief at the end, the team tools and the tests to run first | Exploration |
+| [Send a review in one go](https://claude.ai/artifact/Q99ZKrwkdnjKkVz6pZa3n8) | One review on the forge for a pass: cards without Send, one bar that counts, "Check and send" with what leaves, the states of the bar, the second round after a push | Built, without the state of a forge that does not answer |
+| [Subagents at work](https://claude.ai/artifact/PanhbMVW6iSmRPCt2DimUk) | Second take: three roles (the subagents, the control pane of the user, Claude the master) and the tools that give steps and early returns within a budget, a group in the thread that unrolls on three levels, the work line « Waiting for 3 subagents », the control pane with one lane per subagent and a feed of early returns. The first take stays on its own page | To build |
 
 When a mockup changes the design, the change goes in [design-system.md](design-system.md) too. The code follows the
 design system, and the mockup only shows the intent.
