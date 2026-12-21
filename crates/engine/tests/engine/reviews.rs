@@ -67,6 +67,7 @@ fn launch(pull: &PullId, workspace: &WorkspaceId) -> ReviewLaunch {
         intent: "Each function gives a number".into(),
         focus: String::new(),
         repos: Vec::new(),
+        fresh: false,
     }
 }
 

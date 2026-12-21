@@ -141,6 +141,7 @@ impl Play {
             intent: " Nothing breaks for the nodes ".into(),
             focus: String::new(),
             repos: vec!["nodes".into()],
+            fresh: false,
         }));
         self.state.pulls[&"p".into()].review.thread.as_ref().expect("the review has a thread").to_string()
     }
@@ -509,8 +510,43 @@ fn a_review_runs_one_pass_at_a_time() {
         intent: String::new(),
         focus: String::new(),
         repos: Vec::new(),
+        fresh: true,
     };
     assert_eq!(play.refused(Command::LaunchReview(again)), RefusalCode::WrongState);
+}
+
+#[test]
+fn a_pass_from_scratch_drops_the_drafts_of_claude_and_its_conversation() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let old = play.launch();
+    let claude = play.draft(&old, 316);
+    play.command(Command::AddMessage {
+        pull: "p".into(),
+        anchor: Anchor { path: "a".into(), side: DiffSide::New, line: 1, text: String::new() },
+        kind: MessageKind::Question,
+        text: "Why?".into(),
+    });
+    play.tool(&old, "finish_review", finish("request_changes"));
+    play.end(&old);
+
+    let fresh = ReviewLaunch {
+        pull: "p".into(),
+        workspace: "ws".into(),
+        intent: String::new(),
+        focus: String::new(),
+        repos: Vec::new(),
+        fresh: true,
+    };
+    play.command(Command::LaunchReview(fresh));
+    let review = &play.state.pulls[&"p".into()].review;
+    let new = review.thread.clone().expect("a new conversation");
+    assert_ne!(new.as_str(), old);
+    assert!(review.general.is_empty() && review.conclusion.is_none());
+    assert_eq!(review.stage, ReviewStage::Running);
+    assert!(play.thread(&old).archived, "the old conversation stays in the archive");
+    assert!(!play.state.messages.contains_key(&claude), "the draft of Claude goes");
+    assert_eq!(play.state.messages.len(), 1, "the message of the user stays");
 }
 
 #[test]

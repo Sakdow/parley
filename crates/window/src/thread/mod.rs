@@ -97,6 +97,10 @@ struct Knows {
 }
 
 impl ThreadView {
+    pub fn id(&self) -> &ThreadId {
+        &self.id
+    }
+
     pub fn new(id: ThreadId, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let composer = Composer::new(Some(id.clone()), window, cx);

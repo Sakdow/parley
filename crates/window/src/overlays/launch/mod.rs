@@ -19,6 +19,7 @@ pub struct Launch {
     intent: Entity<TextareaState>,
     focus: Entity<InputState>,
     left_out: HashSet<RepoId>,
+    fresh: bool,
     busy: bool,
     _subscriptions: [Subscription; 3],
 }
@@ -55,12 +56,21 @@ impl Launch {
                 true => HashSet::new(),
                 false => others.into_iter().map(|(repo, _)| repo).filter(|repo| !review.repos.contains(repo)).collect(),
             };
-            Self { pull, workspace, intent, focus, left_out, busy: false, _subscriptions: subscriptions }
+            Self { pull, workspace, intent, focus, left_out, fresh: false, busy: false, _subscriptions: subscriptions }
         })
     }
 
     fn others(&self, cx: &App) -> Vec<(RepoId, String)> {
         other_repos(&self.pull, &self.workspace, cx)
+    }
+
+    /// The drafts of Claude that a start from scratch drops, if a pass ran before.
+    fn last_pass(&self, cx: &App) -> Option<usize> {
+        let replica = cx.replica();
+        let drafts = replica.messages_of(&self.pull).into_iter();
+        let drafts = drafts.filter(|message| message.original.is_some() && message.state.is_editable()).count();
+        let has_run = replica.pulls.get(&self.pull).is_some_and(|pull| pull.review.thread.is_some());
+        (has_run || drafts > 0).then_some(drafts)
     }
 
     fn toggle_repo(&mut self, repo: &RepoId, cx: &mut Context<Self>) {
@@ -88,6 +98,7 @@ impl Launch {
             intent: self.intent.read(cx).value().trim().to_string(),
             focus: self.focus.read(cx).value().trim().to_string(),
             repos: repos.collect(),
+            fresh: self.fresh,
         };
         self.busy = true;
         let answer = cx.command_result(Command::LaunchReview(launch));

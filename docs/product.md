@@ -92,6 +92,8 @@ that it proposes.
   user, the verdict is a comment.
 - The user edits the points, then sends one message or all of them. Nothing goes to the forge before the user sends.
 - One pass runs at a time. The next pass starts with the intent, the focus and the repositories of the last one.
+- "Start from scratch", in the dialog of a next pass, archives the conversation and deletes the drafts of Claude.
+  The general comment goes too. The messages that left and the drafts of the user stay.
 - "Start review" on the notice of a new pull request starts a pass at once, with the other repositories of the
   workspace.
 - A review can be joined to one work thread. The two places show the same list of messages.

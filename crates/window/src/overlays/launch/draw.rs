@@ -91,6 +91,22 @@ impl Launch {
             .child(focus)
             .child(label("Claude starts from", div(), cx).pt(px(22.)))
             .child(self.given(cx))
+            .children(
+                self.last_pass(cx)
+                    .map(|drafts| {
+                        let end = if drafts > 0 { words::count(drafts, "draft") } else { String::new() };
+                        let fresh = |this: &mut Self, on, cx: &mut Context<Self>| {
+                            this.fresh = on;
+                            cx.notify();
+                        };
+                        [
+                            label("Last pass", end, cx).pt(px(22.)),
+                            self.choice("fresh", "Start from scratch", self.fresh, fresh, cx),
+                        ]
+                    })
+                    .into_iter()
+                    .flatten(),
+            )
     }
 
     fn choice(
@@ -197,7 +213,7 @@ impl Launch {
     fn foot(&self, cx: &mut Context<Self>) -> Div {
         let c = *cx.colors();
         let start = cx.listener(|this, _: &ClickEvent, _, cx| this.launch(cx));
-        let note = "Nothing goes to Gitea before you send";
+        let note = say::foot(self.fresh, self.last_pass(cx).unwrap_or_default());
         div()
             .row()
             .flex_none()

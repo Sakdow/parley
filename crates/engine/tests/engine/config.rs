@@ -47,6 +47,7 @@ fn launch(pull: &PullId, workspace: &WorkspaceId) -> ReviewLaunch {
         intent: "The value is right".into(),
         focus: String::new(),
         repos: Vec::new(),
+        fresh: false,
     }
 }
 

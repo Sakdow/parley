@@ -28,10 +28,15 @@ impl Draft<'_> {
     /// One pass of Claude on the pull request. The conclusion of the last pass goes: it speaks of older code.
     pub fn launch_review(&mut self, launch: ReviewLaunch) -> Result<(), Refusal> {
         let mut pull = self.pull(&launch.pull)?;
-        let thread = self.review_thread(&mut pull, &launch.workspace)?;
-        if self.open_turns(&thread.id).iter().any(|turn| matches!(turn.origin, Origin::Review { .. })) {
+        if let Some(thread) = &pull.review.thread
+            && self.open_turns(thread).iter().any(|turn| matches!(turn.origin, Origin::Review { .. }))
+        {
             return Err(wrong_state("the review runs already"));
         }
+        if launch.fresh {
+            self.start_over(&mut pull)?;
+        }
+        let thread = self.review_thread(&mut pull, &launch.workspace)?;
         pull.review.intent = launch.intent.trim().into();
         pull.review.focus = launch.focus.trim().into();
         pull.review.repos = launch.repos;
@@ -43,6 +48,20 @@ impl Draft<'_> {
         let turn = self.id();
         self.start_turn(thread, turn, origin, pull.title.clone(), Vec::new(), SendWhen::AfterTurn)?;
         self.close_notices(&pull.id);
+        Ok(())
+    }
+
+    /// The conversation of the review goes to the archive, and the drafts of Claude go. The messages that left and
+    /// the drafts of the user stay.
+    fn start_over(&mut self, pull: &mut Pull) -> Result<(), Refusal> {
+        if let Some(thread) = pull.review.thread.take() {
+            self.archive(&thread)?;
+        }
+        for message in self.drafts_of(&pull.id).into_iter().filter(|message| message.original.is_some()) {
+            self.put(Change::MessageGone(pull.id.clone(), message.id));
+        }
+        pull.review.general.clear();
+        pull.review.verdict = Verdict::default();
         Ok(())
     }
 

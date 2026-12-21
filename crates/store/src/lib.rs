@@ -218,6 +218,7 @@ fn write(tx: &Connection, build: &str, change: &Change) -> Result<()> {
             gone("pull", id.as_str())
         }
         Change::Message(m) => object("message", m.id.as_str(), m.pull.as_str(), m),
+        Change::MessageGone(_, id) => gone("message", id.as_str()),
         Change::Fault(f) => object("fault", f.id.as_str(), "", f),
         Change::FaultGone(id) => gone("fault", id.as_str()),
         Change::Delivery(d) => object("delivery", d.id.as_str(), d.thread.as_str(), d),

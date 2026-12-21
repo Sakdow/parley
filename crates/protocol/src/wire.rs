@@ -176,6 +176,7 @@ mod tests {
                 Change::Pull(Box::new(fixtures::pull("p"))),
                 Change::ThreadGone("z".into()),
                 Change::TurnGone("z".into(), "t".into()),
+                Change::MessageGone("p".into(), "m".into()),
             ],
         });
         round_trip(FromEngine::Reply { id: "r".into(), result: Ok(Reply::Snapshot(Box::default())) });

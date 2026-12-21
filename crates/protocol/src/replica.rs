@@ -166,6 +166,10 @@ impl Replica {
                 self.messages.insert(m.id.clone(), m);
                 return Touch::Pull(pull);
             }
+            Change::MessageGone(pull, id) => {
+                self.messages.remove(&id);
+                return Touch::Pull(pull);
+            }
             Change::Fault(f) => {
                 self.faults.insert(f.id.clone(), f);
             }

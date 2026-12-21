@@ -412,6 +412,9 @@ pub struct ReviewLaunch {
     #[serde(default)]
     pub focus: String,
     pub repos: Vec<RepoId>,
+    /// The pass starts from scratch: a new conversation, and the drafts of Claude go.
+    #[serde(default)]
+    pub fresh: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

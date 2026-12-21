@@ -1,4 +1,5 @@
-//! The states of the dialog that starts a review: empty, written, after a pass, and near a limit of Claude.
+//! The states of the dialog that starts a review: empty, written, after a pass, from scratch, and near a limit of
+//! Claude.
 
 use super::{Page, Screen, reviews::PAUSE};
 use demo::Demo;
@@ -21,6 +22,16 @@ pub fn all() -> Vec<Screen> {
             stage.write("pages/split.py");
         }),
         screen("launch-again", review, Demo::new, open),
+        screen("launch-fresh", review, Demo::new, |stage| {
+            open(stage);
+            stage.click("fresh");
+        }),
+        screen("launch-fresh-started", review, Demo::new, |stage| {
+            open(stage);
+            stage.click("fresh");
+            stage.click("launch");
+            stage.wait(PAUSE);
+        }),
         screen("launch-limits", other, near_the_limit, open),
     ]
 }

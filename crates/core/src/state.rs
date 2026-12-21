@@ -57,6 +57,7 @@ impl State {
                 self.pulls.remove(&id);
             }
             Change::Message(m) => drop(self.messages.insert(m.id.clone(), m)),
+            Change::MessageGone(_, id) => drop(self.messages.remove(&id)),
             Change::Delivery(d) => drop(self.deliveries.insert(d.id.clone(), d)),
             Change::Fault(f) => drop(self.faults.insert(f.id.clone(), f)),
             Change::FaultGone(id) => drop(self.faults.remove(&id)),

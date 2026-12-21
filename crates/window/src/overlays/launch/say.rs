@@ -1,5 +1,6 @@
-//! What a review costs, in words.
+//! What a review costs and what it keeps, in words.
 
+use crate::words;
 use protocol::{Gauge, Limits};
 
 /// From this part, the review can stop in the middle.
@@ -14,6 +15,16 @@ pub fn high(limits: &Limits, alert: u32) -> Option<(&'static str, Gauge)> {
 
 pub fn cost(gauge: Gauge) -> &'static str {
     if gauge.percent >= SHORT { "The review can stop before the end" } else { "A review is one long Claude turn" }
+}
+
+/// What leaves the review, under the button that starts it.
+pub fn foot(fresh: bool, drafts: usize) -> String {
+    match (fresh, drafts) {
+        (false, _) => "Nothing goes to Gitea before you send".into(),
+        (true, 0) => "Claude starts a new conversation. Sent messages stay".into(),
+        (true, 1) => "1 draft of Claude goes. Sent messages stay".into(),
+        (true, drafts) => format!("{} of Claude go. Sent messages stay", words::count(drafts, "draft")),
+    }
 }
 
 #[cfg(test)]
@@ -43,5 +54,13 @@ mod tests {
     fn a_limit_near_its_end_can_stop_the_review() {
         assert_eq!(cost(gauge(80.)), "A review is one long Claude turn");
         assert_eq!(cost(gauge(95.)), "The review can stop before the end");
+    }
+
+    #[test]
+    fn the_foot_says_what_a_start_from_scratch_drops() {
+        assert_eq!(foot(false, 5), "Nothing goes to Gitea before you send");
+        assert_eq!(foot(true, 0), "Claude starts a new conversation. Sent messages stay");
+        assert_eq!(foot(true, 1), "1 draft of Claude goes. Sent messages stay");
+        assert_eq!(foot(true, 5), "5 drafts of Claude go. Sent messages stay");
     }
 }

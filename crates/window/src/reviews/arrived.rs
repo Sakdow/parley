@@ -113,6 +113,7 @@ impl Arrived {
             intent: String::new(),
             focus: String::new(),
             repos: other_repos(&self.pull, &self.workspace, cx).into_iter().map(|(repo, _)| repo).collect(),
+            fresh: false,
         };
         self.started = true;
         let answer = cx.command_result(Command::LaunchReview(launch));

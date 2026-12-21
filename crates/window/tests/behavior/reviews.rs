@@ -1,6 +1,6 @@
 //! The Reviews page, a pasted link and the launch of a review.
 
-use protocol::{Command, PullId, Review, ReviewStage, Settings};
+use protocol::{Command, MessageId, PullId, Review, ReviewStage, Settings};
 use stage::Stage;
 use std::time::Duration;
 use ui::prelude::{ElementId, Look};
@@ -155,6 +155,36 @@ fn a_new_pass_keeps_the_words_of_the_last_one() {
     assert_eq!(after.stage, ReviewStage::Running);
     assert_eq!((after.intent, after.repos), (before.intent, before.repos));
     assert!(after.conclusion.is_none(), "the end of the last pass goes");
+}
+
+fn drafts_of_claude(stage: &mut Stage, pull: &str) -> Vec<MessageId> {
+    let pull = PullId::from(pull);
+    stage.update(|cx| {
+        let drafts = cx.replica().messages_of(&pull).into_iter();
+        drafts.filter(|m| m.original.is_some() && m.state.is_editable()).map(|m| m.id.clone()).collect()
+    })
+}
+
+#[test]
+fn start_from_scratch_drops_the_drafts_of_claude_and_opens_a_new_conversation() {
+    let mut stage = open("launch-fresh");
+    let before = review(&mut stage, "pr_7");
+    assert!(!drafts_of_claude(&mut stage, "pr_7").is_empty());
+    click(&mut stage, "launch");
+    let after = review(&mut stage, "pr_7");
+    assert!(after.thread.is_some() && after.thread != before.thread, "a new conversation");
+    assert!(drafts_of_claude(&mut stage, "pr_7").is_empty());
+    assert!(after.general.is_empty());
+}
+
+#[test]
+fn start_from_scratch_is_off_and_comes_only_after_a_pass() {
+    assert!(open("launch").find("fresh").is_none(), "a first pass has nothing to drop");
+    let mut stage = open("launch-again");
+    assert_eq!(stage.find("fresh").and_then(|found| found.checked()), Some(false));
+    let before = drafts_of_claude(&mut stage, "pr_7");
+    click(&mut stage, "launch");
+    assert_eq!(drafts_of_claude(&mut stage, "pr_7"), before);
 }
 
 #[test]

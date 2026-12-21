@@ -361,12 +361,12 @@ impl Shell {
         }
     }
 
-    /// A review without a conversation gets one when its first pass starts.
+    /// A review gets its conversation when its first pass starts, and a new one when a pass starts from scratch.
     fn start_conversation(&mut self, pull: &PullId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = cx.replica().pulls.get(pull).and_then(|pull| pull.review.thread.clone()) else { return };
         let page = Page::Review(pull.clone());
         if let Some(pane) = self.panes.iter_mut().find(|pane| pane.page == page)
-            && pane.thread.is_none()
+            && pane.thread.as_ref().is_none_or(|view| view.read(cx).id() != &thread)
         {
             let view = ThreadView::new(thread, window, cx);
             view.focus_handle(cx).focus(window, cx);
