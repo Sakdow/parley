@@ -1,10 +1,12 @@
 //! The message to write: the text, what goes with it, the mode and the model.
 
 mod draft;
+mod paste;
 mod recall;
 
 use crate::{client::Ask as _, go::AddSelection, words};
 use gpui_kit::component::input::{InputEvent, TextareaState};
+pub use paste::Pastes;
 use protocol::{
     Activity, Attachment, Command, Effort, Equipment, FoundFile, Mode, Query, Reply, SendWhen, ThreadId, ThreadStatus,
     WorkspaceId,
@@ -531,6 +533,7 @@ impl Render for Composer {
             .on_action(cx.listener(Self::recall))
             .relative()
             .capture_key_down(cx.listener(Self::key))
+            .capture_action(cx.listener(Self::paste))
             .col()
             .gap(px(8.))
             .pt(px(10.))
@@ -590,7 +593,7 @@ impl Render for Composer {
 type Remove = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// What goes with a message: a file, some lines, a skill.
-pub fn chip(id: impl Into<ElementId>, attachment: &Attachment, remove: Option<Remove>, cx: &App) -> Stateful<Div> {
+pub fn chip(id: impl Into<ElementId>, attachment: &Attachment, remove: Option<Remove>, cx: &App) -> impl IntoElement {
     let c = *cx.colors();
     let (glyph, text) = match attachment {
         Attachment::File { path, .. } => (Icon::File, words::file_name(path).to_string()),
@@ -610,6 +613,7 @@ pub fn chip(id: impl Into<ElementId>, attachment: &Attachment, remove: Option<Re
     };
     div()
         .id(id)
+        .test_support()
         .row()
         .gap(px(6.))
         .h(px(26.))

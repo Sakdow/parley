@@ -73,3 +73,19 @@ fn a_code_block_copies_its_code() {
     assert_eq!(clipboard(&mut stage), "type Card = {\n  path: string;\n  added: number;\n  removed: number;\n};");
     assert_eq!(label(&mut stage, copy), "Copied");
 }
+
+#[test]
+fn a_pasted_image_goes_with_the_message() {
+    use ui::prelude::{ClipboardItem, Image, ImageFormat};
+    let mut stage = open("thread");
+    let png = Image::from_bytes(ImageFormat::Png, vec![137, 80, 78, 71, 13, 10, 26, 10]);
+    stage.update(|cx| cx.write_to_clipboard(ClipboardItem::from(png)));
+    stage.press("ctrl-v");
+    stage.wait(Duration::from_millis(200));
+    assert!(stage.find(("chip", 0usize)).is_some(), "the image is a chip of the message");
+
+    stage.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("some text".into())));
+    stage.press("ctrl-v");
+    stage.wait(Duration::from_millis(60));
+    assert!(stage.find(("chip", 1usize)).is_none(), "a text goes in the message");
+}
