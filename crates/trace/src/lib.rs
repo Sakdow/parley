@@ -133,21 +133,20 @@ pub fn timings() -> Vec<(String, u64, u64, u64)> {
     TRACE.get().map(|t| t.timings.read()).unwrap_or_default()
 }
 
-/// Keeps the timings of this run with those of its version, then compares them with the version before. An operation
-/// that became slower by more than `percent` is an error of the app, one time in each run. A debug build is slow
-/// everywhere, so it keeps nothing.
+/// Keeps the timings of this run with those of its version, then compares each run with the version before. An
+/// operation that became slower by more than `percent` in two runs is an error of the app, one time in each run. A
+/// debug build is slow everywhere, so it keeps nothing.
 pub fn keep_timings(percent: u32) {
     let Some(trace) = TRACE.get().filter(|_| !cfg!(debug_assertions) && percent > 0) else { return };
     let folder = trace.folder.join(TIMINGS).join(format!("{:?}", trace.process).to_lowercase());
     match timing::keep(&trace.timings, &folder, &trace.build, trace.started.0, percent) {
-        Ok(slower) => {
-            for timing::Slower { name, before_us, now_us } in slower {
-                if lock(&trace.slower).insert(name.clone()) {
-                    let part = name.as_str();
-                    tracing::error!(code = "trace.slower", part, before_us, now_us, "This version is slower");
-                }
+        Ok(Some(timing::Slower { name, before_us, now_us })) => {
+            if lock(&trace.slower).insert(name.clone()) {
+                let part = name.as_str();
+                tracing::error!(code = "trace.slower", part, before_us, now_us, "This version is slower");
             }
         }
+        Ok(None) => {}
         Err(error) => tracing::warn!(%error, "the timings were not kept"),
     }
 }

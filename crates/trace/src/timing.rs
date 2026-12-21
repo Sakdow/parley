@@ -82,6 +82,8 @@ const VERSIONS: usize = 5;
 const MEASURES: u64 = 200;
 /// A smaller change is not seen by the user.
 const FELT_US: u64 = 1_000;
+/// The runs of the new version that must each be slower. One run can share the machine with a heavy build.
+const RUNS_THAT_AGREE: usize = 2;
 
 /// The measures of one run, as pairs of a bucket and its count.
 type Sparse = HashMap<String, Vec<(u16, u32)>>;
@@ -114,8 +116,8 @@ impl Timings {
     }
 }
 
-/// Writes this run in the file of its version, then compares the version with the one before it in the folder.
-pub fn keep(timings: &Timings, folder: &Path, build: &str, run: i64, percent: u32) -> io::Result<Vec<Slower>> {
+/// Writes this run in the file of its version, then compares each run of the version with the version before it.
+pub fn keep(timings: &Timings, folder: &Path, build: &str, run: i64, percent: u32) -> io::Result<Option<Slower>> {
     fs::create_dir_all(folder)?;
     let file = folder.join(format!("{}.json", build.replace(['/', '\\'], "-")));
     let mut kept = read(&file);
@@ -127,8 +129,9 @@ pub fn keep(timings: &Timings, folder: &Path, build: &str, run: i64, percent: u3
     let mut others = versions(folder, &file);
     let extra = others.len().saturating_sub(VERSIONS - 1);
     others.drain(..extra).for_each(|old| drop(fs::remove_file(old)));
-    let Some(before) = others.last() else { return Ok(Vec::new()) };
-    Ok(slower(&merged(&kept), &merged(&read(before)), percent))
+    let Some(before) = others.last() else { return Ok(None) };
+    let before = read(before);
+    Ok(slowest(&kept, &merged(before.runs.iter().map(|(_, run)| run)), percent))
 }
 
 fn read(file: &Path) -> Kept {
@@ -147,9 +150,9 @@ fn versions(folder: &Path, own: &Path) -> Vec<PathBuf> {
     files.into_iter().map(|(_, path)| path).collect()
 }
 
-fn merged(kept: &Kept) -> HashMap<String, Histogram> {
+fn merged<'a>(runs: impl IntoIterator<Item = &'a Sparse>) -> HashMap<String, Histogram> {
     let mut all: HashMap<String, Histogram> = HashMap::new();
-    for (name, pairs) in kept.runs.iter().flat_map(|(_, run)| run) {
+    for (name, pairs) in runs.into_iter().flatten() {
         let histogram = all.entry(name.clone()).or_default();
         for (at, count) in pairs.iter().filter(|(at, _)| usize::from(*at) < BUCKETS) {
             histogram.count += u64::from(*count);
@@ -157,6 +160,20 @@ fn merged(kept: &Kept) -> HashMap<String, Histogram> {
         }
     }
     all
+}
+
+/// The operation closest to the cause. A span that holds a slower one is slower too, so the shortest one is kept.
+fn slowest(kept: &Kept, before: &HashMap<String, Histogram>, percent: u32) -> Option<Slower> {
+    let mut runs: HashMap<String, Vec<Slower>> = HashMap::new();
+    for (_, run) in &kept.runs {
+        for found in slower(&merged([run]), before, percent) {
+            runs.entry(found.name.clone()).or_default().push(found);
+        }
+    }
+    runs.into_values()
+        .filter(|slower_runs| slower_runs.len() >= RUNS_THAT_AGREE)
+        .filter_map(|slower_runs| slower_runs.into_iter().min_by_key(|found| found.now_us))
+        .min_by(|a, b| (a.now_us, &a.name).cmp(&(b.now_us, &b.name)))
 }
 
 fn slower(now: &HashMap<String, Histogram>, before: &HashMap<String, Histogram>, percent: u32) -> Vec<Slower> {
@@ -202,35 +219,49 @@ mod tests {
         assert!((930..=990).contains(&high), "{high}");
     }
 
-    fn version(folder: &Path, build: &str, micros: u64) -> Vec<Slower> {
+    fn run(folder: &Path, build: &str, run: i64, spans: &[(&'static str, u64)]) -> Option<Slower> {
         let timings = Timings::default();
-        for _ in 0..MEASURES {
-            timings.add("frame", Duration::from_micros(micros));
+        for (name, micros) in spans {
+            for _ in 0..MEASURES {
+                timings.add(name, Duration::from_micros(*micros));
+            }
         }
         for _ in 0..MEASURES / 2 {
-            timings.add("rare", Duration::from_micros(micros));
+            timings.add("rare", Duration::from_micros(spans[0].1));
         }
-        let slower = keep(&timings, folder, build, 1, 50).unwrap();
+        let slower = keep(&timings, folder, build, run, 50).unwrap();
         // The order of the versions comes from the time of their last write.
         std::thread::sleep(Duration::from_millis(20));
         slower
     }
 
     #[test]
-    fn a_version_that_takes_more_time_than_the_one_before_says_it() {
+    fn a_version_that_is_slower_in_two_runs_says_it() {
         let folder = tempfile::tempdir().unwrap();
-        assert_eq!(version(folder.path(), "0.1.0", 2_000), [], "the first version has nothing to compare");
-        assert_eq!(version(folder.path(), "0.2.0", 2_500), [], "a small change is chance");
-        let slower = version(folder.path(), "0.3.0", 5_000);
-        assert_eq!(slower.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["frame"], "a rare one proves nothing");
-        assert!((2_340..=2_500).contains(&slower[0].before_us), "{:?}", slower[0]);
+        let frame = |micros| [("frame", micros)];
+        assert_eq!(run(folder.path(), "0.1.0", 1, &frame(2_000)), None, "the first version has nothing to compare");
+        assert_eq!(run(folder.path(), "0.2.0", 1, &frame(2_500)), None, "a small change is chance");
+        assert_eq!(run(folder.path(), "0.3.0", 1, &frame(5_000)), None, "one run can share the machine with a build");
+        assert_eq!(run(folder.path(), "0.3.0", 2, &frame(2_500)), None, "the next run is fast again");
+        let slower = run(folder.path(), "0.3.0", 3, &frame(5_000)).unwrap();
+        assert_eq!(slower.name, "frame", "a rare one proves nothing");
+        assert!((2_340..=2_500).contains(&slower.before_us), "{slower:?}");
+    }
+
+    #[test]
+    fn a_span_that_holds_a_slower_one_gives_no_second_error() {
+        let folder = tempfile::tempdir().unwrap();
+        let spans = |commit| [("decide", commit + 300), ("commit", commit)];
+        run(folder.path(), "0.1.0", 1, &spans(400));
+        run(folder.path(), "0.2.0", 1, &spans(6_000));
+        assert_eq!(run(folder.path(), "0.2.0", 2, &spans(6_000)).map(|slower| slower.name).as_deref(), Some("commit"));
     }
 
     #[test]
     fn the_folder_keeps_a_few_versions_and_a_version_keeps_a_few_runs() {
         let folder = tempfile::tempdir().unwrap();
         for at in 0..VERSIONS + 2 {
-            version(folder.path(), &format!("0.{at}.0"), 2_000);
+            run(folder.path(), &format!("0.{at}.0"), 1, &[("frame", 2_000)]);
         }
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), VERSIONS);
         let timings = Timings::default();
