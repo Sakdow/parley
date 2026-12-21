@@ -278,7 +278,8 @@ fn study(fault: &Fault) -> Values {
 }
 
 /// The codes of a moment where the user waits. Their place is the code that measures the time.
-const SLOW: [&str; 4] = ["window.slow_frame", "window.slow_start", "engine.slow_answer", "trace.slower"];
+const SLOW: [&str; 5] =
+    ["window.slow_frame", "window.slow_start", "window.slow_opening", "engine.slow_answer", "trace.slower"];
 
 /// `None` if the user opened the thread without a correction.
 fn cure(fault: &Fault) -> Option<Values> {
