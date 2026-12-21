@@ -276,6 +276,7 @@ fn system(message: Value) -> Vec<Wire> {
         | "task_progress"
         | "task_updated"
         | "permission_denied"
+        | "permission_check_status"
         | "session_state_changed"
         | "commands_changed"
         | "files_persisted"

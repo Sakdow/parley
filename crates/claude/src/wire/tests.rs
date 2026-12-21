@@ -29,6 +29,13 @@ fn a_line_that_is_not_known_is_shown() {
 }
 
 #[test]
+fn the_check_of_a_permission_shows_nothing() {
+    let check =
+        json!({"type": "system", "subtype": "permission_check_status", "tool_use_id": "c", "status": "checking"});
+    assert!(read(check).is_empty());
+}
+
+#[test]
 fn a_line_never_fails() {
     let at = Path::new("/");
     let shown = decode("not json {", at);
