@@ -132,6 +132,7 @@ fn words<'a>(
         }
         DecisionKind::FaultStudied { .. } => ("App fix ready", String::new()),
         DecisionKind::Conflict { path, .. } => ("Conflict with Claude", path.clone()),
+        DecisionKind::Withdraw { title, .. } => ("Claude wants to remove a point", title.clone()),
     };
     let body = match thread {
         Some(thread) if !thread.is_empty() => format!("{thread}\n{body}"),

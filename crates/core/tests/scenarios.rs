@@ -1574,3 +1574,62 @@ fn an_image_of_the_user_goes_through_a_copy_and_a_dropped_one_is_cleaned() {
         Command::SetWorkspaceImage { workspace: "gone".into(), slot: ImageSlot::Emblem, source: "/a.png".into() };
     assert_eq!(play.refused(gone), RefusalCode::NotFound);
 }
+
+#[test]
+fn claude_withdraws_a_point_only_when_the_user_agrees() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    let point = play.draft(&thread, 316);
+    let withdraw = |point: &str, reason: &str| json!({ "point": point, "reason": reason });
+    let refused = |reply: Option<ToolReply>| matches!(reply, Some(ToolReply::Error(_)));
+    assert!(refused(play.tool(&thread, "withdraw_point", withdraw(point.as_str(), " "))), "a reason is needed");
+    let unknown = play.tool(&thread, "withdraw_point", withdraw("m_none", "It holds no more."));
+    assert!(matches!(unknown, Some(ToolReply::Error(text)) if text.contains("read_review")));
+
+    let reply = play.tool(&thread, "withdraw_point", withdraw(point.as_str(), "The node cuts the text too."));
+    assert_eq!(reply, None, "Claude waits for the user");
+    assert!(play.state.messages.contains_key(&point), "the point stays until the user agrees");
+    assert_eq!(play.thread(&thread).status, ThreadStatus::Waiting);
+    let decision = DecisionId::from("call");
+    assert!(
+        matches!(&play.state.decisions[&decision].kind, DecisionKind::Withdraw { reason, .. } if reason == "The node cuts the text too.")
+    );
+
+    play.command(Command::Decide { decision, answer: Answer::Allow { always: false } });
+    assert!(!play.state.messages.contains_key(&point), "the point is gone");
+    let agreed = ToolReply::Text("The user agreed. The point is gone.".into());
+    assert!(play.took(|e| matches!(e, Effect::AnswerTool { reply, .. } if *reply == agreed)));
+    assert_eq!(play.thread(&thread).status, ThreadStatus::Working);
+}
+
+#[test]
+fn the_user_keeps_a_point_and_tells_claude_why() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    let point = play.draft(&thread, 316);
+    play.tool(&thread, "withdraw_point", json!({ "point": point.as_str(), "reason": "It holds no more." }));
+    let answer = Answer::Deny { reason: Some(" The cut is on purpose ".into()) };
+    play.command(Command::Decide { decision: "call".into(), answer });
+    assert!(play.state.messages.contains_key(&point));
+    let kept = ToolReply::Text("The point stays. The user says: The cut is on purpose".into());
+    assert!(play.took(|e| matches!(e, Effect::AnswerTool { reply, .. } if *reply == kept)));
+}
+
+#[test]
+fn claude_cannot_withdraw_a_point_of_the_user() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    play.command(Command::AddMessage {
+        pull: "p".into(),
+        anchor: Anchor { path: "a".into(), side: DiffSide::New, line: 1, text: String::new() },
+        kind: MessageKind::Question,
+        text: "Why?".into(),
+    });
+    let mine = play.state.messages.keys().next().expect("the point of the user").clone();
+    let reply = play.tool(&thread, "withdraw_point", json!({ "point": mine.as_str(), "reason": "It holds no more." }));
+    assert!(matches!(reply, Some(ToolReply::Error(text)) if text.contains("the user wrote this point")));
+    assert!(!play.state.decisions.values().any(|d| matches!(d.kind, DecisionKind::Withdraw { .. })));
+}

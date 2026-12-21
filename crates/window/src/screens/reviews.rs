@@ -148,6 +148,7 @@ pub fn all() -> Vec<Screen> {
         screen("review-no-diff", mine, no_diff, see_diff),
         screen("review-map", review, Demo::new, open_map),
         screen("review-info", review, Demo::new, |stage| stage.wait(PAUSE)),
+        screen("review-withdraw", review, withdraw, |stage| stage.wait(PAUSE)),
         screen("review-wide", review, Demo::new, |stage| {
             stage.in_window(|window, cx| window.dispatch_action(Box::new(ToggleThread), cx));
             stage.wait(PAUSE);
@@ -300,6 +301,28 @@ fn asked(kind: DecisionKind) -> Demo {
         thread: None,
         turn: None,
         kind,
+        created_at: demo::NOW,
+        answer: None,
+        answered_at: None,
+        expired: false,
+    }));
+    demo
+}
+
+/// Claude asks to remove one of its points, after the user explains the code.
+fn withdraw() -> Demo {
+    let mut demo = Demo::new();
+    demo.put(Change::Decision(Decision {
+        id: "dec_withdraw".into(),
+        workspace: "ws_support".into(),
+        thread: Some("th_review".into()),
+        turn: None,
+        kind: DecisionKind::Withdraw {
+            pull: "pr_7".into(),
+            point: "rm_cut".into(),
+            title: "The excerpt stops at 280 characters".into(),
+            reason: "The node cuts the text at 280 characters too, so this cut changes nothing.".into(),
+        },
         created_at: demo::NOW,
         answer: None,
         answered_at: None,

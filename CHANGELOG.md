@@ -13,6 +13,8 @@ day ship in the first release after them. The newest day comes first.
   or SVG, up to 16 MB. Zoom and Move frame it to the point, and Shift moves it by ten. The app keeps its own copy.
 - **Start from scratch** in the "Start review" dialog, after a first pass. Claude starts a new conversation, and its
   drafts and its general comment go. Sent messages and your own drafts stay.
+- **Claude can withdraw a point.** When a point of a review no longer holds, Claude asks to remove it and says why.
+  The point goes only when you click "Remove".
 
 ### Changed
 

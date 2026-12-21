@@ -16,6 +16,7 @@ pub enum AppTool {
     AddPoint(AddPoint),
     FinishReview(FinishReview),
     ReadReview(ReadReview),
+    WithdrawPoint(WithdrawPoint),
     AskDecision(AskDecision),
     ReportTurn(ReportTurn),
     ClassifyError(ClassifyError),
@@ -90,6 +91,12 @@ pub struct ReadReview {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct WithdrawPoint {
+    pub point: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct AskDecision {
     pub question: String,
     #[serde(default)]
@@ -144,7 +151,7 @@ impl AppTool {
 pub fn list(thread: &Thread) -> Vec<Value> {
     let mut tools = vec![open_in_face(), ask_decision()];
     if thread.is_review() {
-        tools.extend([add_point(), finish_review(), read_review()]);
+        tools.extend([add_point(), finish_review(), read_review(), withdraw_point()]);
         return tools;
     }
     if thread.kind == ThreadKind::Maintain {
@@ -168,6 +175,7 @@ pub fn descriptions() -> Vec<(String, String)> {
         add_point(),
         finish_review(),
         read_review(),
+        withdraw_point(),
         classify_error(),
         propose_fix(),
     ];
@@ -325,6 +333,18 @@ fn read_review() -> Value {
     )
 }
 
+fn withdraw_point() -> Value {
+    tool(
+        "withdraw_point",
+        "Asks the user to remove one of your points, and waits for the answer. Call it when a point no longer holds, for example after the user explains the code. The user decides.",
+        &["point", "reason"],
+        json!({
+            "point": text("The `id` of the point, as `read_review` gives it."),
+            "reason": text("Why the point no longer holds. One or two sentences, in the language of the user."),
+        }),
+    )
+}
+
 fn review_of(thread: &Thread) -> Result<&PullId, Refusal> {
     match &thread.kind {
         ThreadKind::Review { pull } => Ok(pull),
@@ -465,21 +485,35 @@ impl Draft<'_> {
                 pull.map(|p| Some(ToolReply::Review(p)))
                     .ok_or_else(|| invalid("no review is joined to this conversation"))
             }
+            AppTool::WithdrawPoint(input) => {
+                let pull = review_of(thread)?;
+                let reason = input.reason.trim();
+                if reason.is_empty() {
+                    return Err(invalid("say why the point no longer holds, in `reason`"));
+                }
+                let point = self
+                    .all_messages(pull)
+                    .into_iter()
+                    .find(|message| message.id.as_str() == input.point.trim())
+                    .ok_or_else(|| invalid("no point has this id: call `read_review`"))?;
+                if point.original.is_none() {
+                    return Err(invalid("the user wrote this point: only the user removes it"));
+                }
+                if !point.state.is_editable() {
+                    return Err(invalid("this point is no longer a draft: it stays"));
+                }
+                let kind = DecisionKind::Withdraw {
+                    pull: pull.clone(),
+                    point: point.id,
+                    title: point.title,
+                    reason: reason.into(),
+                };
+                self.wait_for(thread, call, kind)?;
+                Ok(None)
+            }
             AppTool::AskDecision(input) => {
-                let turn = self.running_turn(&thread.id).map(|t| t.id);
-                self.put(Change::Decision(Decision {
-                    id: call.as_str().into(),
-                    workspace: thread.workspace.clone(),
-                    thread: Some(thread.id.clone()),
-                    turn,
-                    kind: DecisionKind::Question { text: input.question, choices: input.choices, many: input.many },
-                    created_at: self.now,
-                    answer: None,
-                    answered_at: None,
-                    expired: false,
-                }));
-                self.run(Effect::Notify { decision: call.as_str().into() });
-                self.settle_status(&thread.id)?;
+                let kind = DecisionKind::Question { text: input.question, choices: input.choices, many: input.many };
+                self.wait_for(thread, call, kind)?;
                 Ok(None)
             }
             AppTool::ClassifyError(input) => {
@@ -554,6 +588,24 @@ impl Draft<'_> {
                 done("The user sees the report.")
             }
         }
+    }
+
+    /// A decision that answers the tool call `call`. Claude waits for it.
+    fn wait_for(&mut self, thread: &Thread, call: &RequestId, kind: DecisionKind) -> Result<(), Refusal> {
+        let turn = self.running_turn(&thread.id).map(|t| t.id);
+        self.put(Change::Decision(Decision {
+            id: call.as_str().into(),
+            workspace: thread.workspace.clone(),
+            thread: Some(thread.id.clone()),
+            turn,
+            kind,
+            created_at: self.now,
+            answer: None,
+            answered_at: None,
+            expired: false,
+        }));
+        self.run(Effect::Notify { decision: call.as_str().into() });
+        self.settle_status(&thread.id)
     }
 
     /// The repository that holds an absolute path, and the path in it.

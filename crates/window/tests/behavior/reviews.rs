@@ -1,6 +1,6 @@
 //! The Reviews page, a pasted link and the launch of a review.
 
-use protocol::{Command, MessageId, PullId, Review, ReviewStage, Settings};
+use protocol::{Answer, Command, DecisionId, MessageId, PullId, Review, ReviewStage, Settings};
 use stage::Stage;
 use std::time::Duration;
 use ui::prelude::{ElementId, Look};
@@ -234,4 +234,34 @@ fn ready_messages_open_their_review() {
     stage.wait(LOAD);
     assert!(stage.find("send-all").is_some());
     assert!(stage.find("ready-read").is_none());
+}
+
+fn has_point(stage: &mut Stage, id: &str) -> bool {
+    let id = MessageId::from(id);
+    stage.update(|cx| cx.replica().messages.contains_key(&id))
+}
+
+#[test]
+fn remove_takes_away_the_point_that_claude_withdraws() {
+    let mut stage = open("review-withdraw");
+    assert!(has_point(&mut stage, "rm_cut"));
+    click(&mut stage, "remove-point");
+    assert!(!has_point(&mut stage, "rm_cut"), "the point is gone");
+    assert!(stage.find("remove-point").is_none(), "the question closes");
+    assert!(stage.find(("point", 9usize)).is_some(), "the pass keeps the line of the removed point");
+}
+
+#[test]
+fn keep_or_a_typed_answer_leaves_the_point() {
+    let mut stage = open("review-withdraw");
+    click(&mut stage, "keep-point");
+    assert!(has_point(&mut stage, "rm_cut"));
+    assert!(stage.find("remove-point").is_none());
+
+    let mut stage = open("review-withdraw");
+    stage.write("The cut is on purpose");
+    press(&mut stage, "enter");
+    assert!(has_point(&mut stage, "rm_cut"));
+    let answer = stage.update(|cx| cx.replica().decisions[&DecisionId::from("dec_withdraw")].answer.clone());
+    assert_eq!(answer, Some(Answer::Deny { reason: Some("The cut is on purpose".into()) }));
 }

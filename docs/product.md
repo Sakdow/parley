@@ -91,6 +91,8 @@ that it proposes.
 - The end of the pass gives the reason of the verdict, what holds and what Claude did not run. On a pull request of the
   user, the verdict is a comment.
 - The user edits the points, then sends one message or all of them. Nothing goes to the forge before the user sends.
+- If a point of Claude no longer holds, Claude asks to remove it and says why. The point goes only if the user clicks
+  "Remove". "Keep", or an answer in the message box, leaves it. Claude cannot remove a point of the user or a sent one.
 - One pass runs at a time. The next pass starts with the intent, the focus and the repositories of the last one.
 - "Start from scratch", in the dialog of a next pass, archives the conversation and deletes the drafts of Claude.
   The general comment goes too. The messages that left and the drafts of the user stay.

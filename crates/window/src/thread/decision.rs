@@ -71,6 +71,21 @@ impl ThreadView {
                     }))
                     .into_any_element()
             }
+            DecisionKind::Withdraw { pull, point, title, reason } => {
+                let anchor = cx.replica().messages.get(point).map(|message| message.anchor.clone());
+                let target = Target::Pull {
+                    pull: pull.clone(),
+                    path: anchor.as_ref().map(|anchor| anchor.path.clone()),
+                    line: anchor.map(|anchor| anchor.line),
+                };
+                Banner::new(key, format!("Remove “{title}”?"))
+                    .detail(reason.clone())
+                    .stacked()
+                    .child(button("see-point", "View").quiet().on_click(go::go(target)))
+                    .child(button("keep-point", "Keep").on_click(answer(Answer::Deny { reason: None })))
+                    .child(button("remove-point", "Remove").primary().on_click(answer(Answer::Allow { always: false })))
+                    .into_any_element()
+            }
             DecisionKind::PullArrived { .. } | DecisionKind::FaultStudied { .. } => {
                 Banner::new(key, "New item in the sidebar")
                     .child(button("deny", "Close").quiet().on_click(answer(Answer::Dismiss)))

@@ -78,6 +78,27 @@ impl Draft<'_> {
             (DecisionKind::Stale(line), Answer::SaveRule { text }) => {
                 self.run(Effect::FixStale { line: line.clone(), text: text.clone() });
             }
+            (DecisionKind::Withdraw { pull, point, .. }, Answer::Allow { .. }) => {
+                let words = match self.message(point) {
+                    Ok(message) if message.state.is_editable() => {
+                        self.put(Change::MessageGone(pull.clone(), point.clone()));
+                        "The user agreed. The point is gone."
+                    }
+                    Ok(_) => "The point is no longer a draft. It stays.",
+                    Err(_) => "The point is gone already.",
+                };
+                self.reply(&decision, words.into())?;
+            }
+            (DecisionKind::Withdraw { .. }, Answer::Deny { reason }) => {
+                let words = match reason.as_deref().map(str::trim).filter(|reason| !reason.is_empty()) {
+                    Some(reason) => format!("The point stays. The user says: {reason}"),
+                    None => "The user keeps the point.".into(),
+                };
+                self.reply(&decision, words)?;
+            }
+            (DecisionKind::Withdraw { .. }, Answer::Dismiss) => {
+                self.reply(&decision, "The user keeps the point.".into())?;
+            }
             (DecisionKind::Conflict { repo, path }, Answer::Keep { side }) => {
                 self.run(Effect::Resolve { repo: repo.clone(), path: path.clone(), side: *side });
             }

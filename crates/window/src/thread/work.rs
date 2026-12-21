@@ -280,6 +280,7 @@ fn own_tool(name: &str) -> Option<&'static str> {
         "propose_rule" => "Proposes a rule",
         "report_turn" => "Writes the report",
         "add_point" => "Writes a review point",
+        "withdraw_point" => "Asks to remove a point",
         "finish_review" => "Ends the review",
         "read_review" => "Reads the review",
         "classify_error" => "Classifies the error",

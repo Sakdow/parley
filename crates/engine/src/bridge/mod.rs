@@ -128,6 +128,7 @@ fn review(engine: &Engine, pull: &PullId) -> String {
                 "id": message.id, "path": message.anchor.path, "side": message.anchor.side, "line": message.anchor.line,
                 "line_text": message.anchor.text, "kind": message.kind, "title": message.title, "text": message.text,
                 "proof": message.proof, "sent": matches!(message.state, MessageState::Sent { .. }),
+                "by": if message.original.is_some() { "claude" } else { "user" },
             })
         })
         .collect();

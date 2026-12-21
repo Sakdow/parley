@@ -518,10 +518,12 @@ impl Draft<'_> {
     /// Puts the status of the thread in line with its open decisions.
     pub fn settle_status(&mut self, id: &ThreadId) -> Result<(), Refusal> {
         let thread = self.thread(id)?;
-        let waits = self
-            .open_decisions(id)
-            .iter()
-            .any(|d| matches!(d.kind, DecisionKind::Permission { .. } | DecisionKind::Question { .. }));
+        let waits = self.open_decisions(id).iter().any(|d| {
+            matches!(
+                d.kind,
+                DecisionKind::Permission { .. } | DecisionKind::Question { .. } | DecisionKind::Withdraw { .. }
+            )
+        });
         let status = match (&thread.status, waits) {
             (ThreadStatus::Working | ThreadStatus::Idle, true) => ThreadStatus::Waiting,
             (ThreadStatus::Waiting, false) if self.running_turn(id).is_some() => ThreadStatus::Working,

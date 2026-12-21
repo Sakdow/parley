@@ -161,7 +161,7 @@ impl Toasts {
                 decision.thread.is_none() || decision.thread != self.thread
             }
             DecisionKind::FaultStudied { .. } => true,
-            DecisionKind::Permission { .. } | DecisionKind::Question { .. } => {
+            DecisionKind::Permission { .. } | DecisionKind::Question { .. } | DecisionKind::Withdraw { .. } => {
                 cx.replica().settings.notify.decisions && decision.thread != self.thread
             }
             _ => decision.thread.is_none(),
@@ -212,6 +212,9 @@ impl Toasts {
             }
             DecisionKind::Question { text, .. } => {
                 self.question(key, decision, "Question from Claude", text.clone(), cx)?
+            }
+            DecisionKind::Withdraw { title, .. } => {
+                self.question(key, decision, "Claude wants to remove a point", title.clone(), cx)?
             }
             DecisionKind::Stale(line) => {
                 let repo = replica.repos.get(&line.repo).map(|repo| repo.name.as_str()).unwrap_or_default();

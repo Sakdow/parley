@@ -6,6 +6,7 @@ mod code;
 mod command;
 mod config;
 mod context;
+mod decision;
 mod delivery;
 mod fault;
 #[cfg(any(test, feature = "fixtures"))]
@@ -29,6 +30,7 @@ pub use code::*;
 pub use command::*;
 pub use config::*;
 pub use context::*;
+pub use decision::*;
 pub use delivery::*;
 pub use fault::*;
 pub use id::*;

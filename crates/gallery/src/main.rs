@@ -493,6 +493,16 @@ impl Render for Gallery {
             .fill()
             .child(Self::part("Fields", Field::new(&self.field, "File").icon(Icon::Search).key("Ctrl P"), cx))
             .child(Self::part(
+                "Question with a reason",
+                Banner::new("banner-reason", "Remove “The excerpt stops at 280 characters”?")
+                    .detail("The node cuts the text at 280 characters too, so this cut changes nothing.")
+                    .stacked()
+                    .child(Button::new("see", "View").quiet().small())
+                    .child(Button::new("keep", "Keep").small())
+                    .child(Button::new("remove", "Remove").primary().small()),
+                cx,
+            ))
+            .child(Self::part(
                 "Question and message",
                 div()
                     .col()

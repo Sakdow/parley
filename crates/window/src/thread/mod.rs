@@ -312,6 +312,7 @@ impl ThreadView {
                     Some(DecisionKind::Permission { tool, .. }) if tool == protocol::PLAN_DONE => {
                         Some(Answer::Deny { reason: Some(text.clone()) })
                     }
+                    Some(DecisionKind::Withdraw { .. }) => Some(Answer::Deny { reason: Some(text.clone()) }),
                     _ => None,
                 };
                 if let (Some(answer), Some(decision)) = (answer, self.decision(cx)) {
@@ -454,7 +455,7 @@ impl ThreadView {
         let waiting = match decision.as_ref().map(|d| &d.kind) {
             Some(DecisionKind::Permission { tool, .. }) if tool == protocol::PLAN_DONE => composer::Waiting::Plan,
             Some(DecisionKind::Permission { .. }) => composer::Waiting::Permission,
-            Some(DecisionKind::Question { .. }) => composer::Waiting::Question,
+            Some(DecisionKind::Question { .. } | DecisionKind::Withdraw { .. }) => composer::Waiting::Question,
             _ => composer::Waiting::Nothing,
         };
         self.composer.update(cx, |composer, cx| composer.set_waiting(waiting, window, cx));
