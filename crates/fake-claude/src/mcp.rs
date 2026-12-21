@@ -47,10 +47,11 @@ impl Server {
         if self.link.is_some() { "connected" } else { "failed" }
     }
 
-    /// The result of the call, or what went wrong.
-    pub fn call(&mut self, tool: &str, input: &Value) -> Result<Value, String> {
+    /// The result of the call, or what went wrong. Claude Code gives the id of the `tool_use` in `_meta`.
+    pub fn call(&mut self, tool: &str, input: &Value, id: &str) -> Result<Value, String> {
         let link = self.link.as_mut().ok_or_else(|| format!("The server {} is not connected", self.name))?;
-        let answer = link.ask("tools/call", json!({"name": tool, "arguments": input}));
+        let meta = json!({"claudecode/toolUseId": id});
+        let answer = link.ask("tools/call", json!({"name": tool, "arguments": input, "_meta": meta}));
         let answer = answer.ok_or_else(|| format!("The server {} did not answer", self.name))?;
         match answer.get("result") {
             Some(result) if result["isError"] == true => Err(text(&result["content"])),
@@ -131,7 +132,7 @@ mod tests {
     fn a_server_that_does_not_start_is_failed() {
         let mut server = Server::start("app", &json!({"command": "/nowhere/server"}));
         assert_eq!(server.status(), "failed");
-        assert!(server.call("show", &json!({})).unwrap_err().contains("app"));
+        assert!(server.call("show", &json!({}), "toolu_1").unwrap_err().contains("app"));
         assert_eq!(Server::start("app", &json!({"command": "true"})).status(), "failed");
     }
 
@@ -149,7 +150,7 @@ mod tests {
             done"#;
         let mut server = Server::start("app", &json!({"command": "sh", "args": ["-c", script]}));
         assert_eq!((server.status(), server.tools.as_slice()), ("connected", &["show".to_owned()][..]));
-        assert_eq!(server.call("show", &json!({})).unwrap()[0]["text"], "ok");
-        assert_eq!(server.call("bad", &json!({})), Err("no".into()));
+        assert_eq!(server.call("show", &json!({}), "toolu_1").unwrap()[0]["text"], "ok");
+        assert_eq!(server.call("bad", &json!({}), "toolu_2"), Err("no".into()));
     }
 }

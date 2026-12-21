@@ -1,10 +1,9 @@
 //! One line of the output of `claude`, read without any state.
 
 use crate::{
-    BackgroundTask, Command, Event, MessageState, Model, Permission, Ready, ToolEnd, ToolStart, TurnEnd, describe_tool,
-    limits,
+    BackgroundTask, Command, Event, MessageState, Permission, Ready, ToolEnd, ToolStart, TurnEnd, describe_tool, limits,
 };
-use protocol::{Server, ServerStatus, Timestamp, ToolState, Usage};
+use protocol::{ClaudeModel, Effort, Server, ServerStatus, Timestamp, ToolState, Usage};
 use serde_json::Value;
 use std::{path::Path, time::Duration};
 
@@ -399,9 +398,23 @@ pub(crate) fn started(reply: &Value) -> Event {
         commands: commands
             .map(|c| Command { name: text(c, "name"), text: text(c, "description"), hint: text(c, "argumentHint") })
             .collect(),
-        models: models
-            .map(|m| Model { value: text(m, "value"), name: text(m, "displayName"), text: text(m, "description") })
-            .collect(),
+        models: models.filter(|m| m.get("value").and_then(Value::as_str) != Some(DEFAULT_MODEL)).map(model).collect(),
+    }
+}
+
+/// The value of the model that Claude Code takes without a choice. The app offers its own choice for it.
+const DEFAULT_MODEL: &str = "default";
+
+fn model(model: &Value) -> ClaudeModel {
+    let levels = model.get("supportedEffortLevels").and_then(Value::as_array).into_iter().flatten();
+    let effort = |level: &str| Effort::ALL.into_iter().find(|effort| effort.flag() == level);
+    ClaudeModel {
+        value: text(model, "value"),
+        name: text(model, "displayName"),
+        text: text(model, "description"),
+        resolved: text(model, "resolvedModel"),
+        older: model.get("overflow").and_then(Value::as_bool).unwrap_or(false),
+        efforts: levels.filter_map(Value::as_str).filter_map(effort).collect(),
     }
 }
 

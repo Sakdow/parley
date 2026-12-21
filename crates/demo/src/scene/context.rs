@@ -19,6 +19,27 @@ pub fn limits() -> Limits {
     }
 }
 
+/// What Claude Code offers, in its order.
+pub fn models() -> Vec<ClaudeModel> {
+    let model = |value: &str, name: &str, text: &str, resolved: &str, older: bool| ClaudeModel {
+        value: value.into(),
+        name: name.into(),
+        text: text.into(),
+        resolved: resolved.into(),
+        older,
+        efforts: Effort::ALL.into(),
+    };
+    vec![
+        model("opus", "Opus 5.6", "For complex work and everyday tasks", "claude-opus-5-6", false),
+        model("claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks", "claude-opus-5-5", false),
+        model("fable", "Fable 5.2", "For your toughest challenges", "claude-fable-5-2", false),
+        model("sonnet", "Sonnet 5.6", "Most efficient for simpler tasks", "claude-sonnet-5-6", false),
+        model("haiku", "Haiku 5.5", "Fastest for quick answers", "claude-haiku-5-5", false),
+        model("claude-fable-5-1", "Fable 5.1", "For your toughest challenges", "claude-fable-5-1", true),
+        model("claude-opus-4-8", "Opus 4.8", "For complex work and everyday tasks", "claude-opus-4-8", true),
+    ]
+}
+
 /// `muted` are the servers that the user cut for the thread.
 pub fn equipment(muted: &[String]) -> Equipment {
     let plugin = |name: &str| SkillSource::Plugin { name: name.into() };

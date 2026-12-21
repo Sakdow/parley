@@ -19,6 +19,11 @@ pub enum Place {
 ///
 /// A click outside only closes it. If the click also reached the button below, that button opened the
 /// menu again.
+/// A button and the menu that it opens, which floats from it.
+pub fn with_menu(button: impl IntoElement, menu: Option<impl IntoElement>) -> Div {
+    div().relative().child(button).children(menu)
+}
+
 pub fn floating(
     place: Place,
     element: impl IntoElement,

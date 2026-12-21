@@ -36,38 +36,30 @@ impl ThreadView {
         let toggle_key = if Self::is_detailed(cx) { (at, range.start | 1 << 31) } else { key };
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle(toggle_key, index, cx));
 
-        let spent = turn.ended_at.unwrap_or_else(|| cx.now()).since(turn.started_at);
-        let text = if running && steps.is_empty() {
-            capital(&words::doing(&Activity::Thinking))
+        let (lead, text) = if running && steps.is_empty() {
+            (None, capital(&words::doing(&Activity::Thinking)))
         } else if running {
-            self.thread(cx).map(|thread| capital(&words::doing(&thread.activity))).unwrap_or_default()
+            (None, self.thread(cx).map(|thread| capital(&words::doing(&thread.activity))).unwrap_or_default())
         } else {
-            summary(&Tally::of(steps.iter()), (!Self::is_detailed(cx)).then_some(spent))
+            // The first group of a finished turn speaks for the whole turn.
+            let first = cx
+                .replica()
+                .open
+                .get(&self.id)
+                .and_then(|open| open.steps.get(&turn.id))
+                .and_then(|steps| steps.values().find(|step| step.parent().is_none()))
+                .is_some_and(|step| step.index == range.start);
+            let spent = turn.ended_at.unwrap_or_else(|| cx.now()).since(turn.started_at);
+            let lead = (first && !Self::is_detailed(cx)).then(|| format!("Worked for {}", words::elapsed(spent)));
+            let tally = Tally::of(steps.iter());
+            match lead {
+                Some(lead) => (Some(lead), sentence(&tally, 3)),
+                None => (None, capital(&sentence(&tally, 2))),
+            }
         };
-        let head = div()
-            .id(("work", index))
-            .test_support()
-            .role(gpui_kit::accesskit::Role::Button)
-            .aria_label(text.clone())
-            .aria_expanded(opened)
-            .row()
-            .gap(px(8.))
-            .min_h(px(24.))
-            .text_color(if running { c.text_soft } else { c.text_faint })
-            .when(!steps.is_empty(), |el| {
-                el.cursor_pointer()
-                    .tab_index(0)
-                    .hover(move |s| s.text_color(c.text))
-                    .focus_visible(move |s| s.text_color(c.link))
-                    .on_click(toggle)
-            })
-            .child(div().w(px(size::ICON)).flex().justify_center().child(if running {
-                Waves::new().into_any_element()
-            } else {
-                let glyph = if opened { Icon::ChevronDown } else { Icon::ChevronRight };
-                icon(glyph).size(px(size::ICON_SMALL)).into_any_element()
-            }))
-            .child(div().min_w_0().truncate().child(text));
+        let text = if text.is_empty() && lead.is_none() { "Thought".to_string() } else { text };
+        let head = WorkHead::new(("work", index), text).lead(lead).open(opened).running(running);
+        let head = if steps.is_empty() { head } else { head.on_click(toggle) };
         if !opened || steps.is_empty() {
             return head.into_any_element();
         }
@@ -124,13 +116,11 @@ impl ThreadView {
 
     fn tool_line(&mut self, index: usize, step: &Step, tool: &ToolStep, cx: &mut Context<Self>) -> AnyElement {
         if tool.verb == ToolVerb::Agent {
-            return self.agent_line(tool, cx);
+            return self.agent_line(step, tool, cx);
         }
-        let c = *cx.colors();
         let full = cx.replica().settings.detail == Detail::Full;
         let opened = full || self.steps.contains(&step.id) != super::command::opens_alone(tool);
-        let place = self.place_of(&tool.target, cx);
-        let is_file = matches!(tool.verb, ToolVerb::Read | ToolVerb::Edit | ToolVerb::Write);
+        let place = place_of(&self.id, &tool.target, cx).filter(|_| is_file(tool));
         let toggle = {
             let id = step.id.clone();
             cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -140,38 +130,10 @@ impl ThreadView {
                 this.resize(index, cx);
             })
         };
-        let end = match (&tool.state, &tool.cause) {
-            (ToolState::Failed, _) => {
-                let code = tool.output.as_ref().and_then(|blob| super::command::exit_code(&blob.head).0);
-                let failed = code.map_or_else(|| "failed".to_string(), |code| format!("failed, code {code}"));
-                div().text_color(c.removed).child(failed).into_any_element()
-            }
-            (ToolState::Refused, _) => div().text_color(c.signal_text).child("declined").into_any_element(),
-            (ToolState::Running, _) => Waves::new().into_any_element(),
-            (_, Some(cause)) => div().child(format!("via {cause}")).into_any_element(),
-            (_, None) => div().into_any_element(),
-        };
-        let row = div()
-            .id(("step", step.index as usize))
-            .test_support()
-            .role(gpui_kit::accesskit::Role::Button)
-            .aria_label(format!("{} {}", verb(tool), target(tool)).trim().to_string())
-            .tab_index(0)
-            .row()
-            .gap(px(8.))
-            .min_h(px(24.))
-            .text_color(c.text_soft)
-            .cursor_pointer()
-            .hover(move |s| s.text_color(c.text))
-            .focus_visible(move |s| s.text_color(c.link))
-            .when(tool.parent.is_some(), |el| el.pl(px(16.)))
-            .child(icon(glyph(tool.verb)).size(px(size::ICON_SMALL)).text_color(c.text_faint))
-            .child(div().flex_none().child(verb(tool)))
-            .child(div().fill().truncate().type_code().text_color(c.text_faint).child(target(tool)))
-            .child(div().flex_none().type_small().text_color(c.text_faint).child(end));
+        let row = tool_row(step, tool, place.as_ref(), cx).nested(tool.parent.is_some());
         let row = match place {
-            Some((repo, path)) if is_file => row.on_click(go::go(Target::File { repo, path, line: None })),
-            _ => row.on_click(toggle),
+            Some((repo, path)) => row.on_click(go::go(Target::File { repo, path, line: None })),
+            None => row.on_click(toggle),
         };
         let output = tool.output.as_ref().filter(|output| opened && !output.head.trim().is_empty());
         let output = output.map(|blob| match super::command::opens_alone(tool) {
@@ -180,19 +142,61 @@ impl ThreadView {
         });
         div().col().child(row).children(output).into_any_element()
     }
+}
 
-    /// The file that a step names, in one of the repositories of the thread.
-    fn place_of(&self, target: &str, cx: &App) -> Option<(RepoId, String)> {
-        let replica = cx.replica();
-        let thread = replica.threads.get(&self.id)?;
-        if !target.starts_with('/') {
-            return Some((thread.repos().next()?.clone(), target.into()));
-        }
-        replica.repos.values().find_map(|repo| {
-            let path = std::path::Path::new(target).strip_prefix(&repo.path).ok()?;
-            Some((repo.id.clone(), path.to_string_lossy().into_owned()))
-        })
+pub(crate) fn is_file(tool: &ToolStep) -> bool {
+    matches!(tool.verb, ToolVerb::Read | ToolVerb::Edit | ToolVerb::Write)
+}
+
+/// The file that a step names, in one of the repositories of the thread.
+pub(crate) fn place_of(thread: &ThreadId, target: &str, cx: &App) -> Option<(RepoId, String)> {
+    let replica = cx.replica();
+    let thread = replica.threads.get(thread)?;
+    if !target.starts_with('/') {
+        return Some((thread.repos().next()?.clone(), target.into()));
     }
+    replica.repos.values().find_map(|repo| {
+        let path = std::path::Path::new(target).strip_prefix(&repo.path).ok()?;
+        Some((repo.id.clone(), path.to_string_lossy().into_owned()))
+    })
+}
+
+/// The line of a tool: what Claude did, on what, then how it ended. `place` is the file of a tool on files. What a
+/// click does is for the caller.
+pub(crate) fn tool_row(step: &Step, tool: &ToolStep, place: Option<&(RepoId, String)>, cx: &App) -> ToolLine {
+    let (object, folder) = match place {
+        Some((_, path)) => {
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+            (name.to_string(), Some(folder.to_string()))
+        }
+        None => (target(tool), None),
+    };
+    let state = match tool.state {
+        ToolState::Failed => LineState::Failed,
+        ToolState::Refused => LineState::Declined,
+        ToolState::Running => LineState::Running,
+        ToolState::Done => LineState::Done,
+    };
+    let mut row = ToolLine::new(("step", step.index as usize), glyph(tool.verb), verb(tool))
+        .object(object)
+        .place(folder)
+        .state(state);
+    match (&tool.state, &tool.cause) {
+        (ToolState::Failed, _) => {
+            let code = tool.output.as_ref().and_then(|blob| super::command::exit_code(&blob.head).0);
+            row = row.end(code.map_or_else(|| "failed".to_string(), |code| format!("failed, code {code}")));
+        }
+        (ToolState::Refused, _) => row = row.end("declined"),
+        (_, Some(cause)) => row = row.end(format!("via {cause}")),
+        _ => {}
+    }
+    if let Some((added, removed)) = edit_size(tool) {
+        row = row.end(line_counts(added, removed, cx));
+    }
+    if let (ToolVerb::Run, ToolState::Done, Some(ended)) = (tool.verb, tool.state, tool.ended_at) {
+        row = row.end(words::elapsed(ended.since(step.at)));
+    }
+    row
 }
 
 fn first_line(text: &str) -> String {
@@ -204,29 +208,61 @@ fn capital(text: &str) -> String {
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
-/// "48 seconds, 5 files read, 3 changed"
-fn summary(tally: &Tally, spent: Option<std::time::Duration>) -> String {
-    let mut parts: Vec<String> = spent.map(words::duration).into_iter().collect();
-    if tally.read > 0 {
-        parts.push(format!("{} read", words::count(tally.read, "file")));
+/// "read 14 files, ran 5 commands and 3 more": the first `kinds` kinds of steps, then the count of the others.
+fn sentence(tally: &Tally, kinds: usize) -> String {
+    let parts = [
+        (tally.read, "read", "file"),
+        (tally.changed, "changed", "file"),
+        (tally.commands, "ran", "command"),
+        (tally.searches, "made", "search"),
+        (tally.skills, "loaded", "skill"),
+        (tally.agents, "started", "agent"),
+        (tally.others, "used", "tool"),
+    ];
+    let parts: Vec<_> = parts.into_iter().filter(|(count, ..)| *count > 0).collect();
+    let named: Vec<String> =
+        parts.iter().take(kinds).map(|(count, verb, what)| format!("{verb} {}", words::count(*count, what))).collect();
+    let mut text = named.join(", ");
+    let rest: usize = parts.iter().skip(kinds).map(|(count, ..)| count).sum();
+    if rest > 0 {
+        text.push_str(&format!(" and {rest} more"));
     }
-    if tally.changed > 0 {
-        let files = if tally.read > 0 { tally.changed.to_string() } else { words::count(tally.changed, "file") };
-        parts.push(format!("{files} changed"));
+    if tally.failed > 0 {
+        text.push_str(&format!(", {} failed", tally.failed));
     }
-    for (count, word) in [
-        (tally.commands, "command"),
-        (tally.searches, "search"),
-        (tally.skills, "skill"),
-        (tally.agents, "agent"),
-        (tally.others, "tool"),
-        (tally.failed, "failure"),
-    ] {
-        if count > 0 {
-            parts.push(words::count(count, word));
-        }
+    text
+}
+
+/// The lines that an edit adds and removes, from what Claude sent to the tool.
+fn edit_size(tool: &ToolStep) -> Option<(u32, u32)> {
+    if !matches!(tool.verb, ToolVerb::Edit | ToolVerb::Write) || tool.state != ToolState::Done {
+        return None;
     }
-    if parts.is_empty() { "Thinking".into() } else { capital(&parts.join(", ")) }
+    fn text<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+        value.get(key).and_then(serde_json::Value::as_str)
+    }
+    if let Some(content) = text(&tool.input, "content") {
+        return Some((content.lines().count() as u32, 0)).filter(|(added, _)| *added > 0);
+    }
+    let edits = match tool.input.get("edits").and_then(serde_json::Value::as_array) {
+        Some(edits) => edits.iter().collect(),
+        None => vec![&tool.input],
+    };
+    let mut size = (0, 0);
+    for edit in edits {
+        let (added, removed) = changed_lines(text(edit, "old_string")?, text(edit, "new_string")?);
+        size = (size.0 + added, size.1 + removed);
+    }
+    Some(size).filter(|(added, removed)| added + removed > 0)
+}
+
+/// The lines between the first and the last that differ.
+fn changed_lines(old: &str, new: &str) -> (u32, u32) {
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let tail = old.iter().skip(head).rev().zip(new.iter().skip(head).rev()).take_while(|(a, b)| a == b).count();
+    let left = |lines: usize| lines.saturating_sub(head + tail) as u32;
+    (left(new.len()), left(old.len()))
 }
 
 fn glyph(verb: ToolVerb) -> Icon {
@@ -237,7 +273,7 @@ fn glyph(verb: ToolVerb) -> Icon {
         ToolVerb::Search => Icon::Search,
         ToolVerb::Fetch => Icon::Cloud,
         ToolVerb::Skill => Icon::Skill,
-        ToolVerb::Agent => Icon::Layers,
+        ToolVerb::Agent => Icon::Team,
         ToolVerb::Plan => Icon::Goal,
         ToolVerb::Server => Icon::Link,
         ToolVerb::App => Icon::Window,
@@ -245,22 +281,24 @@ fn glyph(verb: ToolVerb) -> Icon {
     }
 }
 
-pub(super) fn verb(tool: &ToolStep) -> String {
-    match tool.verb {
-        ToolVerb::Read => "Reads".into(),
-        ToolVerb::Edit => "Edits".into(),
-        ToolVerb::Write => "Writes".into(),
-        ToolVerb::Run => "Runs".into(),
-        ToolVerb::Search => "Searches".into(),
-        ToolVerb::Fetch => "Fetches".into(),
-        ToolVerb::Skill => "Loads skill".into(),
-        ToolVerb::Agent => "Delegates".into(),
-        ToolVerb::Plan => "Plans".into(),
-        ToolVerb::Server => "Calls".into(),
-        ToolVerb::App => own_tool(&tool.name).unwrap_or(&tool.name).into(),
-        ToolVerb::Other if tool.name == "ToolSearch" => "Loads a tool".into(),
-        ToolVerb::Other => tool.name.clone(),
-    }
+/// What Claude does with the tool while it runs, then what it did.
+pub(crate) fn verb(tool: &ToolStep) -> String {
+    let (doing, done) = match tool.verb {
+        ToolVerb::Read => ("Reading", "Read"),
+        ToolVerb::Edit => ("Editing", "Edited"),
+        ToolVerb::Write => ("Writing", "Wrote"),
+        ToolVerb::Run => ("Running", "Ran"),
+        ToolVerb::Search => ("Searching", "Searched"),
+        ToolVerb::Fetch => ("Fetching", "Fetched"),
+        ToolVerb::Skill => ("Loading skill", "Loaded skill"),
+        ToolVerb::Agent => ("Delegating", "Delegated"),
+        ToolVerb::Plan => ("Planning", "Planned"),
+        ToolVerb::Server => ("Calling", "Called"),
+        ToolVerb::App => own_tool(&tool.name).unwrap_or((tool.name.as_str(), tool.name.as_str())),
+        ToolVerb::Other if tool.name == "ToolSearch" => ("Loading a tool", "Loaded a tool"),
+        ToolVerb::Other => (tool.name.as_str(), tool.name.as_str()),
+    };
+    if tool.state == ToolState::Running { doing } else { done }.to_string()
 }
 
 fn target(tool: &ToolStep) -> String {
@@ -272,20 +310,27 @@ fn target(tool: &ToolStep) -> String {
     if own { String::new() } else { first_line(&tool.target) }
 }
 
-/// What Claude does with a tool of the app.
-fn own_tool(name: &str) -> Option<&'static str> {
+/// What Claude does with a tool of the app, then what it did.
+fn own_tool(name: &str) -> Option<(&'static str, &'static str)> {
     Some(match name.rsplit("__").next()? {
-        "open_in_face" => "Shows code",
-        "ask_decision" => "Asks a question",
-        "propose_rule" => "Proposes a rule",
-        "report_turn" => "Writes the report",
-        "add_point" => "Writes a review point",
-        "withdraw_point" => "Asks to remove a point",
-        "update_point" => "Changes a point",
-        "finish_review" => "Ends the review",
-        "read_review" => "Reads the review",
-        "classify_error" => "Classifies the error",
-        "propose_fix" => "Proposes a fix",
+        "open_in_face" => ("Showing code", "Showed code"),
+        "ask_decision" => ("Asking a question", "Asked a question"),
+        "propose_rule" => ("Proposing a rule", "Proposed a rule"),
+        "report_turn" => ("Writing the report", "Wrote the report"),
+        "add_point" => ("Writing a review point", "Wrote a review point"),
+        "withdraw_point" => ("Asking to remove a point", "Asked to remove a point"),
+        "update_point" => ("Changing a point", "Changed a point"),
+        "finish_review" => ("Ending the review", "Ended the review"),
+        "read_review" => ("Reading the review", "Read the review"),
+        "classify_error" => ("Classifying the error", "Classified the error"),
+        "propose_fix" => ("Proposing a fix", "Proposed a fix"),
+        "report" => ("Reporting", "Reported"),
+        "share" => ("Sharing a fact", "Shared a fact"),
+        "ask" => ("Asking a question", "Asked a question"),
+        "answer" => ("Answering", "Answered"),
+        "hand_off" => ("Handing off a task", "Handed off a task"),
+        "read_team" => ("Reading the team", "Read the team"),
+        "finish" => ("Ending its work", "Ended its work"),
         _ => return None,
     })
 }
@@ -293,7 +338,6 @@ fn own_tool(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn each_tool_of_the_app_has_its_words() {
@@ -303,16 +347,23 @@ mod tests {
             .filter(|name| own_tool(name).is_none())
             .collect();
         assert_eq!(without, Vec::<String>::new());
-        assert_eq!(own_tool("mcp__app__report_turn"), Some("Writes the report"));
+        assert_eq!(own_tool("mcp__app__report_turn"), Some(("Writing the report", "Wrote the report")));
     }
 
     #[test]
-    fn the_line_says_the_time_then_what_claude_did() {
-        let tally = Tally { read: 5, changed: 3, ..Tally::default() };
-        let spent = Duration::from_secs(48);
-        assert_eq!(summary(&tally, Some(spent)), format!("{}, 5 files read, 3 changed", words::duration(spent)));
-        let tally = Tally { changed: 1, commands: 2, ..Tally::default() };
-        assert_eq!(summary(&tally, None), "1 file changed, 2 commands");
-        assert_eq!(summary(&Tally::default(), None), "Thinking");
+    fn a_group_names_its_first_kinds_of_steps_then_counts_the_others() {
+        let tally = Tally { read: 6, commands: 2, searches: 2, others: 1, ..Tally::default() };
+        assert_eq!(sentence(&tally, 2), "read 6 files, ran 2 commands and 3 more");
+        assert_eq!(sentence(&tally, 3), "read 6 files, ran 2 commands, made 2 searches and 1 more");
+        let tally = Tally { changed: 1, failed: 1, ..Tally::default() };
+        assert_eq!(sentence(&tally, 2), "changed 1 file, 1 failed");
+        assert_eq!(sentence(&Tally::default(), 2), "");
+    }
+
+    #[test]
+    fn an_edit_counts_the_lines_between_the_first_and_the_last_that_differ() {
+        assert_eq!(changed_lines("a\nb\nc", "a\nB\nB2\nc"), (2, 1));
+        assert_eq!(changed_lines("same", "same"), (0, 0));
+        assert_eq!(changed_lines("", "new"), (1, 0));
     }
 }

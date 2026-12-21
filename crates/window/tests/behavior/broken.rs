@@ -115,7 +115,7 @@ fn health(version: Option<&str>) -> ClaudeHealth {
         path: version.map(|_| "/usr/local/bin/claude".into()),
         version: version.map(Into::into),
         wanted: "2.1".into(),
-        ok: false,
+        ..ClaudeHealth::default()
     }
 }
 

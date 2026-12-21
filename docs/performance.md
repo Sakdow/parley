@@ -30,8 +30,8 @@ The part Memory of the settings shows each program of the app, with its memory n
 
 - the window process, which holds all the windows,
 - the engine,
-- each program that the engine started: Claude Code for each thread, the language servers, the terminals, the tests and
-  the debuggers. Each one includes the commands that it started.
+- each program that the engine started: Claude Code for each thread, the language servers, the tests and the debuggers.
+  Each one includes the commands that it started.
 
 For the window and the engine, a second line gives the kinds of memory:
 

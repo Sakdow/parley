@@ -19,6 +19,7 @@ pub struct State {
     pub pulls: BTreeMap<PullId, Pull>,
     pub messages: BTreeMap<MessageId, ReviewMessage>,
     pub deliveries: BTreeMap<DeliveryId, Delivery>,
+    pub posts: BTreeMap<PostId, Post>,
     pub faults: BTreeMap<FaultId, Fault>,
 }
 
@@ -59,6 +60,7 @@ impl State {
             Change::Message(m) => drop(self.messages.insert(m.id.clone(), m)),
             Change::MessageGone(_, id) => drop(self.messages.remove(&id)),
             Change::Delivery(d) => drop(self.deliveries.insert(d.id.clone(), d)),
+            Change::Post(p) => drop(self.posts.insert(p.id.clone(), p)),
             Change::Fault(f) => drop(self.faults.insert(f.id.clone(), f)),
             Change::FaultGone(id) => drop(self.faults.remove(&id)),
         }
@@ -91,6 +93,7 @@ impl State {
         self.decisions.retain(|_, d| d.thread.as_ref() != Some(id));
         self.checkpoints.retain(|_, c| &c.thread != id);
         self.deliveries.retain(|_, d| &d.thread != id);
+        self.posts.retain(|_, p| &p.thread != id);
     }
 
     /// The thread that holds the working folder of a repository: it writes in it now, or it has work

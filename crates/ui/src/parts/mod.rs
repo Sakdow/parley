@@ -3,29 +3,34 @@ mod button;
 mod changes;
 mod chat;
 mod check;
+mod chip;
 mod command;
 mod control;
 mod editor;
 mod field;
 mod floating;
+mod lens;
 mod mark;
 mod note;
 mod output;
 mod page;
 mod row;
 mod sign;
-mod tabs;
+mod team;
+mod work;
 
 pub use badge::{Avatar, ChangeLetter, FileChange, RepoMark};
 pub use button::Button;
-pub use changes::{ChangeBlock, ChangedFile, line_counts};
+pub use changes::{FileChip, TurnFiles, line_counts};
 pub use chat::{PlanList, PlanMark, QueuedMessage, StatusLine, StepCard};
 pub use check::CheckRow;
+pub use chip::Chip;
 pub use command::{CopyButton, command_line};
 pub use control::{Dot, Meter, Segmented, Stepper, Switch, Tag, Tone, icon, key_hint};
 pub use editor::code_editor;
 pub use field::{Field, detail_area, markdown, prose, text_area};
-pub use floating::{Menu, Place, floating, floating_at, tip};
+pub use floating::{Menu, Place, floating, floating_at, tip, with_menu};
+pub use lens::{ChipBand, LensHead, Pager, lens_page, lens_page_with, lens_section, lens_section_with, lens_sections};
 pub use mark::{Mark, Waves, Wordmark, dev_badge};
 pub use note::{Banner, Empty, Toast, section_title};
 pub use output::{OutputBlock, shown_lines};
@@ -33,11 +38,12 @@ pub use page::{
     fact, fact_action, fact_group, fact_line, form_part, label_line, page_body, page_column, page_line, page_link,
     page_marks, page_section, page_title, sub_line,
 };
-pub use row::{Row, card_rows, two_lines};
+pub use row::{Row, card_rows, plain_rows, two_lines};
 pub use sign::{
     Band, Drawing, Emblem, Framed, HuePicker, Sign, crumb, drawing, look_editor, look_panel, tinted, top_line,
 };
-pub use tabs::{Tab, Tabs};
+pub use team::{AgentRow, AgentState, AgentTitle, PostBox, PostRow, TeamRow, agent_text, post_feed, quote};
+pub use work::{LineState, ToolLine, WorkHead};
 
 use gpui_kit::{App, ClickEvent, Window};
 use std::rc::Rc;

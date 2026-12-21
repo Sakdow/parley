@@ -145,3 +145,16 @@ fn the_look_of_a_workspace_changes_from_its_line() {
     stage.wait(ANSWER);
     assert_eq!((look(&mut stage).hue, look(&mut stage).emblem), (None, 0), "the name gives them again");
 }
+
+#[test]
+fn the_models_come_from_claude_code_and_the_older_ones_stand_last() {
+    let mut stage = open("settings-claude");
+    stage.click("model");
+    let labels: Vec<String> =
+        (0..10_usize).filter_map(|at| stage.find(("models", at))?.label().map(str::to_string)).collect();
+    let newest = ["Default model", "Opus 5.6", "Opus 5.5", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5"];
+    assert_eq!(labels, [&newest[..], &["Fable 5.1", "Opus 4.8"]].concat());
+    stage.click(("models", 3_usize));
+    stage.wait(ANSWER);
+    assert_eq!(settings(&mut stage).claude.model.as_deref(), Some("fable"), "an alias follows the newest version");
+}

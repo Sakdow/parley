@@ -11,7 +11,7 @@ const CLIPPY: usize = 3;
 fn the_error_of_a_failed_command_goes_into_the_message_box() {
     let mut stage = open("chat-failed");
     assert!(is_there(&mut stage, ("join-output", CLIPPY)), "the output opens without a click");
-    assert_eq!(label(&mut stage, ("step", CLIPPY)), "Runs cargo clippy -p window -- -D warnings");
+    assert_eq!(label(&mut stage, ("step", CLIPPY)), "Ran cargo clippy -p window -- -D warnings");
 
     stage.click(("join-output", CLIPPY));
     stage.press("enter");

@@ -84,7 +84,7 @@ pub trait Type: Styled + Sized {
     }
     /// What people and Claude write.
     fn type_message(self) -> Self {
-        self.text_size(text(14.)).line_height(px(22.))
+        self.text_size(text(15.)).line_height(px(24.))
     }
     fn type_title(self) -> Self {
         self.text_size(text(14.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM)

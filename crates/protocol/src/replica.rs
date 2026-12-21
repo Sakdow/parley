@@ -42,6 +42,7 @@ pub struct OpenThread {
     pub steps: HashMap<TurnId, BTreeMap<u32, Step>>,
     pub checkpoints: BTreeMap<CheckpointId, Checkpoint>,
     pub deliveries: BTreeMap<DeliveryId, Delivery>,
+    pub posts: BTreeMap<PostId, Post>,
     pub live: String,
     /// The engine has older turns.
     pub more: bool,
@@ -54,6 +55,13 @@ impl OpenThread {
 
     pub fn last_turn(&self) -> Option<&Turn> {
         self.turns.values().next_back()
+    }
+
+    /// The last finished turn of Claude that changed files, if it has a checkpoint. The thread shows its files and the
+    /// panel its diff.
+    pub fn changes_turn(&self) -> Option<&Turn> {
+        let mut ended = self.turns.values().rev().filter(|turn| turn.origin.calls_claude() && !turn.state.is_open());
+        ended.find(|turn| !turn.changed.is_empty()).filter(|turn| turn.checkpoint.is_some())
     }
 }
 
@@ -114,6 +122,7 @@ impl Replica {
         }
         open.checkpoints.extend(page.checkpoints.into_iter().map(|c| (c.id.clone(), c)));
         open.deliveries.extend(page.deliveries.into_iter().map(|d| (d.id.clone(), d)));
+        open.posts.extend(page.posts.into_iter().map(|p| (p.id.clone(), p)));
         open.live = page.live;
         open.more = page.more;
         self.messages.extend(page.messages.into_iter().map(|m| (m.id.clone(), m)));
@@ -212,6 +221,13 @@ impl Replica {
                 let thread = d.thread.clone();
                 if let Some(open) = self.open.get_mut(&thread) {
                     open.deliveries.insert(d.id.clone(), d);
+                }
+                return Touch::Thread(thread);
+            }
+            Change::Post(p) => {
+                let thread = p.thread.clone();
+                if let Some(open) = self.open.get_mut(&thread) {
+                    open.posts.insert(p.id.clone(), p);
                 }
                 return Touch::Thread(thread);
             }

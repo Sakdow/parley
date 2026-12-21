@@ -82,8 +82,10 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `Button` | An action. Variants: `primary`, `quiet`, `small`, `icon`, `round`. States: `disabled`, `busy`, `selected` |
 | `CopyButton`, `command_line` | Copies a text and says it for two seconds, a command to run in a terminal |
 | `Row` | A line of a list that you can click |
-| `two_lines`, `card_rows` | A title with its detail, rows in one card |
-| `Tabs`, `Tab` | The tabs of the panel |
+| `two_lines`, `card_rows`, `plain_rows` | A title with its detail, rows in one card, rows without a card |
+| `Chip` | A subject of a thread. A click shows it in the panel. `selected` marks the subject on the screen, `count` adds a number |
+| `ChipBand` | The chips of a thread in the top bar, then the button that adds a subject and its menu |
+| `LensHead` | The header of the panel: Back, Forward, the name of the subject and its detail, its actions, then the buttons of the panel |
 | `Segmented` | A choice between two to four values. `counted` adds a number to a value, `waiting` an orange dot |
 | `Switch` | A setting that is on or off. On is filled in the color of the main action, off is an outline |
 | `CheckRow` | A line that the user ticks: a box, a title, a mark and a detail at the end. Without `on_toggle` it shows no box and the reason instead |
@@ -91,7 +93,7 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `Field`, `text_area` | A text of one line, a text of several lines |
 | `code_editor` | The code editor |
 | `markdown`, `prose` | A text of Claude |
-| `Menu`, `floating`, `floating_at`, `tip` | What opens above the page. `Menu::keyboard` moves in the menu with the arrows. A `disabled` item shows the reason in its detail |
+| `Menu`, `floating`, `floating_at`, `tip`, `with_menu` | What opens above the page. `with_menu` holds a button and the menu that floats from it. `Menu::keyboard` moves in the menu with the arrows. A `disabled` item shows the reason in its detail |
 | `Toast`, `Banner` | A news that goes away, a news that stays |
 | `Empty` | A page with nothing: the reason and what to do |
 | `Meter`, `Dot`, `Waves` | A gauge, a state, a wait |
@@ -109,8 +111,17 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `fact`, `fact_line`, `fact_group` | A fact in words, a fact with a part as its value, a group of facts with a small title |
 | `label_line`, `sub_line` | A name in a column of fixed width, then its controls. The controls of a group line up. A sub line belongs to the line above it, and its name steps in |
 | `StepCard` | A card in the thread. Its buttons are right under what they act on. Its rows go from edge to edge |
-| `ChangedFile`, `line_counts` | A file that a turn changed, with its added and removed lines. A click opens its blocks |
-| `ChangeBlock` | A block of a diff, with its place and its action. A long block opens with a click, a line takes a click, and a remark shows under its line |
+| `ToolLine` | One tool in the thread: its mark, what Claude did, the file or the command, its folder in grey, and how it ended at the end. Red when it failed, orange when declined, waves while it runs |
+| `WorkHead` | The line that folds a run of tools. For a finished turn, "Worked for" and its time come first and a rule ends the line |
+| `TeamRow` | The subagents of a turn on one line: their count, what they do, their faces, a chevron. Waves while one works |
+| `AgentRow` | One subagent in the panel: its face, its name and kind, what it says now, then its state over its steps and time |
+| `AgentTitle`, `agent_text` | The top of the page of one agent: its face, what it found, its state. A text of the agent among its tools |
+| `quote` | A text that someone gave, with a rule on its left, such as the task of an agent. It folds to a height |
+| `lens_page`, `lens_sections`, `lens_section` | A page of the panel that scrolls in the width of reading, its sections, and one section with its small title |
+| `lens_page_with`, `lens_section_with` | A page of the panel with a part that stays at the bottom, such as a box. A section with something at the end of its title, such as filters |
+| `PostRow`, `post_feed` | A post of the team: who writes to whom, its kind, its time, its text, and the answers under a question. A question to the user has the signal. The posts one under the other |
+| `PostBox` | The box at the bottom of the team. While the user answers a question, the question shows above it with "Cancel" |
+| `TurnFiles`, `FileChip`, `line_counts` | The files of a turn on one line: their count and size, "Review", then a chip for each of the largest files, with its added and removed lines |
 | `PlanList`, `PlanMark` | The numbered steps of a plan, with the one that runs |
 | `QueuedMessage` | A message that waits for the end of the turn. A dashed edge at rest, a solid edge in its editor |
 | `OutputBlock`, `shown_lines` | What a command printed. A long text opens in place, a failed command shows its end |

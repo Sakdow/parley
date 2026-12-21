@@ -16,14 +16,14 @@ mod queue;
 mod review;
 pub(crate) mod rewind;
 mod texts;
-mod work;
+pub(crate) mod work;
 
 pub use decision::finding;
 pub use review::{proposal as verdict_proposal, state as message_state, tone as message_tone};
 
 use crate::{
     client::{Ask as _, News, THREAD_PAGE, about},
-    go::{self, Overlay},
+    go::{self, Overlay, Target},
     health::Health,
     words,
 };
@@ -58,12 +58,6 @@ pub struct ThreadView {
     whole: HashSet<StepId>,
     /// The whole outputs of the commands that failed. `None` while the engine reads one.
     outputs: HashMap<StepId, Option<String>>,
-    /// The call of the subagent whose conversation shows in place of the thread.
-    agent: Option<String>,
-    /// The task of the open subagent shows all its lines.
-    whole_task: bool,
-    /// Where the thread was, and whether it followed its end, before a subagent opened.
-    main_top: Option<(ListOffset, bool)>,
     joined_open: bool,
     /// The message whose menu is open, and the point of the right click that opened it.
     menu: Option<(u32, Option<Point<Pixels>>)>,
@@ -72,7 +66,6 @@ pub struct ThreadView {
     back_focus: FocusHandle,
     /// The thread that the engine makes from a message of this one. It opens once it exists.
     branch: Option<ThreadId>,
-    card: changes::Card,
     /// What the engine said about a repository whose folder is gone. `None` while it looks.
     moved: HashMap<protocol::RepoId, Option<protocol::MovedRepo>>,
     pub composer: Entity<Composer>,
@@ -122,16 +115,12 @@ impl ThreadView {
                 steps: HashSet::new(),
                 whole: HashSet::new(),
                 outputs: HashMap::new(),
-                agent: None,
-                whole_task: false,
-                main_top: None,
                 joined_open: true,
                 menu: None,
                 menu_focus: cx.focus_handle(),
                 back: None,
                 back_focus: cx.focus_handle(),
                 branch: None,
-                card: changes::Card::default(),
                 moved: HashMap::new(),
                 health: Health::new(cx),
                 picked: Vec::new(),
@@ -203,11 +192,13 @@ impl ThreadView {
             self.open_branch(window, cx);
         }
         match news {
-            News::Live(live) => match &**live {
-                Live::Text { thread, turn, text } if *thread == self.id => self.hear_text(turn, text, cx),
-                Live::FilesChanged { repo, .. } => self.files_changed(repo, cx),
-                _ => {}
-            },
+            News::Live(live) => {
+                if let Live::Text { thread, turn, text } = &**live
+                    && *thread == self.id
+                {
+                    self.hear_text(turn, text, cx);
+                }
+            }
             News::Loaded => {
                 self.loading = false;
                 self.load(None, cx);
@@ -237,10 +228,7 @@ impl ThreadView {
         let concluded = pull.and_then(|pull| replica.pulls.get(pull)?.review.conclusion.as_ref().map(|end| end.at));
         let around = pieces::Around { concluded, opened: ci::opened_by(open, replica) };
         let show = pieces::Show { detail: replica.settings.detail, group_tools: replica.settings.group_tools };
-        let new = match &self.agent {
-            Some(call) => pieces::agent(open, call, show.detail),
-            None => pieces::build(thread, open, show, &around),
-        };
+        let new = pieces::build(thread, open, show, &around);
         let ended = open.last_turn().is_some_and(|turn| !turn.state.is_open());
         let plan = open.plan();
         self.take_live(&new, cx);
@@ -256,7 +244,6 @@ impl ThreadView {
         if was_open && ended {
             self.learn(cx);
         }
-        self.follow_changes(cx);
         if self.find.is_some() {
             self.search(false, cx);
             self.read_whole(cx);
@@ -464,6 +451,7 @@ impl ThreadView {
         let waits = decision.is_some();
         // The card of the plan in the thread has its own buttons.
         let banner = decision.filter(|_| waiting != composer::Waiting::Plan).map(|decision| self.banner(&decision, cx));
+        let team_ask = if waits { None } else { self.team_question(cx) };
         let plan = if waits { None } else { self.plan_card(cx) };
         let queue = self.queue(cx);
         let interrupted = self.thread(cx).and_then(|thread| match &thread.status {
@@ -488,6 +476,7 @@ impl ThreadView {
                 .child(self.health.clone())
                 .children(resume)
                 .children(banner)
+                .children(team_ask)
                 .children(plan)
                 .children(queue)
                 .child(self.composer.clone())
@@ -541,14 +530,14 @@ impl ThreadView {
                     .when(knows.broken, |el| el.child(ui::Dot::new(Tone::Signal)))
                     .on_click(go::open(Overlay::Tray)),
             )
-            .children(agents.map(|(text, first)| {
+            .children(agents.map(|text| {
                 line("agents")
                     .role(gpui_kit::accesskit::Role::Button)
-                    .aria_label(format!("{text} working, open first"))
+                    .aria_label(format!("{text} working, show the team"))
                     .flex_none()
                     .child(Waves::new())
                     .child(text)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_agent(first.clone(), cx)))
+                    .on_click(go::go(Target::Team))
             }))
             .children(plan.map(|(done, all)| {
                 let verb = if plan_open { "Hide" } else { "View" };

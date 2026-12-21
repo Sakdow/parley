@@ -1,9 +1,14 @@
 //! The MCP tools that the app gives to Claude. Claude fills the screens with these structured calls,
 //! so the engine never guesses something from a text.
 
+mod schema;
+mod team;
+
 use crate::*;
+use schema::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
+pub use team::{AnswerInput, ReadTeam, Say};
 
 /// The name of the MCP server. Claude Code shows the tools as `mcp__app__<tool>`.
 pub const SERVER: &str = "app";
@@ -22,6 +27,13 @@ pub enum AppTool {
     ReportTurn(ReportTurn),
     ClassifyError(ClassifyError),
     ProposeFix(ProposeFix),
+    Report(Say),
+    Share(Say),
+    Ask(Say),
+    Answer(AnswerInput),
+    HandOff(Say),
+    ReadTeam(ReadTeam),
+    Finish(Say),
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -174,6 +186,7 @@ pub fn list(thread: &Thread) -> Vec<Value> {
     if thread.pulls().next().is_some() {
         tools.push(read_review());
     }
+    tools.extend(team::list());
     tools
 }
 
@@ -192,185 +205,9 @@ pub fn descriptions() -> Vec<(String, String)> {
         classify_error(),
         propose_fix(),
     ];
+    let all = all.into_iter().chain(team::list());
     let field = |tool: &Value, name: &str| tool[name].as_str().unwrap_or_default().to_string();
-    all.iter().map(|tool| (field(tool, "name"), field(tool, "description"))).collect()
-}
-
-fn tool(name: &str, description: &str, required: &[&str], properties: Value) -> Value {
-    json!({
-        "name": name,
-        "description": description,
-        "inputSchema": { "type": "object", "properties": properties, "required": required },
-    })
-}
-
-fn text(description: &str) -> Value {
-    json!({ "type": "string", "description": description })
-}
-
-fn number(description: &str) -> Value {
-    json!({ "type": "integer", "description": description })
-}
-
-fn one_of(values: &[&str], description: &str) -> Value {
-    json!({ "type": "string", "enum": values, "description": description })
-}
-
-fn open_in_face() -> Value {
-    tool(
-        "open_in_face",
-        "Shows a file to the user, beside the conversation, at the right line. Call it when you talk about a precise place in the code.",
-        &["path"],
-        json!({ "path": text("Absolute path of the file."), "line": number("First line to show."), "until": number("Last line to show.") }),
-    )
-}
-
-fn ask_decision() -> Value {
-    tool(
-        "ask_decision",
-        "Asks the user a question that blocks you, and waits for the answer. Use it only if you cannot decide alone.",
-        &["question"],
-        json!({
-            "question": text("One short question."),
-            "many": { "type": "boolean", "description": "The user can pick more than one choice." },
-            "choices": { "type": "array", "items": { "type": "object", "required": ["label", "detail"], "properties": {
-                "label": text("1 to 5 words."), "detail": text("What this choice does. One sentence.") } } },
-        }),
-    )
-}
-
-fn propose_rule() -> Value {
-    tool(
-        "propose_rule",
-        "Proposes a rule that you will read each time you touch a file of a folder. Call it when the user asks you to remember something about a zone of the code. The user reads the rule and saves it.",
-        &["folder", "name", "text", "reason"],
-        json!({
-            "folder": text("Absolute path of the folder that the rule covers."),
-            "name": text("Name of the file, in kebab case, without extension."),
-            "text": text("The rule, in Markdown, without front matter. Short sentences. One instruction for each line."),
-            "reason": text("Why this rule is useful. One sentence."),
-        }),
-    )
-}
-
-fn report_turn() -> Value {
-    tool(
-        "report_turn",
-        "Fills the report that the user reads at the end of a turn. Call it one time, at the end of a turn that changes files. Give at most three items.",
-        &["items"],
-        json!({ "items": { "type": "array", "maxItems": 3, "items": { "type": "object", "required": ["kind", "title"], "properties": {
-            "kind": one_of(&["done", "not_done", "unasked"], "done: the request is complete. not_done: a part is missing, for example tests that you did not run. unasked: you added something that the user did not ask for."),
-            "title": text("A short sentence in the language of the user."),
-            "detail": text("The reason or the size. One short sentence."),
-            "ask": text("For not_done: the message that the user can send to you to do it."),
-            "files": { "type": "array", "items": { "type": "string" }, "description": "Paths of the files of this item." },
-        } } } }),
-    )
-}
-
-fn classify_error() -> Value {
-    tool(
-        "classify_error",
-        "Says whether the error that you study comes from the code of the app. Call it one time, before `propose_fix`.",
-        &["app", "label", "cause"],
-        json!({
-            "app": { "type": "boolean", "description": "true: the code of the app is wrong. false: the cause is outside the app, for example a folder that moved, the network, a value that the user wrote or a program that is missing." },
-            "label": text("Two or three words that name the cause, in the language of the user, for example « Dossier déplacé » or « Réseau »."),
-            "cause": text("What caused the error. At most two sentences, in the language of the user."),
-            "advice": text("What the user can do now. One sentence, in the language of the user. Empty if nothing."),
-        }),
-    )
-}
-
-fn propose_fix() -> Value {
-    tool(
-        "propose_fix",
-        "Proposes the correction of the error that you study. The user reads it and accepts it or not. Call it one time, when you read the code that fails. If you find no cause, do not call it.",
-        &["cause", "change", "diff", "sure"],
-        json!({
-            "cause": text("Why the error occurs. At most two sentences, in the language of the user."),
-            "change": text("What the correction does. One sentence, in the language of the user."),
-            "diff": text("The correction as a unified diff, with paths relative to the source folder."),
-            "test": text("The test that fails before the correction. Its name and what it does."),
-            "sure": one_of(&["proven", "likely", "guess"], "proven: you read the code that fails and nothing else can cause it. likely: the code agrees with the report. guess: something is missing."),
-        }),
-    )
-}
-
-fn add_point() -> Value {
-    tool(
-        "add_point",
-        "Writes one point of the review on a line of the pull request. The user reads it, changes it and sends it. Nothing goes to the forge now.",
-        &["path", "line", "line_text", "kind", "title", "text", "proof"],
-        json!({
-            "path": text("Path of the file, relative to the repository."),
-            "line": number("Line number in the version given by `side`."),
-            "side": one_of(&["new", "old"], "old only for a line that the pull request removes."),
-            "line_text": text("The exact text of this line."),
-            "kind": one_of(&["blocking", "issue", "question", "suggestion", "nitpick"], "blocking: the pull request must not merge with it. The app adds the label in front of the text."),
-            "title": text("At most 8 words. Only the user sees it."),
-            "text": text("The message, without a label. Two to four sentences: the fact, the consequence, the request."),
-            "proof": { "type": "object", "required": ["path", "line", "text", "proven"], "description": "What proves the point.", "properties": {
-                "repo": text("Name of the repository, if it is another one."),
-                "path": text("Path of the file that shows the point."),
-                "line": number("Line number."),
-                "text": text("The exact text of the line."),
-                "proven": one_of(&["reproduced", "checked", "read", "unconfirmed"], "reproduced: you made the failure happen. checked: you ran something that confirms the point. read: you read the code and ran nothing. unconfirmed: you could not confirm it."),
-                "ran": text("For reproduced and checked: the command or the test that you ran, and what you saw. One or two lines."),
-            } },
-        }),
-    )
-}
-
-fn finish_review() -> Value {
-    tool(
-        "finish_review",
-        "Ends the pass: the verdict that you propose and the general comment. Call it one time, after the last point. The user reads all and sends it.",
-        &["verdict", "general", "reason"],
-        json!({
-            "verdict": one_of(&["approve", "request_changes", "comment"], "request_changes if one point is blocking. approve if nothing blocks. comment if you are not sure."),
-            "general": text("The general comment of the review, in Markdown. Two to five short sentences: what the pull request does, what holds, what must change."),
-            "reason": text("Why this verdict, in at most 8 words, for example « 1 blocking point, reproduced »."),
-            "holds": { "type": "array", "items": { "type": "string" }, "description": "What you checked and found right. One short sentence each." },
-            "not_run": { "type": "array", "items": { "type": "string" }, "description": "What you did not run, and why. One short sentence each." },
-        }),
-    )
-}
-
-fn read_review() -> Value {
-    tool(
-        "read_review",
-        "Reads the review that is joined to this conversation: the points with their state, and the end of the last pass.",
-        &[],
-        json!({ "pull": number("Number of the pull request, if there is more than one.") }),
-    )
-}
-
-fn withdraw_point() -> Value {
-    tool(
-        "withdraw_point",
-        "Asks the user to remove one of your points, and waits for the answer. Call it when a point no longer holds, for example after the user explains the code. The user decides.",
-        &["point", "reason"],
-        json!({
-            "point": text("The `id` of the point, as `read_review` gives it."),
-            "reason": text("Why the point no longer holds. One or two sentences, in the language of the user."),
-        }),
-    )
-}
-
-fn update_point() -> Value {
-    tool(
-        "update_point",
-        "Puts a new text in one of your points. Call it when a point holds but its text is wrong, for example after the user explains the code. If the user changed the text of the point, the user decides.",
-        &["point", "text", "reason"],
-        json!({
-            "point": text("The `id` of the point, as `add_point` or `read_review` gives it."),
-            "text": text("The new message, without a label. Two to four sentences: the fact, the consequence, the request."),
-            "kind": one_of(&["blocking", "issue", "question", "suggestion", "nitpick"], "Only if the kind changes."),
-            "title": text("Only if the title changes. At most 8 words."),
-            "reason": text("Why the point changes. One sentence, in the language of the user."),
-        }),
-    )
+    all.map(|tool| (field(&tool, "name"), field(&tool, "description"))).collect()
 }
 
 fn review_of(thread: &Thread) -> Result<&PullId, Refusal> {
@@ -381,9 +218,15 @@ fn review_of(thread: &Thread) -> Result<&PullId, Refusal> {
 }
 
 impl Draft<'_> {
-    pub(crate) fn tool(&mut self, id: &ThreadId, call: RequestId, tool: AppTool) -> Result<(), Refusal> {
+    pub(crate) fn tool(
+        &mut self,
+        id: &ThreadId,
+        call: RequestId,
+        caller: Option<&str>,
+        tool: AppTool,
+    ) -> Result<(), Refusal> {
         let thread = self.thread(id)?;
-        let reply = match self.use_tool(&thread, &call, tool) {
+        let reply = match self.use_tool(&thread, (&call, caller), tool) {
             Ok(Some(reply)) => reply,
             Ok(None) => return Ok(()),
             Err(refusal) => ToolReply::Error(refusal.detail),
@@ -393,10 +236,22 @@ impl Draft<'_> {
     }
 
     /// `None` if the answer comes later.
-    fn use_tool(&mut self, thread: &Thread, call: &RequestId, tool: AppTool) -> Result<Option<ToolReply>, Refusal> {
+    fn use_tool(
+        &mut self,
+        thread: &Thread,
+        (call, caller): (&RequestId, Option<&str>),
+        tool: AppTool,
+    ) -> Result<Option<ToolReply>, Refusal> {
         let invalid = |detail: &str| Refusal::new(RefusalCode::Invalid, detail);
         let done = |text: &str| Ok(Some(ToolReply::Text(text.into())));
         match tool {
+            team @ (AppTool::Report(_)
+            | AppTool::Share(_)
+            | AppTool::Ask(_)
+            | AppTool::Answer(_)
+            | AppTool::HandOff(_)
+            | AppTool::ReadTeam(_)
+            | AppTool::Finish(_)) => self.team_tool(thread, caller, team).map(|text| Some(ToolReply::Text(text))),
             AppTool::OpenInFace(input) => {
                 let (repo, path) = self
                     .locate(&input.path)

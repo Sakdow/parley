@@ -136,7 +136,7 @@ pub fn all() -> Vec<Screen> {
             open_comments(stage);
         }),
         screen("review-join", review, Demo::new, |stage| stage.click("join")),
-        screen("review-joined", || Page::Thread("th_bug".into()), joined, |stage| stage.click(tab(1))),
+        screen("review-joined", || Page::Thread("th_bug".into()), joined, |stage| stage.click(subject(1))),
         screen("review-mine", mine, Demo::new, |stage| stage.wait(PAUSE)),
         screen("review-talks", mine, Demo::new, |stage| stage.scroll("overview", 900.)),
         screen("review-answer", mine, Demo::new, |stage| {
@@ -180,8 +180,8 @@ pub fn all() -> Vec<Screen> {
     ]
 }
 
-fn tab(index: u64) -> ElementId {
-    ElementId::NamedInteger("panel-tabs".into(), index)
+fn subject(index: u64) -> ElementId {
+    ElementId::NamedInteger("subject".into(), index)
 }
 
 fn pick(stage: &mut Stage, row: usize) {

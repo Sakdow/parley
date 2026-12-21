@@ -6,11 +6,15 @@ use crate::{
 };
 use gpui_kit::component::text::TextViewState;
 use protocol::*;
-use std::rc::Rc;
-use ui::{Place, prelude::*};
+use ui::prelude::*;
 
 /// A message of the user can be a long log. The rest shows after a click.
 const LINES: usize = 14;
+/// The height of a line of a message.
+const MESSAGE_LINE: f32 = 24.;
+/// A message of the user stays on the right, narrower than the text of Claude.
+const BUBBLE: f32 = 0.8;
+const BUBBLE_RADIUS: f32 = 16.;
 
 impl ThreadView {
     pub(super) fn piece(&mut self, index: usize, piece: &Piece, cx: &mut Context<Self>) -> AnyElement {
@@ -32,8 +36,7 @@ impl ThreadView {
             Piece::Checks { pull } => self.checks_card(pull, cx),
             Piece::Joined { pull, .. } => self.joined(index, pull, cx),
             Piece::Point { turn, step } => self.point(*turn, *step, cx),
-            Piece::AgentHead { turn, step } => self.agent_head(*turn, *step, cx),
-            Piece::AgentEnd { turn, step, .. } => self.agent_end(index, *turn, *step, cx),
+            Piece::Team { turn } => self.team_row(*turn, cx),
         }
     }
 
@@ -83,10 +86,12 @@ impl ThreadView {
             .relative()
             .on_mouse_down(MouseButton::Right, right_click)
             .col()
+            .self_end()
+            .max_w(relative(BUBBLE))
             .gap(px(6.))
             .bg(c.raised)
-            .rounded(px(8.))
-            .px(px(12.))
+            .rounded(px(BUBBLE_RADIUS))
+            .px(px(16.))
             .py(px(10.))
             .when(turn.state == TurnState::Queued, |el| el.opacity(0.7))
             .children(caption.map(|(glyph, text)| {
@@ -101,7 +106,7 @@ impl ThreadView {
             .child(
                 div()
                     .type_message()
-                    .when(long && !opened, |el| el.max_h(px(22. * LINES as f32)).overflow_hidden())
+                    .when(long && !opened, |el| el.max_h(px(MESSAGE_LINE * LINES as f32)).overflow_hidden())
                     .child(prose(&text, cx)),
             )
             .when(long, |el| {
@@ -144,35 +149,11 @@ impl ThreadView {
             .into_any_element()
     }
 
-    /// Puts the files back as they were at the checkpoint. `close` runs after the choice, or after a click outside.
-    pub(super) fn restore_menu(
-        &self,
-        checkpoint: CheckpointId,
-        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let this = cx.weak_entity();
-        let close = Rc::new(close);
-        let menu = Menu::new("restore-menu")
-            .width(330.)
-            .title("Files go back to before this message")
-            .item("Restore files", {
-                let (this, close) = (this.clone(), close.clone());
-                move |_, _, cx| {
-                    cx.command(Command::Restore { checkpoint: checkpoint.clone() });
-                    let _ = this.update(cx, |this, cx| close(this, cx));
-                }
-            })
-            .icon(Icon::Restore)
-            .detail("Conversation stays. Claude gets the file list.");
-        floating(Place::BelowRight, menu, move |_, cx| {
-            let _ = this.update(cx, |this, cx| close(this, cx));
-        })
-        .into_any_element()
-    }
-
     fn event(&self, at: u32, cx: &mut Context<Self>) -> AnyElement {
         let Some(turn) = self.turn(at, cx) else { return div().into_any_element() };
+        if let Origin::Restored { checkpoint, block: Some(block), .. } = &turn.origin {
+            return self.block_note(at, checkpoint.clone(), block.clone(), cx);
+        }
         let number = |pull: &PullId| cx.replica().pulls.get(pull).map_or(0, |pull| pull.number);
         let (glyph, text) = match &turn.origin {
             Origin::Joined { pull } => (Icon::Pull, format!("Review of PR #{} joined, then detached", number(pull))),
@@ -184,6 +165,34 @@ impl ThreadView {
             _ => (Icon::Clock, String::new()),
         };
         quiet_line(glyph, text, cx).into_any_element()
+    }
+
+    /// A block that the user took out of its file, or put back. The last note on a block can undo it.
+    fn block_note(
+        &self,
+        at: u32,
+        checkpoint: CheckpointId,
+        block: RevertedBlock,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let same = |turn: &Turn| {
+            matches!(&turn.origin, Origin::Restored { checkpoint: of, block: Some(other), .. }
+                if *of == checkpoint && other.repo == block.repo && other.path == block.path && other.line == block.line)
+        };
+        let open = cx.replica().open.get(&self.id);
+        let last = open.and_then(|open| open.turns.iter().rev().find(|(_, turn)| same(turn)).map(|(at, _)| *at));
+        let name = words::file_name(&block.path);
+        let text = match block.back {
+            true => format!("Block put back in {name}, line {}", block.line),
+            false => format!("Block reverted in {name}, line {}", block.line),
+        };
+        let line = quiet_line(Icon::Restore, text, cx).min_h(px(size::BUTTON_SMALL));
+        if block.back || last != Some(at) {
+            return line.into_any_element();
+        }
+        let back = Command::RevertBlock { checkpoint, block: RevertedBlock { back: true, ..block }, old_path: None };
+        let button = Button::new(("back", at as usize), "Reapply").small().quiet();
+        line.child(button.on_click(move |_, _, cx| cx.command(back.clone()))).into_any_element()
     }
 
     fn text(&mut self, at: u32, step: u32, cx: &mut Context<Self>) -> AnyElement {
@@ -309,8 +318,9 @@ impl ThreadView {
                 settled: false,
             });
         }
-        // The card of the changes under the report gives the files and their size.
-        let card = cx.replica().open.get(&self.id).and_then(super::pieces::changes_turn) == Some(at);
+        // The line of the files under the report gives their size.
+        let card =
+            cx.replica().open.get(&self.id).and_then(|open| open.changes_turn()).map(|turn| turn.index) == Some(at);
         let rows = items.into_iter().enumerate().map(|(index, item)| {
             let shows_files = item.kind != ReportKind::NotDone && !item.files.is_empty() && repo.is_some();
             let detail = if shows_files && index == 0 && !turn.changed.is_empty() && !card {
@@ -334,9 +344,8 @@ impl ThreadView {
             };
             let row = Row::new(("report", at as usize * 100 + index))
                 .name(title.clone())
-                .rounded(px(0.))
-                .px(px(12.))
-                .py(px(7.))
+                .px(px(0.))
+                .py(px(5.))
                 .gap(px(10.))
                 .items_start()
                 .start(icon(glyph).mt(px(2.)).text_color(color))
@@ -353,14 +362,13 @@ impl ThreadView {
                     row.end(Button::new(("ask", index), "Do it").small().on_click(run))
                 }
                 (_, Some(repo)) if shows_files => {
-                    let target = Target::Changes { repo: repo.clone(), path: item.files.first().cloned() };
+                    let target = Target::Changes { repo: repo.clone(), path: item.files.first().cloned(), turn: false };
                     row.end(icon(Icon::ChevronRight).text_color(c.text_faint)).on_click(go::go(target))
                 }
                 _ => row,
             }
         });
-        let rows: Vec<_> = rows.collect();
-        card_rows(rows, cx).into_any_element()
+        plain_rows(rows).into_any_element()
     }
 
     fn delivery(&mut self, id: &DeliveryId, cx: &mut Context<Self>) -> AnyElement {

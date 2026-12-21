@@ -49,7 +49,6 @@ fn program_name(program: &Heavy, replica: &Replica) -> String {
         },
         Heavy::App => "Claude · app questions".into(),
         Heavy::Language { repo: at, language } => format!("{language} language server · {}", repo(at)),
-        Heavy::Terminal { .. } => "Terminal".into(),
         Heavy::Test { repo: at } => format!("Tests · {}", repo(at)),
         Heavy::Debug { repo: at } => format!("Debugger · {}", repo(at)),
     }

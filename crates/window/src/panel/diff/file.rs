@@ -46,6 +46,14 @@ pub enum Block {
     Gap(Gap),
 }
 
+/// A block of the diff, as git gives it: where it starts in the file after the change, and what is around it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Start {
+    pub block: u32,
+    pub line: u32,
+    pub context: SharedString,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct File {
     pub path: SharedString,
@@ -56,6 +64,7 @@ pub struct File {
     pub binary: bool,
     pub cut: bool,
     pub blocks: Vec<Block>,
+    pub starts: Vec<Start>,
 }
 
 /// The colors of the lines of each block.
@@ -64,14 +73,16 @@ pub type Colors = Arc<[Vec<Runs>]>;
 impl File {
     pub fn new(diff: FileDiff) -> Self {
         let mut blocks = Vec::with_capacity(diff.hunks.len() * 2 + 1);
+        let mut starts = Vec::with_capacity(diff.hunks.len());
         let (mut old, mut new) = (1, 1);
         for hunk in diff.hunks {
             let first_old = hunk.lines.iter().find_map(|line| line.old).unwrap_or(old);
             let first_new = hunk.lines.iter().find_map(|line| line.new).unwrap_or(new);
             let count = first_old.saturating_sub(old).min(first_new.saturating_sub(new));
             if count > 0 {
-                blocks.push(Block::Gap(Gap { old, new, count: Some(count), context: hunk.context.into() }));
+                blocks.push(Block::Gap(Gap { old, new, count: Some(count), context: hunk.context.clone().into() }));
             }
+            starts.push(Start { block: blocks.len() as u32, line: hunk.new_start, context: hunk.context.into() });
             old = hunk.lines.iter().rev().find_map(|line| line.old).map_or(old, |last| last + 1);
             new = hunk.lines.iter().rev().find_map(|line| line.new).map_or(new, |last| last + 1);
             blocks.push(Block::Lines(hunk.lines.into_iter().map(code_line).collect()));
@@ -89,6 +100,7 @@ impl File {
             binary: diff.binary,
             cut: diff.cut,
             blocks,
+            starts,
         }
     }
 
@@ -97,6 +109,10 @@ impl File {
             Block::Lines(lines) => lines.get(line as usize),
             Block::Gap(_) => None,
         }
+    }
+
+    pub fn start(&self, block: u32) -> Option<&Start> {
+        self.starts.iter().find(|start| start.block == block)
     }
 
     pub fn gap(&self, block: u32) -> Option<&Gap> {

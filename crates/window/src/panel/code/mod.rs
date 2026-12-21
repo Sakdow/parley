@@ -15,12 +15,12 @@ mod server;
 mod text;
 mod tree;
 
-use super::PanelTab;
+use super::PanelView;
 use crate::{
     client::{Ask as _, News},
     go::{self, Overlay},
 };
-use changes::Changes;
+use changes::{Changes, Since};
 use diff::Diff;
 use drawer::Drawer;
 use explorer::Explorer;
@@ -65,10 +65,11 @@ pub enum CodeTarget {
         path: String,
         line: Option<u32>,
     },
-    /// The diff of the thread, on one file if `path` is given.
+    /// The diff of the thread, on one file if `path` is given. With `turn`, only the last turn that changed files.
     Changes {
         repo: RepoId,
         path: Option<String>,
+        turn: bool,
     },
     /// What Claude reads in a folder.
     Folder {
@@ -104,7 +105,6 @@ pub enum Wish {
         word: String,
         places: Vec<protocol::Place>,
     },
-    Drawer(drawer::Tab),
     /// Changes in many files. `old` is the text that each one replaces.
     Edit {
         repo: RepoId,
@@ -144,6 +144,10 @@ pub struct CodePanel {
     /// The panel was on the screen. Before that, the way back does not stop on its first page.
     seen: bool,
     recent: bool,
+    /// The menu that confirms the revert of the last turn is open.
+    reverting: bool,
+    /// The explorer shows. Beside a thread, it folds when a file opens.
+    tree: bool,
     help: server::Help,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -155,7 +159,7 @@ impl CodePanel {
         let changes = Changes::new(scope.thread.clone(), scope.repos.clone(), cx);
         let explorer = Explorer::new(scope.clone(), changes.clone(), window, cx);
         let diff = Diff::new(scope.clone(), changes.clone(), window, cx);
-        let drawer = Drawer::new(scope.clone(), window, cx);
+        let drawer = Drawer::new(scope.clone(), cx);
         let client = cx.client();
         cx.new(|cx| {
             let subscriptions = vec![
@@ -186,6 +190,8 @@ impl CodePanel {
                 nav: Nav::new(Spot::Diff(None)),
                 seen: false,
                 recent: false,
+                reverting: false,
+                tree: true,
                 help: server::Help::default(),
                 focus: cx.focus_handle(),
                 _subscriptions: subscriptions,
@@ -193,10 +199,20 @@ impl CodePanel {
         })
     }
 
-    pub fn show(&mut self, target: CodeTarget, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows a target of the thread. A file that comes while the user does not browse the code shows alone, without
+    /// the list of files.
+    pub fn show(&mut self, target: CodeTarget, browsing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !browsing && self.scope.thread.is_some() {
+            self.tree = !matches!(target, CodeTarget::File { .. });
+        }
         let wish = match target {
             CodeTarget::File { repo, path, line } => Wish::File { repo, path, at: line.map(|line| (line, 1)) },
-            CodeTarget::Changes { repo, path } => Wish::Diff { repo, path },
+            CodeTarget::Changes { repo, path, turn } => {
+                if turn {
+                    self.changes.update(cx, |changes, cx| changes.set_since(Since::Turn, cx));
+                }
+                Wish::Diff { repo, path }
+            }
             CodeTarget::Folder { repo, folder } => Wish::Folder { repo, folder },
         };
         self.wish(&wish, window, cx);
@@ -216,7 +232,6 @@ impl CodePanel {
                 return self.drawer.update(cx, |drawer, cx| drawer.find(word, places, window, cx));
             }
             Wish::Moved { repo, from, to } => return self.follow(&repo, &from, &to, window, cx),
-            Wish::Drawer(tab) => return self.drawer.update(cx, |drawer, cx| drawer.show(tab, window, cx)),
             Wish::Edit { repo, edits, old } => return self.edit(repo, edits, old.as_deref(), window, cx),
         };
         if self.seen {
@@ -299,7 +314,41 @@ impl CodePanel {
         view
     }
 
-    fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// The changed file before or after the one on the screen, in the same view: a diff stays a diff.
+    fn walk_changes(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (keys, at) = self.changed_place(cx);
+        let next = match at {
+            Some(at) if back => at.checked_sub(1),
+            Some(at) => Some(at + 1),
+            None if back => keys.len().checked_sub(1),
+            None => Some(0),
+        };
+        let Some((repo, path)) = next.and_then(|next| keys.get(next)).cloned() else { return };
+        let wish = match self.spot {
+            Spot::File(..) => Wish::File { repo, path, at: None },
+            _ => Wish::Diff { repo, path: Some(path) },
+        };
+        self.wish(&wish, window, cx);
+    }
+
+    /// The changed files, and where the one on the screen is among them.
+    fn changed_place(&self, cx: &App) -> (Vec<Key>, Option<usize>) {
+        let changes = self.changes.read(cx);
+        let keys: Vec<Key> = changes.files().map(|(repo, file)| (repo.clone(), file.path.clone())).collect();
+        let now = match &self.spot {
+            Spot::File(key, _) => Some(key.clone()),
+            Spot::Diff(_) => self.diff.read(cx).current(),
+            Spot::Folder(_) => None,
+        };
+        let at = now.and_then(|now| keys.iter().position(|key| *key == now));
+        (keys, at)
+    }
+
+    pub(crate) fn can_step(&self, back: bool) -> bool {
+        self.nav.can_step(back)
+    }
+
+    pub(crate) fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.nav.leave(self.here(cx));
         let Some(spot) = self.nav.step(back) else { return false };
         self.present(spot, window, cx);
@@ -399,7 +448,7 @@ impl CodePanel {
     }
 }
 
-impl PanelTab for CodePanel {
+impl PanelView for CodePanel {
     fn actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let c = *cx.colors();
         let changes = self.changes.read(cx);

@@ -28,14 +28,14 @@ macro_rules! icons {
 }
 
 icons! {
-    ArrowDown "arrow_down", ArrowUp "arrow_up", Attach "attach", Branch "branch", Breakpoint "breakpoint", Bug "bug", Changes "changes", Check "check",
+    ArrowDown "arrow_down", ArrowLeft "arrow_left", ArrowRight "arrow_right", ArrowUp "arrow_up", Attach "attach", Branch "branch", Breakpoint "breakpoint", Bug "bug", Changes "changes", Check "check",
     ChevronDown "chevron_down", ChevronLeft "chevron_left", ChevronRight "chevron_right", ChevronUp "chevron_up", Clock "clock", Close "close",
-    Cloud "cloud", Copy "copy", Edit "edit", External "external", Eye "eye", File "file", Folder "folder",
+    Cloud "cloud", Copy "copy", Edit "edit", External "external", Expand "expand", Eye "eye", File "file", Folder "folder",
     Gauge "gauge", Goal "goal", Hide "hide", Layers "layers", Link "link", Lock "lock", Maximize "maximize", Message "message",
     Minimize "minimize", Minus "minus", More "more", Panel "panel", Pause "pause", Play "play", Plus "plus", Pull "pull", Pulse "pulse",
-    Refresh "refresh", Repo "repo", Restore "restore", Rule "rule", Search "search", Settings "settings", Setup "setup", Shuffle "shuffle",
+    Refresh "refresh", Repo "repo", Restore "restore", Rule "rule", Search "search", Settings "settings", Setup "setup", Shrink "shrink", Shuffle "shuffle",
     Sidebar "sidebar", Skill "skill", Spinner "spinner", StepIn "step_in", StepOut "step_out", StepOver "step_over", Stop "stop",
-    Terminal "terminal", Test "test", Trash "trash", Unmaximize "unmaximize", Warning "warning", Window "window",
+    Team "team", Terminal "terminal", Test "test", Trash "trash", Unmaximize "unmaximize", Warning "warning", Window "window",
 }
 
 macro_rules! brand {

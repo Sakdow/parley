@@ -31,9 +31,15 @@ The app sends `initialize` first. The answer comes in about 0.45 s.
 {"type":"control_response","response":{"subtype":"success","request_id":"app_1","response":{
   "claude_code_version":"2.1.348","current_permission_mode":"auto",
   "commands":[{"name":"compact","description":"..","argumentHint":".."}],
-  "models":[{"value":"default","displayName":"..","description":".."}],
+  "models":[{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"..",
+    "supportedEffortLevels":["low","medium","high","xhigh","max"]},
+    {"value":"claude-opus-4-8","resolvedModel":"claude-opus-4-8","displayName":"Opus 4.8","overflow":true}],
   "account":{"email":"..","organization":".."}}}}
 ```
+
+The list of models comes in the order of the `/model` menu. An alias such as `opus` names the newest version of its
+family. `overflow` marks an older model that a newer one replaces. The first entry has the value `default`: the app
+leaves it out, because "Default model" sends no model.
 
 CAUTION: Do not log this answer. It contains the account of the user.
 

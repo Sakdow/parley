@@ -101,36 +101,6 @@ fn a_claude_that_fills_the_memory_stops_alone_and_says_why() {
 }
 
 #[test]
-fn a_command_of_a_terminal_ends_and_the_shell_continues() {
-    if slices().is_none() {
-        return;
-    }
-    let app = App::new(Scenario::new());
-    let folder = app.repo("nodes", &[("a.txt", "1\n")]);
-    let mut window = app.window();
-    limit(&mut window);
-    window.workspace("Work", &[&folder]);
-    let (terminal, repo) = (TerminalId::new(), window.repo("nodes"));
-    window.command(Command::OpenTerminal { terminal: terminal.clone(), repo, cols: 80, rows: 10 }).unwrap();
-    let type_line = |window: &mut Window, text: &str| {
-        let bytes = format!("{text}\r").into_bytes();
-        window.command(Command::TypeTerminal { terminal: terminal.clone(), bytes }).unwrap();
-    };
-    let program = Heavy::Terminal { terminal: terminal.clone() };
-    type_line(&mut window, HUNGRY);
-    let first = stop(&mut window, &program);
-    assert_eq!((first.whole, first.setting.as_str()), (false, "code.program_memory"));
-
-    window.live.clear();
-    type_line(&mut window, "exec tail -c 700000000 < <(head -c 700000000 /dev/zero)");
-    assert!(stop(&mut window, &program).whole, "the program of the terminal itself ended");
-    window.until("the end of the terminal", |window| {
-        let is = |live: &Live| matches!(live, Live::TerminalClosed { terminal: t, .. } if *t == terminal);
-        window.live.iter().any(is).then_some(())
-    });
-}
-
-#[test]
 fn the_memory_counts_the_engine_the_windows_and_each_program() {
     let app = App::new(Scenario::new().turn(Plays::new().say("Here.")));
     let mut window = app.window();

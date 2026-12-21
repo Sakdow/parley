@@ -3,7 +3,7 @@
 use super::{Page, Screen};
 use crate::{
     client::{Ask as _, Incoming},
-    go::{Go, Open, Overlay, Quit, Section, Target},
+    go::{Go, Open, Overlay, Quit, Section, Target, TogglePanel},
 };
 use demo::{Demo, Twist};
 use protocol::{ClaudeHealth, Command, LanguageState, Live, Query, Refusal, RefusalCode, Reply, wire::FromEngine};
@@ -38,7 +38,7 @@ pub fn all() -> Vec<Screen> {
         steps,
         ..Screen::new(name, thread, vec![Box::new(Open(Overlay::Tray))])
     };
-    let code = |name, steps: fn(&mut Stage)| Screen { steps, ..Screen::new(name, thread, Vec::new()) };
+    let code = |name, steps: fn(&mut Stage)| Screen { steps, ..Screen::new(name, thread, vec![Box::new(TogglePanel)]) };
     vec![
         server("server-loading", loading, |stage| stage.wait(LOAD)),
         server("server-missing", missing, |stage| stage.wait(LOAD)),
@@ -151,7 +151,7 @@ fn change_the_disk(stage: &mut Stage, path: &'static str) {
 }
 
 fn reload(stage: &mut Stage) {
-    let at = (0..12usize).find(|at| stage.find(("reload", *at)).is_some());
+    let at = (0..12usize).find(|at| stage.find(("reload", *at)).is_some_and(|found| found.visible()));
     if let Some(at) = at {
         stage.click(ElementId::from(("reload", at)));
     }
@@ -207,7 +207,7 @@ fn no_network() -> Demo {
 
 fn no_claude() -> Demo {
     let mut demo = Demo::new();
-    demo.claude = ClaudeHealth { path: None, version: None, wanted: "2.1".into(), ok: false };
+    demo.claude = ClaudeHealth { path: None, version: None, wanted: "2.1".into(), ..ClaudeHealth::default() };
     demo
 }
 
@@ -217,7 +217,7 @@ fn old_claude() -> Demo {
         path: Some("/usr/local/bin/claude".into()),
         version: Some("2.0.9".into()),
         wanted: "2.1".into(),
-        ok: false,
+        ..ClaudeHealth::default()
     };
     demo
 }

@@ -2,6 +2,8 @@
 
 extern crate gpui_kit as gpui;
 
+mod team;
+
 use anyhow::Result;
 use gpui_kit::component::input::{InputState, TextareaState};
 use std::path::PathBuf;
@@ -105,7 +107,8 @@ impl Gallery {
                     .child(Self::part("Card in a thread", card, cx))
                     .child(Self::part("Plan", PlanList::new("plan", plan.map(|(text, mark)| (text.into(), mark))), cx))
                     .child(Self::part("Check rows", Self::checks_rows(cx), cx))
-                    .child(Self::part("Turn changes", Self::changes(cx), cx))
+                    .child(Self::part("Work of a turn", Self::changes(), cx))
+                    .child(Self::part("Team", team::team(cx), cx))
                     .child(Self::part("PR checks", Self::checks(cx), cx))
                     .child(Self::part("Tags", tags, cx)),
             )
@@ -265,55 +268,43 @@ impl Gallery {
             .note("Watched until merged")
     }
 
-    /// The card of a turn that changed files: a file open on its block, a remark under a line, a block taken out.
-    fn changes(cx: &App) -> impl IntoElement {
-        let lines = [
-            (Some(3), Some(3), "import { Client } from 'pg';"),
-            (None, Some(4), "import { rebuildPage } from './page';"),
-            (Some(4), None, "import { join } from './join';"),
-            (Some(5), Some(5), ""),
+    /// The work of a turn: the line that folds it, its tools one per line, then the line of the files it changed.
+    fn changes() -> impl IntoElement {
+        let tools = [
+            ToolLine::new("tool-read", Icon::Eye, "Read").object("replay.rs").place(Some("crates/evals/src")),
+            ToolLine::new("tool-edit", Icon::Edit, "Edited")
+                .object("session.rs")
+                .place(Some("crates/claude/src"))
+                .end(div().child("+44 −12")),
+            ToolLine::new("tool-run", Icon::Terminal, "Ran").object("cargo check").end("4s"),
+            ToolLine::new("tool-failed", Icon::Terminal, "Ran")
+                .object("cargo test -p evals")
+                .state(LineState::Failed)
+                .end("failed, code 101"),
+            ToolLine::new("tool-declined", Icon::Terminal, "Ran")
+                .object("rm -rf target")
+                .state(LineState::Declined)
+                .end("declined"),
+            ToolLine::new("tool-live", Icon::Terminal, "Running").object("cargo test").state(LineState::Running),
         ];
-        let lines = lines.map(|(old, new, text)| code::Line {
-            old,
-            new: new.or(old),
-            kind: match (old, new) {
-                (None, _) => LineKind::Added,
-                (_, None) => LineKind::Removed,
-                _ => LineKind::Same,
-            },
-            text: text.into(),
-            runs: None,
-            both: false,
-            lit: false,
-        });
-        let remark = Self::line()
-            .gap(px(8.))
-            .type_small()
-            .child(icon(Icon::Message).size(px(size::ICON_SMALL)).text_color(cx.colors().text_faint))
-            .child("Import only what you need.");
-        let revert = || Button::new("revert", "Revert block").small().quiet();
-        let rows = [
-            ChangedFile::new("file-open", "search/db.ts", 32, 1).detail("2 blocks").open(true).into_any_element(),
-            ChangeBlock::new("block", "", "line 3").action(revert()).lines(lines).under(1, remark).into_any_element(),
-            ChangeBlock::new("folded", "export async function fetchPagesText(", "line 104")
-                .action(revert())
-                .folded("30 lines added", |_, _, _| {})
-                .into_any_element(),
-            ChangeBlock::new("taken", "export function readModel(", "line 140")
-                .taken("Block reverted")
-                .action(Button::new("back", "Restore").small().quiet())
-                .into_any_element(),
-            ChangedFile::new("file-closed", "search/page.ts", 31, 0).detail("1 block").into_any_element(),
-        ];
-        StepCard::new("changes", Icon::Changes, Tone::Plain, "Turn changes")
-            .detail("2 files")
-            .end(line_counts(63, 1, cx))
-            .rows(rows)
-            .actions([
-                Button::new("send-remarks", "Send comments").small().primary().into_any_element(),
-                Button::new("changes-panel", "Open in panel").small().quiet().before(Icon::Panel).into_any_element(),
-            ])
-            .note("1 comment ready. The next ones go with it, in one message.")
+        let chips = [("replay.rs", 148, 0), ("cases.rs", 96, 0), ("session.rs", 44, 12)]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, added, removed))| FileChip::new(("chip", index), name, added, removed));
+        div()
+            .col()
+            .gap(px(4.))
+            .child(
+                WorkHead::new("work-head", "read 14 files, ran 5 commands, changed 7 files")
+                    .lead(Some("Worked for 6m 12s")),
+            )
+            .child(WorkHead::new("work-group", "Read 6 files, ran 2 commands and 3 more").open(true))
+            .children(tools)
+            .child(
+                TurnFiles::new("turn-files", 7, 412, 18)
+                    .chips(chips.chain([FileChip::new("chip-more", "4 more", 0, 0)]))
+                    .on_review(|_, _, _| {}),
+            )
     }
 
     /// The mark at the sizes of the app, the name beside it and under it, and the waits.
@@ -555,16 +546,33 @@ impl Render for Gallery {
             .child(Self::part("Color marks", Self::hues(cx), cx))
             .child(Self::part("Workspace signs", Self::signs(cx), cx))
             .child(Self::part(
-                "Tabs and code",
+                "Subjects and the lens",
                 div()
                     .card(cx)
                     .child(
-                        Tabs::new("tabs", self.tab)
-                            .tab(Tab::new(Icon::Pull, "PR #7", cx.listener(|this, _, _, cx| { this.tab = 0; cx.notify() })))
-                            .tab(Tab::new(Icon::Folder, "Code", cx.listener(|this, _, _, cx| { this.tab = 1; cx.notify() })).count(3))
-                            .after(Button::icon("add", Icon::Plus, "Add subject"))
-                            .child(Button::new("ship", "Ship").primary()),
+                        div().row().h(px(size::TAB_BAR)).px(px(4.)).border_b_1().border_color(c.line).child(
+                            ChipBand::new(vec![
+                                Chip::new("chip-pr", Icon::Pull, "PR #7", cx.listener(|this, _, _, cx| { this.tab = 0; cx.notify() })).selected(self.tab == 0),
+                                Chip::new("chip-code", Icon::Folder, "Code", cx.listener(|this, _, _, cx| { this.tab = 1; cx.notify() })).count(3).selected(self.tab == 1),
+                            ])
+                            .add(Button::icon("add", Icon::Plus, "Add to thread").small(), None),
+                        ),
                     )
+                    .child({
+                        let (glyph, label) = if self.tab == 0 { (Icon::Pull, "PR #7") } else { (Icon::Folder, "Code") };
+                        LensHead::new(
+                            Button::icon("back", Icon::ArrowLeft, "Back").small(),
+                            Button::icon("forward", Icon::ArrowRight, "Forward").small().disabled(true),
+                            glyph,
+                            label,
+                        )
+                        .detail((self.tab == 0).then_some("Retry the webhooks once"))
+                        .actions([Button::new("ship", "Ship").primary().into_any_element()])
+                        .end([
+                            Button::icon("expand", Icon::Expand, "Full width").small(),
+                            Button::icon("close", Icon::Close, "Close panel").small(),
+                        ])
+                    })
                     .child(div().col().py(px(6.)).children(SOURCE.split('\n').enumerate().map(|(index, text)| {
                         let kind = [LineKind::Same, LineKind::Same, LineKind::Added, LineKind::Added, LineKind::Removed, LineKind::Same][index];
                         let number = index as u32 + 1;

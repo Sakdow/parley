@@ -1,4 +1,4 @@
-use crate::{CONFIG, Demo, NOW, diff, disk::Disk, scene, shell::Shell};
+use crate::{CONFIG, Demo, NOW, diff, disk::Disk, scene};
 use protocol::*;
 
 const CHANGES: &str = include_str!("../assets/changes.diff");
@@ -117,13 +117,6 @@ impl Demo {
                     .into_iter()
                     .collect(),
                 )
-            }
-            Query::Terminals => Reply::Terminals(self.open_terminals()),
-            Query::Terminal { terminal } => {
-                Reply::Terminal(self.terminals.get_mut(&terminal).map(Shell::whole).unwrap_or_default())
-            }
-            Query::TerminalText { terminal, from, to } => {
-                Reply::Text(self.terminals.get(&terminal).map(|shell| shell.text(from, to)).unwrap_or_default())
             }
             Query::Trace => Reply::Text("/tmp/trace.json".into()),
             Query::Prompts => match self.twist.no_prompts.clone() {
@@ -315,7 +308,7 @@ fn memory() -> MemoryReport {
             program(Heavy::Thread { thread: "th_bug".into() }, 1_180, 1_420, Some(16_384)),
             program(Heavy::Language { repo: "repo_nodes".into(), language: "rust".into() }, 640, 700, Some(9_830)),
             program(Heavy::Thread { thread: "th_readme".into() }, 410, 610, Some(16_384)),
-            program(Heavy::Terminal { terminal: "tt_1".into() }, 12, 30, Some(16_384)),
+            program(Heavy::Test { repo: "repo_nodes".into() }, 12, 30, Some(16_384)),
         ],
         history: history.collect(),
     }
@@ -341,6 +334,7 @@ fn turns_before(page: &ThreadPage, before: Option<u32>, limit: u32) -> ThreadPag
         decisions: page.decisions.clone(),
         checkpoints: page.checkpoints.clone(),
         deliveries: page.deliveries.clone(),
+        posts: page.posts.clone(),
         messages: page.messages.clone(),
         live: page.live.clone(),
         more,

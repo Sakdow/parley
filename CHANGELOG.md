@@ -18,18 +18,47 @@ day ship in the first release after them. The newest day comes first.
 - **Claude can rewrite a point.** When a point holds but its text is wrong, Claude puts its new text in it. If you
   changed the text of the point, Claude asks first, and "Keep mine" keeps your text.
 - **Paste an image** in the message box with Ctrl+V. The image goes with the message as a file.
+- **The team talks.** Subagents get seven tools of the app: `report`, `share`, `ask`, `answer`, `hand_off`,
+  `read_team` and `finish`. A post goes to the team, to one agent, to Claude or to you. Each reply of a team tool gives
+  the agent the posts that it did not read yet. The team in the panel shows the posts, with All, Questions, Facts and
+  Tasks. An answer shows under its question. An agent shows what it reported first, and its page lists its posts.
+- **A question of an agent to you** waits above the message box while the agent works, with "Reply". The box at the
+  bottom of the team answers it. The same box posts to the whole team, or to one agent with `@` and its name. The
+  first word of the name is enough. The team then shows your post at its bottom.
+- **Next and previous changed file** with F7 and Shift+F7, or with the arrows in the header of a file of the thread.
+  A file that the thread shows comes alone, without the list of files. "Show files" brings it back.
 
 ### Changed
 
+- **The models come from Claude Code.** The model menus show the list that Claude Code gives, with its names and
+  descriptions. A new model shows as soon as Claude Code offers it. The newest models come first. Older models show
+  only in the settings, apart, and in the message box when the thread uses one. A model picked in a menu follows the
+  newest version of its family. The menu of efforts shows only the levels that the model takes.
+- **Threads move to the newest models.** A thread or the setting that uses Opus 5.5, Sonnet 5.5, Fable 5.2 or Haiku
+  5.5 from the earlier menu now uses the newest model of its family: Opus 5.6 and Sonnet 5.6 with Claude Code 2.1.354.
+  "Opus 5.5" in the menu goes back to it.
 - **Reviews in passes.** "Start review" asks what must hold after the pull request and where to look first. Claude
   then runs one pass in a throwaway copy, says how it knows each point, and proposes a verdict with its reason.
 - **The points of a review are lines of its conversation**, where Claude writes them, with their state now. The list
   of all the points at the end of the conversation is gone.
-- **A thread that you start opens without the side panel.** The panel opens when you ask for it.
+- **The side panel shows one subject at a time, and only when you ask.** A thread opens without it. Its subjects
+  are chips beside its title: a click shows one, a second click hides the panel. A link in the thread opens the panel
+  at the right place. The header of the panel has Back and Forward, Full width and Close, and Escape hides it. Each
+  thread keeps its own panel. A click on the rail of a folded thread brings it back. The tabs are gone.
 - **A review leaves in one go.** The comment cards no longer have "Send". "Check and send" opens the new Review tab:
   the verdict that Claude proposes, the general comment, and each comment with a box that leaves it out or puts it
   back. "Send review" sends all of it as one Gitea review. Ctrl+Shift+Enter checks, then sends.
 - On a comment card, "Ignore" is now "Leave out" and "Restore" is "Put back".
+- **The chat reads better.** The text is larger and the column wider. Your messages are bubbles on the right. A tool
+  line says what Claude did in the past tense, the file and its folder, the lines that an edit adds and removes, and
+  the time of a command. A finished turn folds behind "Worked for" and its time, with what Claude did in one sentence.
+  The report is a list without a card.
+- **The changes of a turn are one line of files** under its last text. A file or "Review" shows the diff of the turn
+  in the panel, in the new scope "This turn", with "Revert block" on each block and "Revert all" in the header. A
+  reverted block leaves a note in the thread, and the note puts it back. The scope "Whole thread" is now "Since start".
+- **The subagents of a turn are one line of the thread**: their count, what they do and their faces. A click shows
+  the team in the panel, under the new subject "Team". Each agent has its name, its kind, what it says now, its state,
+  its steps and its time. A click on one shows its task, its texts and its tools, then what it found.
 - **Switches read at a glance.** On is filled and bright, off is an empty outline.
 - **The bar of Claude's context** gives each source its own hue, the same before its name. The conversation keeps the
   color of the text.
@@ -41,6 +70,12 @@ day ship in the first release after them. The newest day comes first.
 - **The line above the message box** that told what Claude does now. The button of the plan is next to "Context",
   under the message box.
 - **Send for one comment.** A comment leaves with its review.
+- **The card of the changes in the thread**, with its remarks on lines and the setting `block_lines`. A click on a line
+  of the diff in the panel puts it in the message.
+- **The conversation of a subagent in place of the thread**, with its button "Back to thread". The agent shows in
+  the panel.
+- **The terminal**, in the panel and in the drawer under the code, with its keys (Ctrl+` and the Terminal group) and
+  the settings `code.terminals`, `code.scrollback` and `code.shell`.
 
 ### Fixed
 

@@ -76,9 +76,7 @@ impl Memory {
             match &program {
                 Heavy::Thread { .. } | Heavy::App => ("claude.memory", settings.claude.memory),
                 Heavy::Language { .. } => ("code.language_memory", settings.code.language_memory),
-                Heavy::Terminal { .. } | Heavy::Test { .. } | Heavy::Debug { .. } => {
-                    ("code.program_memory", settings.code.program_memory)
-                }
+                Heavy::Test { .. } | Heavy::Debug { .. } => ("code.program_memory", settings.code.program_memory),
             }
         };
         self.groups.open(program, setting, limit)

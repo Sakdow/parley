@@ -17,6 +17,8 @@ use std::{
 const POLL_MS: u64 = 4;
 
 pub(crate) struct Call {
+    /// The id of its `tool_use`, once the call starts.
+    pub id: String,
     pub name: String,
     /// A hook or an answer can change it before the call runs.
     pub input: Value,
@@ -52,7 +54,9 @@ impl Call {
     /// `None` if the action is not a call.
     pub fn new(action: Action, cwd: &Path) -> Option<Self> {
         let full = |path: &str| cwd.join(path).to_string_lossy().into_owned();
-        let call = |name: &str, input: Value, effect: Effect| Some(Self { name: name.to_owned(), input, effect });
+        let call = |name: &str, input: Value, effect: Effect| {
+            Some(Self { id: String::new(), name: name.to_owned(), input, effect })
+        };
         match action {
             Action::Tool { name, input, output, fails, delay_ms } => {
                 call(&name, input, Effect::Fixed { output, fails, delay_ms })
@@ -133,7 +137,11 @@ impl Call {
                     return Ok(Output::error(format!("The server {server} is disabled")));
                 }
                 let mut servers = world.servers.lock().unwrap_or_else(PoisonError::into_inner);
-                match servers.iter_mut().find(|one| one.name == *server).map(|one| one.call(tool, &self.input)) {
+                match servers
+                    .iter_mut()
+                    .find(|one| one.name == *server)
+                    .map(|one| one.call(tool, &self.input, &self.id))
+                {
                     Some(Ok(content)) => Output { content, fails: false },
                     Some(Err(error)) => Output::error(error),
                     None => Output::error(format!("No such tool available: {}", self.name)),

@@ -122,7 +122,6 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | `secrets` | Finds the secrets and the personal data of a text, and hides them | nothing |
 | `editor` | Language servers, debugger, tests of a file, formatters | `protocol`, `group` |
 | `search` | Search of files by name and of lines by text | `protocol` |
-| `terminal` | Shells and their screens | `protocol`, `group` |
 | `trace` | Logs, spans, flight recorder, faults | `protocol` |
 | `engine` | Assembles the crates above. Also the `bridge` mode | all of the above |
 | `ui` | Design system: tokens, fonts, icons, components | GPUI |

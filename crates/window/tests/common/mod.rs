@@ -46,9 +46,10 @@ pub fn clipboard(stage: &mut Stage) -> String {
     stage.update(|cx| cx.read_from_clipboard()).and_then(|item| item.text()).unwrap_or_default()
 }
 
+/// The panel is on the screen and shows the code.
 pub fn shows_code(stage: &mut Stage) -> bool {
-    let mut tabs = (0..4usize).filter_map(|at| stage.find(("panel-tabs", at)));
-    tabs.any(|tab| tab.selected() == Some(true) && tab.label() == Some("Code"))
+    let mut subjects = (0..4usize).filter_map(|at| stage.find(("subject", at)));
+    subjects.any(|subject| subject.selected() == Some(true) && subject.label() == Some("Code"))
 }
 
 pub fn dispatch(stage: &mut Stage, action: impl Action) {

@@ -1,4 +1,5 @@
-//! A subagent has one line in the conversation. A click opens its own conversation, and a button goes back.
+//! The subagents of a turn share one line in the conversation. A click shows the team in the panel, and a click on
+//! an agent shows its task, its steps and what it found.
 
 use crate::common::*;
 use demo::Demo;
@@ -57,25 +58,29 @@ fn with_an_agent(running: bool) -> Stage {
 }
 
 #[test]
-fn the_line_of_a_subagent_opens_its_conversation_and_goes_back() {
+fn the_line_of_the_team_opens_the_team_then_one_agent_and_back() {
     let mut stage = with_an_agent(false);
-    assert!(is_there(&mut stage, "agent-call_agent"));
-    assert!(!is_there(&mut stage, "agent-back"));
-    stage.click("agent-call_agent");
-    stage.wait(ANSWER);
-    assert!(is_there(&mut stage, "agent-back"));
+    assert_eq!(label(&mut stage, ("team", 0usize)), "1 agent, Find the key, done");
     assert!(!is_there(&mut stage, "agent-call_agent"));
-    stage.click("agent-back");
-    stage.wait(ANSWER);
+    stage.click(("team", 0usize));
+    stage.wait(EFFECT);
+    assert_eq!(label(&mut stage, "agent-call_agent"), "Find the key, Done");
+    stage.click("agent-call_agent");
+    stage.wait(EFFECT);
+    assert!(is_there(&mut stage, "agent-task-whole"));
+    stage.click("lens-back");
+    stage.wait(EFFECT);
     assert!(is_there(&mut stage, "agent-call_agent"));
-    assert!(!is_there(&mut stage, "agent-back"));
+    assert!(!is_there(&mut stage, "agent-task-whole"));
 }
 
 #[test]
 fn a_long_task_folds_and_opens() {
     let mut stage = with_an_agent(false);
+    stage.click(("team", 0usize));
+    stage.wait(EFFECT);
     stage.click("agent-call_agent");
-    stage.wait(ANSWER);
+    stage.wait(EFFECT);
     assert_eq!(label(&mut stage, "agent-task-whole"), "Full task");
     stage.click("agent-task-whole");
     stage.wait(ANSWER);
@@ -85,10 +90,10 @@ fn a_long_task_folds_and_opens() {
 #[test]
 fn the_subagents_at_work_show_under_the_message() {
     let mut stage = with_an_agent(true);
-    assert_eq!(label(&mut stage, "agents"), "1 subagent working, open first");
+    assert_eq!(label(&mut stage, "agents"), "1 subagent working, show the team");
     stage.click("agents");
-    stage.wait(ANSWER);
-    assert!(is_there(&mut stage, "agent-back"));
+    stage.wait(EFFECT);
+    assert_eq!(label(&mut stage, "agent-call_agent"), "Find the key, Working");
 }
 
 #[test]

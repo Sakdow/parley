@@ -10,7 +10,6 @@ extern crate gpui_kit as gpui;
 
 mod assets;
 pub mod code;
-pub mod console;
 pub mod motion;
 mod parts;
 mod style;
@@ -52,14 +51,16 @@ impl Edition {
 /// All that a screen needs. The names of the design system win over those of the toolkit.
 pub mod prelude {
     pub use crate::{
-        Avatar, Band, Banner, Button, ChangeBlock, ChangeLetter, ChangedFile, CheckRow, CopyButton, Dot, Drawing,
-        Edition, Emblem, Empty, Field, FileChange, Framed, HuePicker, Icon, Layout, Look, Mark, Menu, Meter,
-        OutputBlock, Place, PlanList, PlanMark, QueuedMessage, RepoMark, Row, Segmented, Sign, StatusLine, StepCard,
-        Stepper, Switch, Tab, Tabs, Tag, Toast, Tokens, Tone, Type, Waves, Wordmark, card_rows, code_editor,
+        AgentRow, AgentState, AgentTitle, Avatar, Band, Banner, Button, ChangeLetter, CheckRow, Chip, ChipBand,
+        CopyButton, Dot, Drawing, Edition, Emblem, Empty, Field, FileChange, FileChip, Framed, HuePicker, Icon, Layout,
+        LensHead, LineState, Look, Mark, Menu, Meter, OutputBlock, Pager, Place, PlanList, PlanMark, PostBox, PostRow,
+        QueuedMessage, RepoMark, Row, Segmented, Sign, StatusLine, StepCard, Stepper, Switch, Tag, TeamRow, Toast,
+        Tokens, Tone, ToolLine, TurnFiles, Type, Waves, Wordmark, WorkHead, agent_text, card_rows, code_editor,
         command_line, crumb, detail_area, dev_badge, fact, fact_action, fact_group, fact_line, floating, floating_at,
-        form_part, icon, key_hint, label_line, line_counts, look_editor, look_panel, markdown, motion, page_body,
-        page_column, page_line, page_link, page_marks, page_section, page_title, prose, section_title, shown_lines,
-        size, sub_line, text_area, tip, top_line, two_lines,
+        form_part, icon, key_hint, label_line, lens_page, lens_page_with, lens_section, lens_section_with,
+        lens_sections, line_counts, look_editor, look_panel, markdown, motion, page_body, page_column, page_line,
+        page_link, page_marks, page_section, page_title, plain_rows, post_feed, prose, quote, section_title,
+        shown_lines, size, sub_line, text_area, tip, top_line, two_lines, with_menu,
     };
     pub use gpui_kit::prelude::FluentBuilder;
     // The toolkit has a `test` attribute too, and it hides the usual one.

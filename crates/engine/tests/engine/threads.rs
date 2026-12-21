@@ -183,6 +183,37 @@ fn a_subagent_keeps_its_text_under_its_call() {
 }
 
 #[test]
+fn a_post_of_a_subagent_is_its_own_and_claude_reads_it() {
+    let share = json!({ "text": "The logs are empty." });
+    let plays = Plays::new().agent("Read the logs", |agent| agent.mcp("app", "share", share.clone())).mcp(
+        "app",
+        "read_team",
+        json!({}),
+    );
+    let app = App::new(Scenario::new().turn(plays));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Look");
+    window.end(&thread, &turn);
+    let open = &window.replica.open[&thread];
+    let agent = open.steps_of(&turn).find_map(|step| match &step.body {
+        StepBody::Tool(tool) if tool.verb == ToolVerb::Agent => Some(tool.call.clone()),
+        _ => None,
+    });
+    let post = open.posts.values().find(|post| post.kind == PostKind::Fact).expect("the post of the subagent");
+    assert_eq!(post.from, Member::Agent(agent.expect("the call of the subagent")));
+    let read = open.steps_of(&turn).find_map(|step| match &step.body {
+        StepBody::Tool(tool) if tool.name == "mcp__app__read_team" => {
+            tool.output.as_ref().map(|output| output.head.clone())
+        }
+        _ => None,
+    });
+    let read = read.expect("the reply of read_team");
+    assert!(read.contains("fact from Read the logs: The logs are empty."), "{read}");
+}
+
+#[test]
 fn a_new_window_gets_the_thread_that_changed_last() {
     let app = App::new(Scenario::new());
     let mut window = app.window();

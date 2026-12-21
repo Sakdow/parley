@@ -1,7 +1,7 @@
 //! The actions that open something. A view dispatches one, and the shell of its window does it.
 
 use gpui_kit::{Action, App, ClickEvent, Window, actions};
-use protocol::{DecisionId, FaultId, PullId, RepoId, ThreadId, WorkspaceId};
+use protocol::{DecisionId, FaultId, PostId, PullId, RepoId, ThreadId, WorkspaceId};
 
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = go, no_json)]
@@ -10,9 +10,6 @@ pub struct Go(pub Target);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
     Thread(ThreadId),
-    /// A thread that the user starts from the new thread page. It opens without the panel: the user opens it when
-    /// needed.
-    Started(ThreadId),
     Reviews,
     /// The review of a pull request: its conversation on the left, the diff on the right.
     Review(PullId),
@@ -23,15 +20,17 @@ pub enum Target {
     Faults(Option<FaultId>),
     /// What the app needs on this computer.
     Setup,
-    /// In the right panel of the thread.
+    /// In the panel of the thread.
     File {
         repo: RepoId,
         path: String,
         line: Option<u32>,
     },
+    /// The diff of the thread. With `turn`, only what its last turn that changed files did.
     Changes {
         repo: RepoId,
         path: Option<String>,
+        turn: bool,
     },
     Folder {
         repo: RepoId,
@@ -42,6 +41,12 @@ pub enum Target {
         path: Option<String>,
         line: Option<u32>,
     },
+    /// The subagents of the thread, in the panel.
+    Team,
+    /// One subagent of the thread, by the call that starts it.
+    Agent(String),
+    /// The box of the team, to answer a question of an agent.
+    Answer(PostId),
     /// Shows another workspace in this window. `None` opens the page that makes a new one.
     Workspace(Option<WorkspaceId>),
 }

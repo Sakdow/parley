@@ -24,6 +24,8 @@ pub enum Fact {
     Tool {
         thread: ThreadId,
         call: RequestId,
+        /// The id of the tool call in the conversation, when Claude Code gives it.
+        caller: Option<String>,
         tool: AppTool,
     },
     WorktreeReady {

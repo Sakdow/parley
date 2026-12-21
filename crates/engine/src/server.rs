@@ -139,10 +139,6 @@ fn take(engine: &Shared, client: ClientId, frame: ToEngine) {
 }
 
 fn run(engine: &Shared, client: ClientId, id: CommandId, command: Command) {
-    // A terminal needs its keys in their order, so this thread handles them.
-    if let Some(result) = engine.terminals.command(engine, &command) {
-        return engine.hub.send(client, &FromEngine::Ack { id, result });
-    }
     if services::takes(&command) {
         let engine = engine.clone();
         engine.tasks.clone().spawn(async move {

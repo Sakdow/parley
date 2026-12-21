@@ -60,7 +60,7 @@ pub enum Piece {
         settled: usize,
         items: usize,
     },
-    /// The files and the blocks of the last turn that changed files.
+    /// The files of the last turn that changed files, on one line. Their diff is in the panel.
     Changes {
         turn: u32,
     },
@@ -82,23 +82,19 @@ pub enum Piece {
         turn: u32,
         step: u32,
     },
-    /// The task of a subagent, above its conversation. `step` is its call in the main conversation.
-    AgentHead {
+    /// The subagents that Claude starts in a turn, on one line. The panel shows them.
+    Team {
         turn: u32,
-        step: u32,
-    },
-    /// What a subagent gives back to the main conversation.
-    AgentEnd {
-        turn: u32,
-        step: u32,
-        done: bool,
     },
 }
 
 impl Piece {
     /// A line of the work of Claude. Two of them follow each other without the space of a paragraph.
     pub fn is_line(&self) -> bool {
-        matches!(self, Self::Tool { .. } | Self::Think { .. } | Self::Work { .. } | Self::Point { .. })
+        matches!(
+            self,
+            Self::Tool { .. } | Self::Think { .. } | Self::Work { .. } | Self::Point { .. } | Self::Team { .. }
+        )
     }
 }
 
@@ -122,7 +118,7 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
     let mut pieces = Vec::with_capacity(open.turns.len() * 4);
     let mut deliveries: Vec<&Delivery> = open.deliveries.values().collect();
     deliveries.sort_by_key(|delivery| std::cmp::Reverse(delivery.at));
-    let card = changes_turn(open);
+    let card = open.changes_turn().map(|turn| turn.index);
     if thread.branched_from.is_some() && !open.more {
         pieces.push(Piece::Branched);
     }
@@ -144,8 +140,6 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
                 });
                 continue;
             }
-            // The card of the changes shows the blocks that the user took out.
-            Origin::Restored { block: Some(_), .. } => continue,
             origin if !origin.calls_claude() => {
                 pieces.push(Piece::Event { turn: index });
                 continue;
@@ -153,7 +147,9 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
             Origin::Background => pieces.push(Piece::Event { turn: index }),
             _ => pieces.push(Piece::You { turn: index, queued: turn.state == TurnState::Queued }),
         }
-        if show.group_tools {
+        // In the normal mode, a finished turn folds its work behind one line, grouped or not while it ran.
+        let folds = show.detail == Detail::Normal && !turn.state.is_open();
+        if show.group_tools || folds {
             steps(&mut pieces, turn, open, show.detail);
         } else {
             each_step(&mut pieces, turn, open, show.detail);
@@ -177,12 +173,6 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
         delivered(&mut pieces, delivery, around);
     }
     pieces
-}
-
-/// The last finished turn that changed files, if it has a checkpoint. The older ones keep a line in their report.
-pub fn changes_turn(open: &OpenThread) -> Option<u32> {
-    let mut ended = open.turns.iter().rev().filter(|(_, turn)| turn.origin.calls_claude() && !turn.state.is_open());
-    ended.find(|(_, turn)| !turn.changed.is_empty()).filter(|(_, turn)| turn.checkpoint.is_some()).map(|(at, _)| *at)
 }
 
 fn delivered(pieces: &mut Vec<Piece>, delivery: &Delivery, around: &Around) {
@@ -225,8 +215,10 @@ fn steps(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail
                 pieces.push(Piece::Think { turn: at.0, step: at.1 });
             }
             StepBody::Tool(tool) if tool.verb == ToolVerb::Agent => {
-                close(&mut work, pieces, false);
-                pieces.push(Piece::Tool { turn: at.0, step: at.1 });
+                if let Some(line) = agent_line(pieces, at, detail) {
+                    close(&mut work, pieces, false);
+                    pieces.push(line);
+                }
             }
             StepBody::Tool(tool) if tool.name == PLAN_DONE => {
                 close(&mut work, pieces, false);
@@ -257,29 +249,13 @@ fn each_step(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: De
     }
 }
 
-/// The conversation of one subagent: its task, its steps from all the turns, then what it gives back.
-pub fn agent(open: &OpenThread, call: &str, detail: Detail) -> Vec<Piece> {
-    let found = open.turns.values().find_map(|turn| {
-        let head = open.steps_of(&turn.id).find(|step| matches!(&step.body, StepBody::Tool(tool) if tool.call == call));
-        head.map(|head| (turn.index, head))
-    });
-    let Some((turn, head)) = found else { return Vec::new() };
-    let running = matches!(&head.body, StepBody::Tool(tool) if tool.state == ToolState::Running);
-    let mut pieces = vec![Piece::AgentHead { turn, step: head.index }];
-    let mut last = None;
-    for turn in open.turns.values() {
-        let steps = open.steps_of(&turn.id).filter(|step| step.parent() == Some(call));
-        if let Some(found) = lines(&mut pieces, turn.index, steps, detail) {
-            last = Some((turn.index, found));
-        }
+/// In the normal mode, the subagents of a turn share one line. In the other modes, each one has its line.
+fn agent_line(pieces: &[Piece], (turn, step): (u32, u32), detail: Detail) -> Option<Piece> {
+    match detail {
+        Detail::Normal if pieces.iter().rev().any(|piece| *piece == Piece::Team { turn }) => None,
+        Detail::Normal => Some(Piece::Team { turn }),
+        Detail::Detailed | Detail::Full => Some(Piece::Tool { turn, step }),
     }
-    match last {
-        Some((at, last)) if running => working(&mut pieces, at, Some(last)),
-        None if running => working(&mut pieces, turn, Some((head.index + 1, false))),
-        _ => {}
-    }
-    pieces.push(Piece::AgentEnd { turn, step: head.index, done: !running });
-    pieces
 }
 
 /// One piece for each step. Gives the index after the last step, and whether its tool still runs.
@@ -300,6 +276,12 @@ fn lines<'a>(
             StepBody::Think { .. } => continue,
             StepBody::Tool(tool) if tool.name == PLAN_DONE => Piece::Plan { turn, step: step.index, state: tool.state },
             StepBody::Tool(tool) if is_point(tool) => Piece::Point { turn, step: step.index },
+            StepBody::Tool(tool) if tool.verb == ToolVerb::Agent => {
+                match agent_line(pieces, (turn, step.index), detail) {
+                    Some(line) => line,
+                    None => continue,
+                }
+            }
             StepBody::Tool(_) => Piece::Tool { turn, step: step.index },
         });
     }
@@ -426,17 +408,6 @@ mod tests {
         ]
     }
 
-    fn opened(state: TurnState, steps: Vec<StepBody>, call: &str) -> Vec<Piece> {
-        let thread = thread("a");
-        let turn = Turn { state, ..turn("t", &thread, 0) };
-        let mut page = page(thread.clone());
-        page.steps = steps.into_iter().enumerate().map(|(index, body)| step(&turn, index as u32, body)).collect();
-        page.turns = vec![turn];
-        let mut replica = Replica::default();
-        replica.load_thread(page);
-        agent(&replica.open[&thread.id], call, Detail::Normal)
-    }
-
     fn pieces(state: TurnState, steps: Vec<StepBody>, detail: Detail) -> Vec<Piece> {
         shown(state, steps, Show { detail, group_tools: true })
     }
@@ -515,12 +486,18 @@ mod tests {
     fn without_groups_each_text_and_each_tool_has_its_line() {
         let mut steps = turn_of_work();
         steps.insert(1, StepBody::Think { text: "Where?".into(), parent: None });
-        let show = Show { detail: Detail::Normal, group_tools: false };
+        let show = Show { detail: Detail::Detailed, group_tools: false };
         let one = |step| Piece::Say { turn: 0, step };
         let tool = |step| Piece::Tool { turn: 0, step };
         assert_eq!(
             shown(TurnState::Done, steps.clone(), show),
             [Piece::You { turn: 0, queued: false }, one(0), tool(2), one(3), tool(4), one(5)]
+        );
+        let normal = Show { detail: Detail::Normal, ..show };
+        assert_eq!(
+            shown(TurnState::Done, steps.clone(), normal)[1..],
+            [Piece::Work { turn: 0, from: 0, until: 4, running: false }, one(5)],
+            "a finished turn folds in the normal mode"
         );
         let running = shown(TurnState::Running, steps, Show { detail: Detail::Full, ..show });
         assert_eq!(running[2], Piece::Think { turn: 0, step: 1 });
@@ -554,7 +531,7 @@ mod tests {
 
     #[test]
     fn the_main_conversation_hides_the_steps_of_a_subagent() {
-        let show = Show { detail: Detail::Normal, group_tools: false };
+        let show = Show { detail: Detail::Detailed, group_tools: false };
         assert_eq!(
             shown(TurnState::Done, with_an_agent(false), show),
             [Piece::You { turn: 0, queued: false }, Piece::Say { turn: 0, step: 0 }, Piece::Tool { turn: 0, step: 1 }]
@@ -562,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn a_subagent_keeps_its_line_when_the_tools_fold() {
+    fn a_subagent_has_the_line_of_the_team_when_the_tools_fold() {
         let mut steps = vec![tool(ToolVerb::Read, "a.rs")];
         steps.extend(with_an_agent(false));
         steps.push(say("Done."));
@@ -571,38 +548,25 @@ mod tests {
             [
                 Piece::You { turn: 0, queued: false },
                 Piece::Work { turn: 0, from: 0, until: 1, running: false },
-                Piece::Tool { turn: 0, step: 2 },
+                Piece::Team { turn: 0 },
                 Piece::Say { turn: 0, step: 6 },
             ]
         );
     }
 
     #[test]
-    fn a_subagent_shows_its_task_its_steps_and_what_it_gives_back() {
+    fn the_subagents_of_a_turn_share_one_line_while_it_runs() {
+        let steps = vec![
+            say("I ask two subagents."),
+            running(tool(ToolVerb::Agent, "c1")),
+            running(tool(ToolVerb::Agent, "c2")),
+            under("c1", tool(ToolVerb::Read, "a.rs")),
+        ];
+        let show = Show { detail: Detail::Normal, group_tools: false };
         assert_eq!(
-            opened(TurnState::Done, with_an_agent(false), "c1"),
-            [
-                Piece::AgentHead { turn: 0, step: 1 },
-                Piece::Say { turn: 0, step: 2 },
-                Piece::Tool { turn: 0, step: 3 },
-                Piece::Say { turn: 0, step: 4 },
-                Piece::AgentEnd { turn: 0, step: 1, done: true },
-            ]
+            shown(TurnState::Running, steps, show),
+            [Piece::You { turn: 0, queued: false }, Piece::Say { turn: 0, step: 0 }, Piece::Team { turn: 0 }]
         );
-    }
-
-    #[test]
-    fn a_running_subagent_ends_with_the_working_line() {
-        let pieces = opened(TurnState::Running, with_an_agent(true), "c1");
-        assert_eq!(pieces[pieces.len() - 2], Piece::Work { turn: 0, from: 5, until: 5, running: true });
-        assert_eq!(pieces.last(), Some(&Piece::AgentEnd { turn: 0, step: 1, done: false }));
-        let started = opened(TurnState::Running, with_an_agent(true)[..2].to_vec(), "c1");
-        assert_eq!(started[1], Piece::Work { turn: 0, from: 2, until: 2, running: true });
-    }
-
-    #[test]
-    fn an_unknown_subagent_shows_nothing() {
-        assert!(opened(TurnState::Done, with_an_agent(false), "c9").is_empty());
     }
 
     #[test]
@@ -629,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn the_last_turn_that_changed_files_has_the_card_and_a_taken_block_shows_only_there() {
+    fn the_last_turn_that_changed_files_has_its_files_and_a_reverted_block_is_a_note() {
         let thread = thread("a");
         let stat = FileStat { repo: "repo".into(), path: "a.rs".into(), added: 3, removed: 1 };
         let changed = |id: &str, index: u32| Turn {
@@ -648,7 +612,7 @@ mod tests {
         let mut replica = Replica::default();
         replica.load_thread(page);
         let open = &replica.open[&thread.id];
-        assert_eq!(changes_turn(open), Some(1));
+        assert_eq!(open.changes_turn().map(|turn| turn.index), Some(1));
         assert_eq!(
             build(&thread, open, Show { detail: Detail::Normal, group_tools: true }, &Around::default()),
             [
@@ -656,6 +620,7 @@ mod tests {
                 Piece::Report { turn: 0, settled: 0, items: 0 },
                 Piece::You { turn: 1, queued: false },
                 Piece::Changes { turn: 1 },
+                Piece::Event { turn: 2 },
                 Piece::Event { turn: 3 },
             ]
         );

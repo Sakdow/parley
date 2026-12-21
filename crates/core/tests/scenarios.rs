@@ -59,12 +59,28 @@ impl Play {
 
     /// Calls an MCP tool and gives the answer that Claude reads.
     fn tool(&mut self, thread: &str, name: &str, input: Value) -> Option<ToolReply> {
+        self.tool_from(thread, None, name, input)
+    }
+
+    /// Calls an MCP tool from the tool call `caller` of the conversation.
+    fn tool_from(&mut self, thread: &str, caller: Option<&str>, name: &str, input: Value) -> Option<ToolReply> {
         let tool = AppTool::parse(name, input).expect("the input follows the schema");
-        let outcome = self.fact(Fact::Tool { thread: thread.into(), call: "call".into(), tool });
+        let caller = caller.map(str::to_string);
+        let outcome = self.fact(Fact::Tool { thread: thread.into(), call: "call".into(), caller, tool });
         outcome.effects.into_iter().find_map(|e| match e {
             Effect::AnswerTool { reply, .. } => Some(reply),
             _ => None,
         })
+    }
+
+    /// A subagent, or the main conversation when `agent` is `None`, calls a team tool. Gives the text it reads.
+    fn team(&mut self, thread: &str, agent: Option<&str>, name: &str, input: Value) -> String {
+        let caller = format!("{}-{name}-{}", agent.unwrap_or("main"), self.effects.len());
+        self.agent(thread, tool_start(&caller, agent));
+        match self.tool_from(thread, Some(&caller), name, input) {
+            Some(ToolReply::Text(text) | ToolReply::Error(text)) => text,
+            other => panic!("a team tool answers with a text, not {other:?}"),
+        }
     }
 
     fn open_thread(&mut self, id: &str) {
@@ -1706,4 +1722,57 @@ fn claude_cannot_rewrite_a_point_of_the_user_or_block_without_proof() {
     let block = json!({ "point": guess.as_str(), "text": "It breaks.", "kind": "blocking", "reason": "Worse." });
     let reply = play.tool(&thread, "update_point", block);
     assert!(matches!(reply, Some(ToolReply::Error(text)) if text.contains("does not block")));
+}
+
+#[test]
+fn the_agents_of_a_thread_post_to_each_other_and_each_reply_gives_the_new_posts() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "Find why big files are slow", SendWhen::Now);
+    for (call, name) in [("bench", "Bench big files"), ("fix", "Fix the reader")] {
+        let input = json!({});
+        let target = name.to_string();
+        let start = AgentFact::ToolStart {
+            call: call.into(),
+            name: "Agent".into(),
+            verb: ToolVerb::Agent,
+            target,
+            input,
+            parent: None,
+        };
+        play.agent("a", start);
+    }
+
+    let shared = play.team("a", Some("bench"), "share", json!({ "text": "The reader loads the whole file." }));
+    assert_eq!(shared, "Posted.\n\nNo new posts.");
+    play.team("a", Some("bench"), "report", json!({ "text": "Benching 40 MB" }));
+    let read = play.team("a", Some("fix"), "read_team", json!({}));
+    assert!(read.contains("fact from Bench big files: The reader loads the whole file."), "{read}");
+    assert!(!read.contains("Benching"), "a report is for the user only");
+    assert_eq!(play.team("a", Some("fix"), "read_team", json!({})), "No new posts.");
+
+    let asked = play.team("a", Some("fix"), "ask", json!({ "text": "Stream or map the file?" }));
+    let question =
+        play.state.posts.values().find(|post| post.kind == PostKind::Question).expect("the question").clone();
+    assert!(!asked.contains("post_"), "an agent copies the ids that it reads into its posts: {asked}");
+    assert_eq!(question.to, Some(Member::You), "a question goes to the user unless it names someone");
+    let posts: Vec<&Post> = play.state.posts.values().collect();
+    assert!(question.asks_you(&posts));
+    let main = play.team("a", None, "read_team", json!({}));
+    assert!(main.contains("fact from Bench big files") && !main.contains("Stream or map"), "{main}");
+
+    let answer = json!({ "question": question.id.as_str(), "text": "Stream it." });
+    play.team("a", None, "answer", answer);
+    let read = play.team("a", Some("fix"), "read_team", json!({}));
+    assert!(read.contains("answer from claude to \"Stream or map the file?\": Stream it."), "{read}");
+    let posts: Vec<&Post> = play.state.posts.values().collect();
+    assert!(!question.asks_you(&posts), "the question has its answer");
+
+    play.team("a", Some("fix"), "ask", json!({ "text": "Which test fails?", "to": "claude" }));
+    let main = play.team("a", None, "read_team", json!({}));
+    let to_claude = play.state.posts.values().find(|post| post.text == "Which test fails?").expect("the question");
+    assert!(main.contains(&format!("question {} from Fix the reader: Which test fails?", to_claude.id)), "{main}");
+
+    let lost = play.team("a", Some("fix"), "share", json!({ "text": "Done.", "to": "Nobody" }));
+    assert!(lost.contains("no agent named Nobody"), "{lost}");
 }

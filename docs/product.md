@@ -3,8 +3,9 @@
 The app replaces an editor for a software engineer who works with Claude Code all day. Claude writes code faster than a
 person can read it. The slow step is now the decision: what to ask, what to believe, what to accept.
 
-The conversation is in the center. The right panel shows what the conversation is about: the files of a repository or a
-pull request. The user can fold the conversation to a thin column, and the panel then takes the whole width.
+The conversation is in the center. The panel beside it shows one thing that the conversation is about: the files of a
+repository or a pull request. It stays hidden until the user opens a subject. The user can fold the
+conversation to a thin column, and the panel then takes the whole width.
 
 ## Principles
 
@@ -22,7 +23,7 @@ pull request. The user can fold the conversation to a thin column, and the panel
 
 A workspace is a named set of repositories. One window shows one workspace, and the user can open many windows. All the
 windows share one engine, so a thread continues when one of its windows closes. When the user closes the last window,
-the work stops: Claude, the language servers and the terminals.
+the work stops: Claude and the language servers.
 
 Each workspace has three signs, so the user knows a window at a glance: a hue, a drawing and an emblem. They come from
 the name of the workspace. The band at the top of the sidebar shows the three signs and opens the list of workspaces.
@@ -39,14 +40,14 @@ files. The user then saves them, leaves them or stays.
 
 ## A thread and its subjects
 
-| Subject | Tab | What the user does | What Claude can do |
+| Subject | Chip | What the user does | What Claude can do |
 |---|---|---|---|
 | A repository | Code | Reads, writes, reviews, delivers | Changes the code, in the mode Auto or Plan |
 | A pull request | `PR #n` | Reads the diff and the map, corrects and sends the messages | Writes drafts only |
 
 A new thread starts with all the repositories of its workspace, and Claude works in the first one. The page of a new
 thread proposes no repository and no pull request: a thread stays in its workspace. A thread gets a pull request later,
-from the panel.
+with the button + beside its subjects.
 
 ## Parts of the window
 
@@ -55,10 +56,11 @@ from the panel.
 | Limits | Use of the 5-hour limit and of the week limit | Always visible. Orange from 75 % |
 | Reviews | The pull requests that wait, and the pull requests of the user | A page of its own, not a filter of the threads |
 | Threads | Three groups: for you, Claude works, recent | A thread goes up when it waits for a decision. It goes up too when the checks of the pull request that it delivered fail. Its second line then says "PR #n, CI failing". When the window is too narrow for the list, the thread and the panel, the list goes. Its button opens it above the page |
-| Thread | Messages, the texts of Claude, and each tool on its line | Three levels of detail. The tools can group in one line |
+| Thread | Your messages on the right, the texts of Claude, and each tool on its line | Three levels of detail. A tool line says what Claude did, on which file, and how it ended. In the normal detail, a finished turn folds its work behind "Worked for" and its time. While Claude works, the tools can group in one line |
+| Team | The subagents that Claude starts in a turn, on one line: their count, what they do, their faces | A click shows the team in the panel, the newest turn first: each agent with its name, its kind, what it says now, its state, its steps and its time. A click on an agent shows its task, its texts and its tools, then what it found. A tool on a file opens the file. In the detailed modes, each subagent has its own line in the thread. While subagents work, their count shows under the message box and opens the team. Under the agents, the posts of the team, with All, Questions, Facts and Tasks. A question of an agent to you waits above the message box while the agent works, and "Reply" answers it in the box at the bottom of the team. The same box posts to all, or to one agent with `@` and its name or the first word of its name |
 | Decision banner | The next question, above the message box | One at a time. Enter accepts. Escape does nothing in a thread: it only closes a menu or a window |
 | Plan card | The plan that Claude proposes, in the thread | Its buttons are under it. Enter runs it in Auto. A text in the message box corrects it |
-| Changes card | The files that the last turn changed, their blocks, and the blocks that the user took out | Each block goes out of its file and comes back. A click on a line adds a remark, and the remarks leave in one message. Claude hears of the blocks that went out at the next message. A block that went out before a restart of the app does not come back |
+| Turn files | The files that the last turn changed, on one line under its last text, the largest first | A file or "Review" shows the diff of the turn in the panel, scope "This turn". There, each block has "Revert block" and the header has "Revert all". A click on a line puts it in the message. A reverted block leaves a note in the thread, and the last note on a block puts it back. Claude hears of the blocks that went out at the next message. A block that went out before a restart of the app does not come back. A file that the thread shows comes alone, without the list of files, and "Show files" brings it back. The arrows in the header, F7 and Shift+F7 go to the next and the previous changed file |
 | Message menu | Change a message and send it again, go back to it, put the files back alone, or continue from it in a new thread | On the button ⋯ of a message, or on a right click. The letters E, R and N choose. It waits while Claude works. Claude forgets what follows the point, and those turns leave the thread. A switch puts the files back too. Escape closes the text area only while its text did not change |
 | Thread from a message | A new thread that continues the conversation of another one until a message | Its first line names the old thread and opens it. The old thread does not change. In the lists and the title bar, its title starts with "Follow-up:" |
 | Draft | The text of the message box that the user did not send | The thread keeps it, also after a restart and in another window. In the list, a thread that is not open shows "Draft:" and its first line. The message takes it when it leaves. Up in an empty box gives back the last message of the user |
@@ -70,10 +72,11 @@ from the panel.
 | End notification | The thread is over, with the files to read and what Claude did not do | Only when no window of the app is in front of the user. A click opens the thread |
 | Context line | Skills, rules, MCP servers, the plan of the turn and how full the context is | Always visible. Orange from 80 %. While a turn runs, "done / all" opens the plan above the message box |
 | Tray | What Claude knows, why, and its weight | Opens above the message box |
-| Right panel | One tab for each subject | Claude can open it at the right place. It takes the whole width when the thread folds. A thread that the user starts opens without it |
+| Subjects | A chip for each subject of the thread, beside its title in the top bar, then the button +. "Team" joins them once Claude starts a subagent | A click shows the subject in the panel. A second click on the subject on the screen hides the panel |
+| Panel | One subject at a time, beside the thread | Hidden when a thread opens. A review opens with its pull request. A subject, a link in the thread or Claude opens it at the right place. Its header has Back and Forward, the name of the subject, its actions, Full width and Close. Back goes through the code first, then through the subjects. Escape hides it when it has the keyboard. Each thread keeps its own panel. Full width folds the thread to a rail, and a click on the rail brings the thread back |
 | New version | A message once, then a mark in the top bar until a restart | The engine looks 15 s after its start, then every few hours. "Check now" in Settings > About looks at once. The engine installs a release beside the current one. Restart opens it at once. It asks first if a text is not saved, and the old engine ends its work before the new one starts |
 | Changes of the thread | Above the tree of the code, the files that the thread changed | A switch shows what is not committed, or all that changed since the thread started. The mark of Claude is on the files that a turn changed. The other files are changes of the user |
-| Drawer | Problems, references, terminal, debugger | Closed by default, under the code |
+| Drawer | Problems, references, debugger | Closed by default, under the code |
 | Faults | The errors of the app, and the correction that Claude proposes | Only for a user who links the source |
 | Setup | What the app needs on the computer, and what does not work without it | At each start, the app looks again. If something is missing, a notification names it and opens the page "Setup". Claude Code, Git and a workspace are required. The other needs can wait, and then the app does not ask for them at start. The page follows the first workspace. The list of threads shows it while something is not ready. The settings and the palette open it too |
 
@@ -140,7 +143,7 @@ The panel of a review has five views: Info, Files, Comments, Map and Review. It 
 |---|---|
 | Info | The state, the branch, the size, each reviewer and their last verdict, the checks of the head commit, the labels and the description. The assignees and the milestone show only when they exist. One line counts the comments that wait for an answer and the drafts to read, with a button to the comments |
 | Files | The files in the tree of their folders, the folders first. A folder that holds only one folder shares its line. A click on a folder closes it. Each file shows its change letter, its comments, and a check when the user read it |
-| Comments | The general comments, then the comments on a line in the order of the files. A filter keeps all of them, the drafts, the comments of the user, or the comments of the other people. The tab shows an orange dot when a comment waits for the user |
+| Comments | The general comments, then the comments on a line in the order of the files. A filter keeps all of them, the drafts, the comments of the user, or the comments of the other people. Its name in the views shows an orange dot when a comment waits for the user |
 | Map | The map |
 | Review | The review as it leaves: the verdict, with the one that Claude proposes and why, the general message, and each comment of the round with a box. A click leaves a comment out of the review or puts it back. A comment whose line left the pull request stays out |
 
@@ -180,7 +183,7 @@ The user can mark an error as fixed. If a newer version of the app still has it,
 | A frame | 6.9 ms, for 144 Hz |
 | The app opens on the last thread | 500 ms |
 | A typed letter shows | 16 ms, in a file of 5,000 lines |
-| Change of thread or of tab | 50 ms, for a thread of 10,000 steps |
+| Change of thread or of subject | 50 ms, for a thread of 10,000 steps |
 | Stop of a turn | 100 ms |
 | Map of a pull request | 2 s, for 300 files |
 | Memory of the engine | 150 MB, with 10 threads |
@@ -190,8 +193,8 @@ The user can mark an error as fixed. If a newer version of the app still has it,
 
 ## Not in the app
 
-- A selector of views at the top of the window. The tabs of the thread do this work.
-- A status bar. It repeats the tabs.
+- A selector of views at the top of the window. The subjects of the thread do this work.
+- A status bar. It repeats the subjects.
 - A review that starts at each push. It uses the limits of the user without an agreement.
 - A list of remarks for the map. A remark on the architecture is a review message.
 - Other agents than Claude Code, extensions of other editors, and work of many people in real time.

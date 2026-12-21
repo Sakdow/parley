@@ -194,7 +194,6 @@ fn value(folder: &Path, name: &str) -> Option<u64> {
 fn label(program: &Heavy) -> String {
     let words = match program {
         Heavy::Thread { thread } => format!("claude-{thread}"),
-        Heavy::Terminal { terminal } => format!("terminal-{terminal}"),
         Heavy::Language { language, .. } => format!("language-{language}"),
         Heavy::Test { .. } => "test".into(),
         Heavy::Debug { .. } => "debug".into(),

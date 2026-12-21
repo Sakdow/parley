@@ -20,7 +20,7 @@ pub struct Need {
 
 /// `None` if Claude Code works, or if the engine still looks for it.
 pub fn need(claude: &ClaudeHealth) -> Option<Need> {
-    let ClaudeHealth { path, version, wanted, ok } = claude;
+    let ClaudeHealth { path, version, wanted, ok, .. } = claude;
     if *ok || !claude.is_checked() {
         return None;
     }
@@ -128,6 +128,7 @@ mod tests {
             version: Some("2.0.9".into()),
             wanted: "2.1".into(),
             ok: false,
+            models: Vec::new(),
         };
         let old = need(&known).unwrap();
         assert_eq!((old.title.as_str(), old.command), ("Claude Code 2.0.9 is too old", UPDATE));

@@ -18,8 +18,6 @@ pub struct Settings {
     pub group_tools: bool,
     /// The lines of a tool output before it opens with a click. The chat is the only part that scrolls.
     pub output_lines: u32,
-    /// The lines of a block of changes in the chat before it opens with a click.
-    pub block_lines: u32,
     /// The keys of an action, by the name of the action. An empty text leaves the action without keys.
     pub shortcuts: BTreeMap<String, String>,
     pub notify: Notify,
@@ -37,8 +35,8 @@ pub struct Settings {
     /// Folders where the engine looks for repositories.
     pub roots: Vec<PathBuf>,
     pub trace: bool,
-    /// Seconds that the engine waits after the user closes the last window. Then it stops with the `claude` processes,
-    /// the language servers and the terminals. A window that crashes stops nothing.
+    /// Seconds that the engine waits after the user closes the last window. Then it stops with the `claude` processes
+    /// and the language servers. A window that crashes stops nothing.
     pub stop_secs: u32,
     pub maintainer: Option<Maintainer>,
     /// The editor formats a file before it saves it.
@@ -58,7 +56,6 @@ impl Default for Settings {
             detail: Detail::Normal,
             group_tools: false,
             output_lines: 12,
-            block_lines: 12,
             shortcuts: BTreeMap::new(),
             notify: Notify::default(),
             alerts: Alerts::default(),
@@ -101,8 +98,6 @@ impl Settings {
         within(&mut self.delivery.check_limit_mins, 1, 24 * 60);
         within(&mut self.delivery.title_chars, 20, 200);
         within(&mut self.code.test_limit_mins, 1, 24 * 60);
-        within(&mut self.code.terminals, 1, 100);
-        within(&mut self.code.scrollback, 100, 200_000);
         within(&mut self.rules.check_hours, 1, 24 * 30);
         within(&mut self.rules.questions, 0, 50);
         within(&mut self.rules.tree_secs, 1, 3600);
@@ -306,13 +301,7 @@ pub struct CodeSettings {
     /// path.
     pub formatters: BTreeMap<String, String>,
     pub test_limit_mins: u32,
-    /// How many terminals can be open at the same time.
-    pub terminals: u32,
-    /// The lines that a terminal keeps.
-    pub scrollback: u32,
-    /// The shell of the terminals. `None` takes the one of the user.
-    pub shell: Option<PathBuf>,
-    /// The memory of each terminal, of each test and of each program in the debugger.
+    /// The memory of each test and of each program in the debugger.
     pub program_memory: MemoryLimit,
     /// The memory of each language server.
     pub language_memory: MemoryLimit,
@@ -324,9 +313,6 @@ impl Default for CodeSettings {
             programs: BTreeMap::new(),
             formatters: BTreeMap::new(),
             test_limit_mins: 10,
-            terminals: 24,
-            scrollback: 5_000,
-            shell: None,
             program_memory: MemoryLimit::Percent(50),
             language_memory: MemoryLimit::Percent(30),
         }

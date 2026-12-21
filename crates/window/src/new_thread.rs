@@ -54,7 +54,7 @@ impl NewThreadPage {
             attachments: attachments.clone(),
             when: SendWhen::Now,
         }));
-        window.dispatch_action(Box::new(go::Go(Target::Started(thread))), cx);
+        window.dispatch_action(Box::new(go::Go(Target::Thread(thread))), cx);
     }
 }
 

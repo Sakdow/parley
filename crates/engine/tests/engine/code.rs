@@ -1,4 +1,4 @@
-//! The Code tab: the files that the user writes while Claude works, the search, the tests and the terminal.
+//! The Code tab: the files that the user writes while Claude works, the search and the tests.
 
 use crate::app::{App, Window, until};
 use fake_claude::Scenario;
@@ -234,45 +234,6 @@ fn the_search_finds_names_and_lines() {
     let mut places: Vec<(&str, u32)> = places.iter().map(|place| (place.path.as_str(), place.line)).collect();
     places.sort();
     assert_eq!(places, [("src/basket.ts", 1), ("src/other.ts", 1)]);
-}
-
-#[test]
-fn a_terminal_runs_a_command_and_a_second_window_reads_it() {
-    let mut desk = Desk::new(&[("a.txt", TEXT)]);
-    let terminal = TerminalId::new();
-    let open = Command::OpenTerminal { terminal: terminal.clone(), repo: desk.repo.clone(), cols: 80, rows: 10 };
-    desk.window.command(open).unwrap();
-    let bytes = b"echo $((40 + 2))-$(ls)\r".to_vec();
-    desk.window.command(Command::TypeTerminal { terminal: terminal.clone(), bytes }).unwrap();
-    let shows = |frame: &TerminalFrame| {
-        frame
-            .lines
-            .iter()
-            .any(|(_, runs)| runs.iter().map(|run| run.text.as_str()).collect::<String>().contains("42-a.txt"))
-    };
-    desk.window.until("the result", |window| {
-        let is = |live: &Live| matches!(live, Live::Terminal { terminal: t, frame } if *t == terminal && shows(frame));
-        window.live.iter().any(is).then_some(())
-    });
-    let mut second = desk.app.window();
-    let Reply::Terminal(frame) = second.ask(Query::Terminal { terminal: terminal.clone() }).unwrap() else { panic!() };
-    assert!(shows(&frame), "{frame:?}");
-    let Reply::Terminals(open) = second.ask(Query::Terminals).unwrap() else { panic!() };
-    let [one] = &open[..] else { panic!("{open:?}") };
-    assert_eq!((&one.terminal, &one.repo, one.cols, one.rows), (&terminal, &desk.repo, 80, 10));
-    assert!(!one.ended);
-    desk.window.command(Command::TypeTerminal { terminal: terminal.clone(), bytes: b"exit 3\r".to_vec() }).unwrap();
-    let code = desk.window.until("the end of the shell", |window| {
-        window.live.iter().find_map(|live| match live {
-            Live::TerminalClosed { terminal: t, code } if *t == terminal => Some(*code),
-            _ => None,
-        })
-    });
-    assert_eq!(code, Some(3));
-    let Reply::Terminals(open) = second.ask(Query::Terminals).unwrap() else { panic!() };
-    assert_eq!((open[0].ended, open[0].code), (true, Some(3)), "its last rows are still there");
-    desk.window.command(Command::CloseTerminal { terminal }).unwrap();
-    assert_eq!(second.ask(Query::Terminals), Ok(Reply::Terminals(Vec::new())));
 }
 
 #[test]

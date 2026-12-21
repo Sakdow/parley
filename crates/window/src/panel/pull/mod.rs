@@ -17,7 +17,7 @@ pub use join::{other_repos, treat, workspace_of};
 pub use send::{CONTEXT, SendReview};
 
 use super::{
-    PanelTab,
+    PanelView,
     diff::{DiffEvent, DiffView, Note, Spot},
 };
 use crate::{
@@ -358,6 +358,8 @@ impl PullPanel {
                 self.view = View::Files;
                 cx.notify();
             }
+            // A pull request has no block to revert: its view shows no head over the blocks.
+            DiffEvent::Revert { .. } => {}
         }
     }
 
@@ -455,9 +457,9 @@ fn draw_note(panel: WeakEntity<PullPanel>) -> impl Fn(&SharedString, &mut Window
     }
 }
 
-impl PanelTab for PullPanel {
+impl PanelView for PullPanel {
     fn actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        self.tab_actions(cx)
+        self.head_actions(cx)
     }
 }
 

@@ -5,7 +5,7 @@ use super::{
     fields::Slot,
     row::{Line, choice, nearest, switch},
 };
-use crate::{client::Ask as _, health, thread::composer::MODELS, words};
+use crate::{client::Ask as _, health, models, words};
 use protocol::{ClaudeHealth, Detail, Effort, Mode};
 use ui::{Place, prelude::*};
 
@@ -46,7 +46,7 @@ impl SettingsPage {
                 div()
                     .relative()
                     .child(
-                        Button::new("model", words::model(model))
+                        Button::new("model", models::name(model, &cx.replica().claude.models))
                             .after(Icon::ChevronDown)
                             .on_click(open(OpenMenu::Model)),
                     )
@@ -75,7 +75,7 @@ impl SettingsPage {
             switch(
                 "group-tools",
                 "Group tools",
-                "Tool calls between two Claude texts fold into one line.",
+                "While Claude works, tool calls between two texts fold into one line.",
                 settings.group_tools,
                 self.set(|s, on| s.group_tools = on, cx),
             ),
@@ -84,12 +84,6 @@ impl SettingsPage {
                 &OUTPUT_LINES,
                 nearest(&OUTPUT_LINES.map(|(value, _)| value), settings.output_lines),
                 self.set(|s, lines| s.output_lines = lines, cx),
-            )),
-            Line::new("Change block lines", "Longer blocks expand on click.").control(choice(
-                "block-lines",
-                &OUTPUT_LINES,
-                nearest(&OUTPUT_LINES.map(|(value, _)| value), settings.block_lines),
-                self.set(|s, lines| s.block_lines = lines, cx),
             )),
             Line::new("Prompts", "Reviews, commits, PRs and tool rules.").control(
                 Button::new("texts", "Edit prompts")
@@ -120,13 +114,26 @@ impl SettingsPage {
             .child(actions)
     }
 
+    /// The newest models, then the older ones apart.
     fn model_menu(&self, chosen: Option<&str>, cx: &Context<Self>) -> Menu {
-        let pick = self.set(|s, model: Option<&'static str>| s.claude.model = model.map(String::from), cx);
-        let default = (None, "From Claude Code settings");
-        let choices = MODELS.map(|(id, detail)| (Some(id), detail));
-        std::iter::once(default).chain(choices).fold(Menu::new("models").width(300.), |menu, (id, detail)| {
+        let pick = self.set(|s, model: Option<String>| s.claude.model = model, cx);
+        let first = pick.clone();
+        let menu = Menu::new("models")
+            .width(300.)
+            .item(words::model(None), move |_, window, cx| first(None, window, cx))
+            .detail("From Claude Code settings")
+            .checked(chosen.is_none());
+        let offered = models::offered(&cx.replica().claude.models, chosen, true);
+        let first_older = offered.iter().position(|model| model.older);
+        offered.into_iter().enumerate().fold(menu, |menu, (at, model)| {
             let pick = pick.clone();
-            menu.item(words::model(id), move |_, window, cx| pick(id, window, cx)).detail(detail).checked(id == chosen)
+            let value = model.value.clone();
+            let detail = if model.older { "Older model" } else { model.text.as_str() };
+            let menu = menu
+                .item(model.name.clone(), move |_, window, cx| pick(Some(value.clone()), window, cx))
+                .detail(detail.to_owned())
+                .checked(chosen.is_some_and(|chosen| model.is(chosen)));
+            if Some(at) == first_older { menu.apart() } else { menu }
         })
     }
 
@@ -152,6 +159,7 @@ mod tests {
             version: Some("2.1.3".into()),
             wanted: "2.1".into(),
             ok: true,
+            models: Vec::new(),
         };
         assert_eq!(known(&claude), "Version 2.1.3, /bin/claude");
         assert_eq!(known(&ClaudeHealth::default()), "Searching…");

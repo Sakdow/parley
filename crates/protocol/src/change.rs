@@ -24,6 +24,7 @@ pub enum Change {
     Message(ReviewMessage),
     MessageGone(PullId, MessageId),
     Delivery(Delivery),
+    Post(Post),
     Fault(Fault),
     FaultGone(FaultId),
 }
@@ -49,6 +50,7 @@ impl Change {
             Self::Message(_) => "message",
             Self::MessageGone(..) => "message_gone",
             Self::Delivery(_) => "delivery",
+            Self::Post(_) => "post",
             Self::Fault(_) => "fault",
             Self::FaultGone(_) => "fault_gone",
         }
@@ -101,14 +103,6 @@ pub enum Live {
         problems: Vec<Problem>,
     },
     Language(LanguageServer),
-    Terminal {
-        terminal: TerminalId,
-        frame: TerminalFrame,
-    },
-    TerminalClosed {
-        terminal: TerminalId,
-        code: Option<i32>,
-    },
     Test {
         repo: RepoId,
         path: String,
@@ -176,51 +170,4 @@ pub enum ShowTarget {
     },
     /// The thread itself, from any page.
     Thread,
-}
-
-/// The visible part of a terminal. Only the rows that changed since the last frame.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalFrame {
-    pub cols: u16,
-    pub rows: u16,
-    pub lines: Vec<(u16, Vec<TerminalRun>)>,
-    /// Column and row. `None` if the program hides the cursor.
-    pub cursor: Option<(u16, u16)>,
-    pub title: Option<String>,
-    /// Rows above the visible part.
-    pub history: u32,
-    /// Rows below it. Not zero while the user reads the history.
-    #[serde(default)]
-    pub below: u32,
-    #[serde(default)]
-    pub modes: crate::keys::Modes,
-}
-
-/// Characters with the same style.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalRun {
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fg: Option<TerminalColor>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bg: Option<TerminalColor>,
-    /// Bits: 1 bold, 2 italic, 4 underline, 8 dim, 16 strikethrough, and [`REVERSED_DEFAULT`].
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub style: u8,
-}
-
-/// A style bit. The program reversed a default color, which the engine does not know. `Ansi(0)` replaces the background
-/// of the theme and `Ansi(7)` replaces its text color.
-pub const REVERSED_DEFAULT: u8 = 32;
-
-fn is_zero(value: &u8) -> bool {
-    *value == 0
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TerminalColor {
-    /// 0 to 15. The window takes the color from the theme.
-    Ansi(u8),
-    Rgb(u8, u8, u8),
 }

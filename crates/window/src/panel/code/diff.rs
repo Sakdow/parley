@@ -1,14 +1,19 @@
 //! What Claude changed, one file after the other. The view of the lines is the one of the pull requests. This part gives
 //! it the files of the thread and turns its events into wishes.
 
-use super::{Scope, Wish, changes::Changes, tree::Key, waiting};
+use super::{
+    Scope, Wish,
+    changes::{Changes, Since},
+    tree::Key,
+    waiting,
+};
 use crate::{
     client::Ask as _,
     go,
     panel::diff::{DiffEvent, DiffView, Spot},
     words,
 };
-use protocol::{Attachment, DiffSide, FileDiff, FileStatus, Query, Reply};
+use protocol::{Attachment, Command, DiffSide, FileDiff, FileStatus, Query, Reply, RevertedBlock};
 use std::{rc::Rc, time::Duration};
 use ui::prelude::*;
 
@@ -63,6 +68,8 @@ impl Diff {
             files.push(shown);
         }
         self.keys = keys;
+        let can_revert = changes.since == Since::Turn && changes.turn.is_some();
+        self.view.update(cx, |view, cx| view.can_revert(can_revert, cx));
         if files != self.files {
             self.files.clone_from(&files);
             self.view.update(cx, |view, cx| view.set_files(files, cx));
@@ -95,6 +102,7 @@ impl Diff {
             }
             DiffEvent::Unfold { path, block } => self.unfold(path.clone(), *block, cx),
             DiffEvent::Write(spot) => self.attach(spot, window, cx),
+            DiffEvent::Revert { path, line, context } => self.revert(path, *line, context, cx),
             DiffEvent::Read { .. } | DiffEvent::Loaded | DiffEvent::Left => {}
         }
     }
@@ -109,6 +117,15 @@ impl Diff {
             });
         })
         .detach();
+    }
+
+    /// Takes a block of the last turn out of its file. The thread notes it, with a button that puts it back.
+    fn revert(&mut self, path: &str, line: u32, context: &str, cx: &mut Context<Self>) {
+        let Some(checkpoint) = self.changes.read(cx).turn.clone() else { return };
+        let Some((repo, file)) = self.key(path) else { return };
+        let old_path = self.changes.read(cx).file(&repo, &file).and_then(|diff| diff.old_path.clone());
+        let block = RevertedBlock { repo, path: file, line, context: context.to_string(), back: false };
+        cx.command(Command::RevertBlock { checkpoint, block, old_path });
     }
 
     fn attach(&mut self, spot: &Spot, window: &mut Window, cx: &mut Context<Self>) {

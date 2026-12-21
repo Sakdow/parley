@@ -11,7 +11,6 @@ mod diff;
 mod disk;
 mod outside;
 mod scene;
-mod shell;
 mod texts;
 
 use core_logic::{Context, Effect, Fact, Input, State, decide};
@@ -37,7 +36,6 @@ pub struct Demo {
     seq: u64,
     now: Timestamp,
     later: VecDeque<(Timestamp, Later)>,
-    terminals: BTreeMap<TerminalId, shell::Shell>,
     disk: disk::Disk,
     texts: texts::Texts,
     debugger: debugger::Debugger,
@@ -161,6 +159,13 @@ impl Demo {
         demo
     }
 
+    /// Four subagents share a task. Two of them still work.
+    pub fn team() -> Self {
+        let mut demo = Self::new();
+        scene::team(&mut demo);
+        demo
+    }
+
     /// Two messages wait for the end of the turn of `live`.
     pub fn queued() -> Self {
         let mut demo = Self::new();
@@ -192,7 +197,6 @@ impl Demo {
             seq: 1,
             now: NOW,
             later: VecDeque::new(),
-            terminals: BTreeMap::new(),
             disk: disk::Disk::default(),
             texts: texts::changed(),
             debugger: debugger::Debugger::default(),
@@ -202,6 +206,7 @@ impl Demo {
                 version: Some("2.1.348".into()),
                 wanted: "2.1".into(),
                 ok: true,
+                models: scene::models(),
             },
             setup: scene::first_start(),
             reloads: BTreeMap::new(),
@@ -248,7 +253,7 @@ impl Demo {
     /// Moves the clock. The caller sends the frames to the window.
     pub fn tick(&mut self, time: Duration) -> Vec<FromEngine> {
         self.now = self.now + time;
-        let mut frames = self.tick_outside(time);
+        let mut frames = Vec::new();
         while self.later.front().is_some_and(|(at, _)| *at <= self.now) {
             let Some((_, later)) = self.later.pop_front() else { break };
             match later {
@@ -308,6 +313,7 @@ impl Demo {
             Change::Step(step) => step.thread.clone(),
             Change::Checkpoint(checkpoint) => checkpoint.thread.clone(),
             Change::Delivery(delivery) => delivery.thread.clone(),
+            Change::Post(post) => post.thread.clone(),
             Change::TurnGone(thread, turn) => {
                 if let Some(page) = self.pages.get_mut(thread) {
                     page.turns.retain(|old| old.id != *turn);
@@ -333,6 +339,7 @@ impl Demo {
             Change::Step(step) => set(&mut page.steps, step, |a, b| a.id == b.id),
             Change::Checkpoint(checkpoint) => set(&mut page.checkpoints, checkpoint, |a, b| a.id == b.id),
             Change::Delivery(delivery) => set(&mut page.deliveries, delivery, |a, b| a.id == b.id),
+            Change::Post(post) => set(&mut page.posts, post, |a, b| a.id == b.id),
             _ => {}
         }
     }
@@ -435,6 +442,9 @@ impl Demo {
                 return self.written(&line.repo, vec![line.path]);
             }
             Effect::RevertBlock { checkpoint, block, .. } => {
+                // The watcher of the files sees the change after the note.
+                let changed = Live::FilesChanged { repo: block.repo.clone(), paths: vec![block.path.clone()] };
+                self.after(Duration::from_millis(320), Later::Live(Box::new(changed)));
                 Fact::Restored { checkpoint, files: 1, block: Some(block) }
             }
             Effect::Rewind { thread, turn, files: _, text } => self.rewound(thread, &turn, text),
@@ -550,6 +560,7 @@ fn empty_page(thread: Thread) -> ThreadPage {
         decisions: Vec::new(),
         checkpoints: Vec::new(),
         deliveries: Vec::new(),
+        posts: Vec::new(),
         messages: Vec::new(),
         live: String::new(),
         more: false,

@@ -4,7 +4,7 @@ use super::{FileView, Fixes, State, language::Card};
 use crate::{
     client::Ask as _,
     go,
-    panel::code::{Wish, drawer::Tab, pick, text, waiting},
+    panel::code::{Wish, pick, text, waiting},
     words,
 };
 use gpui_kit::component::input::{Enter, MoveDown, MoveUp, RopeExt as _};
@@ -339,13 +339,7 @@ impl FileView {
                 waiting("file-wait", text, cx)
             }
             State::Binary => Empty::new(Icon::File, name, "Not a text file.").child(copy).into_any_element(),
-            State::TooLarge => {
-                let open = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(Wish::Drawer(Tab::Terminal)));
-                Empty::new(Icon::File, name, "Too large for the editor. Read it in a terminal.")
-                    .child(Button::new("open-terminal", "Open terminal").on_click(open))
-                    .child(copy)
-                    .into_any_element()
-            }
+            State::TooLarge => Empty::new(Icon::File, name, "Too large for the editor.").child(copy).into_any_element(),
             State::Missing => {
                 let diff = cx.listener(|this, _: &ClickEvent, _, cx| {
                     cx.emit(Wish::Diff { repo: this.repo.clone(), path: Some(this.path.clone()) });

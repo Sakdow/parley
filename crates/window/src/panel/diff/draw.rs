@@ -1,4 +1,4 @@
-use super::{DiffView, HEAD, Row, file::File, rows};
+use super::{DiffEvent, DiffView, HEAD, Row, file::File, rows};
 use crate::words;
 use gpui_kit::{accesskit::Role, component::scroll::Scrollbar};
 use protocol::{DiffSide, FileStatus};
@@ -52,6 +52,7 @@ impl DiffView {
                     .into_any_element()
             }
             Row::Gap { file, block } => self.gap(index, file, block, cx),
+            Row::Block { file, block } => self.block_head(file, block, cx),
             Row::Line { file, block, line } => self.line(index, (file, block, line), window, cx),
             Row::Note(name) => {
                 let key = self.key(name);
@@ -160,6 +161,26 @@ impl DiffView {
             .child(div().flex_none().child(text))
             .child(div().min_w_0().truncate().child(gap.context.clone()))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_gap(file, block, cx)))
+            .into_any_element()
+    }
+
+    fn block_head(&self, file: u32, block: u32, cx: &mut Context<Self>) -> AnyElement {
+        let file = self.files.get(file as usize);
+        let path = file.map(|file| file.path.clone()).unwrap_or_default();
+        let start = file.and_then(|file| file.start(block)).cloned();
+        let (line, context) = start.map_or((0, SharedString::default()), |start| (start.line, start.context));
+        let revert = cx.listener(move |_, _: &ClickEvent, _, cx| {
+            cx.emit(DiffEvent::Revert { path: path.clone(), line, context: context.clone() });
+        });
+        let button = Button::new(("revert-block", line as usize), "Revert block").small().quiet().on_click(revert);
+        ui::Row::new(("block-head", line as usize))
+            .min_h(px(HEAD))
+            .px(px(12.))
+            .rounded(px(0.))
+            .type_small()
+            .text_color(cx.colors().text_faint)
+            .child(format!("line {line}"))
+            .end(button)
             .into_any_element()
     }
 

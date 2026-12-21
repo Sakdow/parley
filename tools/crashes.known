@@ -17,7 +17,6 @@
 1 crates/demo/src/debugger.rs
 2 crates/demo/src/disk.rs
 1 crates/demo/src/lib.rs
-2 crates/demo/src/shell.rs
 10 crates/editor/src/debug/connection.rs
 27 crates/editor/src/debug/driver.rs
 10 crates/editor/src/debug/plan.rs
@@ -48,7 +47,6 @@
 2 crates/graph/src/syntax.rs
 4 crates/graph/src/words.rs
 2 crates/group/src/systemd.rs
-1 crates/protocol/src/keys.rs
 2 crates/protocol/src/launches.rs
 1 crates/protocol/src/wire.rs
 4 crates/review/src/anchor.rs
@@ -64,8 +62,6 @@
 1 crates/search/src/watch/repo.rs
 9 crates/secrets/src/lib.rs
 7 crates/stage/src/lib.rs
-2 crates/terminal/src/frame.rs
-4 crates/terminal/src/run.rs
 2 crates/trace/src/anomaly.rs
 3 crates/trace/src/timing.rs
 1 crates/ui/src/code/live.rs
@@ -93,7 +89,6 @@
 13 crates/window/src/panel/pull/map/choose.rs
 80 crates/window/src/panel/pull/map/layout.rs
 4 crates/window/src/panel/pull/map/mod.rs
-8 crates/window/src/panel/terminal/cells.rs
 1 crates/window/src/settings/draw.rs
 1 crates/window/src/settings/fields.rs
 1 crates/window/src/settings/memory.rs

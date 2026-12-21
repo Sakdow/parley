@@ -1,9 +1,8 @@
 //! What each key does after the choices of the user.
 
-use super::{Group, Key, terminal};
+use super::{Group, Key};
 use gpui_kit::{
-    Action, App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, NoAction, OperatingSystem, SharedString,
-    Unbind,
+    Action, App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, OperatingSystem, SharedString, Unbind,
 };
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -97,12 +96,7 @@ impl Shortcuts {
     }
 
     pub fn bindings(&self, cx: &App) -> Vec<KeyBinding> {
-        let (shell, app): (Vec<_>, Vec<_>) =
-            self.slots.iter().partition(|slot| slot.context == Some(terminal::CONTEXT));
-        let bind = |slot: &&Slot| slot.binding((slot.key.action)(), cx);
-        let for_the_shell = app.iter().filter(|slot| slot.context.is_none() && slot.is_for_the_shell());
-        let left = for_the_shell.filter_map(|slot| slot.binding_in(Some(terminal::CONTEXT), Box::new(NoAction {}), cx));
-        app.iter().filter_map(bind).chain(left).chain(shell.iter().filter_map(bind)).collect()
+        self.slots.iter().filter_map(|slot| slot.binding((slot.key.action)(), cx)).collect()
     }
 
     /// The bindings that take the keys away from their actions.
@@ -119,22 +113,8 @@ impl Shortcuts {
 
 impl Slot {
     fn binding(&self, action: Box<dyn Action>, cx: &App) -> Option<KeyBinding> {
-        self.binding_in(self.context, action, cx)
-    }
-
-    fn binding_in(&self, context: Option<&str>, action: Box<dyn Action>, cx: &App) -> Option<KeyBinding> {
-        let context = context.and_then(|context| KeyBindingContextPredicate::parse(context).ok()).map(Rc::new);
+        let context = self.context.and_then(|context| KeyBindingContextPredicate::parse(context).ok()).map(Rc::new);
         KeyBinding::load(&self.text, action, context, false, None, cx).ok()
-    }
-
-    /// Keys that the programs of a terminal use. `Ctrl ,`, `Ctrl ⇧ …` and the keys with Cmd stay with the app.
-    fn is_for_the_shell(&self) -> bool {
-        self.strokes.first().is_some_and(|stroke| {
-            let held = stroke.modifiers;
-            let is_letter =
-                stroke.key.len() == 1 && stroke.key.starts_with(|letter: char| letter.is_ascii_alphabetic());
-            !held.platform && (!held.control || (is_letter && !held.shift))
-        })
     }
 
     /// The same keys, or the start of the other ones: `ctrl-k` never lets `ctrl-k ctrl-s` finish.
@@ -251,19 +231,6 @@ mod tests {
         let shortcuts = with(&[("search.text", "ctrl-k ctrl-s")]);
         assert_eq!(keys_of(&shortcuts, "search.text").as_deref(), Some("Ctrl K then Ctrl S"));
         assert!(matches!(&shortcuts.problems[..], [Problem::Conflict { without: "search.all", .. }]));
-    }
-
-    #[test]
-    fn the_shell_keeps_the_keys_that_its_programs_use() {
-        let shortcuts = with(&[("thread.new", "ctrl-alt-t"), ("search.all", "ctrl-y")]);
-        let left: Vec<_> =
-            shortcuts.slots.iter().filter(|slot| slot.is_for_the_shell()).map(|slot| &*slot.text).collect();
-        for keys in ["ctrl-y", "ctrl-alt-t", "secondary-p", "alt-left", "escape"] {
-            assert!(left.contains(&keys), "{keys}");
-        }
-        for keys in ["secondary-shift-f", "secondary-,", "secondary-.", "secondary-n"] {
-            assert!(!left.contains(&keys), "{keys}");
-        }
     }
 
     #[test]

@@ -8,12 +8,11 @@ use crate::{
     panel::{
         code::keys::{self as code, files},
         pull,
-        terminal::input as terminal,
     },
     thread::{composer, find, rewind as message},
 };
 pub use choice::{Problem, Shortcuts};
-use gpui_kit::{Action, App, KeyBinding, NoAction, SharedString};
+use gpui_kit::{Action, App, SharedString};
 use protocol::replica::Touch;
 use std::{any::TypeId, collections::BTreeMap};
 
@@ -93,6 +92,8 @@ pub const ALL: &[Group] = &[
             "file.line" "secondary-g" code::GoLine, "Go to line";
             "problem.next" "f8" code::NextProblem, "Next problem";
             "problem.previous" "shift-f8" code::PreviousProblem, "Previous problem";
+            "change.next" "f7" code::NextFile, "Next changed file";
+            "change.previous" "shift-f7" code::PreviousFile, "Previous changed file";
             "test.run" "secondary-shift-t" code::RunTest, "Run test";
             "debug.breakpoint" "f9" code::Breakpoint, "Set breakpoint";
             "debug.start" "f5" code::DebugGo, "Debug or continue";
@@ -102,7 +103,6 @@ pub const ALL: &[Group] = &[
             "debug.out" "shift-f11" code::DebugOut, "Step out";
             "debug.stop" "shift-f5" code::DebugStop, "Stop debugging";
             "code.forward" "alt-right" code::Forward, "Go forward";
-            "terminal.toggle" "ctrl-`" code::ToggleTerminal, "Toggle terminal";
         ],
     },
     Group {
@@ -146,18 +146,6 @@ pub const ALL: &[Group] = &[
             "message.branch" "n" message::BranchHere, "New thread from here";
         ],
     },
-    Group {
-        context: Some(terminal::CONTEXT),
-        title: "Terminal",
-        keys: keys![
-            "terminal.copy" "ctrl-shift-c" / "cmd-c" terminal::Copy, "Copy";
-            "terminal.paste" "ctrl-shift-v" / "cmd-v" terminal::Paste, "Paste";
-            "terminal.older" "shift-pageup" terminal::PageOlder, "Previous page";
-            "terminal.newer" "shift-pagedown" terminal::PageNewer, "Next page";
-            "terminal.oldest" "shift-home" terminal::Oldest, "Go to top";
-            "terminal.newest" "shift-end" terminal::Newest, "Go to bottom";
-        ],
-    },
 ];
 
 /// Binds the default keys, then follows the choices of the user.
@@ -185,8 +173,6 @@ pub fn apply(chosen: &BTreeMap<String, String>, cx: &mut App) {
     }
     let mut bindings = cx.try_global::<Shortcuts>().map(|last| last.removed(cx)).unwrap_or_default();
     bindings.extend(next.bindings(cx));
-    // The shell needs these two, and the toolkit uses them to change the focus.
-    bindings.extend(["tab", "shift-tab"].map(|key| KeyBinding::new(key, NoAction {}, Some(terminal::CONTEXT))));
     cx.bind_keys(bindings);
     cx.set_global(next);
 }

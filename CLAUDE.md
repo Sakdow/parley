@@ -63,7 +63,6 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
 | A call to the GitHub releases | `update` |
 | A text that Claude receives | `prompts/texts`, one file for each text |
 | A search of files or of text | `search` |
-| A shell | `terminal` |
 | A limit of memory for a program | `group` |
 | A language server, a test run, a debugger, a formatter | `editor` |
 | A color, a size, a component | `ui` |

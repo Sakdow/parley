@@ -1,8 +1,12 @@
-//! The states of the code, of the terminal and of the debugger.
+//! The states of the code and of the debugger.
 
 use super::{Page, Screen};
-use crate::go::{Go, Target};
+use crate::{
+    client::Ask as _,
+    go::{Go, Target, TogglePanel},
+};
 use demo::Demo;
+use protocol::{Command, TextEdit};
 use stage::Stage;
 use std::time::Duration;
 use ui::prelude::{Action, ElementId};
@@ -30,8 +34,8 @@ pub fn all() -> Vec<Screen> {
         ..Screen::new(name, thread, then)
     };
     vec![
-        screen("code", Vec::new(), |stage| stage.wait(LOAD)),
-        screen("code-thread", Vec::new(), |stage| {
+        screen("code", vec![Box::new(TogglePanel)], |stage| stage.wait(LOAD)),
+        screen("code-thread", vec![Box::new(TogglePanel)], |stage| {
             stage.wait(LOAD);
             stage.click(ElementId::NamedInteger("changes-since".into(), 1));
             stage.wait(LOAD);
@@ -98,9 +102,7 @@ pub fn all() -> Vec<Screen> {
             stage.wait(LOAD);
             stage.write("// mine");
             stage.press("enter");
-            stage.press("ctrl-`");
-            stage.wait(PAUSE);
-            run(stage, &["echo '// theirs' >> search/db.ts"]);
+            write_elsewhere(stage, "search/db.ts", "// theirs");
             stage.wait(LOAD);
         }),
         screen("tests", vec![file("search/db.test.ts", None)], |stage| {
@@ -120,37 +122,11 @@ pub fn all() -> Vec<Screen> {
             stage.press("f5");
             stage.wait(LOAD);
         }),
-        screen("shell", Vec::new(), |stage| {
-            terminal(stage);
-            run(stage, &["colors", "git status", "npm test"]);
-            stage.wait(Duration::from_millis(900));
-        }),
-        screen("drawer-shell", vec![file("search/db.ts", Some(133))], |stage| {
-            stage.wait(LOAD);
-            stage.press("ctrl-`");
-            stage.wait(PAUSE);
-            run(stage, &["npm run test"]);
-            stage.wait(Duration::from_millis(900));
-        }),
-        screen("shell-menu", Vec::new(), |stage| {
-            terminal(stage);
-            run(stage, &["menu"]);
-            stage.press("down");
-            stage.wait(PAUSE);
-        }),
         Screen {
             scene: Demo::new,
             steps: |stage| stage.wait(LOAD),
             ..Screen::new("code-same", || Page::Thread("th_spec".into()), vec![])
         },
-        screen("shells", Vec::new(), |stage| {
-            terminal(stage);
-            run(stage, &["menu"]);
-            stage.press("down");
-            stage.click("new-terminal");
-            stage.wait(PAUSE);
-            run(stage, &["ls", "exit 2"]);
-        }),
         screen("folder-wrong", vec![folder("tables")], |stage| stage.wait(LOAD)),
         screen("folder-rule", vec![folder("songs")], |stage| stage.wait(LOAD)),
         screen("folder-none", vec![folder("credentials")], |stage| stage.wait(LOAD)),
@@ -166,18 +142,10 @@ fn right(stage: &mut Stage, count: usize) {
     }
 }
 
-/// A terminal in its own tab.
-fn terminal(stage: &mut Stage) {
-    stage.click("add-subject");
-    stage.click(ElementId::NamedInteger("add".into(), 2));
+/// Another program adds a line at the end of a file of the repository.
+pub fn write_elsewhere(stage: &mut Stage, path: &str, line: &str) {
+    let end = (u32::MAX, 1);
+    let edit = TextEdit { path: path.into(), from: end, to: end, text: format!("{line}\n") };
+    stage.update(|cx| cx.command(Command::ApplyEdits { repo: "repo_nodes".into(), edits: vec![edit] }));
     stage.wait(PAUSE);
-    stage.click("terminal-screen");
-}
-
-fn run(stage: &mut Stage, lines: &[&str]) {
-    for line in lines {
-        stage.write(line);
-        stage.press("enter");
-        stage.wait(PAUSE);
-    }
 }

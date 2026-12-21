@@ -114,6 +114,26 @@ const MIGRATIONS: &[Migration] = &[
     DELETE FROM journal;
 "#,
     },
+    Migration {
+        older_programs_read: true,
+        sql: r#"
+    -- The first model menu of the app wrote the id of the newest model of each family. The alias of the family keeps
+    -- the threads and the new threads on the newest model.
+    WITH alias(id, name) AS (VALUES
+        ('claude-opus-5-5', 'opus'), ('claude-sonnet-5-5', 'sonnet'),
+        ('claude-fable-5-2', 'fable'), ('claude-haiku-5-5', 'haiku'))
+    UPDATE object SET data = CAST(json_set(CAST(data AS TEXT), '$.model', alias.name) AS BLOB)
+    FROM alias
+    WHERE object.kind = 'thread' AND json_extract(CAST(object.data AS TEXT), '$.model') = alias.id;
+    WITH alias(id, name) AS (VALUES
+        ('claude-opus-5-5', 'opus'), ('claude-sonnet-5-5', 'sonnet'),
+        ('claude-fable-5-2', 'fable'), ('claude-haiku-5-5', 'haiku'))
+    UPDATE object SET data = CAST(json_set(CAST(data AS TEXT), '$.claude.model', alias.name) AS BLOB)
+    FROM alias
+    WHERE object.kind = 'settings' AND json_extract(CAST(object.data AS TEXT), '$.claude.model') = alias.id;
+    DELETE FROM journal;
+"#,
+    },
 ];
 
 pub fn prepare(conn: &mut Connection) -> Result<()> {
@@ -253,6 +273,34 @@ mod tests {
         };
         assert_eq!((state("m1").as_str(), state("m2").as_str()), ("discarded", "draft"));
         assert!(state("m3").contains("sent"), "a message that left stays as it is");
+    }
+
+    #[test]
+    fn a_model_of_the_first_menu_becomes_the_alias_of_its_family() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for migration in &MIGRATIONS[..5] {
+            conn.execute_batch(migration.sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 5).unwrap();
+        let object = |kind: &str, id: &str, data: &str| {
+            conn.execute("INSERT INTO object (kind, id, parent, data) VALUES (?1, ?2, '', ?3)", [kind, id, data])
+                .unwrap();
+        };
+        object("thread", "th_1", r#"{"id":"th_1","model":"claude-opus-5-5"}"#);
+        object("thread", "th_2", r#"{"id":"th_2","model":"claude-opus-4-8"}"#);
+        object("thread", "th_3", r#"{"id":"th_3","model":null}"#);
+        object("settings", "settings", r#"{"claude":{"model":"claude-sonnet-5-5","mode":"auto"}}"#);
+
+        prepare(&mut conn).unwrap();
+        let read = |id: &str, path: &str| -> Option<String> {
+            let sql = "SELECT json_extract(CAST(data AS TEXT), ?2) FROM object WHERE id = ?1";
+            conn.query_row(sql, [id, path], |row| row.get(0)).unwrap()
+        };
+        assert_eq!(read("th_1", "$.model").as_deref(), Some("opus"));
+        assert_eq!(read("th_2", "$.model").as_deref(), Some("claude-opus-4-8"), "a model chosen elsewhere stays");
+        assert_eq!(read("th_3", "$.model"), None);
+        assert_eq!(read("settings", "$.claude.model").as_deref(), Some("sonnet"));
+        assert_eq!(read("settings", "$.claude.mode").as_deref(), Some("auto"));
     }
 
     #[test]

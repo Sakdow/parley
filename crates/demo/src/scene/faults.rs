@@ -130,14 +130,14 @@ pub fn fill(demo: &mut Demo) {
     );
     put(demo, forge, 1_203, FaultState::Ignored, None);
 
-    let wait = report(
-        "terminal.wait",
-        "The wait on a terminal failed. The terminal stops. No child processes",
-        "crates/terminal/src/run.rs",
-        155,
+    let watch = report(
+        "repos.watch",
+        "The app cannot follow the files. inotify watch limit reached",
+        "crates/engine/src/repos.rs",
+        61,
         2 * DAY,
     );
-    put(demo, wait, 3, FaultState::Fixed, None);
+    put(demo, watch, 3, FaultState::Fixed, None);
 
     sorted(demo);
 }

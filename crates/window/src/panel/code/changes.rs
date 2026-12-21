@@ -1,8 +1,8 @@
 //! What the thread changed in its repositories. The explorer, the diff and the header read the same copy.
-//! The list holds what is not committed, or everything since the thread began.
+//! The list holds what the last turn changed, what is not committed, or everything since the thread began.
 
 use crate::client::{Ask as _, News};
-use protocol::{FileDiff, Live, Query, Refusal, Reply, RepoChanges, RepoId, ThreadId};
+use protocol::{CheckpointId, FileDiff, Live, Query, Refusal, Reply, RepoChanges, RepoId, ThreadId};
 use std::time::Duration;
 use ui::prelude::*;
 
@@ -12,6 +12,8 @@ const PAUSE: Duration = Duration::from_millis(120);
 /// How far back the list goes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Since {
+    /// What the last turn that changed files did, since its checkpoint.
+    Turn,
     /// What is not committed yet.
     #[default]
     Commit,
@@ -22,6 +24,8 @@ pub enum Since {
 pub struct Changes {
     thread: Option<ThreadId>,
     pub since: Since,
+    /// The checkpoint of the turn of `Since::Turn`, when the thread has one.
+    pub turn: Option<CheckpointId>,
     pub repos: Vec<RepoChanges>,
     /// The first answer came.
     pub loaded: bool,
@@ -38,6 +42,7 @@ impl Changes {
                 loaded: thread.is_none(),
                 thread,
                 since: Since::Commit,
+                turn: None,
                 repos: Vec::new(),
                 refusal: None,
                 asking: Task::ready(()),
@@ -60,9 +65,17 @@ impl Changes {
 
     pub fn load(&mut self, wait: Duration, cx: &mut Context<Self>) {
         let Some(thread) = self.thread.clone() else { return };
-        let query = match self.since {
-            Since::Commit => Query::Changes { thread },
-            Since::Start => Query::AllChanges { thread },
+        self.turn = cx.replica().open.get(&thread).and_then(|open| open.changes_turn()?.checkpoint.clone());
+        let query = match (self.since, self.turn.clone()) {
+            (Since::Turn, Some(checkpoint)) => Query::ChangesSince { checkpoint },
+            (Since::Turn, None) => {
+                self.repos.clear();
+                self.loaded = true;
+                cx.notify();
+                return;
+            }
+            (Since::Commit, _) => Query::Changes { thread },
+            (Since::Start, _) => Query::AllChanges { thread },
         };
         self.asking = cx.spawn(async move |this, cx| {
             if !wait.is_zero() {

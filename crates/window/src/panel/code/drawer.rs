@@ -1,9 +1,8 @@
-//! What opens under the code: the problems, the places of a name, a terminal, the program that stops.
+//! What opens under the code: the problems, the places of a name, the program that stops.
 
 use super::{Scope, Wish, debug::Debugger, server, text};
 use crate::{
     client::{Ask as _, News},
-    panel::terminal::TerminalPanel,
     words,
 };
 use protocol::{Level, Live, Place as Spot, Problem, RepoId};
@@ -21,7 +20,6 @@ const MOST: f32 = 560.;
 pub enum Tab {
     Problems,
     References,
-    Terminal,
     Debug,
 }
 
@@ -39,7 +37,6 @@ pub struct Drawer {
     drag: Option<(Pixels, f32)>,
     problems: Vec<Problem>,
     found: Option<Found>,
-    terminal: Option<Entity<TerminalPanel>>,
     debugger: Entity<Debugger>,
     /// The repository and the language of the file on the screen.
     repo: Option<RepoId>,
@@ -56,18 +53,18 @@ pub struct Drawer {
 impl EventEmitter<Wish> for Drawer {}
 
 impl Drawer {
-    pub fn new(scope: Rc<Scope>, window: &mut Window, cx: &mut App) -> Entity<Self> {
+    pub fn new(scope: Rc<Scope>, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let client = cx.client();
             let debugger = Debugger::new(scope.clone(), cx);
             let subscriptions = vec![
-                cx.subscribe_in(&client, window, |this: &mut Self, _, news, window, cx| match news {
+                cx.subscribe(&client, |this: &mut Self, _, news, cx| match news {
                     News::Live(live) => match &**live {
                         Live::Problems { .. } => this.read(cx),
                         Live::Language(server) if Some(&server.repo) == this.repo.as_ref() => cx.notify(),
                         Live::Debug { repo, state } if this.scope.repos.contains(repo) => {
                             if state.stopped.is_some() && this.open != Some(Tab::Debug) {
-                                this.show(Tab::Debug, window, cx);
+                                this.show(Tab::Debug, cx);
                             }
                             cx.notify();
                         }
@@ -86,7 +83,6 @@ impl Drawer {
                 drag: None,
                 problems: Vec::new(),
                 found: None,
-                terminal: None,
                 debugger,
                 language: None,
                 server: None,
@@ -102,10 +98,6 @@ impl Drawer {
 
     pub fn height(&self) -> f32 {
         BAR + if self.open.is_some() { self.height } else { 0. }
-    }
-
-    pub fn open_tab(&self) -> Option<Tab> {
-        self.open
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -133,14 +125,11 @@ impl Drawer {
     pub fn find(&mut self, word: String, places: Vec<Spot>, window: &mut Window, cx: &mut Context<Self>) {
         let files = places.iter().map(|place| (&place.repo, &place.path)).collect::<HashSet<_>>().len();
         self.found = Some(Found { word, places, files });
-        self.show(Tab::References, window, cx);
+        self.show(Tab::References, cx);
         self.focus.focus(window, cx);
     }
 
-    pub fn show(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
-        if tab == Tab::Terminal && self.terminal.is_none() {
-            self.terminal = Some(TerminalPanel::new(self.repo.clone(), window, cx));
-        }
+    pub fn show(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.open = Some(tab);
         self.cursor = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -151,7 +140,7 @@ impl Drawer {
         if self.open == Some(tab) {
             return self.close(cx);
         }
-        self.show(tab, window, cx);
+        self.show(tab, cx);
         self.focus_handle(cx).focus(window, cx);
     }
 
@@ -208,7 +197,6 @@ impl Drawer {
         let (id, name, count) = match tab {
             Tab::Problems => ("problems", "Problems", Some(self.problems.len())),
             Tab::References => ("references", "References", self.found.as_ref().map(|found| found.places.len())),
-            Tab::Terminal => ("terminal", "Terminal", None),
             Tab::Debug => ("debug", "Debug", None),
         };
         let bad = tab == Tab::Problems && errors;
@@ -243,13 +231,11 @@ impl Drawer {
 
     fn bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let c = *cx.colors();
-        let mut tabs = vec![Tab::Problems, Tab::References, Tab::Terminal];
+        let mut tabs = vec![Tab::Problems, Tab::References];
         if self.debugger.read(cx).is_on(cx) {
             tabs.push(Tab::Debug);
         }
         let tabs: Vec<AnyElement> = tabs.into_iter().map(|tab| self.tab(tab, cx)).collect();
-        let terminal = self.terminal.as_ref().filter(|_| self.open == Some(Tab::Terminal));
-        let plus = terminal.and_then(|terminal| terminal.update(cx, |terminal, cx| terminal.plus(cx)));
         let work = self.repo.as_ref().zip(self.server).and_then(|(repo, server)| server::work(repo, server, cx));
         let language = self.language.map(|language| {
             let line = div().flex_none().type_small().text_color(c.text_faint).px(px(6.));
@@ -270,7 +256,6 @@ impl Drawer {
             .children(tabs)
             .child(div().fill())
             .children(language)
-            .children(plus)
             .children(close)
             .into_any_element()
     }
@@ -366,7 +351,6 @@ impl Drawer {
                     .child(rows(cx))
                     .into_any_element(),
             },
-            Tab::Terminal => div().size_full().children(self.terminal.clone()).into_any_element(),
             Tab::Debug => self.debugger.clone().into_any_element(),
         }
     }
@@ -419,9 +403,8 @@ impl Drawer {
 
 impl Focusable for Drawer {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        match (self.open, &self.terminal) {
-            (Some(Tab::Terminal), Some(terminal)) => terminal.focus_handle(cx),
-            (Some(Tab::Debug), _) => self.debugger.focus_handle(cx),
+        match self.open {
+            Some(Tab::Debug) => self.debugger.focus_handle(cx),
             _ => self.focus.clone(),
         }
     }

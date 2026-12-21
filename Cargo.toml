@@ -41,7 +41,6 @@ search = { path = "crates/search" }
 secrets = { path = "crates/secrets" }
 stage = { path = "crates/stage" }
 store = { path = "crates/store" }
-terminal = { path = "crates/terminal" }
 trace = { path = "crates/trace" }
 update = { path = "crates/update" }
 ui = { path = "crates/ui" }

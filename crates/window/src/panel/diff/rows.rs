@@ -32,6 +32,11 @@ pub enum Row {
         block: u32,
         line: u32,
     },
+    /// The head of a block of changed lines, with its actions.
+    Block {
+        file: u32,
+        block: u32,
+    },
     /// What the owner draws.
     Note(Name),
     /// Why a file shows no line.
@@ -195,6 +200,20 @@ pub fn quiet(file: &File) -> Option<&'static str> {
     }
 }
 
+/// Puts a head over each block of changed lines.
+pub fn with_heads(rows: Vec<Row>, files: &[impl AsRef<File>]) -> Vec<Row> {
+    let mut all = Vec::with_capacity(rows.len() + files.len() * 2);
+    for row in rows {
+        if let Row::Line { file, block, line: 0 } = row
+            && files.get(file as usize).is_some_and(|found| found.as_ref().start(block).is_some())
+        {
+            all.push(Row::Block { file, block });
+        }
+        all.push(row);
+    }
+    all
+}
+
 /// The part that changed between two lists of rows, and its new length.
 pub fn changed(old: &[Row], new: &[Row]) -> Option<(Range<usize>, usize)> {
     let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
@@ -234,6 +253,9 @@ mod tests {
         let rows = all(&files(), &notes, |_| false);
         assert_eq!(rows[..6], [Row::File(0), line(0), line(1), Row::Note(7), line(2), Row::Note(8)]);
         assert_eq!(rows[rows.len() - 3..], [Row::File(1), Row::Quiet(1), Row::End(1)]);
+        let headed = with_heads(rows.clone(), &files());
+        assert_eq!(headed[..3], [Row::File(0), Row::Block { file: 0, block: 0 }, line(0)], "a head over each block");
+        assert_eq!(headed.len(), rows.len() + 1);
     }
 
     #[test]

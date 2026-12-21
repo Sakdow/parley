@@ -87,7 +87,7 @@ pub fn follow(answer: Task<Result<(), Refusal>>, thread: ThreadId, window: &mut 
 }
 
 impl PullPanel {
-    pub(super) fn tab_actions(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn head_actions(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(pull) = cx.replica().pulls.get(&self.pull) else { return Vec::new() };
         let joined = pull.review.joined.clone();
         if self.host.is_some() && self.host == joined {

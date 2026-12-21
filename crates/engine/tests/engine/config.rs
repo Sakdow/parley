@@ -172,6 +172,25 @@ fn a_change_of_the_file_without_the_app_applies_at_the_next_start() {
 }
 
 #[test]
+fn the_models_of_claude_code_reach_the_windows_and_the_next_engine() {
+    let mut app = App::new(Scenario::new());
+    let folder = app.repo("nodes", &[BEFORE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&folder]);
+    let repo = Subject::Repo { repo: window.repo("nodes") };
+    let thread = window.thread(&workspace, vec![repo]);
+    let turn = window.send(&thread, "Hello");
+    window.end(&thread, &turn);
+    let names = |window: &Window| window.replica.claude.models.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    window.until("the models", |window| (!window.replica.claude.models.is_empty()).then_some(()));
+    assert_eq!(names(&window), ["Big 2", "Small 2", "Small 1"], "the default of Claude Code stays out");
+    app.kill();
+    app.start();
+    let window = app.window();
+    assert_eq!(names(&window), ["Big 2", "Small 2", "Small 1"], "the next engine offers them before a session");
+}
+
+#[test]
 fn the_explorer_makes_moves_and_removes() {
     let app = App::new(Scenario::new());
     let folder = app.repo("nodes", &[BEFORE, ("src/b.ts", "b\n")]);

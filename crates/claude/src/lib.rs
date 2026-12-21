@@ -22,9 +22,7 @@ pub mod track;
 pub mod wire;
 
 pub use coalesce::TEXT_EVERY;
-pub use event::{
-    BackgroundTask, Command, Event, Exited, MessageState, Model, Permission, Ready, ToolEnd, ToolStart, TurnEnd,
-};
+pub use event::{BackgroundTask, Command, Event, Exited, MessageState, Permission, Ready, ToolEnd, ToolStart, TurnEnd};
 pub use health::{MIN_VERSION, find_binary};
 pub use history::past_sessions;
 pub use launch::{Launch, WRITERS};

@@ -28,7 +28,6 @@ async-channel = "2"
 jiff = "1.1.1"
 lsp-types = "0.97"
 similar = "3.3.0"
-unicode-width = "0.2"
 serde_json.workspace = true
 
 [dev-dependencies]

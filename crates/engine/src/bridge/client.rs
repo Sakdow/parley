@@ -114,7 +114,10 @@ pub fn mcp(folder: &Path) -> Result<()> {
             "tools/call" => {
                 let name = message["params"]["name"].as_str().unwrap_or_default().to_string();
                 let input = message["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
-                (BridgeCall::Tool { name, input }, Kind::Call)
+                // `~1` is the `/` of the key in a JSON pointer.
+                let caller = message.pointer("/params/_meta/claudecode~1toolUseId").and_then(Value::as_str);
+                let caller = caller.map(str::to_string);
+                (BridgeCall::Tool { name, input, caller }, Kind::Call)
             }
             method => {
                 print_line(&error(&rpc, -32601, &format!("this server has no method {method}")));

@@ -1,4 +1,4 @@
-//! The time of a frame in the editor, in the tree and in the terminal. The budget holds for a release build:
+//! The time of a frame in the editor and in the tree. The budget holds for a release build:
 //! `cargo test -p window --release --test speed code_frames -- --nocapture --test-threads 1`
 
 use crate::common::*;
@@ -89,33 +89,4 @@ fn the_tree_scrolls_at_144_hz() {
         window.scroll("explorer", by(if index % 20 < 10 { 1. } else { -1. }), cx);
     });
     check("scroll of the tree", &frames);
-}
-
-#[test]
-fn a_program_that_never_stops_leaves_the_window_fast() {
-    let mut stage = open("shell");
-    stage.write("yes");
-    stage.press("enter");
-    let times = (0..FRAMES).map(|_| {
-        stage.wait(Duration::from_millis(7));
-        stage.in_window(|window, cx| {
-            let start = Instant::now();
-            window.render_frame(cx);
-            start.elapsed()
-        })
-    });
-    let frames = Frames::new(times.collect());
-    check("endless output", &frames);
-}
-
-#[test]
-fn a_full_screen_of_colors_draws_at_144_hz() {
-    let mut stage = open("shell");
-    for _ in 0..12 {
-        stage.write("colors");
-        stage.press("enter");
-        stage.wait(Duration::from_millis(60));
-    }
-    let frames = stage.frames(FRAMES, |_, _, _| {});
-    check("a screen of colors", &frames);
 }

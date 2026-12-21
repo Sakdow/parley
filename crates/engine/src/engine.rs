@@ -11,7 +11,6 @@ use crate::{
     repos::Repos,
     rules::Loads,
     sessions::Sessions,
-    terminals::Terminals,
 };
 use core_logic::State;
 use git::Git;
@@ -63,7 +62,6 @@ pub struct Engine {
     pub loads: Loads,
     pub code: Code,
     pub memory: Memory,
-    pub terminals: Terminals,
     pub prompts: Prompts,
     pub readers: Readers,
     /// For the threads that are not tasks: the connections and the watchers.
@@ -140,6 +138,13 @@ impl Engine {
         match cwd {
             Some(path) => Ok(Repo { id: id.clone(), path, ..repo }),
             None => Ok(repo),
+        }
+    }
+
+    /// A session started: its models go to the menus of the windows.
+    pub fn show_models(&self, models: Vec<ClaudeModel>) {
+        if self.known.set_models(models) {
+            self.live(Live::Claude(self.known.claude()));
         }
     }
 

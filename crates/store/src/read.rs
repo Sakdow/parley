@@ -54,6 +54,7 @@ impl Reader {
         changes.extend(self.all("pull", Change::Pull)?);
         changes.extend(self.all("message", Change::Message)?);
         changes.extend(self.all("delivery", Change::Delivery)?);
+        changes.extend(self.all("post", Change::Post)?);
         changes.extend(self.all("fault", Change::Fault)?);
         Ok(changes)
     }
@@ -113,6 +114,7 @@ impl Reader {
             decisions: self.children("decision", &id)?,
             checkpoints: self.children("checkpoint", &id)?,
             deliveries: self.children("delivery", &id)?,
+            posts: self.children("post", &id)?,
             messages,
             live: String::new(),
             more,

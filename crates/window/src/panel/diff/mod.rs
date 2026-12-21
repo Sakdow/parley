@@ -69,6 +69,12 @@ pub enum DiffEvent {
         path: SharedString,
         block: u32,
     },
+    /// The user takes a block out of its file. `line` is its first line in the file after the change.
+    Revert {
+        path: SharedString,
+        line: u32,
+        context: SharedString,
+    },
     /// The files are in the list.
     Loaded,
     /// The file at the top of the list.
@@ -103,6 +109,8 @@ pub struct DiffView {
     /// The file and the line to show when the files arrive.
     wanted: Option<(SharedString, Option<u32>)>,
     can_write: bool,
+    /// Each block of changed lines has a head with a button that takes it out of its file.
+    can_revert: bool,
     draw: DrawNote,
     look: Look,
     focus: FocusHandle,
@@ -136,6 +144,7 @@ impl DiffView {
             top: None,
             wanted: None,
             can_write: false,
+            can_revert: false,
             draw: Rc::new(draw),
             look: Design::global(cx).look,
             focus: cx.focus_handle(),
@@ -153,6 +162,12 @@ impl DiffView {
     /// The user can write a note on a line.
     pub fn can_write(&mut self, can_write: bool) {
         self.can_write = can_write;
+    }
+
+    pub fn can_revert(&mut self, can_revert: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.can_revert, can_revert) != can_revert {
+            self.refresh(cx);
+        }
     }
 
     pub fn set_files(&mut self, files: Vec<FileDiff>, cx: &mut Context<Self>) {
@@ -328,6 +343,7 @@ impl DiffView {
             Some(parts) => rows::short(&self.files, &self.notes, parts),
             None => rows::all(&self.files, &self.notes, |file| self.is_folded(file)),
         };
+        let rows = if self.can_revert && self.short.is_none() { rows::with_heads(rows, &self.files) } else { rows };
         if let Some((range, count)) = rows::changed(&self.rows, &rows) {
             // A splice at the start of an empty list moves the view to its end.
             if self.rows.is_empty() {

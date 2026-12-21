@@ -1,4 +1,4 @@
-use protocol::{ContextFill, Limits, MemoryStop, Server, ToolState, ToolVerb, Usage};
+use protocol::{ClaudeModel, ContextFill, Limits, MemoryStop, Server, ToolState, ToolVerb, Usage};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ pub enum Event {
     Started {
         version: String,
         commands: Vec<Command>,
-        models: Vec<Model>,
+        models: Vec<ClaudeModel>,
     },
     /// What the session can use. It comes with the first turn, then each time it changes.
     Ready(Box<Ready>),
@@ -104,14 +104,6 @@ pub struct Command {
     pub text: String,
     /// What the user can write after the name.
     pub hint: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Model {
-    /// What `set_model` takes.
-    pub value: String,
-    pub name: String,
-    pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

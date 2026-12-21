@@ -20,7 +20,13 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
+
+/// Claude Code writes a tool call to its output a few milliseconds before it calls the tool, and the two come by
+/// different ways. A call of a tool waits at most this long for its step, so the core knows which subagent calls.
+const STEP_WAIT: Duration = Duration::from_secs(1);
+const STEP_LOOK: Duration = Duration::from_millis(10);
 
 /// The tool calls that wait for an answer. A question to the user can wait for hours.
 #[derive(Default)]
@@ -57,10 +63,10 @@ pub async fn call(engine: Shared, client: ClientId, id: RequestId, thread: Threa
     let result = match call {
         BridgeCall::Tools => engine.thread(&thread).map(|thread| json!(tools_of(&engine, &thread))),
         BridgeCall::Hook { event, payload } => run_hook(&engine, &thread, &event, payload),
-        BridgeCall::Tool { name, input } => {
+        BridgeCall::Tool { name, input, caller } => {
             engine.calls.open().insert(id.clone(), client);
             // Claude reads the text of an error and corrects its call.
-            if let Err(error) = run_tool(&engine, thread, id.clone(), &name, input).await {
+            if let Err(error) = run_tool(&engine, thread, id.clone(), (&name, caller), input).await {
                 engine.calls.close(&engine, &id, error, true);
             }
             return;
@@ -89,13 +95,22 @@ fn tools_of(engine: &Engine, thread: &Thread) -> Vec<Value> {
     tools
 }
 
-async fn run_tool(engine: &Shared, thread: ThreadId, call: RequestId, name: &str, input: Value) -> Result<(), String> {
+async fn run_tool(
+    engine: &Shared,
+    thread: ThreadId,
+    call: RequestId,
+    (name, caller): (&str, Option<String>),
+    input: Value,
+) -> Result<(), String> {
     let mut tool = AppTool::parse(name, input)?;
     if let AppTool::ProposeRule(rule) = &mut tool {
         let folder = PathBuf::from(&rule.folder);
         rule.covers = blocking(move || context::rule::covered(&folder, &["**".into()]).count).await;
     }
-    engine.brain.told(Fact::Tool { thread, call, tool }).await.map_err(|refusal| refusal.detail)
+    if let Some(caller) = &caller {
+        step_known(engine, caller).await;
+    }
+    engine.brain.told(Fact::Tool { thread, call, caller, tool }).await.map_err(|refusal| refusal.detail)
 }
 
 pub fn folders_as_repos(engine: &Engine, thread: &Thread) -> Vec<Repo> {
@@ -140,4 +155,16 @@ fn review(engine: &Engine, pull: &PullId) -> String {
         "end_of_last_pass": pull.review.conclusion,
     });
     serde_json::to_string_pretty(&review).unwrap_or_default()
+}
+
+async fn step_known(engine: &Shared, call: &str) {
+    let known = || {
+        let state = engine.state();
+        state.calls.values().any(|step| matches!(&step.body, StepBody::Tool(tool) if tool.call == call))
+    };
+    let mut waited = Duration::ZERO;
+    while !known() && waited < STEP_WAIT {
+        tokio::time::sleep(STEP_LOOK).await;
+        waited += STEP_LOOK;
+    }
 }

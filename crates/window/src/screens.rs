@@ -17,6 +17,8 @@ mod chat;
 #[cfg(feature = "stage")]
 mod code;
 #[cfg(feature = "stage")]
+pub use code::write_elsewhere;
+#[cfg(feature = "stage")]
 mod faults;
 #[cfg(feature = "stage")]
 mod launch;

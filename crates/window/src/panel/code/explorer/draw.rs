@@ -18,8 +18,8 @@ use ui::prelude::*;
 const CHANGE: f32 = 28.;
 /// The mark of the files that Claude changed. The other rows keep its place, so the counts stay in line.
 const CLAUDE: f32 = 15.;
-/// The scopes of the list of changes, in the order of the switch.
-const SCOPES: [(Since, &str); 2] = [(Since::Commit, "Uncommitted"), (Since::Start, "Whole thread")];
+/// The scopes of the list of changes, in the order of the switch. The first one needs a turn that changed files.
+const SCOPES: [(Since, &str); 3] = [(Since::Turn, "Turn"), (Since::Commit, "Uncommitted"), (Since::Start, "All")];
 /// More changed files than this scroll in their own area, so the tree stays on the screen.
 const CHANGES: usize = 9;
 const INDENT: f32 = 12.;
@@ -115,6 +115,11 @@ impl Explorer {
             return None;
         }
         let since = changes.since;
+        let scopes: Vec<Since> = SCOPES
+            .iter()
+            .map(|(scope, _)| *scope)
+            .filter(|scope| *scope != Since::Turn || changes.turn.is_some())
+            .collect();
         let count = changes.files().count();
         let rows = cx.processor(|this: &mut Self, range: Range<usize>, window, cx| {
             let changes = this.changes.read(cx);
@@ -128,12 +133,13 @@ impl Explorer {
             let files: Vec<Changed> = files.collect();
             files.iter().zip(range).map(|(file, index)| this.change(index, file, window, cx)).collect::<Vec<_>>()
         });
-        let current = SCOPES.iter().position(|(scope, _)| *scope == since).unwrap_or(0);
+        let current = scopes.iter().position(|scope| *scope == since).unwrap_or(0);
         let model = self.changes.clone();
-        let switch = SCOPES.iter().fold(Segmented::new("changes-since", current), |all, (_, name)| all.option(*name));
+        let names = SCOPES.iter().filter(|(scope, _)| scopes.contains(scope)).map(|(_, name)| *name);
+        let switch = names.fold(Segmented::new("changes-since", current), |all, name| all.option(name));
         let switch = switch.on_pick(move |index, _, cx| {
-            if let Some((scope, _)) = SCOPES.get(index) {
-                model.update(cx, |changes, cx| changes.set_since(*scope, cx));
+            if let Some(scope) = scopes.get(index).copied() {
+                model.update(cx, |changes, cx| changes.set_since(scope, cx));
             }
         });
         let head = div()
@@ -147,7 +153,7 @@ impl Explorer {
             .child(count.to_string());
         let empty = match since {
             Since::Commit => "All committed",
-            Since::Start => "No changes",
+            Since::Turn | Since::Start => "No changes",
         };
         let column =
             div().col().flex_none().gap(px(6.)).px(px(6.)).py(px(10.)).border_b_1().border_color(c.line).child(head);

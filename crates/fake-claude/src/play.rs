@@ -280,6 +280,7 @@ impl Speaker<'_> {
     /// Returns whether the call ran.
     fn call(&mut self, mut call: Call, ask: bool) -> Result<bool, End> {
         let id = self.world.id("toolu");
+        call.id.clone_from(&id);
         self.calls += 1;
         self.open(json!({"type": "tool_use", "id": id, "name": call.name, "input": {}}));
         self.delta(json!({"type": "input_json_delta", "partial_json": call.input.to_string()}));

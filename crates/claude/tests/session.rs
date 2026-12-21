@@ -128,7 +128,7 @@ async fn a_turn_gives_the_live_text_then_the_blocks() {
         .collect();
     assert_eq!(live, "Hello, how are you?");
     assert_eq!(texts(&events), ["Hello, how are you?"]);
-    assert!(matches!(events[0], Event::Started { ref models, .. } if models.len() == 2));
+    assert!(matches!(events[0], Event::Started { ref models, .. } if models.len() == 3));
     assert!(events.contains(&Event::Thinking { text: "A greeting.".into(), parent: None }));
     assert!(events.contains(&Event::TurnStart { messages: vec![id.clone()] }));
     assert_eq!((end.messages, end.error, end.interrupted, end.alone), (vec![id.clone()], None, false, false));

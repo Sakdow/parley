@@ -14,7 +14,28 @@ const LEFT: f32 = 252.;
 /// The buttons that macOS draws itself.
 const TRAFFIC_LIGHTS: f32 = 70.;
 
-pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+/// The way back from a review to the list of reviews.
+fn to_reviews(c: ui::Palette) -> impl IntoElement {
+    div()
+        .id("to-reviews")
+        .test_support()
+        .role(gpui_kit::accesskit::Role::Link)
+        .tab_index(0)
+        .flex_none()
+        .cursor_pointer()
+        .text_color(c.text_soft)
+        .hover(move |s| s.text_color(c.text))
+        .focus_visible(move |s| s.text_color(c.link))
+        .child("Reviews")
+        .on_click(go::go(Target::Reviews))
+}
+
+pub fn top_bar(
+    shell: &Shell,
+    band: Option<AnyElement>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
     let c = *cx.colors();
     let mac = cfg!(target_os = "macos");
     let moving = window.use_state(cx, |_, _| false);
@@ -80,21 +101,7 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
                 .gap(px(10.))
                 .children(here.map(|sign| crumb(&sign, then, cx)))
                 .when(matches!(shell.page(), Page::Review(_)), |el| {
-                    el.child(
-                        div()
-                            .id("to-reviews")
-                            .test_support()
-                            .role(gpui_kit::accesskit::Role::Link)
-                            .tab_index(0)
-                            .flex_none()
-                            .cursor_pointer()
-                            .text_color(c.text_soft)
-                            .hover(move |s| s.text_color(c.text))
-                            .focus_visible(move |s| s.text_color(c.link))
-                            .child("Reviews")
-                            .on_click(go::go(Target::Reviews)),
-                    )
-                    .child(icon(Icon::ChevronRight).size(px(12.)).text_color(c.text_faint))
+                    el.child(to_reviews(c)).child(icon(Icon::ChevronRight).size(px(12.)).text_color(c.text_faint))
                 })
                 .child(
                     div()
@@ -108,7 +115,10 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
                         .truncate()
                         .child(title),
                 )
-                .child(div().min_w_0().truncate().text_color(c.text_faint).child(subject)),
+                .when(!subject.is_empty(), |el| {
+                    el.child(div().min_w_0().truncate().text_color(c.text_faint).child(subject))
+                })
+                .children(band),
         )
         .when_some(broken, |el, text| {
             el.child(

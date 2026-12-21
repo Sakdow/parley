@@ -103,9 +103,8 @@ that started it continues. The app shows what stopped. The limits need systemd, 
 | `colors.dark.accent`, `colors.light.accent` | `null` | The color `#rrggbb` of the buttons and of the selection |
 | `fonts.text`, `fonts.code` | `null` | The name of a font of the system |
 | `detail` | `normal` | The work of Claude in a thread: `normal`, `detailed` or `full` |
-| `group_tools` | `false` | The tools between two texts of Claude show in one line that opens |
+| `group_tools` | `false` | While Claude works, the tools between two texts show in one line that opens. A finished turn folds in the normal detail anyway |
 | `output_lines` | 12 | The lines of a tool output before it opens with a click. From 3 to 200 |
-| `block_lines` | 12 | The lines of a block of changes in the chat before it opens with a click |
 | `shortcuts` | `{}` | The keys of an action, by its name. An empty text removes the keys |
 | `alerts.context` | 80 | The percentage where the gauge of the context becomes orange |
 | `alerts.limits` | 75 | The percentage where the gauges of the plan become orange |
@@ -131,7 +130,7 @@ that started it continues. The app shows what stopped. The limits need systemd, 
 | Setting | Default | Meaning |
 |---|---|---|
 | `claude.binary` | `null` | The path of `claude`. `null` looks in the usual places |
-| `claude.model` | `null` | The model of a new thread. `null` uses the one of Claude Code |
+| `claude.model` | `null` | The model of a new thread. `null` uses the one of Claude Code. An alias such as `opus` follows the newest version |
 | `claude.mode` | `auto` | The mode of a new thread: `auto` or `plan` |
 | `claude.effort` | `null` | The effort of a new thread: `low`, `medium`, `high`, `xhigh` or `max`. `null` uses the one of Claude Code |
 | `claude.args` | `[]` | Arguments to add to the command |
@@ -176,10 +175,7 @@ The token is not in the file. It is in the keyring of the system.
 | `code.programs` | `{}` | The path of a program, by its name, such as `gopls`. An empty path stops its use |
 | `code.formatters` | `{}` | The command that formats an extension. It reads the text and writes the result. `$FILE` is the path |
 | `code.test_limit_mins` | 10 | Minutes before the app stops a test |
-| `code.terminals` | 24 | Terminals that can be open at the same time |
-| `code.scrollback` | 5000 | Lines that a terminal keeps |
-| `code.shell` | `null` | The path of the shell. `null` uses yours |
-| `code.program_memory` | `50%` | The memory of one terminal, of one test or of one debugger, with all that it starts |
+| `code.program_memory` | `50%` | The memory of one test or of one debugger, with all that it starts |
 | `code.language_memory` | `30%` | The memory of one language server |
 | `roots` | `[]` | Folders where the app looks for repositories |
 
@@ -226,7 +222,7 @@ slower too, so the error names only the shortest one.
 | Setting | Default | Meaning |
 |---|---|---|
 | `trace` | `false` | Write detailed traces |
-| `stop_secs` | 30 | Seconds after you close the last window. Then the engine stops with Claude, the language servers and the terminals |
+| `stop_secs` | 30 | Seconds after you close the last window. Then the engine stops with Claude and the language servers |
 | `maintainer.on` | no maintainer | Study the errors of the app. Link a session in the app first |
 | `maintainer.per_hour` | 4 | Errors that Claude studies in one hour |
 

@@ -39,22 +39,35 @@ pub fn all() -> Vec<Screen> {
         },
         Screen {
             steps: |stage| {
-                stage.click(("revert", 2usize));
+                stage.click("review-turn");
                 stage.wait(EFFECT);
             },
-            ..screen("chat-changes-taken", Demo::new, || Page::Thread("th_bug".into()))
+            ..screen("chat-turn-diff", Demo::new, || Page::Thread("th_bug".into()))
         },
         Screen {
             steps: |stage| {
-                stage.click_in(("block", 1usize), 4usize);
-                stage.write("Import only what you need from ./page.");
-                stage.press("ctrl-enter");
-                stage.click_in(("block", 1usize), 6usize);
-                stage.write("A default timeout here?");
-                stage.scroll("log", 12.);
-                stage.wait(PAUSE);
+                stage.click(("team", 0usize));
+                stage.wait(EFFECT);
             },
-            ..screen("chat-changes-remarks", Demo::new, || Page::Thread("th_bug".into()))
+            ..screen("chat-team", Demo::team, || Page::Thread("th_team".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.click(("team", 0usize));
+                stage.wait(EFFECT);
+                stage.click("agent-call_bench");
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-agent", Demo::team, || Page::Thread("th_team".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.click("review-turn");
+                stage.wait(EFFECT);
+                stage.click(("revert-block", 104usize));
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-block-reverted", Demo::new, || Page::Thread("th_bug".into()))
         },
         Screen {
             steps: |stage| {

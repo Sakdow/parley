@@ -4,7 +4,7 @@ mod draft;
 mod paste;
 mod recall;
 
-use crate::{client::Ask as _, go::AddSelection, words};
+use crate::{client::Ask as _, go::AddSelection, models, words};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 pub use paste::Pastes;
 use protocol::{
@@ -17,14 +17,6 @@ use ui::prelude::*;
 
 const ROWS: (usize, usize) = (1, 12);
 const SUGGESTIONS: usize = 8;
-
-/// The models that Claude Code names. An empty choice leaves the decision to its settings.
-pub const MODELS: [(&str, &str); 4] = [
-    ("claude-opus-5-5", "Most capable"),
-    ("claude-sonnet-5-5", "Fast, for daily work"),
-    ("claude-fable-5-2", "Long tasks. Separate limit"),
-    ("claude-haiku-5-5", "Fastest"),
-];
 
 pub enum ComposerEvent {
     Send {
@@ -410,19 +402,26 @@ impl Composer {
     }
 
     fn model_menu(&self, selected: Option<&str>, effort: Option<Effort>, cx: &mut Context<Self>) -> Menu {
-        let mut menu = Menu::new("models").width(300.);
-        let choices = MODELS.map(|(id, detail)| (Some(id), words::model(Some(id)), detail));
-        let default = (None, words::model(None), "From Claude Code settings");
-        for (id, label, detail) in std::iter::once(default).chain(choices) {
+        let this = cx.weak_entity();
+        let mut menu = Menu::new("models")
+            .width(300.)
+            .item(words::model(None), move |_, _, cx| {
+                let _ = this.update(cx, |this, cx| this.set_model(None, cx));
+            })
+            .detail("From Claude Code settings")
+            .checked(selected.is_none());
+        let all = cx.replica().claude.models.clone();
+        for model in models::offered(&all, selected, false) {
             let this = cx.weak_entity();
+            let value = model.value.clone();
             menu = menu
-                .item(label, move |_, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.set_model(id.map(String::from), cx));
+                .item(model.name.clone(), move |_, _, cx| {
+                    let _ = this.update(cx, |this, cx| this.set_model(Some(value.clone()), cx));
                 })
-                .detail(detail)
-                .checked(id == selected);
+                .detail(model.text.clone())
+                .checked(selected.is_some_and(|selected| model.is(selected)));
         }
-        let efforts = std::iter::once(None).chain(Effort::ALL.map(Some));
+        let efforts = std::iter::once(None).chain(models::efforts(selected, &all).into_iter().map(Some));
         for (at, level) in efforts.enumerate() {
             let this = cx.weak_entity();
             menu = menu
@@ -568,10 +567,16 @@ impl Render for Composer {
                         div()
                             .relative()
                             .child(
-                                Button::new("model", words::model_and_effort(model.as_deref(), effort))
-                                    .quiet()
-                                    .after(Icon::ChevronDown)
-                                    .on_click(model_toggle),
+                                Button::new(
+                                    "model",
+                                    words::model_and_effort(
+                                        models::name(model.as_deref(), &cx.replica().claude.models),
+                                        effort,
+                                    ),
+                                )
+                                .quiet()
+                                .after(Icon::ChevronDown)
+                                .on_click(model_toggle),
                             )
                             .children(model_menu.map(|menu| floating(Place::Above, menu, close))),
                     )

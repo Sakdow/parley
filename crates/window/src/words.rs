@@ -201,12 +201,12 @@ pub fn effort_detail(effort: Option<Effort>) -> &'static str {
 }
 
 /// The model and its effort on one button: “Opus 5.5 · high”.
-pub fn model_and_effort(model: Option<&str>, effort: Option<Effort>) -> String {
+pub fn model_and_effort(model: String, effort: Option<Effort>) -> String {
     match effort {
-        None => self::model(model),
+        None => model,
         Some(effort) => {
             let level = self::effort(Some(effort)).trim_end_matches(" effort").to_lowercase();
-            format!("{} · {level}", self::model(model))
+            format!("{model} · {level}")
         }
     }
 }

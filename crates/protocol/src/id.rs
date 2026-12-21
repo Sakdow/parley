@@ -106,10 +106,10 @@ ids! {
     MessageId "rm",
     CheckpointId "cp",
     DeliveryId "dl",
-    TerminalId "tt",
     CommandId "cmd",
     FaultId "fault",
     RequestId "rq",
+    PostId "post",
 }
 
 /// A repository can have a second folder: the worktree of one thread. The two have different files, so each one has its

@@ -20,7 +20,7 @@
 15 crates/window/src/panel/code/debug.rs
 4 crates/window/src/panel/code/diff.rs
 13 crates/window/src/panel/code/draw.rs
-20 crates/window/src/panel/code/drawer.rs
+19 crates/window/src/panel/code/drawer.rs
 23 crates/window/src/panel/code/explorer/draw.rs
 6 crates/window/src/panel/code/file/conflict.rs
 25 crates/window/src/panel/code/file/draw.rs
@@ -30,7 +30,7 @@
 3 crates/window/src/panel/code/pick.rs
 8 crates/window/src/panel/code/server.rs
 27 crates/window/src/panel/diff/draw.rs
-3 crates/window/src/panel/mod.rs
+2 crates/window/src/panel/mod.rs
 28 crates/window/src/panel/pull/card.rs
 17 crates/window/src/panel/pull/draw.rs
 9 crates/window/src/panel/pull/files.rs
@@ -41,8 +41,6 @@
 1 crates/window/src/panel/pull/mod.rs
 4 crates/window/src/panel/pull/send.rs
 5 crates/window/src/panel/pull/writing.rs
-10 crates/window/src/panel/terminal.rs
-2 crates/window/src/panel/terminal/screen.rs
 13 crates/window/src/reviews/arrived.rs
 36 crates/window/src/reviews/draw.rs
 4 crates/window/src/reviews/overview.rs
@@ -58,14 +56,13 @@
 3 crates/window/src/settings/reviews.rs
 10 crates/window/src/settings/row.rs
 30 crates/window/src/setup.rs
-22 crates/window/src/shell/draw.rs
+20 crates/window/src/shell/draw.rs
 5 crates/window/src/shell/elsewhere.rs
 17 crates/window/src/sidebar.rs
 22 crates/window/src/texts/draw.rs
 10 crates/window/src/texts/editor.rs
 1 crates/window/src/texts/mod.rs
-19 crates/window/src/thread/agents.rs
-10 crates/window/src/thread/changes.rs
+2 crates/window/src/thread/changes.rs
 1 crates/window/src/thread/composer/draft.rs
 12 crates/window/src/thread/composer/mod.rs
 14 crates/window/src/thread/decision.rs
@@ -78,7 +75,7 @@
 1 crates/window/src/thread/queue.rs
 9 crates/window/src/thread/review.rs
 13 crates/window/src/thread/rewind.rs
-21 crates/window/src/thread/work.rs
+10 crates/window/src/thread/work.rs
 2 crates/window/src/toasts.rs
 11 crates/window/src/top_bar.rs
 20 crates/window/src/welcome.rs

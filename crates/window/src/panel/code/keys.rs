@@ -14,6 +14,8 @@ actions!(
         GoLine,
         NextProblem,
         PreviousProblem,
+        NextFile,
+        PreviousFile,
         Breakpoint,
         RunTest,
         DebugGo,
@@ -23,7 +25,6 @@ actions!(
         DebugOut,
         DebugStop,
         Forward,
-        ToggleTerminal,
     ]
 );
 

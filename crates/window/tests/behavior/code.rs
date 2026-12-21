@@ -190,9 +190,9 @@ fn the_user_can_take_the_text_of_the_disk() {
 
 #[test]
 fn a_file_that_nobody_writes_follows_the_disk() {
-    let mut stage = open("drawer-shell");
-    stage.write("echo '// theirs' >> search/db.ts");
-    stage.press("enter");
+    let mut stage = open("file");
+    stage.wait(LOAD);
+    window::screens::write_elsewhere(&mut stage, "search/db.ts", "// theirs");
     stage.wait(LOAD);
     assert!(!is_there(&mut stage, "conflict"));
     go(&mut stage, "search/db.ts", None);
@@ -405,7 +405,7 @@ fn the_chosen_lines_go_to_the_thread() {
 
 #[test]
 fn a_file_that_cannot_open_says_why() {
-    for (name, button) in [("binary", "copy-path"), ("huge", "open-terminal")] {
+    for (name, button) in [("binary", "copy-path"), ("huge", "copy-path")] {
         let mut stage = open(name);
         assert!(is_there(&mut stage, button), "{name}");
     }

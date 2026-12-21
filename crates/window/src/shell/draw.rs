@@ -66,10 +66,10 @@ impl Shell {
     /// The conversation on the left, its subjects on the right.
     fn work(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = *cx.colors();
-        let (open, split) = (self.panel_open, self.split);
+        let split = self.split;
         let status = self.thread(cx).and_then(|thread| cx.replica().threads.get(&thread).map(|t| t.status.clone()));
         let pane = self.pane(window, cx);
-        let open = pane.panel_open(open);
+        let open = pane.open;
         let left: AnyView = match (&pane.thread, &pane.overview) {
             (Some(thread), _) => thread.clone().into(),
             (None, Some(overview)) => overview.clone().into(),
@@ -109,7 +109,6 @@ impl Shell {
                     .h_full()
                     .min_w(px(THREAD_MIN))
                     .when_else(open, |el| el.flex_none().w(relative(split)), |el| el.flex_1())
-                    .when(open, |el| el.child(fold_bar(false, cx)))
                     .child(left),
             )
             .when(open, |el| {
@@ -168,17 +167,12 @@ impl Shell {
         )
     }
 
-    /// The title of the page and what it is about.
+    /// The title of the page and what it is about. The subjects of a thread are in the band beside its title.
     pub(crate) fn heading(&self, cx: &App) -> (String, String) {
         let replica = cx.replica();
-        let names = |thread: &protocol::Thread| {
-            let repos = thread.repos().filter_map(|repo| replica.repos.get(repo)).map(|repo| repo.name.clone());
-            let pulls = thread.pulls().filter_map(|pull| replica.pulls.get(pull)).map(|p| format!("PR #{}", p.number));
-            words::join(repos.chain(pulls))
-        };
         match &self.page {
             Page::Thread(thread) => match replica.threads.get(thread) {
-                Some(thread) => (words::thread_title(thread), names(thread)),
+                Some(thread) => (words::thread_title(thread), String::new()),
                 None => Default::default(),
             },
             Page::Review(pull) => match replica.pulls.get(pull) {
@@ -193,6 +187,16 @@ impl Shell {
             Page::Files => ("Files".into(), String::new()),
             Page::Welcome => ("New workspace".into(), String::new()),
         }
+    }
+
+    /// The subjects of the page, in the top bar. They open the panel.
+    fn band(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.has_panel() {
+            return None;
+        }
+        let pane = self.pane(window, cx);
+        let (shown, panel) = (pane.open, pane.panel.clone());
+        Some(panel.update(cx, |panel, cx| panel.band(shown, cx)))
     }
 
     fn update_title(&mut self, window: &mut Window, cx: &App) {
@@ -214,6 +218,7 @@ impl Render for Shell {
         self.place_sidebar(window);
         let side = self.side();
         let content = self.content(window, cx);
+        let band = self.band(window, cx);
         let overlay = self.overlay(cx);
         let here = crate::sign::here(self.workspace.as_ref(), cx);
         let top_line = here.filter(|(workspace, _)| workspace.look.top_line).map(|(_, sign)| sign);
@@ -278,7 +283,7 @@ impl Render for Shell {
                     }
                 }),
             )
-            .child(top_bar::top_bar(self, window, cx))
+            .child(top_bar::top_bar(self, band, window, cx))
             .child(
                 div()
                     .flex()
@@ -311,34 +316,36 @@ impl Render for Shell {
     }
 }
 
-/// What stays of a folded thread: the button that brings it back, and a mark when Claude works or waits.
+/// What stays of a folded thread, with a mark when Claude works or waits. A click brings the thread back.
 fn rail(status: Option<ThreadStatus>, cx: &App) -> impl IntoElement + use<> {
+    let c = *cx.colors();
     let mark = match status {
         Some(ThreadStatus::Working) => Some((Waves::new().into_any_element(), "Claude working")),
         Some(ThreadStatus::Waiting) => Some((Dot::new(Tone::Signal).into_any_element(), "Question waiting")),
         Some(ThreadStatus::Failed { .. }) => Some((Dot::new(Tone::Bad).into_any_element(), "Turn failed")),
         _ => None,
     };
+    let key = keys::of::<ToggleThread>(cx);
+    let name = if key.is_empty() { "Show thread".to_string() } else { format!("Show thread  {key}") };
     div()
         .id("thread-rail")
         .test_support()
+        .role(gpui_kit::accesskit::Role::Button)
+        .aria_label("Show thread")
+        .tab_index(0)
         .col()
         .items_center()
         .flex_none()
         .w(px(RAIL))
         .h_full()
-        .gap(px(10.))
-        .child(fold_bar(true, cx))
+        .pt(px(12.))
+        .gap(px(12.))
+        .text_color(c.text_soft)
+        .cursor_pointer()
+        .hover(move |s| s.bg(c.hover).text_color(c.text))
+        .focus_visible(move |s| s.bg(c.hover).text_color(c.text))
+        .tooltip(tip(name))
+        .on_click(run(ToggleThread))
+        .child(icon(Icon::Message).size(px(size::ICON)))
         .children(mark.map(|(dot, label)| div().id("thread-mark").test_support().aria_label(label).child(dot)))
-}
-
-/// The band of the button that folds the thread. It has the height of the tabs of the panel, and the button keeps
-/// its place when the thread folds.
-fn fold_bar(folded: bool, cx: &App) -> Div {
-    let name = if folded { "Show thread" } else { "Collapse thread" };
-    let button = Button::icon("toggle-thread", Icon::Message, name)
-        .key(keys::of::<ToggleThread>(cx))
-        .on_click(run(ToggleThread));
-    let slot = div().row().flex_none().justify_center().w(px(RAIL)).h(px(size::TAB_BAR)).child(button);
-    div().row().flex_none().w_full().border_b_1().border_color(cx.colors().line).child(slot)
 }

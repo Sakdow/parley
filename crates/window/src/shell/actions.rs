@@ -20,10 +20,6 @@ impl Shell {
             }
             Target::Reviews => self.show(Page::Reviews, window, cx),
             Target::Review(pull) => self.show(Page::Review(pull), window, cx),
-            Target::Started(thread) => {
-                self.panel_open = false;
-                self.show(Page::Thread(thread), window, cx);
-            }
             Target::New => self.show(Page::New, window, cx),
             Target::Files => self.show(Page::Files, window, cx),
             Target::Settings(section) => self.show(Page::Settings(section), window, cx),
@@ -40,12 +36,13 @@ impl Shell {
                 let page = self.first_page(cx);
                 self.set_workspace(workspace, page, window, cx);
             }
-            target => self.show_in_panel(target, window, cx),
+            target => self.show_in_panel(target, true, window, cx),
         }
     }
 
-    /// Shows a target in the panel of the open page. Without a panel, the page that fits opens first.
-    pub(super) fn show_in_panel(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows a target in the panel of the open page. Without a panel, the page that fits opens first. The panel
+    /// takes the keyboard when the user opens it, and not when Claude shows something.
+    pub(super) fn show_in_panel(&mut self, target: Target, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlay(window, cx);
         if !self.has_panel() && self.page != Page::Files {
             let page = match &target {
@@ -54,39 +51,34 @@ impl Shell {
             };
             self.show(page, window, cx);
         }
-        self.panel_open = true;
         let pane = self.pane(window, cx);
-        pane.beside = true;
+        let shown = pane.open;
+        pane.open = true;
         let panel = pane.panel.clone();
-        panel.update(cx, |panel, cx| panel.show(target, window, cx));
-        cx.notify();
-    }
-
-    /// On the overview of a review, the panel opens only for this page, on the diff: the overview already shows the
-    /// information.
-    pub(super) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let has_panel = self.has_panel();
-        let overview = has_panel.then(|| self.pane(window, cx)).filter(|pane| pane.overview.is_some());
-        match (overview.map(|pane| pane.beside), self.pull(cx)) {
-            (Some(false), Some(pull)) => self.show_in_panel(Target::Pull { pull, path: None, line: None }, window, cx),
-            (Some(true), _) => {
-                let pane = self.pane(window, cx);
-                pane.beside = false;
-                pane.folded = false;
-                self.focus_left(window, cx);
-            }
-            _ => {
-                self.panel_open = !self.panel_open;
-                if !self.panel_open && has_panel {
-                    self.pane(window, cx).folded = false;
-                    self.focus_left(window, cx);
-                }
-            }
+        panel.update(cx, |panel, cx| panel.show(target, shown, window, cx));
+        if focus {
+            panel.focus_handle(cx).focus(window, cx);
         }
         cx.notify();
     }
 
-    /// Gives the width to the panel, or brings the left part back. A closed panel opens.
+    pub(super) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_panel() {
+            return;
+        }
+        let pane = self.pane(window, cx);
+        pane.open = !pane.open;
+        let panel = pane.panel.clone();
+        if pane.open {
+            panel.focus_handle(cx).focus(window, cx);
+        } else {
+            self.fold(false, window, cx);
+            self.focus_left(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Gives the width to the panel, or brings the left part back. A hidden panel opens.
     pub(super) fn toggle_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.has_panel() {
             return;
@@ -98,14 +90,20 @@ impl Shell {
                 true
             }
         };
-        let pane = self.pane(window, cx);
-        pane.folded = folded;
-        let panel = pane.panel.clone();
+        self.fold(folded, window, cx);
+        let panel = self.pane(window, cx).panel.clone();
         match folded {
             true => panel.focus_handle(cx).focus(window, cx),
             false => self.focus_left(window, cx),
         }
         cx.notify();
+    }
+
+    fn fold(&mut self, folded: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let pane = self.pane(window, cx);
+        pane.folded = folded;
+        let panel = pane.panel.clone();
+        panel.update(cx, |panel, cx| panel.set_folded(folded, cx));
     }
 
     /// The keys go through the focus. What leaves the screen gives it to what stays.

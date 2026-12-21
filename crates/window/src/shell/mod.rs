@@ -61,26 +61,19 @@ pub enum Page {
     Welcome,
 }
 
-/// What a page with a right panel keeps.
+/// What a page with a panel keeps.
 struct Pane {
     page: Page,
     thread: Option<Entity<ThreadView>>,
     /// A review that has no conversation yet shows its pull request on the left.
     overview: Option<Entity<Overview>>,
-    /// The overview takes the whole page. The panel opens beside it only when the user asks.
-    beside: bool,
+    /// The panel is on the screen. It opens when the user opens a subject, and a review opens with its pull request.
+    open: bool,
     /// The left part shrinks to a rail and the panel takes the width.
     folded: bool,
     panel: Entity<Panel>,
-}
-
-impl Pane {
-    fn panel_open(&self, open: bool) -> bool {
-        match self.overview {
-            Some(_) => self.beside,
-            None => open,
-        }
-    }
+    /// The subjects of the panel are in the top bar.
+    _panel: Subscription,
 }
 
 pub struct Shell {
@@ -104,7 +97,6 @@ pub struct Shell {
     narrow: bool,
     /// In a narrow window, the user opened the list above the page.
     sidebar_over: bool,
-    panel_open: bool,
     split: f32,
     resizing: bool,
     frames: bool,
@@ -170,7 +162,6 @@ impl Shell {
                 sidebar_open: true,
                 narrow: false,
                 sidebar_over: false,
-                panel_open: true,
                 split: SPLIT,
                 resizing: false,
                 frames: false,
@@ -260,7 +251,7 @@ impl Shell {
     /// The panel of the page is open, and the left part is folded or not.
     fn panel_state(&self) -> Option<bool> {
         let pane = self.panes.iter().find(|pane| pane.page == self.page)?;
-        pane.panel_open(self.panel_open).then_some(pane.folded)
+        pane.open.then_some(pane.folded)
     }
 
     fn thread(&self, cx: &App) -> Option<ThreadId> {
@@ -353,7 +344,7 @@ impl Shell {
                     ShowTarget::Pull { pull, path, line } => Target::Pull { pull, path, line },
                 };
                 if is_mine {
-                    self.show_in_panel(target, window, cx);
+                    self.show_in_panel(target, false, window, cx);
                 }
             }
             News::Connection => cx.notify(),
@@ -372,6 +363,7 @@ impl Shell {
             view.focus_handle(cx).focus(window, cx);
             pane.thread = Some(view);
             pane.overview = None;
+            pane.open = true;
         }
     }
 
@@ -497,7 +489,14 @@ impl Shell {
             _ => None,
         };
         let panel = Panel::new(owner, window, cx);
-        Pane { page: self.page.clone(), thread, overview, beside: false, folded: false, panel }
+        // The overview of a review already shows the information, so its panel opens on the diff.
+        if let (Some(_), Page::Review(pull)) = (&overview, &self.page) {
+            let diff = Target::Pull { pull: pull.clone(), path: None, line: None };
+            panel.update(cx, |panel, cx| panel.show(diff, false, window, cx));
+        }
+        let open = matches!(self.page, Page::Review(_)) && overview.is_none();
+        let observe = cx.observe(&panel, |_, _, cx| cx.notify());
+        Pane { page: self.page.clone(), thread, overview, open, folded: false, panel, _panel: observe }
     }
 }
 

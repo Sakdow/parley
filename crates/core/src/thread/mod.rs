@@ -291,7 +291,7 @@ impl Draft<'_> {
         match fact {
             Fact::EngineStarted => self.recover(),
             Fact::Agent { thread, fact } => self.agent(&thread, fact)?,
-            Fact::Tool { thread, call, tool } => self.tool(&thread, call, tool)?,
+            Fact::Tool { thread, call, caller, tool } => self.tool(&thread, call, caller.as_deref(), tool)?,
             Fact::WorktreeReady { thread, cwd } => {
                 let thread = self.thread(&thread)?;
                 self.put(Change::Thread(Thread { cwd: Some(cwd), ..thread }));

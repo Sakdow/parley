@@ -89,7 +89,7 @@ impl Demo {
         ];
         if !self.twist.no_cure {
             let tool = AppTool::ProposeFix(cure);
-            facts.push((2_200, Fact::Tool { thread: thread.clone(), call: RequestId::new(), tool }));
+            facts.push((2_200, Fact::Tool { thread: thread.clone(), call: RequestId::new(), caller: None, tool }));
         }
         facts.push((2_400, end(&thread, false)));
         for (at, fact) in facts {

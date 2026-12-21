@@ -261,6 +261,7 @@ impl Draft<'_> {
             Queued { turn, action } => self.change_queued(&turn, action)?,
             Stop { thread } => self.stop(&thread)?,
             Resume { thread } => self.resume(&thread)?,
+            Post { thread, to, text, answers } => self.post(&thread, to, text, answers)?,
             Rename { thread, title } => {
                 let thread = self.thread(&thread)?;
                 self.put(Change::Thread(Thread { title, ..thread }));
@@ -404,11 +405,6 @@ impl Draft<'_> {
             | CheckSetup
             | CheckUpdate
             | SetIdentity { .. }
-            | OpenTerminal { .. }
-            | TypeTerminal { .. }
-            | ResizeTerminal { .. }
-            | ScrollTerminal { .. }
-            | CloseTerminal { .. }
             | RunTest { .. }
             | InstallLanguage { .. }
             | FixChecks { .. }

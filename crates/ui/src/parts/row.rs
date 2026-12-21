@@ -105,6 +105,11 @@ impl RenderOnce for Row {
     }
 }
 
+/// Rows one under the other, without a card, such as the report of a turn.
+pub fn plain_rows<E: IntoElement>(rows: impl IntoIterator<Item = E>) -> Div {
+    div().col().gap(px(2.)).children(rows)
+}
+
 /// A title and a line of help under it.
 pub fn two_lines(title: impl IntoElement, detail: impl IntoElement, cx: &App) -> Div {
     div()

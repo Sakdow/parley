@@ -66,6 +66,15 @@ pub enum Command {
     Resume {
         thread: ThreadId,
     },
+    /// The user writes to the subagents of a thread. They read it in the reply of their next team tool.
+    Post {
+        thread: ThreadId,
+        /// `None` for the whole team.
+        to: Option<Member>,
+        text: String,
+        /// The question that the post answers.
+        answers: Option<PostId>,
+    },
     Rename {
         thread: ThreadId,
         title: String,
@@ -312,30 +321,6 @@ pub enum Command {
     MarkFaultFixed {
         fault: FaultId,
         fixed: bool,
-    },
-
-    OpenTerminal {
-        terminal: TerminalId,
-        repo: RepoId,
-        cols: u16,
-        rows: u16,
-    },
-    TypeTerminal {
-        terminal: TerminalId,
-        bytes: Vec<u8>,
-    },
-    ResizeTerminal {
-        terminal: TerminalId,
-        cols: u16,
-        rows: u16,
-    },
-    /// A positive number shows older rows.
-    ScrollTerminal {
-        terminal: TerminalId,
-        lines: i32,
-    },
-    CloseTerminal {
-        terminal: TerminalId,
     },
     RunTest {
         repo: RepoId,

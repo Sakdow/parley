@@ -200,3 +200,47 @@ pub fn drafted(demo: &mut Demo) {
     let draft = Draft { text, at: ago(20 * MINUTE) };
     demo.put(Change::Thread(Thread { draft: Some(draft), ..thread }));
 }
+
+/// Claude splits a slow task between four subagents. Two of them still work.
+pub fn team(demo: &mut Demo) {
+    let thread = Thread {
+        status: ThreadStatus::Working,
+        activity: Activity::Thinking,
+        ..thread("th_team", "Big files", vec![repo("repo_nodes")], MINUTE)
+    };
+    let (map, bench, tests, fix) = ("call_map", "call_bench", "call_tests", "call_fix");
+    let agent = |call: &str| Member::Agent(call.into());
+    let task = |text: &str| {
+        format!(
+            "{text}\n\nThe editor takes 2 s to show the first frame of a 40k-line file. Say what you find in two lines. Do not change files that another agent owns."
+        )
+    };
+    Script::new(demo, thread)
+        .ask(Origin::You, "Opening a 40k-line file takes 2 s. Find why and fix it. Split the work.", 6 * MINUTE, None)
+        .tool("Read", ToolVerb::Read, "crates/editor/src/buffer.rs", "412 lines")
+        .tool("Read", ToolVerb::Read, "crates/editor/src/open.rs", "96 lines")
+        .say("I start four agents. One maps the code path, one measures, one writes a test that fails, one fixes.")
+        .agent(map, "Map the open path", "Explore", &task("Find the code path from a click on a file to its first frame."),
+            Some("Found it: `load_text` reads all 40,000 lines before the first frame.\n\nThe call is in `crates/editor/src/buffer.rs`, line 88."))
+        .agent(bench, "Bench big files", "general-purpose", &task("Measure the first frame at 1k, 10k and 40k lines."),
+            Some("1.9 s at 40k lines, 40 ms at 1k. The time grows with the lines."))
+        .agent(tests, "Test the first frame", "general-purpose", &task("Write a test that fails while the first frame takes more than 100 ms."), None)
+        .agent(fix, "Fix load_text", "general-purpose", &task("Load the file in parts, so the first frame needs only the first screen."), None)
+        .by(map, ToolVerb::Search, "fn load_text", Some("3 matches"))
+        .by(map, ToolVerb::Read, "crates/editor/src/buffer.rs", Some("412 lines"))
+        .says(map, "`load_text` reads the whole file before it returns.")
+        .by(bench, ToolVerb::Run, "cargo build --release", Some("Finished in 31 s"))
+        .by(bench, ToolVerb::Run, "open_bench 1k 10k 40k", Some("40 ms, 410 ms, 1.9 s"))
+        .by(tests, ToolVerb::Write, "crates/editor/tests/big_file.rs", Some("64 lines"))
+        .says(tests, "`a_big_file_opens_fast` is written. It fails at 1.9 s, as expected.")
+        .by(tests, ToolVerb::Run, "cargo test -p editor --test big_file", None)
+        .by(fix, ToolVerb::Read, "crates/editor/src/buffer.rs", Some("412 lines"))
+        .says(fix, "I read the file in parts of 4,000 lines. The first part comes before the first frame.")
+        .by(fix, ToolVerb::Edit, "crates/editor/src/buffer.rs", None)
+        .post(agent(map), None, PostKind::Fact, "`load_text` reads the whole file and splits every line before the first frame.", None)
+        .post(agent(fix), Some(agent(map)), PostKind::Question, "Does anything else call `load_text`?", None)
+        .post(agent(map), Some(agent(fix)), PostKind::Answer, "Two callers: the open path and the search index. The index needs every line.", Some(1))
+        .post(agent(bench), None, PostKind::Report, "1k lines: 40 ms. 10k: 410 ms. 40k: 1.9 s.", None)
+        .post(agent(tests), Some(agent(fix)), PostKind::Task, "`a_big_file_opens_fast` fails at 1.9 s. Make it pass under 100 ms.", None)
+        .post(agent(fix), Some(Member::You), PostKind::Question, "Load the file in parts, or keep one read and colour only the lines on screen?", None);
+}

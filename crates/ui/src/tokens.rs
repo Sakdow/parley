@@ -27,7 +27,7 @@ pub mod size {
     pub const LOOK_PANEL: f32 = 400.;
     pub const TAG: f32 = 20.;
     /// The width of a message. A longer line is hard to read.
-    pub const READING: f32 = 640.;
+    pub const READING: f32 = 720.;
     /// The width of a page that the user reads, in the middle of the window: an error, a pull request, a list.
     pub const PAGE: f32 = 1000.;
     pub const PAGE_MARGIN: f32 = 24.;
@@ -402,7 +402,6 @@ pub struct Design {
     pub look: Look,
     pub palette: Palette,
     pub syntax: Arc<HighlightTheme>,
-    pub console: crate::console::Colors,
 }
 
 impl Global for Design {}
@@ -431,8 +430,7 @@ impl Look {
         let syntax = Arc::new(syntax(&palette, self.dark));
         toolkit(&palette, &syntax, self, cx);
         crate::code::block::install(syntax.clone(), cx);
-        let console = crate::console::colors(&palette, self.dark);
-        cx.set_global(Design { look: self, palette, syntax, console });
+        cx.set_global(Design { look: self, palette, syntax });
         cx.refresh_windows();
     }
 }

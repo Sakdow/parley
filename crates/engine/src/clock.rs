@@ -68,7 +68,7 @@ pub async fn keep_timings(engine: &Shared) {
 }
 
 fn has_work(engine: &Shared) -> bool {
-    engine.hub.windows() > 0 || engine.sessions.busy() || engine.terminals.count() > 0
+    engine.hub.windows() > 0 || engine.sessions.busy()
 }
 
 /// A user who closes the last window stops working, so the engine stops with Claude. A window that comes back within

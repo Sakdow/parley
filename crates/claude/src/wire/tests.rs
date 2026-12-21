@@ -171,6 +171,29 @@ fn the_start_leaves_the_account_out() {
 }
 
 #[test]
+fn the_models_keep_their_order_their_efforts_and_their_age() {
+    let event = started(&json!({"models": [
+        {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)"},
+        {"value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable 5.2",
+            "description": "For your toughest challenges", "supportedEffortLevels": ["low", "xhigh", "turbo"]},
+        {"value": "claude-haiku-4-5-20251001", "resolvedModel": "claude-haiku-4-5-20251001",
+            "displayName": "Haiku 4.5", "overflow": true},
+    ]}));
+    let Event::Started { models, .. } = event else { panic!() };
+    let fable = ClaudeModel {
+        value: "fable".into(),
+        name: "Fable 5.2".into(),
+        text: "For your toughest challenges".into(),
+        resolved: "claude-fable-5-2".into(),
+        older: false,
+        efforts: vec![Effort::Low, Effort::Xhigh],
+    };
+    assert_eq!(models[0], fable, "the default of Claude Code stays out: the app has its own");
+    assert!(models[1].older && models[1].efforts.is_empty());
+    assert!(fable.is("fable") && fable.is("claude-fable-5-2") && !fable.is("claude-fable-5-1"));
+}
+
+#[test]
 fn a_call_in_the_background_ends_with_its_task_notification() {
     let launch = |result: Value| {
         event(json!({"type": "user", "tool_use_result": result, "message": {"content": [

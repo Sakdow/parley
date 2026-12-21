@@ -34,7 +34,6 @@ mod services;
 mod sessions;
 mod setup;
 pub mod shell;
-mod terminals;
 
 use engine::{Engine, Shared, blocking, days, failed, not_found};
 pub use engine::{Options, Stop};
@@ -89,7 +88,6 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
         loads: rules::Loads::open(&options.folder),
         code: code::Code::new(&options.folder, &options.env, memory.clone()),
         memory,
-        terminals: Default::default(),
         prompts: prompts::Prompts::new(&options.config),
         readers,
         tasks: tokio::runtime::Handle::current(),
@@ -128,8 +126,6 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
     let closed = async {
         engine.sessions.close_all().await;
         engine.code.stop().await;
-        let shared = engine.clone();
-        blocking(move || shared.terminals.close_all()).await;
     };
     if tokio::time::timeout(STOP_LIMIT, closed).await.is_err() {
         tracing::warn!("a program did not stop in time");

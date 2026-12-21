@@ -31,8 +31,6 @@ fn selected(stage: &mut Stage) -> String {
 #[test]
 fn a_name_then_enter_opens_the_file() {
     let mut stage = open("thread");
-    stage.click(("panel-tabs-close", 0usize));
-    stage.wait(ANSWER);
     assert!(!shows_code(&mut stage));
     stage.press("ctrl-p");
     stage.wait(ANSWER);
@@ -41,7 +39,7 @@ fn a_name_then_enter_opens_the_file() {
     stage.press("enter");
     stage.wait(ANSWER);
     assert!(!is_there(&mut stage, FIRST), "the palette closes");
-    assert!(shows_code(&mut stage), "the file is in the Code tab");
+    assert!(shows_code(&mut stage), "the file shows in the panel");
 }
 
 #[test]

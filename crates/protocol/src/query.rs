@@ -140,18 +140,6 @@ pub enum Query {
     RestorePlan {
         checkpoint: CheckpointId,
     },
-    /// The terminals that nobody closed, from the oldest.
-    Terminals,
-    /// All the rows, for a window that opens after the terminal.
-    Terminal {
-        terminal: TerminalId,
-    },
-    /// The text between two cells, both included: a column and a row of the visible part. A negative row is above it.
-    TerminalText {
-        terminal: TerminalId,
-        from: (u16, i32),
-        to: (u16, i32),
-    },
     Search {
         workspace: WorkspaceId,
         text: String,
@@ -204,8 +192,6 @@ pub enum Reply {
     Plan(DeliveryPlan),
     Review(ReviewPage),
     RestorePlan(Vec<RestorePlan>),
-    Terminals(Vec<OpenTerminal>),
-    Terminal(TerminalFrame),
     Hits(Vec<Hit>),
     Stats(EngineStats),
     Memory(Box<MemoryReport>),
@@ -235,6 +221,31 @@ pub struct ClaudeHealth {
     /// The oldest version the app was tested with.
     pub wanted: String,
     pub ok: bool,
+    /// What its last session offered, in its order. Empty until a session started.
+    #[serde(default)]
+    pub models: Vec<ClaudeModel>,
+}
+
+/// A model that Claude Code offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaudeModel {
+    /// What `--model` and `set_model` take. An alias such as `opus` names the newest version of its family.
+    pub value: String,
+    pub name: String,
+    pub text: String,
+    /// The model that the value names today.
+    pub resolved: String,
+    /// Claude Code keeps it for who needs it. A newer model of its family does the same work.
+    pub older: bool,
+    /// Empty when the model takes no effort.
+    pub efforts: Vec<Effort>,
+}
+
+impl ClaudeModel {
+    /// The value of a thread names this model, by its alias or by the model that the alias names.
+    pub fn is(&self, value: &str) -> bool {
+        self.value == value || self.resolved == value
+    }
 }
 
 impl ClaudeHealth {
@@ -252,6 +263,8 @@ pub struct ThreadPage {
     pub decisions: Vec<Decision>,
     pub checkpoints: Vec<Checkpoint>,
     pub deliveries: Vec<Delivery>,
+    #[serde(default)]
+    pub posts: Vec<Post>,
     pub messages: Vec<ReviewMessage>,
     /// Text that Claude writes now. The database does not have it.
     pub live: String,
@@ -302,21 +315,6 @@ pub struct FoundFile {
     pub path: String,
     /// Byte ranges in `path` that match the text.
     pub hits: Vec<(u32, u32)>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OpenTerminal {
-    pub terminal: TerminalId,
-    pub repo: RepoId,
-    /// The title that the program gave.
-    pub title: Option<String>,
-    pub cols: u16,
-    pub rows: u16,
-    pub opened_at: Timestamp,
-    /// The shell ended, and its last rows are still there.
-    pub ended: bool,
-    /// The exit code. `None` while the shell runs, or if a signal ended it.
-    pub code: Option<i32>,
 }
 
 /// One line of the palette.

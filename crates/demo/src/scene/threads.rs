@@ -10,13 +10,14 @@ pub(super) struct Script<'a> {
     turn: Option<Turn>,
     step: u32,
     turns: u32,
+    posts: u32,
 }
 
 impl<'a> Script<'a> {
     pub(super) fn new(demo: &'a mut Demo, thread: Thread) -> Self {
         let id = thread.id.clone();
         demo.put(Change::Thread(thread));
-        Self { demo, thread: id, turn: None, step: 0, turns: 0 }
+        Self { demo, thread: id, turn: None, step: 0, turns: 0, posts: 0 }
     }
 
     pub(super) fn ask(&mut self, origin: Origin, text: &str, from: i64, until: Option<i64>) -> &mut Self {
@@ -96,6 +97,80 @@ impl<'a> Script<'a> {
             cause: cause.map(String::from),
             background: false,
         }))
+    }
+
+    /// A subagent that Claude starts. Without what it `found`, it still works.
+    pub(super) fn agent(&mut self, call: &str, name: &str, kind: &str, task: &str, found: Option<&str>) -> &mut Self {
+        let spent = 40_000 + 20_000 * i64::from(self.step);
+        let ended = self.turn.as_ref().map(|turn| Timestamp(turn.started_at.0 + spent));
+        self.step(StepBody::Tool(ToolStep {
+            call: call.into(),
+            name: "Task".into(),
+            verb: ToolVerb::Agent,
+            target: name.into(),
+            input: json!({ "description": name, "subagent_type": kind, "prompt": task }),
+            output: found.map(Blob::inline),
+            state: if found.is_some() { ToolState::Done } else { ToolState::Running },
+            ended_at: ended.filter(|_| found.is_some()),
+            parent: None,
+            cause: None,
+            background: false,
+        }))
+    }
+
+    /// A tool that a subagent calls. Without an output, it still runs.
+    pub(super) fn by(&mut self, agent: &str, verb: ToolVerb, target: &str, output: Option<&str>) -> &mut Self {
+        let call = format!("call_{}_{}", self.turns, self.step);
+        let at = self.turn.as_ref().map(|turn| turn.started_at.0 + i64::from(self.step) * 4_000);
+        let ended = at.map(|at| Timestamp(at + 3_000 + 7_000 * i64::from(self.step % 3)));
+        self.step(StepBody::Tool(ToolStep {
+            call,
+            name: "Tool".into(),
+            verb,
+            target: target.into(),
+            input: json!({ "target": target }),
+            output: output.map(Blob::inline),
+            state: if output.is_some() { ToolState::Done } else { ToolState::Running },
+            ended_at: ended.filter(|_| output.is_some()),
+            parent: Some(agent.into()),
+            cause: None,
+            background: false,
+        }))
+    }
+
+    /// A post of the team. An answer names its question by its rank in the script. The id carries the thread, so the
+    /// posts that the demo writes later, `post_1` and on, do not take it.
+    pub(super) fn post(
+        &mut self,
+        from: Member,
+        to: Option<Member>,
+        kind: PostKind,
+        text: &str,
+        answers: Option<u32>,
+    ) -> &mut Self {
+        let Some(turn) = &self.turn else { return self };
+        let id = |rank: u32| PostId::from(format!("post_{}_{rank}", self.thread));
+        let post = Post {
+            id: id(self.posts),
+            thread: self.thread.clone(),
+            from,
+            author: String::new(),
+            to,
+            kind,
+            text: text.into(),
+            answers: answers.map(id),
+            at: Timestamp(turn.started_at.0 + i64::from(self.step) * 4_000),
+            read_by: Vec::new(),
+        };
+        self.step += 1;
+        self.posts += 1;
+        self.demo.put(Change::Post(post));
+        self
+    }
+
+    /// A text of a subagent.
+    pub(super) fn says(&mut self, agent: &str, text: &str) -> &mut Self {
+        self.step(StepBody::Say { text: text.into(), parent: Some(agent.into()) })
     }
 
     /// A call of `add_point` that wrote a point of a review.

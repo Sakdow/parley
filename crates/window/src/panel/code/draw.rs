@@ -1,13 +1,12 @@
 use super::{
     CodePanel, Wish,
     changes::Since,
-    drawer::Tab,
     keys::{self, *},
     nav::Spot,
     tree::Key,
 };
 use crate::{client::Ask as _, go, keys::of as keys_of, words};
-use protocol::DebugAction;
+use protocol::{CheckpointId, Command, DebugAction};
 use ui::prelude::*;
 
 const EXPLORER: f32 = 228.;
@@ -60,17 +59,24 @@ impl CodePanel {
         match self.spot.clone() {
             Spot::Folder(_) => None,
             Spot::Diff(_) => {
-                let (files, added, removed) = self.changes.read(cx).size();
-                let title = match (&self.scope.thread, self.changes.read(cx).since) {
+                let changes = self.changes.read(cx);
+                let (files, added, removed) = changes.size();
+                let title = match (&self.scope.thread, changes.since) {
                     (None, _) => "Changes",
+                    (Some(_), Since::Turn) => "This turn",
                     (Some(_), Since::Commit) => "Uncommitted",
-                    (Some(_), Since::Start) => "Whole thread",
+                    (Some(_), Since::Start) => "Since start",
                 };
+                let turn = changes.turn.clone().filter(|_| changes.since == Since::Turn && files > 0);
                 let counts = (files > 0).then(|| Self::counts(added, removed, cx));
+                let revert = turn.map(|checkpoint| self.revert_all(checkpoint, cx));
                 let switch = (files > 0).then(|| self.switch(0, cx));
                 Some(
-                    bar.child(div().fill().truncate().child(title))
+                    bar.children(self.tree_toggle(cx))
+                        .child(div().fill().truncate().child(title))
                         .children(counts)
+                        .children(revert)
+                        .children(self.pager(cx))
                         .children(switch)
                         .into_any_element(),
                 )
@@ -81,9 +87,68 @@ impl CodePanel {
                 let switch = change.map(|_| self.switch(1, cx));
                 let path = self.path(&key, cx);
                 let save = self.save_button(cx);
-                Some(bar.child(path).children(save).children(counts).children(switch).into_any_element())
+                let pager = change.and_then(|_| self.pager(cx));
+                let bar = bar.children(self.tree_toggle(cx)).child(path).children(save).children(counts);
+                Some(bar.children(pager).children(switch).into_any_element())
             }
         }
+    }
+
+    /// Beside a thread, the explorer folds when a file opens. This button brings it back. The page of the files
+    /// keeps it.
+    fn tree_toggle(&self, cx: &mut Context<Self>) -> Option<Button> {
+        self.scope.thread.as_ref()?;
+        let name = if self.tree { "Hide files" } else { "Show files" };
+        let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.tree = !this.tree;
+            cx.notify();
+        });
+        Some(Button::icon("toggle-files", Icon::Sidebar, name).small().quiet().selected(self.tree).on_click(toggle))
+    }
+
+    /// `‹ 3 of 7 ›` through the changed files.
+    fn pager(&self, cx: &mut Context<Self>) -> Option<Pager> {
+        let (keys, at) = self.changed_place(cx);
+        let this = cx.weak_entity();
+        let step = move |back: bool, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.walk_changes(back, window, cx));
+        };
+        let pager = Pager::new("changed-file", "file", at, keys.len());
+        let pager = pager.keys(keys_of::<PreviousFile>(cx), keys_of::<NextFile>(cx)).on_step(step);
+        (keys.len() > 1).then_some(pager)
+    }
+
+    /// Puts the files of the last turn back as they were before it, after a confirmation.
+    fn revert_all(&self, checkpoint: CheckpointId, cx: &mut Context<Self>) -> AnyElement {
+        let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.reverting = !this.reverting;
+            cx.notify();
+        });
+        let menu = self.reverting.then(|| {
+            let this = cx.weak_entity();
+            let done = this.clone();
+            let close = move |_: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| {
+                    this.reverting = false;
+                    cx.notify();
+                });
+            };
+            let menu = Menu::new("revert-menu")
+                .width(330.)
+                .title("Files go back to before this turn")
+                .item("Revert all", move |_, _, cx| {
+                    cx.command(Command::Restore { checkpoint: checkpoint.clone() });
+                    let _ = done.update(cx, |this, cx| {
+                        this.reverting = false;
+                        cx.notify();
+                    });
+                })
+                .icon(Icon::Restore)
+                .detail("Conversation stays. Claude gets the file list.");
+            floating(Place::BelowRight, menu, close)
+        });
+        let button = Button::new("revert-turn", "Revert all").small().quiet().on_click(toggle);
+        with_menu(button, menu).into_any_element()
     }
 
     /// Where the file is. It opens the list of the files that the user had before.
@@ -222,12 +287,8 @@ impl CodePanel {
             .on_action(cx.listener(|this, _: &Forward, window, cx| {
                 this.step(false, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
-                this.drawer.update(cx, |drawer, cx| drawer.pick(Tab::Terminal, window, cx));
-                if this.drawer.read(cx).open_tab().is_none() {
-                    this.view_focus(cx).focus(window, cx);
-                }
-            }))
+            .on_action(cx.listener(|this, _: &NextFile, window, cx| this.walk_changes(false, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousFile, window, cx| this.walk_changes(true, window, cx)))
             .on_action(cx.listener(|this, _: &go::AddSelection, window, cx| {
                 this.on_file(window, cx, |file, window, cx| file.attach(window, cx));
             }))
@@ -263,7 +324,7 @@ impl Render for CodePanel {
             .track_focus(&self.focus)
             .col()
             .size_full()
-            .child(div().flex().flex_1().min_h_0().child(explorer).child(work))
+            .child(div().flex().flex_1().min_h_0().when(self.tree, |el| el.child(explorer)).child(work))
             .child(AnyView::from(self.drawer.clone()).cached(drawer));
         self.with_keys(root, cx)
     }

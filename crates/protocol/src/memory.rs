@@ -1,4 +1,4 @@
-use crate::{RepoId, TerminalId, ThreadId};
+use crate::{RepoId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -99,9 +99,6 @@ pub enum Heavy {
     Thread {
         thread: ThreadId,
     },
-    Terminal {
-        terminal: TerminalId,
-    },
     Language {
         repo: RepoId,
         language: String,
@@ -197,7 +194,6 @@ impl fmt::Display for MemoryStop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let program = match &self.program {
             Heavy::Thread { .. } | Heavy::App => "Claude Code",
-            Heavy::Terminal { .. } => "the terminal",
             Heavy::Language { .. } => "the language server",
             Heavy::Test { .. } => "the test",
             Heavy::Debug { .. } => "the debugger",

@@ -182,13 +182,6 @@ impl Disk {
         }
     }
 
-    /// Another program adds a line.
-    pub fn append(&mut self, path: &str, line: &str) {
-        let text = self.texts.entry(path.into()).or_default();
-        text.push_str(line);
-        text.push('\n');
-    }
-
     pub fn apply(&mut self, edits: &[TextEdit]) -> Vec<String> {
         let paths: BTreeSet<String> = edits.iter().map(|edit| edit.path.clone()).collect();
         for path in &paths {

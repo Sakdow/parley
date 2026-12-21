@@ -3,8 +3,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task
 use jiff::tz::TimeZone;
 use protocol::{
     Command, CommandId, DebugState, LanguageState, Live, Problem, ProcessMemory, Query, Refusal, RefusalCode, Reply,
-    RepoId, RequestId, SendWhen, TerminalFrame, TerminalId, TerminalRun, TestState, ThreadId, Timestamp, Turn,
-    TurnState,
+    RepoId, RequestId, SendWhen, TestState, ThreadId, Timestamp, Turn, TurnState,
     replica::{Replica, Touch},
     wire::{FromEngine, ToEngine},
 };
@@ -104,47 +103,11 @@ pub struct Client {
 #[derive(Default)]
 pub struct LiveState {
     pub problems: BTreeMap<(RepoId, String), Vec<Problem>>,
-    pub terminals: HashMap<TerminalId, Screen>,
     pub tests: HashMap<(RepoId, String, u32), TestState>,
     pub debug: HashMap<RepoId, DebugState>,
     pub languages: BTreeMap<(RepoId, String), LanguageState>,
     /// The program that each language needs and its size in megabytes. An install has no name of its own.
     pub tools: HashMap<String, (String, u32)>,
-}
-
-/// The visible rows of a terminal. The engine sends only the rows that change.
-#[derive(Debug, Default, Clone)]
-pub struct Screen {
-    pub cols: u16,
-    pub lines: Vec<Vec<TerminalRun>>,
-    pub cursor: Option<(u16, u16)>,
-    pub title: Option<String>,
-    pub history: u32,
-    pub below: u32,
-    pub modes: protocol::keys::Modes,
-    pub ended: Option<Option<i32>>,
-}
-
-impl Screen {
-    pub fn apply(&mut self, frame: &TerminalFrame) {
-        self.cols = frame.cols;
-        self.lines.resize(usize::from(frame.rows), Vec::new());
-        for (row, runs) in &frame.lines {
-            if let Some(line) = self.lines.get_mut(usize::from(*row)) {
-                line.clone_from(runs);
-            }
-        }
-        self.cursor = frame.cursor;
-        self.title.clone_from(&frame.title);
-        self.history = frame.history;
-        self.below = frame.below;
-        self.modes = frame.modes;
-    }
-
-    pub fn text(&self) -> String {
-        let lines = self.lines.iter().map(|runs| runs.iter().map(|run| run.text.as_str()).collect::<String>());
-        lines.map(|line| line.trim_end().to_string()).collect::<Vec<_>>().join("\n")
-    }
 }
 
 impl EventEmitter<News> for Client {}
@@ -335,12 +298,6 @@ impl Client {
                 } else {
                     self.live.problems.insert(key, problems.clone());
                 }
-            }
-            Live::Terminal { terminal, frame } => {
-                self.live.terminals.entry(terminal.clone()).or_default().apply(frame);
-            }
-            Live::TerminalClosed { terminal, code } => {
-                self.live.terminals.entry(terminal.clone()).or_default().ended = Some(*code);
             }
             Live::Test { repo, path, line, state } => {
                 self.live.tests.insert((repo.clone(), path.clone(), *line), state.clone());

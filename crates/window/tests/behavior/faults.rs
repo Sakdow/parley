@@ -133,7 +133,7 @@ fn an_ignored_error_is_folded_and_comes_back() {
 
 #[test]
 fn an_error_marked_fixed_is_folded_and_opens_again() {
-    const WAIT: &str = "terminal.wait@crates/terminal/src/run.rs";
+    const WATCH: &str = "repos.watch@crates/engine/src/repos.rs";
     let mut stage = open("faults-detail");
     stage.click("fixed");
     stage.wait(ANSWER);
@@ -143,7 +143,7 @@ fn an_error_marked_fixed_is_folded_and_opens_again() {
     stage.press("escape");
     assert!(!is_there(&mut stage, row(MEASURE)));
     stage.click("fixed-group");
-    assert!(is_there(&mut stage, row(MEASURE)) && is_there(&mut stage, row(WAIT)));
+    assert!(is_there(&mut stage, row(MEASURE)) && is_there(&mut stage, row(WATCH)));
     stage.click(row(MEASURE));
     stage.click("fixed");
     stage.wait(ANSWER);

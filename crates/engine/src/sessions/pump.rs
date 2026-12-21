@@ -73,10 +73,15 @@ fn private(slot: &Slot, event: Event) -> Option<Event> {
     }
 }
 
+fn started(engine: &Shared, version: &str, models: Vec<ClaudeModel>) {
+    tracing::debug!(version, "the process answers");
+    engine.show_models(models);
+}
+
 async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
     let tell = |fact| slot.tell(engine, fact);
     match event {
-        Event::Started { version, .. } => tracing::debug!(version, "the process answers"),
+        Event::Started { version, models, .. } => started(engine, &version, models),
         Event::Ready(ready) => {
             let servers = ready
                 .servers

@@ -36,6 +36,7 @@ pub async fn find_binary(chosen: Option<&Path>) -> ClaudeHealth {
         path: found.or_else(|| chosen.map(Path::to_owned)),
         version,
         wanted: MIN_VERSION.to_owned(),
+        models: Vec::new(),
     }
 }
 

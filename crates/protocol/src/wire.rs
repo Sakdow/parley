@@ -72,6 +72,9 @@ pub enum BridgeCall {
     Tool {
         name: String,
         input: serde_json::Value,
+        /// The id of the tool call in the conversation of Claude Code. It says which subagent calls.
+        #[serde(default)]
+        caller: Option<String>,
     },
     /// The tools that the thread can call now.
     Tools,

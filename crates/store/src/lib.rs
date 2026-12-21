@@ -222,6 +222,7 @@ fn write(tx: &Connection, build: &str, change: &Change) -> Result<()> {
         Change::Fault(f) => object("fault", f.id.as_str(), "", f),
         Change::FaultGone(id) => gone("fault", id.as_str()),
         Change::Delivery(d) => object("delivery", d.id.as_str(), d.thread.as_str(), d),
+        Change::Post(p) => object("post", p.id.as_str(), p.thread.as_str(), p),
     }
 }
 

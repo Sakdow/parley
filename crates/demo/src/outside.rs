@@ -1,6 +1,6 @@
 //! What the engine does with the disk and with other programs: here, with a false disk and false programs.
 
-use crate::{Demo, Later, NOW, shell::Shell};
+use crate::{Demo, Later};
 use core_logic::Input;
 use protocol::{wire::FromEngine, *};
 use std::time::Duration;
@@ -19,21 +19,6 @@ impl Demo {
     /// `None` if the command changes the state, so `core` decides.
     pub(crate) fn outside(&mut self, command: &Command) -> Option<Answer> {
         Some(match command {
-            Command::OpenTerminal { terminal, cols, rows, .. } => {
-                let mut shell = Shell::new(*cols, *rows);
-                let frame = shell.whole();
-                self.terminals.insert(terminal.clone(), shell);
-                (vec![FromEngine::Live(Live::Terminal { terminal: terminal.clone(), frame })], Ok(()))
-            }
-            Command::TypeTerminal { terminal, bytes } => self.in_shell(terminal, |shell| shell.write(bytes)),
-            Command::ResizeTerminal { terminal, cols, rows } => {
-                self.in_shell(terminal, |shell| shell.resize(*cols, *rows))
-            }
-            Command::ScrollTerminal { terminal, lines } => self.in_shell(terminal, |shell| shell.scroll(*lines)),
-            Command::CloseTerminal { terminal } => {
-                self.terminals.remove(terminal);
-                (Vec::new(), Ok(()))
-            }
             Command::WriteFile { repo, path, text, base } => match self.disk.write(path, text, base) {
                 Ok(()) => {
                     let mut frames = self.written(repo, vec![path.clone()]);
@@ -191,46 +176,5 @@ impl Demo {
         let mut frames: Vec<_> = paths.iter().map(|path| self.problems(repo.clone(), path.clone())).collect();
         frames.push(FromEngine::Live(Live::FilesChanged { repo: repo.clone(), paths }));
         frames
-    }
-
-    fn in_shell(&mut self, terminal: &TerminalId, act: impl FnOnce(&mut Shell) -> TerminalFrame) -> Answer {
-        let Some(shell) = self.terminals.get_mut(terminal) else {
-            return (Vec::new(), Err(Refusal::new(RefusalCode::NotFound, "this terminal does not exist")));
-        };
-        let frame = act(shell);
-        let written = shell.written.take();
-        let mut frames = vec![FromEngine::Live(Live::Terminal { terminal: terminal.clone(), frame })];
-        if let Some(code) = shell.code {
-            frames.push(FromEngine::Live(Live::TerminalClosed { terminal: terminal.clone(), code: Some(code) }));
-        }
-        if let Some((path, line)) = written {
-            self.disk.append(&path, &line);
-            frames.extend(self.written(&"repo_nodes".into(), vec![path]));
-        }
-        (frames, Ok(()))
-    }
-
-    pub(crate) fn open_terminals(&mut self) -> Vec<OpenTerminal> {
-        let open = self.terminals.iter_mut().map(|(terminal, shell)| {
-            let TerminalFrame { cols, rows, title, .. } = shell.whole();
-            OpenTerminal {
-                terminal: terminal.clone(),
-                repo: "repo_nodes".into(),
-                title,
-                cols,
-                rows,
-                opened_at: NOW,
-                ended: shell.code.is_some(),
-                code: shell.code,
-            }
-        });
-        open.collect()
-    }
-
-    pub(crate) fn tick_outside(&mut self, time: Duration) -> Vec<FromEngine> {
-        let frames = self.terminals.iter_mut().filter_map(|(terminal, shell)| {
-            Some(FromEngine::Live(Live::Terminal { terminal: terminal.clone(), frame: shell.tick(time)? }))
-        });
-        frames.collect()
     }
 }

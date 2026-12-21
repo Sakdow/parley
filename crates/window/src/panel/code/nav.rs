@@ -72,6 +72,10 @@ impl Nav {
         }
     }
 
+    pub fn can_step(&self, back: bool) -> bool {
+        if back { self.at > 0 } else { self.at + 1 < self.spots.len() }
+    }
+
     pub fn step(&mut self, back: bool) -> Option<Spot> {
         let next = if back { self.at.checked_sub(1)? } else { self.at + 1 };
         let spot = self.spots.get(next)?.clone();
