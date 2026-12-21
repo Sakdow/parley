@@ -8,10 +8,10 @@ pub mod composer;
 mod decision;
 mod draw;
 pub(crate) mod find;
-mod live;
 mod moved;
 mod pieces;
 mod plan;
+mod progress;
 mod queue;
 mod review;
 pub(crate) mod rewind;
@@ -19,7 +19,7 @@ mod texts;
 mod work;
 
 pub use decision::finding;
-pub use review::{state as message_state, tone as message_tone};
+pub use review::{proposal as verdict_proposal, state as message_state, tone as message_tone};
 
 use crate::{
     client::{Ask as _, News, THREAD_PAGE, about},
@@ -49,7 +49,7 @@ pub struct ThreadView {
     /// The messages of the user, as texts that the mouse can select.
     sent: Texts<TurnId, Entity<TextViewState>>,
     live: Option<(TurnId, Entity<TextViewState>)>,
-    live_strip: live::Live,
+    progress: progress::Progress,
     editing: Option<queue::Editing>,
     /// The groups of steps and the cards that the user opened.
     opened: HashSet<(u32, u32)>,
@@ -116,7 +116,7 @@ impl ThreadView {
                 prose: Texts::default(),
                 sent: Texts::default(),
                 live: None,
-                live_strip: live::Live::default(),
+                progress: progress::Progress::default(),
                 editing: None,
                 opened: HashSet::new(),
                 steps: HashSet::new(),
@@ -242,10 +242,9 @@ impl ThreadView {
             None => pieces::build(thread, open, show, &around),
         };
         let ended = open.last_turn().is_some_and(|turn| !turn.state.is_open());
-        let running = open.last_turn().is_some_and(|turn| turn.state == protocol::TurnState::Running);
         let plan = open.plan();
         self.take_live(&new, cx);
-        self.follow(plan, running, cx);
+        self.follow(plan);
         let was_open =
             self.pieces.iter().any(|piece| matches!(piece, Piece::Work { running: true, .. } | Piece::Live { .. }));
         if let Some((range, count)) = pieces::changed(&self.pieces, &new) {
@@ -311,7 +310,9 @@ impl ThreadView {
                     Some(DecisionKind::Permission { tool, .. }) if tool == protocol::PLAN_DONE => {
                         Some(Answer::Deny { reason: Some(text.clone()) })
                     }
-                    Some(DecisionKind::Withdraw { .. }) => Some(Answer::Deny { reason: Some(text.clone()) }),
+                    Some(DecisionKind::Withdraw { .. } | DecisionKind::Rewrite { .. }) => {
+                        Some(Answer::Deny { reason: Some(text.clone()) })
+                    }
                     _ => None,
                 };
                 if let (Some(answer), Some(decision)) = (answer, self.decision(cx)) {
@@ -454,14 +455,16 @@ impl ThreadView {
         let waiting = match decision.as_ref().map(|d| &d.kind) {
             Some(DecisionKind::Permission { tool, .. }) if tool == protocol::PLAN_DONE => composer::Waiting::Plan,
             Some(DecisionKind::Permission { .. }) => composer::Waiting::Permission,
-            Some(DecisionKind::Question { .. } | DecisionKind::Withdraw { .. }) => composer::Waiting::Question,
+            Some(DecisionKind::Question { .. } | DecisionKind::Withdraw { .. } | DecisionKind::Rewrite { .. }) => {
+                composer::Waiting::Question
+            }
             _ => composer::Waiting::Nothing,
         };
         self.composer.update(cx, |composer, cx| composer.set_waiting(waiting, window, cx));
         let waits = decision.is_some();
         // The card of the plan in the thread has its own buttons.
         let banner = decision.filter(|_| waiting != composer::Waiting::Plan).map(|decision| self.banner(&decision, cx));
-        let (plan, strip) = if waits { (None, None) } else { (self.plan_card(cx), self.strip(cx)) };
+        let plan = if waits { None } else { self.plan_card(cx) };
         let queue = self.queue(cx);
         let interrupted = self.thread(cx).and_then(|thread| match &thread.status {
             ThreadStatus::Interrupted { at } => {
@@ -486,7 +489,6 @@ impl ThreadView {
                 .children(resume)
                 .children(banner)
                 .children(plan)
-                .children(strip)
                 .children(queue)
                 .child(self.composer.clone())
                 .child(self.knows(c, cx)),
@@ -502,6 +504,8 @@ impl ThreadView {
         ]);
         let fill = self.thread(cx).and_then(|thread| thread.fill).map(|fill| fill.percent());
         let agents = self.agents_now(cx);
+        let plan = self.plan_count(cx);
+        let plan_open = self.plan_open();
         let line = |id: &'static str| {
             div()
                 .id(id)
@@ -545,6 +549,21 @@ impl ThreadView {
                     .child(Waves::new())
                     .child(text)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_agent(first.clone(), cx)))
+            }))
+            .children(plan.map(|(done, all)| {
+                let verb = if plan_open { "Hide" } else { "View" };
+                // The plan sits with the context on the right, wherever the chip of the subagents is.
+                line("plan-toggle")
+                    .ml_auto()
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .aria_label(format!("Plan, {done} of {all} steps done"))
+                    .aria_expanded(plan_open)
+                    .flex_none()
+                    .when(plan_open, |el| el.bg(c.raised).text_color(c.text))
+                    .tooltip(tip(format!("{verb} plan")))
+                    .child(icon(Icon::Goal).size(px(size::ICON_SMALL)))
+                    .child(format!("{done} / {all}"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_plan(cx)))
             }))
             .children(fill.map(|percent| {
                 let full = percent >= cx.replica().settings.alerts.context;

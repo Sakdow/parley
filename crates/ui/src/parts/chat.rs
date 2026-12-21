@@ -1,10 +1,9 @@
-//! The parts of a thread: what Claude does now, what waits, and what a turn changed.
+//! The parts of a thread: the plan that Claude follows, what waits, and what a turn changed.
 
 use super::{Dot, Tag, Tone, Waves, icon, key_hint};
 use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
 use gpui_kit::{AnyElement, App, ElementId, SharedString, TestSupportExt as _, Window, div, prelude::*, px};
 
-const STRIP: f32 = 36.;
 const QUEUED_ROW: f32 = 40.;
 const PLAN_ROW: f32 = 28.;
 /// The column of the mark of a plan item, as wide as the waves.
@@ -193,80 +192,6 @@ impl RenderOnce for StatusLine {
                     .when(!self.detail.is_empty(), |el| el.child(detail.child(self.detail))),
             )
             .children(self.state.map(|(state, tone)| Tag::new(state).tone(tone)))
-    }
-}
-
-/// What Claude does now, between the thread and the message box, with the time of the step and of the turn.
-#[derive(IntoElement)]
-pub struct LiveStrip {
-    id: ElementId,
-    doing: SharedString,
-    target: Option<SharedString>,
-    since: Option<SharedString>,
-    turn: Option<SharedString>,
-    end: Option<AnyElement>,
-}
-
-impl LiveStrip {
-    pub fn new(id: impl Into<ElementId>, doing: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), doing: doing.into(), target: None, since: None, turn: None, end: None }
-    }
-
-    /// The file, the command or the pattern of the step.
-    pub fn target(mut self, target: impl Into<SharedString>) -> Self {
-        self.target = Some(target.into());
-        self
-    }
-
-    /// Since when the step runs.
-    pub fn since(mut self, since: impl Into<SharedString>) -> Self {
-        self.since = Some(since.into());
-        self
-    }
-
-    /// How long the whole turn has run. A clock marks it.
-    pub fn turn(mut self, turn: impl Into<SharedString>) -> Self {
-        self.turn = Some(turn.into());
-        self
-    }
-
-    /// At the right end, such as the button that opens the plan.
-    pub fn end(mut self, end: impl IntoElement) -> Self {
-        self.end = Some(end.into_any_element());
-        self
-    }
-}
-
-impl RenderOnce for LiveStrip {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = *cx.colors();
-        // In a narrow thread the times shrink first. What Claude does and the end button stay whole.
-        let faint = |text: SharedString| div().min_w_0().truncate().type_small().text_color(c.text_faint).child(text);
-        div()
-            .id(self.id)
-            .test_support()
-            .row()
-            .gap(px(8.))
-            .h(px(STRIP))
-            .pl(px(12.))
-            .pr(px(6.))
-            .mb(px(8.))
-            .rounded(px(size::RADIUS_CARD))
-            .border_1()
-            .border_color(c.line)
-            .bg(c.pane)
-            .child(Waves::new())
-            .child(div().flex_none().child(self.doing))
-            .children(
-                self.target.map(|target| div().min_w_0().truncate().type_code().text_color(c.text_soft).child(target)),
-            )
-            .children(self.since.map(faint))
-            .child(div().fill())
-            .children(self.turn.map(|turn| {
-                let clock = icon(Icon::Clock).flex_none().size(px(size::ICON_SMALL)).text_color(c.text_faint);
-                div().row().min_w_0().gap(px(4.)).child(clock).child(faint(turn))
-            }))
-            .children(self.end.map(|end| div().flex_none().child(end)))
     }
 }
 
