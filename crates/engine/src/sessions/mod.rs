@@ -209,6 +209,8 @@ impl Sessions {
                 }
                 Ok(_) => {}
                 Err(refusal) if matches!(turn.origin, Origin::Review { .. }) => return Err(refusal),
+                // The old folder is gone, so the turn has no place to read the pull request. The refusal tells why.
+                Err(refusal) if thread.cwd.as_ref().is_some_and(|cwd| !cwd.is_dir()) => return Err(refusal),
                 Err(refusal) => tracing::info!(%refusal, "the turn reads the pull request without its worktree"),
             }
         }

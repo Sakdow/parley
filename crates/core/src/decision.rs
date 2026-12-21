@@ -32,6 +32,10 @@ impl Draft<'_> {
     pub fn decide(&mut self, id: &DecisionId, answer: Answer) -> Result<(), Refusal> {
         // The state forgets a closed question, so an unknown one is also too late.
         let Some(decision) = self.decision(id).ok().filter(Decision::is_open) else {
+            // Two views can close the same question. The second one finds it closed, as it wanted.
+            if answer == Answer::Dismiss {
+                return Ok(());
+            }
             return Err(Refusal::new(RefusalCode::Expired, "the question no longer waits for an answer"));
         };
         match (&decision.kind, &answer) {

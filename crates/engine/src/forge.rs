@@ -311,6 +311,10 @@ async fn clone_for(engine: &Shared, pull: &Pull) -> Result<Repo, Refusal> {
 pub async fn have_commits(engine: &Shared, pull: &PullId) -> Result<(Pull, Repo), Refusal> {
     let pull = engine.pull(pull)?;
     let repo = clone_for(engine, &pull).await?;
+    if !repo.path.is_dir() {
+        let detail = format!("the folder {} of the clone does not exist", repo.path.display());
+        return Err(Refusal::new(RefusalCode::NotFound, detail));
+    }
     let (git, head, base) = (engine.git.clone(), pull.head.clone(), pull.base.clone());
     let (number, path) = (pull.number, repo.path.clone());
     blocking(move || {

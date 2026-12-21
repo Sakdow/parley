@@ -196,6 +196,19 @@ fn a_review_without_a_clone_says_so_and_waits_for_a_new_launch() {
 }
 
 #[test]
+fn a_review_whose_clone_is_gone_names_the_clone_and_not_its_old_worktree() {
+    let mut desk = Desk::without_clone(review());
+    let thread = desk.launch();
+    let cwd = desk.window.replica.threads[&thread].cwd.clone().unwrap();
+    std::fs::remove_dir_all(desk.app.path("repos")).unwrap();
+    std::fs::remove_dir_all(&cwd).unwrap();
+    desk.window.show(&thread);
+    let turn = desk.window.send(&thread, "And the tests?");
+    let TurnState::Failed { reason } = desk.window.end(&thread, &turn).state else { panic!("the message left") };
+    assert!(reason.contains("of the clone does not exist") && !reason.contains("worktrees"), "{reason}");
+}
+
+#[test]
 fn a_pass_proposes_a_verdict_and_the_user_sends_one_message_then_the_others() {
     let mut desk = Desk::new(review(), 1);
     let thread = desk.launch();

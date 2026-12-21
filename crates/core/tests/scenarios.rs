@@ -596,8 +596,9 @@ fn a_permission_moves_the_thread_to_the_user_and_back() {
     play.command(Command::Decide { decision: decision.clone(), answer: Answer::Allow { always: false } });
     assert_eq!(play.thread("a").status, ThreadStatus::Working);
     assert!(play.took(|e| matches!(e, Effect::AnswerPermission { allow: true, call, .. } if call == "call-1")));
-    let again = play.refused(Command::Decide { decision, answer: Answer::Allow { always: false } });
+    let again = play.refused(Command::Decide { decision: decision.clone(), answer: Answer::Allow { always: false } });
     assert_eq!(again, RefusalCode::Expired, "a closed decision is out of memory");
+    play.command(Command::Decide { decision, answer: Answer::Dismiss });
 }
 
 #[test]
