@@ -2,16 +2,17 @@
 
 use crate::{
     client::{Ask as _, News},
-    go::{self, FindAll, NewThread, OpenCode, OpenReviews, OpenSettings, Target},
+    go::{self, FindAll, NewThread, OpenCode, OpenReviews, OpenSettings, Section, Target},
     keys, setup,
     shell::Page,
-    words,
+    sign, words,
 };
 use gpui_kit::component::input::{InputEvent, InputState};
 use protocol::{
-    Command, Thread, ThreadId, ThreadKind, ThreadStatus, WorkspaceId,
+    Command, Thread, ThreadId, ThreadKind, ThreadStatus, Workspace, WorkspaceId,
     replica::{ThreadGroup, Touch},
 };
+use std::rc::Rc;
 use ui::prelude::*;
 
 /// The older threads. The palette finds the others.
@@ -22,8 +23,16 @@ const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
 /// What the list of the workspaces asks of the shell. It goes as an event: the list leaves the screen with the click.
 #[derive(Clone)]
 pub enum Wish {
-    Workspace(Option<WorkspaceId>),
+    Go(Target),
     Window(WorkspaceId),
+}
+
+/// What opens under the band of the workspace.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Switcher {
+    Closed,
+    List,
+    Look,
 }
 
 impl EventEmitter<Wish> for Sidebar {}
@@ -31,7 +40,8 @@ impl EventEmitter<Wish> for Sidebar {}
 pub struct Sidebar {
     workspace: Option<WorkspaceId>,
     page: Page,
-    workspaces: bool,
+    switcher: Switcher,
+    draft: sign::Draft,
     menu: Option<(ThreadId, Point<Pixels>)>,
     renaming: Option<(ThreadId, Entity<InputState>, Subscription)>,
     _news: Subscription,
@@ -45,10 +55,14 @@ impl Sidebar {
             Self {
                 workspace,
                 page: Page::New,
-                workspaces: false,
+                switcher: Switcher::Closed,
+                draft: sign::Draft::default(),
                 menu: None,
                 renaming: None,
-                _news: cx.subscribe(&client, |_, _, news, cx| {
+                _news: cx.subscribe(&client, |this: &mut Self, _, news: &News, cx| {
+                    if let News::Refused(_) | News::Touch(Touch::Shell) = news {
+                        this.draft.settle(matches!(news, News::Refused(_)), cx);
+                    }
                     if matches!(news, News::Loaded | News::Touch(Touch::Shell | Touch::Pull(_))) {
                         cx.notify();
                     }
@@ -211,76 +225,117 @@ impl Sidebar {
     /// The workspace of the window at the top. A click lists the others.
     fn band(&self, cx: &mut Context<Self>) -> AnyElement {
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.workspaces = !this.workspaces;
+            this.switcher = if this.switcher == Switcher::Closed { Switcher::List } else { Switcher::Closed };
             cx.notify();
         });
-        let menu = self.workspaces.then(|| self.workspace_menu(cx));
-        let Some((workspace, sign)) = crate::sign::here(self.workspace.as_ref(), cx) else {
+        let open = self.switcher != Switcher::Closed;
+        let Some((workspace, _)) = sign::here(self.workspace.as_ref(), cx) else {
+            let menu = open.then(|| self.workspace_menu(cx));
             let row = Row::new("workspace")
                 .name("Workspace: none")
-                .selected(self.workspaces)
+                .selected(open)
                 .text_color(cx.colors().text_soft)
                 .start(icon(Icon::Layers))
                 .child("No workspace")
                 .on_click(toggle);
             return div().relative().px(px(8.)).pt(px(4.)).child(row).children(menu).into_any_element();
         };
-        let band = Band::new("workspace", &sign)
+        let menu = match self.switcher {
+            Switcher::Closed => None,
+            Switcher::List => Some(self.workspace_menu(cx).into_any_element()),
+            Switcher::Look => Some(self.look_menu(&workspace, cx).into_any_element()),
+        };
+        let shown = sign::of(&Workspace { look: self.draft.look_of(&workspace), ..workspace.clone() });
+        let band = Band::new("workspace", &shown)
             .detail(words::count(workspace.repos.len(), "repo"))
-            .open(self.workspaces)
+            .open(open)
             .on_click(toggle);
         div().relative().child(band).children(menu).into_any_element()
     }
 
-    fn workspace_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn close_switcher(cx: &mut Context<Self>) -> impl Fn(&mut Window, &mut App) + use<> {
         let this = cx.weak_entity();
-        let close = {
-            let this = this.clone();
-            move |_: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    this.workspaces = false;
-                    cx.notify();
-                });
-            }
-        };
-        let act = |wish: Wish| {
-            let this = this.clone();
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    this.workspaces = false;
-                    cx.emit(wish.clone());
-                    cx.notify();
-                });
-            }
-        };
-        let replica = cx.replica();
-        let mut workspaces: Vec<_> = replica.workspaces.values().collect();
+        move |_, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.switcher = Switcher::Closed;
+                cx.notify();
+            });
+        }
+    }
+
+    /// Closes the switcher and asks the shell for the wish.
+    fn act(wish: Wish, cx: &mut Context<Self>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
+        let this = cx.weak_entity();
+        move |_, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.switcher = Switcher::Closed;
+                cx.emit(wish.clone());
+                cx.notify();
+            });
+        }
+    }
+
+    fn workspace_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mut workspaces: Vec<Workspace> = cx.replica().workspaces.values().cloned().collect();
         workspaces.sort_by(|a, b| a.name.cmp(&b.name));
         let mut menu = Menu::new("workspaces").width(260.).title("In this window");
         for workspace in &workspaces {
             menu = menu
-                .item(workspace.name.clone(), act(Wish::Workspace(Some(workspace.id.clone()))))
-                .lead(Emblem::new(&crate::sign::of(workspace)))
+                .item(workspace.name.clone(), Self::act(Wish::Go(Target::Workspace(Some(workspace.id.clone()))), cx))
+                .lead(Emblem::new(&sign::of(workspace)))
                 .detail(words::count(workspace.repos.len(), "repo"))
                 .checked(Some(&workspace.id) == self.workspace.as_ref());
         }
+        let faint = cx.colors().text_faint;
+        let change = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.switcher = Switcher::Look;
+            cx.notify();
+        });
+        let mut more = div().col().when(self.workspace.is_some(), |more| {
+            more.child(
+                Row::new("change-look").start(icon(Icon::Edit).text_color(faint)).child("Change look").on_click(change),
+            )
+        });
         let others: Vec<_> = workspaces.iter().filter(|w| Some(&w.id) != self.workspace.as_ref()).collect();
-        let mut more = div().col();
         for (index, workspace) in others.iter().enumerate() {
             more = more.child(
                 Row::new(("window", index))
-                    .start(icon(Icon::Window).text_color(cx.colors().text_faint))
+                    .start(icon(Icon::Window).text_color(faint))
                     .child(div().fill().truncate().child(format!("{} in another window", workspace.name)))
-                    .on_click(act(Wish::Window(workspace.id.clone()))),
+                    .on_click(Self::act(Wish::Window(workspace.id.clone()), cx)),
             );
         }
         more = more.child(
             Row::new("new-workspace")
-                .start(icon(Icon::Plus).text_color(cx.colors().text_faint))
+                .start(icon(Icon::Plus).text_color(faint))
                 .child("New workspace")
-                .on_click(act(Wish::Workspace(None))),
+                .on_click(Self::act(Wish::Go(Target::Workspace(None)), cx)),
         );
-        floating(Place::Below, menu.footer(more), close)
+        floating(Place::Below, menu.footer(more), Self::close_switcher(cx))
+    }
+
+    /// The look of the workspace, in place of the list. The band above shows each change.
+    fn look_menu(&self, workspace: &Workspace, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let back = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.switcher = Switcher::List;
+            cx.notify();
+        });
+        let look = self.draft.look_of(workspace);
+        let now = sign::of(&Workspace { look: look.clone(), ..workspace.clone() });
+        let (id, this) = (workspace.id.clone(), cx.weak_entity());
+        let change: sign::Change = Rc::new(move |change, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.draft.change(&id, change, cx);
+                cx.notify();
+            });
+        });
+        let settings = Button::new("look-settings", "Name and repos")
+            .small()
+            .quiet()
+            .after(Icon::ChevronRight)
+            .on_click(Self::act(Wish::Go(Target::Settings(Section::Workspaces)), cx));
+        let panel = look_panel(back, sign::controls(&workspace.id, &look, &now, &change, cx), settings, cx);
+        floating(Place::Below, panel, Self::close_switcher(cx))
     }
 }
 

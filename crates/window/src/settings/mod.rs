@@ -13,6 +13,8 @@ mod reviews;
 mod row;
 mod sign;
 
+pub(crate) use row::choice;
+
 use crate::{
     client::{Ask as _, News},
     go::Section,
@@ -23,7 +25,7 @@ use fields::{Fields, Slot};
 use gpui_kit::component::input::{InputEvent, InputState};
 use protocol::{
     Command, EngineStats, Forge, Maintainer, MemoryReport, ObjectiveTemplate, Query, Reply, Settings, WorkspaceId,
-    WorkspaceLook, replica::Touch,
+    replica::Touch,
 };
 use std::time::{Duration, Instant};
 use ui::prelude::*;
@@ -109,7 +111,7 @@ pub struct SettingsPage {
     /// The workspace whose look is open below its line.
     styling: Option<WorkspaceId>,
     /// The look that the user chose and that the engine did not confirm yet.
-    wanted_look: Option<(WorkspaceId, WorkspaceLook)>,
+    draft: crate::sign::Draft,
     objectives: Vec<ObjectiveTemplate>,
     /// The page of the texts. It keeps the drafts when the user goes back to the settings.
     texts: Option<Entity<Texts>>,
@@ -168,7 +170,7 @@ impl SettingsPage {
                 renaming: None,
                 removing: None,
                 styling: None,
-                wanted_look: None,
+                draft: Default::default(),
                 objectives: Vec::new(),
                 texts: None,
                 in_texts: false,
@@ -270,10 +272,10 @@ impl SettingsPage {
             News::Loaded => self.load(window, cx),
             News::Refused(_) => {
                 self.wanted = None;
-                self.settle_look(true, cx);
+                self.draft.settle(true, cx);
             }
             News::Touch(Touch::Shell) => {
-                self.settle_look(false, cx);
+                self.draft.settle(false, cx);
                 let now = &cx.replica().settings;
                 if self.wanted.as_ref().is_some_and(|wanted| merged(wanted, now) == *now) {
                     self.wanted = None;

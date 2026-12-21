@@ -49,6 +49,8 @@ fn is_alone(effect: &Effect) -> bool {
             | Effect::Shorten { .. }
             | Effect::OpenRepo { .. }
             | Effect::MoveRepo { .. }
+            | Effect::KeepImage { .. }
+            | Effect::SweepImages
             | Effect::FindPull { .. }
             | Effect::PollPulls
     )

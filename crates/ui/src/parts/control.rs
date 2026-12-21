@@ -367,3 +367,57 @@ impl RenderOnce for Switch {
             })
     }
 }
+
+/// A number between two buttons. A click moves it by one step, Shift and a click by ten.
+#[derive(IntoElement)]
+pub struct Stepper {
+    id: SharedString,
+    name: SharedString,
+    value: SharedString,
+    on_step: Option<On<i32>>,
+}
+
+impl Stepper {
+    /// `name` says what the number is, for the tips and the screen reader. `value` is the number as the user reads it.
+    pub fn new(id: impl Into<SharedString>, name: impl Into<SharedString>, value: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), name: name.into(), value: value.into(), on_step: None }
+    }
+
+    /// Gets -1 or 1, and -10 or 10 with Shift.
+    pub fn on_step(mut self, action: impl Fn(i32, &mut Window, &mut App) + 'static) -> Self {
+        self.on_step = Some(Rc::new(action));
+        self
+    }
+}
+
+impl RenderOnce for Stepper {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let button = |sign: i32| {
+            let action = self.on_step.clone();
+            let (glyph, end, verb) =
+                if sign < 0 { (Icon::Minus, "less", "Less") } else { (Icon::Plus, "more", "More") };
+            crate::Button::icon(
+                SharedString::from(format!("{}-{end}", self.id)),
+                glyph,
+                format!("{verb} {}", self.name),
+            )
+            .small()
+            .quiet()
+            .tip("Shift: 10 at a time")
+            .on_click(move |event, window, cx| {
+                if let Some(action) = &action {
+                    action(sign * if event.modifiers().shift { 10 } else { 1 }, window, cx);
+                }
+            })
+        };
+        let value = div()
+            .id(SharedString::from(format!("{}-value", self.id)))
+            .test_support()
+            .aria_label(self.name.clone())
+            .min_w(px(64.))
+            .flex()
+            .justify_center()
+            .child(self.value);
+        div().row().flex_none().gap(px(2.)).child(button(-1)).child(value).child(button(1))
+    }
+}

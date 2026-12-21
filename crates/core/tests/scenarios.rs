@@ -1443,10 +1443,33 @@ fn a_branch_is_a_new_thread_that_continues_the_old_conversation() {
 #[test]
 fn a_workspace_keeps_the_look_that_the_user_chose() {
     let mut play = Play::new();
-    let look = WorkspaceLook { hue: Some(2), art: Some(Art::Dots), emblem: 3, top_line: false };
+    let look =
+        WorkspaceLook { hue: Some(2), art: Some(Art::Dots), emblem: 3, top_line: false, ..WorkspaceLook::default() };
     play.command(Command::SetWorkspaceLook { workspace: "ws".into(), look: look.clone() });
     play.command(Command::RenameWorkspace { workspace: "ws".into(), name: "Lab".into() });
     assert_eq!(play.state.workspaces[&"ws".into()].look, look);
     let gone = Command::SetWorkspaceLook { workspace: "gone".into(), look };
+    assert_eq!(play.refused(gone), RefusalCode::NotFound);
+}
+
+#[test]
+fn an_image_of_the_user_goes_through_a_copy_and_a_dropped_one_is_cleaned() {
+    let mut play = Play::new();
+    let source = "/home/you/photo.jpg".into();
+    play.command(Command::SetWorkspaceImage { workspace: "ws".into(), slot: ImageSlot::Band, source });
+    assert!(play.took(|e| matches!(e, Effect::KeepImage { slot: ImageSlot::Band, .. })));
+    let file: std::path::PathBuf = "/state/images/a-1024.png".into();
+    play.fact(Fact::ImageKept { workspace: "ws".into(), slot: ImageSlot::Band, file: file.clone() });
+    let look = play.state.workspaces[&"ws".into()].look.clone();
+    assert_eq!(look.band_image, Some(Picture::new(file.clone())));
+    let framed = Picture { zoom: 150, x: -12, ..Picture::new(file) };
+    let framed = WorkspaceLook { band_image: Some(framed), ..look };
+    play.command(Command::SetWorkspaceLook { workspace: "ws".into(), look: framed.clone() });
+    assert!(!play.took(|e| matches!(e, Effect::SweepImages)), "a new frame keeps the copy");
+    let dropped = WorkspaceLook { band_image: None, ..framed };
+    play.command(Command::SetWorkspaceLook { workspace: "ws".into(), look: dropped });
+    assert!(play.took(|e| matches!(e, Effect::SweepImages)), "the copy that no workspace shows goes");
+    let gone =
+        Command::SetWorkspaceImage { workspace: "gone".into(), slot: ImageSlot::Emblem, source: "/a.png".into() };
     assert_eq!(play.refused(gone), RefusalCode::NotFound);
 }

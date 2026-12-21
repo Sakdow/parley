@@ -199,7 +199,7 @@ impl Shell {
             cx.observe(&update, |_, _, cx| cx.notify()).detach();
             let sidebar = this.sidebar.clone();
             cx.subscribe_in(&sidebar, window, |this: &mut Self, _, wish: &Wish, window, cx| match wish {
-                Wish::Workspace(workspace) => this.go(&Go(Target::Workspace(workspace.clone())), window, cx),
+                Wish::Go(target) => this.go(&Go(target.clone()), window, cx),
                 Wish::Window(workspace) => open_window(Some(workspace.clone()), None, cx),
             })
             .detach();

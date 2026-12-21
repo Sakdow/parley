@@ -23,6 +23,8 @@ pub mod size {
     pub const BAND: f32 = 84.;
     pub const EMBLEM: f32 = 32.;
     pub const EMBLEM_SMALL: f32 = 20.;
+    /// The panel of the look under the band: a name, then the widest control of the look.
+    pub const LOOK_PANEL: f32 = 400.;
     pub const TAG: f32 = 20.;
     /// The width of a message. A longer line is hard to read.
     pub const READING: f32 = 640.;

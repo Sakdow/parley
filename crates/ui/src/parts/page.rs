@@ -111,6 +111,13 @@ pub fn label_line(
     div().flex().items_center().gap(px(16.)).min_h(px(size::BUTTON)).child(name).child(controls)
 }
 
+/// A [`label_line`] that belongs to the line above it, such as the zoom of a chosen image. Its name steps in.
+pub fn sub_line(name: impl Into<SharedString>, controls: impl IntoIterator<Item = impl IntoElement>, cx: &App) -> Div {
+    let name = div().flex_none().w(px(96.)).pl(px(12.)).text_color(cx.colors().text_faint).child(name.into());
+    let controls = div().row().gap(px(4.)).children(controls);
+    div().flex().items_center().gap(px(16.)).min_h(px(size::BUTTON)).child(name).child(controls)
+}
+
 /// A fact with an action after its value, such as a button that looks again. A wrong value has the color of a signal.
 pub fn fact_action(
     id: impl Into<ElementId>,

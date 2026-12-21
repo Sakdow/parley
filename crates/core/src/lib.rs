@@ -73,6 +73,11 @@ macro_rules! latest {
     };
 }
 
+/// The copies of the images of the user that a look shows.
+fn images(look: &WorkspaceLook) -> impl Iterator<Item = &std::path::Path> {
+    [&look.emblem_image, &look.band_image].into_iter().flatten().map(|picture| picture.file.as_path())
+}
+
 fn missing(what: &str, id: impl std::fmt::Display) -> Refusal {
     Refusal::new(RefusalCode::NotFound, format!("{what} {id} does not exist"))
 }
@@ -204,7 +209,15 @@ impl Draft<'_> {
             }
             SetWorkspaceLook { workspace, look } => {
                 let workspace = self.workspace(&workspace)?;
+                let dropped = images(&workspace.look).any(|file| !images(&look).any(|kept| kept == file));
                 self.put(Change::Workspace(Workspace { look, ..workspace }));
+                if dropped {
+                    self.run(Effect::SweepImages);
+                }
+            }
+            SetWorkspaceImage { workspace, slot, source } => {
+                self.workspace(&workspace)?;
+                self.run(Effect::KeepImage { workspace, slot, source });
             }
             AddRepo { workspace, path } => {
                 self.workspace(&workspace)?;
@@ -229,7 +242,11 @@ impl Draft<'_> {
                     self.run(Effect::CloseSession { thread: thread.clone() });
                     self.put(Change::ThreadGone(thread));
                 }
+                let shown = self.workspace(&workspace).is_ok_and(|known| images(&known.look).next().is_some());
                 self.put(Change::WorkspaceGone(workspace));
+                if shown {
+                    self.run(Effect::SweepImages);
+                }
             }
             UpdateSettings(settings) => {
                 let settings = settings.bounded();

@@ -3,6 +3,15 @@
 A release starts by hand and takes the number `vYYYY.MM.DD.HHMM` from the UTC time of its build. The entries of a
 day ship in the first release after them. The newest day comes first.
 
+## 2026-12-21
+
+### Added
+
+- **Change look** in the list of workspaces, under the band at the top of the sidebar. It changes the hue, the drawing,
+  the emblem and the top line in place, and the band shows each change. "Name and repos" opens the settings.
+- **Workspace pictures.** "Image…" puts a picture of the user in the band or in the emblem: PNG, JPEG, GIF, WebP, BMP
+  or SVG, up to 16 MB. Zoom and Move frame it to the point, and Shift moves it by ten. The app keeps its own copy.
+
 ## 2026-12-20
 
 ### Added

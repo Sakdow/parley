@@ -452,6 +452,7 @@ impl Demo {
                     Repo { id: RepoId::from(format!("repo_{name}")), name, path, slug: None, parent: None, root: None };
                 Fact::RepoOpened { workspace, repo }
             }
+            Effect::KeepImage { workspace, slot, source } => Fact::ImageKept { workspace, slot, file: source },
             Effect::MoveRepo { repo, path } => {
                 let Some(old) = self.state.repos.get(&repo).cloned() else { return Vec::new() };
                 self.twist.moved = None;

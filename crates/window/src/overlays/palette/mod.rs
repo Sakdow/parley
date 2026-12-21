@@ -240,7 +240,9 @@ impl Palette {
         }
         let sections = sections.into_iter().filter(|(_, rows)| !rows.is_empty());
         sections
-            .flat_map(|(title, rows)| [Entry::Title(title.into())].into_iter().chain(rows.into_iter().map(Entry::Row)))
+            .flat_map(|(title, rows)| {
+                [Entry::Title(title.into())].into_iter().chain(rows.into_iter().map(|row| Entry::Row(Box::new(row))))
+            })
             .collect()
     }
 
@@ -249,7 +251,7 @@ impl Palette {
         let several = self.repos(cx).len() > 1;
         let row = |file: &FoundFile| {
             let repo = replica.repos.get(&file.repo).filter(|_| several).map(|repo| repo.name.as_str());
-            Entry::Row(find::file(file, repo))
+            Entry::Row(Box::new(find::file(file, repo)))
         };
         let mut entries = Vec::new();
         if self.text(cx).is_empty() && !self.changed.is_empty() {

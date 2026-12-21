@@ -3,8 +3,9 @@
 use super::{Page, Screen};
 use crate::go::Section;
 use demo::Demo;
+use protocol::Picture;
 use stage::Stage;
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 use ui::Edition;
 
 const ANSWER: Duration = Duration::from_millis(60);
@@ -23,6 +24,22 @@ pub fn all() -> Vec<Screen> {
             |stage| stage.click(("look", 0usize)),
         ),
         screen("workspaces", || Page::Thread("th_bug".into()), switcher),
+        screen(
+            "workspace-look",
+            || Page::Thread("th_bug".into()),
+            |stage| {
+                switcher(stage);
+                stage.click("change-look");
+            },
+        ),
+        Screen {
+            scene: pictures,
+            steps: |stage| {
+                switcher(stage);
+                stage.click("change-look");
+            },
+            ..Screen::new("workspace-images", || Page::Thread("th_bug".into()), Vec::new())
+        },
         screen("settings-appearance", || Page::Settings(Section::Appearance), |_| {}),
         screen("settings-maintainer", || Page::Settings(Section::Maintainer), |_| {}),
         screen("settings-engine", || Page::Settings(Section::Engine), |stage| stage.wait(ANSWER)),
@@ -60,6 +77,20 @@ fn large_text() -> Demo {
     let mut demo = Demo::new();
     let settings = protocol::Settings { text_size: 1.16, ..super::settings_of(&mut demo) };
     demo.put(protocol::Change::Settings(settings.into()));
+    demo
+}
+
+/// Support shows two pictures of the user. The one of the band is zoomed and moved.
+fn pictures() -> Demo {
+    let mut demo = Demo::new();
+    let picture =
+        |name: &str| Picture::new(PathBuf::from(format!("{}/../demo/assets/{name}", env!("CARGO_MANIFEST_DIR"))));
+    let workspaces = super::snapshot(&mut demo).workspaces;
+    for mut workspace in workspaces.into_iter().filter(|workspace| workspace.id == "ws_support".into()) {
+        workspace.look.band_image = Some(Picture { zoom: 120, y: -6, ..picture("dunes.svg") });
+        workspace.look.emblem_image = Some(picture("mark.svg"));
+        demo.put(protocol::Change::Workspace(workspace));
+    }
     demo
 }
 

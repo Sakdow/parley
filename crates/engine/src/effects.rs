@@ -1,6 +1,6 @@
 //! Runs the effects of the decisions. An effect that fails tells the state or the windows, and never both in silence.
 
-use crate::{Shared, brain::Job, checkpoints, delivery, files, forge, notify, repos, rewind, rules, sessions};
+use crate::{Shared, brain::Job, checkpoints, delivery, files, forge, images, notify, repos, rewind, rules, sessions};
 use core_logic::{AgentFact, Effect, Fact};
 use protocol::*;
 use std::time::Duration;
@@ -63,6 +63,8 @@ async fn execute(engine: &Shared, effect: Effect, again: bool) -> Result<(), Ref
         }
         Effect::OpenRepo { workspace, path } => repos::open(engine, workspace, path).await,
         Effect::MoveRepo { repo, path } => repos::move_to(engine, &repo, path).await,
+        Effect::KeepImage { workspace, slot, source } => images::keep(engine, workspace, slot, source).await,
+        Effect::SweepImages => images::sweep(engine).await,
         Effect::PollPulls => {
             engine.forge.wake();
             Ok(())
@@ -173,6 +175,8 @@ fn kind(effect: &Effect) -> &'static str {
         Effect::Summarize { .. } => "summarize",
         Effect::OpenRepo { .. } => "open_repo",
         Effect::MoveRepo { .. } => "move_repo",
+        Effect::KeepImage { .. } => "keep_image",
+        Effect::SweepImages => "sweep_images",
         Effect::PollPulls => "poll_pulls",
         Effect::FindPull { .. } => "find_pull",
         Effect::FetchPull { .. } => "fetch_pull",

@@ -18,6 +18,7 @@ mod entries;
 mod files;
 mod forge;
 mod hub;
+mod images;
 mod known;
 mod lanes;
 mod memory;

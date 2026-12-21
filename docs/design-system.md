@@ -86,6 +86,7 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `Tabs`, `Tab` | The tabs of the panel |
 | `Segmented` | A choice between two to four values. `counted` adds a number to a value, `waiting` an orange dot |
 | `Switch` | A setting that is on or off |
+| `Stepper` | A number between a minus and a plus. A click moves it by one step, Shift and a click by ten |
 | `Field`, `text_area` | A text of one line, a text of several lines |
 | `code_editor` | The code editor |
 | `markdown`, `prose` | A text of Claude |
@@ -95,15 +96,16 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `Meter`, `Dot`, `Waves` | A gauge, a state, a wait |
 | `Avatar`, `RepoMark`, `ChangeLetter` | A person or Claude in a disc, a repository in a square, the letter of a changed file. The first two take the hue of the name |
 | `Sign`, `Band`, `Emblem` | The signs of a workspace, the band at the top of the sidebar, the emblem in a square of four cells |
+| `Framed` | A picture of the user in the band or the emblem, with its zoom and its move. It fills its frame and keeps its corners |
 | `crumb`, `top_line` | The emblem and the name of the workspace in the top bar, the line of its hue along the top of the window |
-| `HuePicker`, `look_editor` | The choice of a hue (Auto, then the five hues), the band in a card over the controls of the look |
+| `HuePicker`, `look_editor`, `look_panel` | The choice of a hue (Auto, then the five hues), the band in a card over the controls of the look, the controls of the look in a panel under the band |
 | `Mark`, `Wordmark`, `dev_badge` | The mark of the app, the mark with the name, the badge of a build for development |
 | `icon`, `key_hint`, `section_title` | Small parts |
 | `page_column`, `page_line` | The column of a page in the middle of the window, a line of a list in this column |
 | `page_title`, `page_marks`, `page_link` | The head of a page: the title and its actions, the marks under the title, a link that opens elsewhere |
 | `page_body`, `page_section` | The text of a page with its facts on the right, the title of a part of the text |
 | `fact`, `fact_line`, `fact_group` | A fact in words, a fact with a part as its value, a group of facts with a small title |
-| `label_line` | A name in a column of fixed width, then its controls. The controls of a group line up |
+| `label_line`, `sub_line` | A name in a column of fixed width, then its controls. The controls of a group line up. A sub line belongs to the line above it, and its name steps in |
 | `StepCard` | A card in the thread. Its buttons are right under what they act on. Its rows go from edge to edge |
 | `ChangedFile`, `line_counts` | A file that a turn changed, with its added and removed lines. A click opens its blocks |
 | `ChangeBlock` | A block of a diff, with its place and its action. A long block opens with a click, a line takes a click, and a remark shows under its line |

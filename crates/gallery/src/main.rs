@@ -160,6 +160,21 @@ impl Gallery {
         div().col().gap(px(14.)).child(people).child(repos).child(changes).child(states).child(div().row().child(tabs))
     }
 
+    /// A band and an emblem that show pictures of the user.
+    fn pictured() -> Sign {
+        let picture = |name: &str, zoom, y| Framed {
+            file: PathBuf::from(format!("{}/../demo/assets/{name}", env!("CARGO_MANIFEST_DIR"))),
+            zoom,
+            x: 0,
+            y,
+        };
+        Sign {
+            band_image: Some(picture("dunes.svg", 120, -6)),
+            emblem_image: Some(picture("mark.svg", 100, 0)),
+            ..Sign::of("Trips")
+        }
+    }
+
     /// The signs of workspaces: each drawing in its band, an open band, emblems and the choice of a hue.
     fn signs(cx: &App) -> impl IntoElement {
         let sign = |name: &'static str, drawing: Drawing| Sign { drawing, ..Sign::of(name) };
@@ -173,7 +188,8 @@ impl Gallery {
             .child(band(0, sign("Orbit", Drawing::Waves), false))
             .child(band(1, sign("Atlas", Drawing::Contours), true))
             .child(band(2, sign("Lab", Drawing::Dots), false))
-            .child(band(3, sign("Docs", Drawing::None), false));
+            .child(band(3, sign("Docs", Drawing::None), false))
+            .child(band(4, Self::pictured(), false));
         let names = ["Orbit", "Atlas", "Lab", "Infra", "Design", "Mobile", "Docs", "Data"];
         let emblems =
             |size: f32| div().row().gap(px(12.)).children(names.map(|name| Emblem::new(&Sign::of(name)).size(size)));
@@ -187,6 +203,13 @@ impl Gallery {
         let editor = look_editor(Band::new("look-band", &rose).detail("1 repo"), cx)
             .child(label_line("Color", [HuePicker::new("hue-rose", Some(2))], cx))
             .child(label_line("Emblem", emblem, cx));
+        let more = Button::new("panel-more", "Name and repos").small().quiet().after(Icon::ChevronRight);
+        let lines = [
+            label_line("Color", [HuePicker::new("panel-hue", None)], cx),
+            label_line("Band", [Button::new("panel-image", "Image…").small().quiet()], cx),
+            sub_line("Zoom", [Stepper::new("panel-zoom", "Zoom", "120 %")], cx),
+        ];
+        let panel = look_panel(|_, _, _| {}, lines, more, cx);
         div()
             .col()
             .gap(px(14.))
@@ -196,6 +219,7 @@ impl Gallery {
             .child(shuffled)
             .child(HuePicker::new("hue-auto", None))
             .child(editor)
+            .child(panel)
             .text_color(cx.colors().text)
     }
 

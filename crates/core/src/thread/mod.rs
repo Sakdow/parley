@@ -327,6 +327,14 @@ impl Draft<'_> {
                 self.clone_opened(&repo)?;
             }
             Fact::RepoRead { repo } => self.repo_read(repo)?,
+            Fact::ImageKept { workspace, slot, file } => {
+                let mut workspace = self.workspace(&workspace)?;
+                let old = workspace.look.image_mut(slot).replace(Picture::new(file.clone()));
+                self.put(Change::Workspace(workspace));
+                if old.is_some_and(|old| old.file != file) {
+                    self.run(Effect::SweepImages);
+                }
+            }
             Fact::CloneFound { repo } => {
                 let known = self.state.repos.values().find(|r| r.path == repo.path);
                 let repo = Repo { id: known.map_or(repo.id, |r| r.id.clone()), ..repo };

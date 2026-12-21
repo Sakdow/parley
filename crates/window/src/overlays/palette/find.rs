@@ -16,7 +16,7 @@ use ui::prelude::*;
 
 pub enum Entry {
     Title(SharedString),
-    Row(Row),
+    Row(Box<Row>),
     /// A file of a search in the text, above its lines.
     File {
         name: SharedString,

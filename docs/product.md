@@ -25,10 +25,14 @@ windows share one engine, so a thread continues when one of its windows closes. 
 the work stops: Claude, the language servers and the terminals.
 
 Each workspace has three signs, so the user knows a window at a glance: a hue, a drawing and an emblem. They come from
-the name of the workspace. The user can change them in the settings, under "Look". The band at the top of the sidebar
-shows the three signs and opens the list of workspaces. The emblem is also before the title in the top bar, in the
-palette and in the list of workspaces. A line of 2 px in the hue runs along the top of the window, and the user can turn
-it off.
+the name of the workspace. The band at the top of the sidebar shows the three signs and opens the list of workspaces.
+The user changes the signs from this list, with "Change look", or in the settings, under "Look". The emblem is also
+before the title in the top bar, in the palette and in the list of workspaces. A line of 2 px in the hue runs along the
+top of the window, and the user can turn it off.
+
+The user can put a picture of their own in place of the drawing or of the emblem. The engine keeps a smaller copy, so
+the picture stays when the user moves or deletes the file. The zoom goes from 100 % to 400 % and the move goes a point
+at a time, with a live view in the band. When no look shows a copy any more, the engine deletes it.
 
 A text that is not saved stays in the app when one of many windows closes. When the last window closes, the app lists these
 files. The user then saves them, leaves them or stays.

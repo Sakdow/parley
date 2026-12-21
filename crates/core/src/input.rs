@@ -70,6 +70,12 @@ pub enum Fact {
         workspace: WorkspaceId,
         repo: Repo,
     },
+    /// The engine keeps a copy of an image of the user in `file`.
+    ImageKept {
+        workspace: WorkspaceId,
+        slot: ImageSlot,
+        file: PathBuf,
+    },
     /// Git says new things about a repository that the app knows: its folder, its name, its remote or its first commit.
     RepoRead {
         repo: Repo,
@@ -317,6 +323,14 @@ pub enum Effect {
         workspace: WorkspaceId,
         path: PathBuf,
     },
+    /// Copies an image of the user into the folder of the engine.
+    KeepImage {
+        workspace: WorkspaceId,
+        slot: ImageSlot,
+        source: PathBuf,
+    },
+    /// Deletes the copies of the images that no workspace shows.
+    SweepImages,
     MoveRepo {
         repo: RepoId,
         path: PathBuf,

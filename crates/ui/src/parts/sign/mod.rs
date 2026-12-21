@@ -6,11 +6,12 @@ mod shapes;
 use super::{On, OnClick};
 use crate::{Button, Hues, Icon, Layout as _, Tokens as _, Type as _, icon, size};
 use gpui_kit::{
-    App, Background, Bounds, ClickEvent, Div, ElementId, Hsla, PathBuilder, Pixels, SharedString, TestSupportExt as _,
-    Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px,
+    AnyElement, App, Background, Bounds, ClickEvent, Corners, Div, ElementId, Hsla, ImgResourceLoader, PathBuilder,
+    Pixels, RenderImage, Resource, SharedString, TestSupportExt as _, Window, canvas, div, fill, linear_color_stop,
+    linear_gradient, point, prelude::*, px,
 };
 use shapes::{At, EMBLEM_SIDE};
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 /// The drawing behind the name of a workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,13 +36,29 @@ pub struct Sign {
     pub drawing: Drawing,
     /// Another emblem of the same name. 0 is the first one.
     pub emblem: u32,
+    /// An image of the user in place of the shapes of the emblem.
+    pub emblem_image: Option<Framed>,
+    /// An image of the user in place of the drawing.
+    pub band_image: Option<Framed>,
+}
+
+/// An image of the user in its frame. At a zoom of 100 it covers the frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Framed {
+    pub file: PathBuf,
+    /// The size over the size that covers the frame, in percent.
+    pub zoom: u16,
+    /// The move of the image, in points of the frame at its full size.
+    pub x: i16,
+    pub y: i16,
 }
 
 impl Sign {
     /// The sign that the name alone gives.
     pub fn of(name: impl Into<SharedString>) -> Self {
         let name = name.into();
-        Self { hue: Hues::index_of(&name), drawing: Self::drawing_of(&name), emblem: 0, name }
+        let (hue, drawing) = (Hues::index_of(&name), Self::drawing_of(&name));
+        Self { hue, drawing, emblem: 0, emblem_image: None, band_image: None, name }
     }
 
     pub fn drawing_of(name: &str) -> Drawing {
@@ -55,6 +72,37 @@ impl Sign {
     pub fn color(&self, cx: &App) -> Hsla {
         cx.colors().hues.at(self.hue)
     }
+}
+
+/// An image of the user over the whole of its parent, zoomed and moved in this frame. `scale` turns points of the frame at
+/// its full size into points here. The image is cut to the frame and to its round corners.
+fn framed(image: &Framed, scale: f32, radius: f32) -> impl IntoElement + use<> {
+    let source = Resource::Path(Arc::from(image.file.as_path()));
+    let zoom = f32::from(image.zoom) / 100.;
+    let shift = point(px(f32::from(image.x) * scale), px(f32::from(image.y) * scale));
+    let load = move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        window.use_asset::<ImgResourceLoader>(&source, cx).and_then(Result::ok)
+    };
+    let paint = move |bounds: Bounds<Pixels>, data: Option<Arc<RenderImage>>, window: &mut Window, _: &mut App| {
+        let Some(data) = data else { return };
+        let size = data.size(0);
+        let (width, height) = (f64::from(size.width.0), f64::from(size.height.0));
+        if width <= 0. || height <= 0. {
+            return;
+        }
+        let frame = (f64::from(f32::from(bounds.size.width)), f64::from(f32::from(bounds.size.height)));
+        let cover = (frame.0 / width).max(frame.1 / height) * f64::from(zoom);
+        let (shown_width, shown_height) = (width * cover, height * cover);
+        let center = point(px(((frame.0 - shown_width) / 2.) as f32), px(((frame.1 - shown_height) / 2.) as f32));
+        let at = Bounds::new(
+            bounds.origin + center + shift,
+            gpui_kit::size(px(shown_width as f32), px(shown_height as f32)),
+        );
+        if let Err(error) = window.paint_image(bounds, at, Corners::all(px(radius)), data, 0, false) {
+            tracing::debug!(%error, "an image of a workspace was not painted");
+        }
+    };
+    canvas(load, paint).absolute().top_0().left_0().size_full()
 }
 
 fn paint_shape(points: &[At], scale: f32, origin: gpui_kit::Point<Pixels>, color: Hsla, window: &mut Window) {
@@ -99,17 +147,33 @@ impl RenderOnce for Emblem {
                 paint_shape(&part.points, scale, origin, color, window);
             }
         };
-        div()
-            .flex_none()
-            .size(px(self.size))
-            .rounded(px(self.size * 7. / 32.))
-            .bg(hues.behind(hue))
-            .child(canvas(|_, _, _| (), paint).size_full())
+        let radius = self.size * 7. / 32.;
+        let inside = match &self.sign.emblem_image {
+            Some(image) => framed(image, self.size / size::EMBLEM, radius).into_any_element(),
+            None => canvas(|_, _, _| (), paint).size_full().into_any_element(),
+        };
+        div().flex_none().relative().size(px(self.size)).rounded(px(radius)).bg(hues.behind(hue)).child(inside)
     }
 }
 
-/// The drawing of a sign over the whole of its parent, on the color `back`. It fades to the left, where the name is.
-pub fn drawing(sign: &Sign, back: Hsla, cx: &App) -> impl IntoElement + use<> {
+/// The drawing of a sign, or the image of the user, over the whole of its parent, on the color `back`. It fades to the
+/// left, where the name is.
+pub fn drawing(sign: &Sign, back: Hsla, cx: &App) -> AnyElement {
+    let fade = move |bounds: Bounds<Pixels>, window: &mut Window| {
+        let fade = linear_gradient(100., linear_color_stop(back, FADE.0), linear_color_stop(back.opacity(0.), FADE.1));
+        window.paint_quad(fill(bounds, fade));
+    };
+    if let Some(image) = &sign.band_image {
+        let over = canvas(|_, _, _| (), move |bounds, (), window, _| fade(bounds, window));
+        return div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(framed(image, 1., 0.))
+            .child(over.absolute().top_0().left_0().size_full())
+            .into_any_element();
+    }
     let (name, kind, hue) = (sign.name.clone(), sign.drawing, sign.color(cx));
     let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
         let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -142,10 +206,9 @@ pub fn drawing(sign: &Sign, back: Hsla, cx: &App) -> impl IntoElement + use<> {
                 }
             }
         }
-        let fade = linear_gradient(100., linear_color_stop(back, FADE.0), linear_color_stop(back.opacity(0.), FADE.1));
-        window.paint_quad(fill(bounds, fade));
+        fade(bounds, window);
     };
-    canvas(|_, _, _| (), paint).absolute().top_0().left_0().size_full()
+    canvas(|_, _, _| (), paint).absolute().top_0().left_0().size_full().into_any_element()
 }
 
 /// The color of a surface in the hue of a sign, over the color `under`.
@@ -204,6 +267,31 @@ impl Band {
         self.on_click = Some(Rc::new(action));
         self
     }
+}
+
+/// The look of a workspace in a panel that floats under its band: its controls, then a footer. The arrow goes back to
+/// the list of the workspaces.
+pub fn look_panel(
+    on_back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    controls: impl IntoIterator<Item = impl IntoElement>,
+    footer: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    let back = Button::icon("look-back", Icon::ChevronLeft, "Back").small().on_click(on_back);
+    div()
+        .id("look-panel")
+        .test_support()
+        .floating(cx)
+        .type_body()
+        .text_color(cx.colors().text)
+        .col()
+        .gap(px(8.))
+        .w(px(size::LOOK_PANEL))
+        .p(px(12.))
+        .child(div().row().gap(px(6.)).child(back).child(div().strong().child("Look")))
+        .children(controls)
+        .child(div().flex().mt(px(4.)).pt(px(8.)).border_t_1().border_color(cx.colors().line).child(footer))
+        .into_any_element()
 }
 
 /// The hover of the band. The color of the hover would hide the drawing, so a thin layer of the text lights it.

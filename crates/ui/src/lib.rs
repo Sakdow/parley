@@ -53,13 +53,13 @@ impl Edition {
 pub mod prelude {
     pub use crate::{
         Avatar, Band, Banner, Button, ChangeBlock, ChangeLetter, ChangedFile, CopyButton, Dot, Drawing, Edition,
-        Emblem, Empty, Field, FileChange, HuePicker, Icon, Layout, LiveStrip, Look, Mark, Menu, Meter, OutputBlock,
-        Place, PlanList, PlanMark, QueuedMessage, RepoMark, Row, Segmented, Sign, StatusLine, StepCard, Switch, Tab,
-        Tabs, Tag, Toast, Tokens, Tone, Type, Waves, Wordmark, card_rows, code_editor, command_line, crumb,
-        detail_area, dev_badge, fact, fact_action, fact_group, fact_line, floating, floating_at, icon, key_hint,
-        label_line, line_counts, look_editor, markdown, motion, page_body, page_column, page_line, page_link,
-        page_marks, page_section, page_title, prose, section_title, shown_lines, size, text_area, tip, top_line,
-        two_lines,
+        Emblem, Empty, Field, FileChange, Framed, HuePicker, Icon, Layout, LiveStrip, Look, Mark, Menu, Meter,
+        OutputBlock, Place, PlanList, PlanMark, QueuedMessage, RepoMark, Row, Segmented, Sign, StatusLine, StepCard,
+        Stepper, Switch, Tab, Tabs, Tag, Toast, Tokens, Tone, Type, Waves, Wordmark, card_rows, code_editor,
+        command_line, crumb, detail_area, dev_badge, fact, fact_action, fact_group, fact_line, floating, floating_at,
+        icon, key_hint, label_line, line_counts, look_editor, look_panel, markdown, motion, page_body, page_column,
+        page_line, page_link, page_marks, page_section, page_title, prose, section_title, shown_lines, size, sub_line,
+        text_area, tip, top_line, two_lines,
     };
     pub use gpui_kit::prelude::FluentBuilder;
     // The toolkit has a `test` attribute too, and it hides the usual one.

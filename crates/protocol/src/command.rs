@@ -18,6 +18,12 @@ pub enum Command {
         workspace: WorkspaceId,
         look: WorkspaceLook,
     },
+    /// The engine keeps a copy of the image, then puts it in the look.
+    SetWorkspaceImage {
+        workspace: WorkspaceId,
+        slot: ImageSlot,
+        source: PathBuf,
+    },
     AddRepo {
         workspace: WorkspaceId,
         path: PathBuf,

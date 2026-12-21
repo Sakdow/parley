@@ -25,11 +25,66 @@ pub struct WorkspaceLook {
     pub emblem: u32,
     /// A thin line in the hue along the top of the window.
     pub top_line: bool,
+    /// An image of the user in place of the emblem.
+    pub emblem_image: Option<Picture>,
+    /// An image of the user in place of the drawing of the band.
+    pub band_image: Option<Picture>,
 }
 
 impl Default for WorkspaceLook {
     fn default() -> Self {
-        Self { hue: None, art: None, emblem: 0, top_line: true }
+        Self { hue: None, art: None, emblem: 0, top_line: true, emblem_image: None, band_image: None }
+    }
+}
+
+impl WorkspaceLook {
+    pub fn image(&self, slot: ImageSlot) -> Option<&Picture> {
+        match slot {
+            ImageSlot::Emblem => self.emblem_image.as_ref(),
+            ImageSlot::Band => self.band_image.as_ref(),
+        }
+    }
+
+    pub fn image_mut(&mut self, slot: ImageSlot) -> &mut Option<Picture> {
+        match slot {
+            ImageSlot::Emblem => &mut self.emblem_image,
+            ImageSlot::Band => &mut self.band_image,
+        }
+    }
+}
+
+/// Where an image of the user goes in the look of a workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageSlot {
+    Emblem,
+    Band,
+}
+
+/// An image of the user, and how it sits in its frame. The image covers the frame at 100 %.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Picture {
+    /// The copy in the folder of the engine. It stays when the user moves or deletes the file that they chose.
+    pub file: PathBuf,
+    /// The size over the size that covers the frame, in percent.
+    pub zoom: u16,
+    /// The move of the image, in points of the frame at its full size.
+    pub x: i16,
+    pub y: i16,
+}
+
+impl Picture {
+    pub const ZOOM: std::ops::RangeInclusive<u16> = 100..=400;
+
+    pub fn new(file: PathBuf) -> Self {
+        Self { file, ..Self::default() }
+    }
+}
+
+impl Default for Picture {
+    fn default() -> Self {
+        Self { file: PathBuf::new(), zoom: 100, x: 0, y: 0 }
     }
 }
 
