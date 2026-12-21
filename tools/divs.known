@@ -32,9 +32,9 @@
 27 crates/window/src/panel/diff/draw.rs
 2 crates/window/src/panel/mod.rs
 28 crates/window/src/panel/pull/card.rs
-17 crates/window/src/panel/pull/draw.rs
+16 crates/window/src/panel/pull/draw.rs
 9 crates/window/src/panel/pull/files.rs
-24 crates/window/src/panel/pull/info.rs
+20 crates/window/src/panel/pull/info.rs
 4 crates/window/src/panel/pull/join.rs
 20 crates/window/src/panel/pull/map/canvas.rs
 20 crates/window/src/panel/pull/map/detail.rs

@@ -148,6 +148,11 @@ pub fn form_part(title: impl Into<SharedString>, help: impl Into<SharedString>, 
         .child(div().col().gap(px(2.)).child(div().strong().child(title.into())).child(help))
 }
 
+/// A line that says a state, such as a wait or an empty list. A button can follow the text.
+pub fn faint_line(text: impl Into<SharedString>, cx: &App) -> Div {
+    div().row().gap(px(10.)).text_color(cx.colors().text_faint).child(div().fill().child(text.into()))
+}
+
 /// A line of a list in the column of the page. A line of a list has no automatic margin, so the box around it
 /// centers it.
 pub fn page_line(content: impl IntoElement) -> Div {

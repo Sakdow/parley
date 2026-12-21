@@ -55,6 +55,9 @@ fn back_and_forward_walk_the_subjects() {
 
     stage.click("lens-back");
     stage.wait(ANSWER);
+    assert!(is_there(&mut stage, "pull-sections"), "the pages of the pull request come first");
+    stage.click("lens-back");
+    stage.wait(ANSWER);
     assert_eq!(label(&mut stage, "lens-title"), "Code");
     stage.click("lens-forward");
     stage.wait(ANSWER);

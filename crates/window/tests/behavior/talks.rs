@@ -21,20 +21,16 @@ fn send(stage: &mut Stage) {
     stage.wait(ANSWER);
 }
 
-fn diff_tab() -> ElementId {
-    ElementId::NamedInteger("pull-view".into(), 0)
-}
-
 #[test]
 fn the_overview_shows_who_wrote_and_keeps_the_panel_closed() {
     let mut stage = open("review-mine");
-    assert!(!is_there(&mut stage, diff_tab()), "the panel stays closed");
+    assert!(!is_there(&mut stage, "pull"), "the panel stays closed");
     assert_eq!(label(&mut stage, ("talk-place", 1usize)), "pages/split.py line 14");
     assert!(label(&mut stage, ("remark", FIRST)).starts_with("sacha wrote"));
 
     click(&mut stage, "see-diff");
     assert!(is_there(&mut stage, "diff"), "the diff opens beside the overview");
-    assert!(!is_there(&mut stage, "pull-info"));
+    assert!(!is_there(&mut stage, "pull-sections"));
 }
 
 #[test]
@@ -43,7 +39,7 @@ fn the_panel_key_opens_the_diff_beside_the_overview() {
     dispatch(&mut stage, TogglePanel);
     assert!(is_there(&mut stage, "diff"));
     dispatch(&mut stage, TogglePanel);
-    assert!(!is_there(&mut stage, diff_tab()), "the panel closes");
+    assert!(!is_there(&mut stage, "pull"), "the panel closes");
 }
 
 #[test]

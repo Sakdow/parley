@@ -13,7 +13,7 @@ const MAIN: [&str; 20] = [
     "reviews",
     "review",
     "review-mine",
-    "review-info",
+    "review-sections",
     "review-wide",
     "new",
     "settings",

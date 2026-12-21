@@ -121,6 +121,8 @@ pub const ALL: &[Group] = &[
         title: "Review",
         keys: keys![
             "review.send" "secondary-shift-enter" pull::SendReview, "Check and send review";
+            "review.next" "f7" pull::NextFile, "Next file";
+            "review.previous" "shift-f7" pull::PreviousFile, "Previous file";
         ],
     },
     Group {

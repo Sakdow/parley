@@ -86,7 +86,8 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `Chip` | A subject of a thread. A click shows it in the panel. `selected` marks the subject on the screen, `count` adds a number |
 | `ChipBand` | The chips of a thread in the top bar, then the button that adds a subject and its menu |
 | `LensHead` | The header of the panel: Back, Forward, the name of the subject and its detail, its actions, then the buttons of the panel |
-| `Segmented` | A choice between two to four values. `counted` adds a number to a value, `waiting` an orange dot |
+| `Segmented` | A choice between two to four values. `counted` adds a number to a value |
+| `Pager` | One item among others, `‹ 3 of 7 ›`, with the keys that go to the one before and after it |
 | `Switch` | A setting that is on or off. On is filled in the color of the main action, off is an outline |
 | `CheckRow` | A line that the user ticks: a box, a title, a mark and a detail at the end. Without `on_toggle` it shows no box and the reason instead |
 | `Stepper` | A number between a minus and a plus. A click moves it by one step, Shift and a click by ten |
@@ -119,6 +120,8 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `quote` | A text that someone gave, with a rule on its left, such as the task of an agent. It folds to a height |
 | `lens_page`, `lens_sections`, `lens_section` | A page of the panel that scrolls in the width of reading, its sections, and one section with its small title |
 | `lens_page_with`, `lens_section_with` | A page of the panel with a part that stays at the bottom, such as a box. A section with something at the end of its title, such as filters |
+| `lens_title`, `lens_scroll`, `faint_line` | The title of a subject with its lines of facts, sections that scroll without the keyboard, a line that says why a section is empty or waits |
+| `FileLine` | A file of a pull request: a check when the user read it, its name and its folder, its comments, its added and removed lines |
 | `PostRow`, `post_feed` | A post of the team: who writes to whom, its kind, its time, its text, and the answers under a question. A question to the user has the signal. The posts one under the other |
 | `PostBox` | The box at the bottom of the team. While the user answers a question, the question shows above it with "Cancel" |
 | `TurnFiles`, `FileChip`, `line_counts` | The files of a turn on one line: their count and size, "Review", then a chip for each of the largest files, with its added and removed lines |

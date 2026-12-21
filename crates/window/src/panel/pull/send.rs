@@ -55,18 +55,20 @@ impl PullPanel {
         }
         cx.command(Command::SendReview { pull });
         if self.view == View::Review {
-            self.set_view(self.back, window, cx);
+            self.leave_check(window, cx);
         }
     }
 
-    /// Shows the review as it leaves, with the way back to where the user was.
+    /// Shows the review as it leaves. Back goes to where the user was.
     pub(super) fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view != View::Review {
-            self.back = self.view;
+        self.visit(View::Review, window, cx);
+    }
+
+    /// Goes back to where the user was before the check.
+    fn leave_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.step(true, window, cx) {
+            self.visit(View::Sections, window, cx);
         }
-        self.set_view(View::Review, window, cx);
-        // The focus can be in a card that the check hides, and the key of the send needs it in the panel.
-        self.focus.focus(window, cx);
     }
 
     /// The key checks the review first, then sends it.
@@ -181,10 +183,7 @@ impl PullPanel {
             (true, verdict) => format!("{} without a comment", verdict_label(verdict)),
             (false, _) => format!("{} in one review", words::and(goes)),
         };
-        let back = cx.listener(|this, _: &ClickEvent, window, cx| {
-            let back = this.back;
-            this.set_view(back, window, cx);
-        });
+        let back = cx.listener(|this, _: &ClickEvent, window, cx| this.leave_check(window, cx));
         let can_send = tally.ready > 0 || has_general || pull.review.verdict != Verdict::Comment;
         vec![
             say("review-goes", text, false, cx).into_any_element(),

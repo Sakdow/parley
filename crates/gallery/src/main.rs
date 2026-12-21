@@ -2,6 +2,7 @@
 
 extern crate gpui_kit as gpui;
 
+mod pull;
 mod team;
 
 use anyhow::Result;
@@ -108,6 +109,7 @@ impl Gallery {
                     .child(Self::part("Plan", PlanList::new("plan", plan.map(|(text, mark)| (text.into(), mark))), cx))
                     .child(Self::part("Check rows", Self::checks_rows(cx), cx))
                     .child(Self::part("Work of a turn", Self::changes(), cx))
+                    .child(Self::part("Files of a PR", pull::files(), cx))
                     .child(Self::part("Team", team::team(cx), cx))
                     .child(Self::part("PR checks", Self::checks(cx), cx))
                     .child(Self::part("Tags", tags, cx)),
@@ -169,12 +171,11 @@ impl Gallery {
             .child(state(Dot::hue(c.hues.violet), "Merged"))
             .child(state(Dot::new(Tone::Bad), "Closed"))
             .child(state(Dot::new(Tone::Plain).hollow(), "Draft"));
-        let tabs = Segmented::new("pull-tabs", 0)
-            .option("Info")
-            .counted("Files", 5)
-            .counted("Comments", 11)
-            .waiting(true)
-            .option("Map");
+        let tabs = Segmented::new("comment-filters", 0)
+            .counted("All", 11)
+            .counted("Drafts", 2)
+            .counted("Mine", 4)
+            .counted("Others", 5);
         div().col().gap(px(14.)).child(people).child(repos).child(changes).child(states).child(div().row().child(tabs))
     }
 

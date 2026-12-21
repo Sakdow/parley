@@ -207,17 +207,30 @@ impl Panel {
         cx.notify();
     }
 
-    /// The history of the code comes first, then the history of the subjects.
+    /// The history of the subject on the screen comes first, then the history of the subjects.
     fn can_walk(&self, back: bool, cx: &App) -> bool {
-        let code = self.open == Some(Key::Code) && self.code.as_ref().is_some_and(|code| code.read(cx).can_step(back));
-        code || if back { self.at > 0 } else { self.at + 1 < self.trail.len() }
+        let inner = match &self.open {
+            Some(Key::Code) => self.code.as_ref().is_some_and(|code| code.read(cx).can_step(back)),
+            Some(Key::Pull(pull)) => self.pulls.get(pull).is_some_and(|view| view.read(cx).can_step(back)),
+            _ => false,
+        };
+        inner || if back { self.at > 0 } else { self.at + 1 < self.trail.len() }
     }
 
     fn walk(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.open == Some(Key::Code)
-            && let Some(code) = self.code.clone()
-            && code.update(cx, |code, cx| code.step(back, window, cx))
-        {
+        let stepped = match &self.open {
+            Some(Key::Code) => {
+                self.code.clone().is_some_and(|code| code.update(cx, |code, cx| code.step(back, window, cx)))
+            }
+            Some(Key::Pull(pull)) => self
+                .pulls
+                .get(pull)
+                .cloned()
+                .is_some_and(|view| view.update(cx, |view, cx| view.step(back, window, cx))),
+            _ => false,
+        };
+        if stepped {
+            cx.notify();
             return true;
         }
         let at = if back { self.at.checked_sub(1) } else { Some(self.at + 1) };

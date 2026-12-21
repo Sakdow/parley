@@ -53,7 +53,7 @@ fn the_arrows_then_enter_open_a_pull_request() {
     press(&mut stage, "enter");
     stage.wait(LOAD);
     assert!(stage.find("pulls").is_none(), "the page of the pull request is open");
-    assert!(stage.find(segment("pull-view", 0)).is_some());
+    assert!(stage.find("pull").is_some(), "the panel shows the pull request");
 }
 
 #[test]

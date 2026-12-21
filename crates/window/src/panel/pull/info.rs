@@ -6,21 +6,6 @@ use gpui_kit::{TestSupportExt as _, accesskit::Role};
 use protocol::{Check, CheckState, Checks, Pull, PullState, Reviewer, ReviewerState};
 use ui::prelude::*;
 
-/// The panel head shows the title, so the page starts with what is under it. What waits for the user comes
-/// first. The comments have their own tab.
-pub fn info(pull: &Pull, waits: Option<AnyElement>, cx: &App) -> AnyElement {
-    let head = div().col().child(story(pull, cx)).child(marks(pull, cx));
-    let waits = waits.map(|waits| div().mt(px(20.)).child(waits));
-    let page = page_column().pt(px(20.)).pb(px(48.)).child(head).children(waits);
-    div()
-        .id("pull-info")
-        .test_support()
-        .size_full()
-        .overflow_y_scroll()
-        .child(page.child(div().mt(px(32.)).child(body(pull, None::<Div>, cx))))
-        .into_any_element()
-}
-
 /// The description and the discussion, with the facts on the right.
 pub fn body(pull: &Pull, talks: Option<impl IntoElement>, cx: &App) -> Div {
     let text = div().col().gap(px(32.)).child(description(pull, cx)).children(talks);

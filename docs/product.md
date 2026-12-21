@@ -73,7 +73,7 @@ with the button + beside its subjects.
 | Context line | Skills, rules, MCP servers, the plan of the turn and how full the context is | Always visible. Orange from 80 %. While a turn runs, "done / all" opens the plan above the message box |
 | Tray | What Claude knows, why, and its weight | Opens above the message box |
 | Subjects | A chip for each subject of the thread, beside its title in the top bar, then the button +. "Team" joins them once Claude starts a subagent | A click shows the subject in the panel. A second click on the subject on the screen hides the panel |
-| Panel | One subject at a time, beside the thread | Hidden when a thread opens. A review opens with its pull request. A subject, a link in the thread or Claude opens it at the right place. Its header has Back and Forward, the name of the subject, its actions, Full width and Close. Back goes through the code first, then through the subjects. Escape hides it when it has the keyboard. Each thread keeps its own panel. Full width folds the thread to a rail, and a click on the rail brings the thread back |
+| Panel | One subject at a time, beside the thread | Hidden when a thread opens. A review opens with its pull request. A subject, a link in the thread or Claude opens it at the right place. Its header has Back and Forward, the name of the subject, its actions, Full width and Close. Back goes through the pages of the code or of the pull request first, then through the subjects. Escape hides it when it has the keyboard. Each thread keeps its own panel. Full width folds the thread to a rail, and a click on the rail brings the thread back |
 | New version | A message once, then a mark in the top bar until a restart | The engine looks 15 s after its start, then every few hours. "Check now" in Settings > About looks at once. The engine installs a release beside the current one. Restart opens it at once. It asks first if a text is not saved, and the old engine ends its work before the new one starts |
 | Changes of the thread | Above the tree of the code, the files that the thread changed | A switch shows what is not committed, or all that changed since the thread started. The mark of Claude is on the files that a turn changed. The other files are changes of the user |
 | Drawer | Problems, references, debugger | Closed by default, under the code |
@@ -131,32 +131,34 @@ The discussion shows what people wrote on the pull request, from the oldest text
 The user answers a line under its discussion, and the conversation in the box at the end. An answer to a general text
 starts with the name of its author, because the conversation of the forge has no threads. An answer goes to the forge
 at once and does not wait for the review. If the engine stops before the forge has it, the engine does not send it
-again, so the forge never shows it twice. The Comments view of the panel shows the same discussion, with the drafts.
-A message that the user sent stays in that view, marked as sent, until the forge gives it back.
+again, so the forge never shows it twice. The Comments page of the panel shows the same discussion, with the drafts.
+A message that the user sent stays on that page, marked as sent, until the forge gives it back.
 
 The map shows the modules and their links before and after the pull request. It also shows the names that the pull
 request removes and that another repository still reads.
 
-The panel of a review has five views: Info, Files, Comments, Map and Review. It opens on Info.
+The panel of a review opens on the sections of the pull request. Each section shows the start of its subject, and a
+click opens the page of the subject: Files, Comments, Map or Review. Back goes to the page before, then to the
+subjects of the panel.
 
-| View | What it shows |
+| Page | What it shows |
 |---|---|
-| Info | The state, the branch, the size, each reviewer and their last verdict, the checks of the head commit, the labels and the description. The assignees and the milestone show only when they exist. One line counts the comments that wait for an answer and the drafts to read, with a button to the comments |
-| Files | The files in the tree of their folders, the folders first. A folder that holds only one folder shares its line. A click on a folder closes it. Each file shows its change letter, its comments, and a check when the user read it |
-| Comments | The general comments, then the comments on a line in the order of the files. A filter keeps all of them, the drafts, the comments of the user, or the comments of the other people. Its name in the views shows an orange dot when a comment waits for the user |
-| Map | The map |
+| Sections | The title, the state, each reviewer and their last verdict, and the checks of the head commit. One line counts the comments that wait for an answer and the drafts to read, with a button to the comments. Then the verdict of the review, the files, the first comments and the description. A file shows a check when the user read it, its comments, and its added and removed lines. Past 40 files, a last line opens all of them. "Map" opens the map, and "All comments" opens the comments. The drafts come first in the comments, then the discussions that wait for the user. The assignees and the milestone show only when they exist |
+| Files | The diff. The arrows in the header, F7 and Shift+F7 go to the next and the previous file. "Show files" adds the files in the tree of their folders, the folders first. A folder that holds only one folder shares its line. A click on a folder closes it. Each file shows its change letter, its comments, and a check when the user read it |
+| Comments | The general comments, then the comments on a line in the order of the files. A filter keeps all of them, the drafts, the comments of the user, or the comments of the other people |
+| Map | The map, before, after, or with its changes |
 | Review | The review as it leaves: the verdict, with the one that Claude proposes and why, the general message, and each comment of the round with a box. A click leaves a comment out of the review or puts it back. A comment whose line left the pull request stays out |
 
 The bar at the bottom of the panel counts the comments of the review and those left out. "Check and send" opens the
-Review view, and "Send review" sends it. Ctrl+Shift+Enter does the same two steps. A send waits 5 seconds, and "Undo"
+Review page, and "Send review" sends it. Ctrl+Shift+Enter does the same two steps. A send waits 5 seconds, and "Undo"
 stops it. Then the bar gives the time of the send, its verdict and its comments, with "Take back" and a link to the
 forge. New comments after a send make the next round.
 
-The overview and the Info view put the facts on the right of the text. When the place is narrow, the facts go above
+The overview and the sections put the facts on the right of the text. When the place is narrow, the facts go above
 the text.
 
-The app reads the pull request again when the user opens this view, because a check does not change the date of the
-pull request.
+The app reads the pull request again when the user opens its sections, because a check does not change the date of
+the pull request.
 
 ## Context of a folder
 

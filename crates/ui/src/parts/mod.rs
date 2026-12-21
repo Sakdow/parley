@@ -21,7 +21,7 @@ mod work;
 
 pub use badge::{Avatar, ChangeLetter, FileChange, RepoMark};
 pub use button::Button;
-pub use changes::{FileChip, TurnFiles, line_counts};
+pub use changes::{FileChip, FileLine, TurnFiles, line_counts};
 pub use chat::{PlanList, PlanMark, QueuedMessage, StatusLine, StepCard};
 pub use check::CheckRow;
 pub use chip::Chip;
@@ -30,13 +30,16 @@ pub use control::{Dot, Meter, Segmented, Stepper, Switch, Tag, Tone, icon, key_h
 pub use editor::code_editor;
 pub use field::{Field, detail_area, markdown, prose, text_area};
 pub use floating::{Menu, Place, floating, floating_at, tip, with_menu};
-pub use lens::{ChipBand, LensHead, Pager, lens_page, lens_page_with, lens_section, lens_section_with, lens_sections};
+pub use lens::{
+    ChipBand, LensHead, Pager, lens_page, lens_page_with, lens_scroll, lens_section, lens_section_with, lens_sections,
+    lens_title,
+};
 pub use mark::{Mark, Waves, Wordmark, dev_badge};
 pub use note::{Banner, Empty, Toast, section_title};
 pub use output::{OutputBlock, shown_lines};
 pub use page::{
-    fact, fact_action, fact_group, fact_line, form_part, label_line, page_body, page_column, page_line, page_link,
-    page_marks, page_section, page_title, sub_line,
+    fact, fact_action, fact_group, fact_line, faint_line, form_part, label_line, page_body, page_column, page_line,
+    page_link, page_marks, page_section, page_title, sub_line,
 };
 pub use row::{Row, card_rows, plain_rows, two_lines};
 pub use sign::{

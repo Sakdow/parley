@@ -35,6 +35,10 @@ day ship in the first release after them. The newest day comes first.
 
 ### Changed
 
+- **A pull request in the panel opens on its sections.** The verdict, the files, the first comments and the
+  description show on one page, in place of the views at the top. A section opens its own page: the diff, all the
+  comments, the map or the check. Back comes back to the sections. In the diff, the arrows in the header, F7 and
+  Shift+F7 go to the next and the previous file. "Show files" shows the tree of the folders.
 - **The models come from Claude Code.** The model menus show the list that Claude Code gives, with its names and
   descriptions. A new model shows as soon as Claude Code offers it. The newest models come first. Older models show
   only in the settings, apart, and in the message box when the thread uses one. A model picked in a menu follows the

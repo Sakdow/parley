@@ -1,6 +1,6 @@
 //! What a turn changed, in one line of the chat. The diff itself is in the panel.
 
-use super::{Button, OnClick, icon};
+use super::{Button, OnClick, Row, icon};
 use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, SharedString, TestSupportExt as _, Window, accesskit::Role, div,
@@ -137,5 +137,69 @@ impl RenderOnce for TurnFiles {
                     .children(review),
             )
             .child(div().row().flex_wrap().gap(px(6.)).children(self.chips))
+    }
+}
+
+/// A changed file in a list: whether the user read it, its name, its folder, its comments and its size. A click
+/// shows its diff.
+#[derive(IntoElement)]
+pub struct FileLine {
+    id: ElementId,
+    path: SharedString,
+    added: u32,
+    removed: u32,
+    read: bool,
+    comments: usize,
+    on_click: Option<OnClick>,
+}
+
+impl FileLine {
+    pub fn new(id: impl Into<ElementId>, path: impl Into<SharedString>, added: u32, removed: u32) -> Self {
+        Self { id: id.into(), path: path.into(), added, removed, read: false, comments: 0, on_click: None }
+    }
+
+    pub fn read(mut self, read: bool) -> Self {
+        self.read = read;
+        self
+    }
+
+    pub fn comments(mut self, comments: usize) -> Self {
+        self.comments = comments;
+        self
+    }
+
+    pub fn on_click(mut self, action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(action));
+        self
+    }
+}
+
+impl RenderOnce for FileLine {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = *cx.colors();
+        let (folder, name) = self.path.rsplit_once('/').unwrap_or(("", self.path.as_ref()));
+        let (folder, name) = (folder.to_string(), name.to_string());
+        let check = icon(Icon::Check).size(px(size::ICON_SMALL)).text_color(c.text_faint);
+        let mark = div().w(px(size::ICON_SMALL)).flex_none().when(self.read, |el| el.child(check));
+        let comments = (self.comments > 0).then(|| {
+            div()
+                .row()
+                .gap(px(3.))
+                .type_small()
+                .text_color(c.text_faint)
+                .child(icon(Icon::Message).size(px(12.)))
+                .child(self.comments.to_string())
+        });
+        let said = if self.read { format!("{}, read", self.path) } else { self.path.to_string() };
+        let row = Row::new(self.id)
+            .name(said)
+            .start(mark)
+            .child(div().flex_none().type_code().text_color(if self.read { c.text_soft } else { c.text }).child(name))
+            .child(div().min_w_0().truncate().type_small().text_color(c.text_faint).child(folder))
+            .end(div().row().gap(px(10.)).children(comments).child(line_counts(self.added, self.removed, cx)));
+        match self.on_click {
+            Some(action) => row.on_click(move |event, window, cx| action(event, window, cx)),
+            None => row,
+        }
     }
 }

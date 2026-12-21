@@ -1,4 +1,5 @@
-//! A pull request: what the forge says of it, its files, all its comments, and the map of its architecture.
+//! A pull request: a page of sections on what the forge says of it, its review, its files and its comments. Each
+//! section opens its own page: the diff, all the comments, the map of its architecture or the check before the send.
 
 mod card;
 mod comments;
@@ -8,6 +9,7 @@ pub mod info;
 mod join;
 mod map;
 mod review;
+mod sections;
 mod send;
 mod text;
 mod writing;
@@ -15,6 +17,8 @@ mod writing;
 pub use files::lines;
 pub use join::{other_repos, treat, workspace_of};
 pub use send::{CONTEXT, SendReview};
+
+gpui_kit::actions!(pull, [NextFile, PreviousFile]);
 
 use super::{
     PanelView,
@@ -46,9 +50,13 @@ const GENERAL: &str = "general";
 /// A shorter wait shows nothing, so the panel does not blink.
 const PATIENCE: Duration = Duration::from_millis(300);
 
+/// More pages than a user goes back.
+const TRAIL: usize = 50;
+
 #[derive(Clone, Copy, PartialEq)]
 enum View {
-    Info,
+    /// The first page: the state of the pull request, then a section for its review, its files and its comments.
+    Sections,
     Files,
     Comments,
     Map,
@@ -73,8 +81,13 @@ pub struct PullPanel {
     /// The commit that the diff shows.
     sha: String,
     filter: Filter,
-    /// Where “Back” goes from the review.
-    back: View,
+    /// The pages that the user saw, in order. `at` is the one on the screen.
+    trail: Vec<View>,
+    at: usize,
+    /// The page of the files shows the tree of its folders.
+    tree: bool,
+    /// The file at the top of the diff.
+    top: Option<SharedString>,
     joining: bool,
     /// When the messages on hold leave. The clock of the app can be fixed, this one is not.
     leaves: Option<Instant>,
@@ -93,7 +106,7 @@ pub struct PullPanel {
 }
 
 impl PullPanel {
-    /// The panel opens on the information.
+    /// The panel opens on the sections.
     pub fn new(pull: PullId, host: Option<ThreadId>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let general = cx.replica().pulls.get(&pull).map(|pull| pull.review.general.clone()).unwrap_or_default();
         let talks = Talks::new(pull.clone(), window, cx);
@@ -133,7 +146,10 @@ impl PullPanel {
                 load: Load::Started,
                 sha: String::new(),
                 filter: Filter::All,
-                back: View::Comments,
+                trail: vec![View::Sections],
+                at: 0,
+                tree: false,
+                top: None,
                 joining: false,
                 leaves: None,
                 diff,
@@ -147,7 +163,7 @@ impl PullPanel {
                 _tick: Task::ready(()),
                 _subscriptions: subscriptions,
             };
-            this.set_view(View::Info, window, cx);
+            this.set_view(View::Sections, window, cx);
             this.ask_review(cx);
             this.refresh(window, cx);
             this
@@ -278,6 +294,7 @@ impl PullPanel {
     }
 
     fn pick(&mut self, Pick(path): &Pick, cx: &mut Context<Self>) {
+        self.top = Some(path.clone());
         self.diff.update(cx, |diff, cx| diff.reveal(path, None, cx));
     }
 
@@ -285,16 +302,76 @@ impl PullPanel {
     pub fn show(&mut self, path: Option<String>, line: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         match path {
             Some(path) => {
-                self.set_view(View::Files, window, cx);
+                self.open(View::Files, window, cx);
                 self.diff.update(cx, |diff, cx| diff.reveal(&path, line, cx));
             }
             None if self.ready(cx) > 0 => {
                 self.filter = Filter::Drafts;
-                self.set_view(View::Comments, window, cx);
+                self.open(View::Comments, window, cx);
             }
-            None => self.set_view(View::Files, window, cx),
+            None => self.open(View::Files, window, cx),
         }
         cx.notify();
+    }
+
+    /// Shows a page, and writes it in the history.
+    fn open(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        self.record(view);
+        self.set_view(view, window, cx);
+    }
+
+    /// Opens a page that the user asks for, with the keyboard in it.
+    fn visit(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(view, window, cx);
+        self.focus_handle(cx).focus(window, cx);
+    }
+
+    fn record(&mut self, view: View) {
+        if self.trail.get(self.at) == Some(&view) {
+            return;
+        }
+        self.trail.truncate(self.at + 1);
+        self.trail.push(view);
+        if self.trail.len() > TRAIL {
+            self.trail.remove(0);
+        }
+        self.at = self.trail.len() - 1;
+    }
+
+    pub(crate) fn can_step(&self, back: bool) -> bool {
+        if back { self.at > 0 } else { self.at + 1 < self.trail.len() }
+    }
+
+    /// Goes to the page before or after in the history. Tells whether there was one.
+    pub(crate) fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let at = if back { self.at.checked_sub(1) } else { Some(self.at + 1) };
+        let Some((at, view)) = at.and_then(|at| Some((at, *self.trail.get(at)?))) else { return false };
+        self.at = at;
+        self.set_view(view, window, cx);
+        self.focus_handle(cx).focus(window, cx);
+        true
+    }
+
+    /// Shows the file before or after the one at the top of the diff.
+    fn walk_files(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (paths, at) = self.file_place(cx);
+        let next = match at {
+            Some(at) if back => at.checked_sub(1),
+            Some(at) => Some(at + 1),
+            None if back => paths.len().checked_sub(1),
+            None => Some(0),
+        };
+        let Some(path) = next.and_then(|next| paths.get(next)).cloned() else { return };
+        self.visit(View::Files, window, cx);
+        self.pick(&Pick(path), cx);
+        cx.notify();
+    }
+
+    /// The files of the diff, and where the one at its top is among them.
+    fn file_place(&self, cx: &App) -> (Vec<SharedString>, Option<usize>) {
+        let paths: Vec<SharedString> = self.diff.read(cx).files().iter().map(|file| file.path.clone()).collect();
+        let at = self.top.as_ref().and_then(|top| paths.iter().position(|path| path == top));
+        (paths, at)
     }
 
     fn open_map(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -322,13 +399,13 @@ impl PullPanel {
                         .map(|path| path.to_string().into()),
                 };
                 let Some(path) = path else { return };
-                self.set_view(View::Files, window, cx);
+                self.open(View::Files, window, cx);
                 self.pick(&Pick(path), cx);
                 self.diff.focus_handle(cx).focus(window, cx);
                 cx.notify();
             }
             MapEvent::Write(spot) => {
-                self.set_view(View::Files, window, cx);
+                self.open(View::Files, window, cx);
                 self.diff.update(cx, |diff, cx| diff.reveal(&spot.path, Some(spot.line), cx));
                 self.write(spot, window, cx);
                 cx.notify();
@@ -345,7 +422,9 @@ impl PullPanel {
             DiffEvent::Unfold { path, block } => self.unfold(path.clone(), *block, cx),
             DiffEvent::Top(path) => {
                 if self.view == View::Files {
+                    self.top = Some(path.clone());
                     self.files.update(cx, |files, cx| files.set_picked(path.clone(), cx));
+                    cx.notify();
                 }
             }
             DiffEvent::Loaded => {
@@ -355,6 +434,7 @@ impl PullPanel {
                 cx.notify();
             }
             DiffEvent::Left => {
+                self.record(View::Files);
                 self.view = View::Files;
                 cx.notify();
             }
@@ -467,7 +547,7 @@ impl Focusable for PullPanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match (&self.map, self.view) {
             (Some(map), View::Map) => map.focus_handle(cx),
-            (_, View::Info | View::Map | View::Review) => self.focus.clone(),
+            (_, View::Sections | View::Map | View::Review) => self.focus.clone(),
             (_, View::Files | View::Comments) => self.diff.focus_handle(cx),
         }
     }

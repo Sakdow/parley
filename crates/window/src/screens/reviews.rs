@@ -10,6 +10,8 @@ use ui::prelude::ElementId;
 
 pub(super) const PAUSE: Duration = Duration::from_millis(60);
 const LOAD: Duration = Duration::from_millis(400);
+/// `pages/store.py` in the files of `pr_7`, the file with the points of Claude.
+const STORE: usize = 2;
 
 fn review() -> Page {
     Page::Review("pr_7".into())
@@ -72,10 +74,7 @@ pub fn all() -> Vec<Screen> {
             },
         ),
         screen("review-ready", || Page::Thread("th_bug".into()), ready, |stage| stage.wait(LOAD)),
-        screen("review-file", review, Demo::new, |stage| {
-            open_files(stage);
-            pick(stage, 3);
-        }),
+        screen("review-file", review, Demo::new, |stage| open_file(stage, STORE)),
         screen("review-edit", review, Demo::new, |stage| {
             open_drafts(stage);
             command(
@@ -123,8 +122,7 @@ pub fn all() -> Vec<Screen> {
             stage.click("line-rm_commit");
         }),
         screen("review-write", review, Demo::new, |stage| {
-            open_files(stage);
-            pick(stage, 3);
+            open_file(stage, STORE);
             let line = first_line(stage) + 2;
             stage.hover(("line", line));
             stage.click(("write", line));
@@ -133,6 +131,8 @@ pub fn all() -> Vec<Screen> {
         screen("review-comments", review, Demo::new, open_comments),
         screen("review-comments-mine", mine, Demo::new, |stage| {
             see_diff(stage);
+            stage.click("lens-back");
+            stage.wait(PAUSE);
             open_comments(stage);
         }),
         screen("review-join", review, Demo::new, |stage| stage.click("join")),
@@ -154,7 +154,7 @@ pub fn all() -> Vec<Screen> {
         screen("review-talks-failed", mine, no_talks, |stage| stage.scroll("overview", 900.)),
         screen("review-no-diff", mine, no_diff, see_diff),
         screen("review-map", review, Demo::new, open_map),
-        screen("review-info", review, Demo::new, |stage| stage.wait(PAUSE)),
+        screen("review-sections", review, Demo::new, |stage| stage.wait(PAUSE)),
         screen("review-withdraw", review, withdraw, |stage| stage.wait(PAUSE)),
         screen("review-rewrite", review, rewrite, |stage| stage.wait(PAUSE)),
         screen("review-wide", review, Demo::new, |stage| {
@@ -173,8 +173,7 @@ pub fn all() -> Vec<Screen> {
         screen("review-map-large", review, large, open_map),
         screen("review-map-empty", review, no_map, open_map),
         screen("review-large", review, large, |stage| {
-            open_files(stage);
-            pick(stage, 3);
+            open_file(stage, STORE);
             stage.scroll("diff", 400.);
         }),
     ]
@@ -182,11 +181,6 @@ pub fn all() -> Vec<Screen> {
 
 fn subject(index: u64) -> ElementId {
     ElementId::NamedInteger("subject".into(), index)
-}
-
-fn pick(stage: &mut Stage, row: usize) {
-    stage.click(("tree", row));
-    stage.wait(PAUSE);
 }
 
 /// Scrolls the list of the pull request until the middle of the element is in the list, where a click reaches it.
@@ -206,14 +200,14 @@ fn first_line(stage: &mut Stage) -> usize {
     (1..80usize).find(|row| stage.find(("line", *row)).is_some_and(|found| found.visible())).unwrap_or(1)
 }
 
-/// The panel of a review opens on the information.
-fn open_files(stage: &mut Stage) {
-    stage.click(ElementId::NamedInteger("pull-view".into(), 1));
+/// The panel of a review opens on its sections, and a file of the list opens its diff.
+fn open_file(stage: &mut Stage, at: usize) {
+    stage.click(("pull-file", at));
     stage.wait(PAUSE);
 }
 
 fn open_comments(stage: &mut Stage) {
-    stage.click(ElementId::NamedInteger("pull-view".into(), 2));
+    stage.click("pull-comments");
     stage.wait(PAUSE);
 }
 
@@ -225,7 +219,7 @@ fn open_drafts(stage: &mut Stage) {
 }
 
 fn open_map(stage: &mut Stage) {
-    stage.click(ElementId::NamedInteger("pull-view".into(), 3));
+    stage.click("pull-map");
     stage.wait(PAUSE);
 }
 

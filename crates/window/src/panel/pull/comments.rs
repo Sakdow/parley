@@ -77,8 +77,6 @@ pub(super) struct Counts {
     pub drafts: usize,
     pub mine: usize,
     pub others: usize,
-    /// A discussion waits for an answer, or a draft waits to be read.
-    pub waits: bool,
 }
 
 impl Counts {
@@ -100,11 +98,10 @@ impl PullPanel {
     pub(super) fn counts(&self, cx: &App) -> Counts {
         let talks = self.talks.read(cx).all();
         let mine = talks.iter().filter(|talk| is_mine(talk)).count();
-        let waits = talks.iter().any(|talk| talk.waits) || self.ready(cx) > 0;
         let published = published(talks);
         let listed = |message: &&ReviewMessage| is_draft(message) || is_on_its_way(message, &published);
         let drafts = self.messages(cx).into_iter().filter(listed).count();
-        Counts { drafts, mine, others: talks.len() - mine, waits }
+        Counts { drafts, mine, others: talks.len() - mine }
     }
 
     /// The comments that the filter keeps: those outside the code, those on the code in the order of the diff, then

@@ -194,7 +194,7 @@ impl PullPanel {
         match view {
             View::Map => self.open_map(window, cx),
             // The forge does not move the date of a pull request for a check, so the poll can skip it.
-            View::Info if self.view != View::Info => {
+            View::Sections if self.view != View::Sections => {
                 if let Some(url) = cx.replica().pulls.get(&self.pull).map(|pull| pull.url.clone()) {
                     cx.command(Command::WatchPull { url });
                 }
@@ -204,7 +204,7 @@ impl PullPanel {
                 let items = self.comment_items(cx);
                 self.diff.update(cx, |diff, cx| diff.set_short(Some(items), cx));
             }
-            View::Info | View::Files | View::Review => {}
+            View::Sections | View::Files | View::Review => {}
         }
         self.view = view;
         cx.notify();

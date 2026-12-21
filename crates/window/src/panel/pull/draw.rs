@@ -1,10 +1,9 @@
 use super::{
-    Load, PullPanel, Version, View,
+    Load, NextFile, PreviousFile, PullPanel, Version, View,
     comments::{FILTERS, Filter},
-    info::info,
     send::CONTEXT,
 };
-use crate::client::Ask as _;
+use crate::{client::Ask as _, keys::of as keys_of};
 use protocol::Pull;
 use ui::prelude::*;
 
@@ -17,7 +16,8 @@ impl PullPanel {
             return Empty::new(Icon::Pull, "PR no longer in Reviews", detail).into_any_element();
         };
         let body = match self.view {
-            View::Files => self.diff_body(&pull, true, cx),
+            View::Sections => self.sections(&pull, cx),
+            View::Files => self.diff_body(&pull, self.tree, cx),
             View::Comments => self.comments_body(&pull, cx),
             View::Map => {
                 let map = self.map.clone().map(AnyView::from);
@@ -26,59 +26,65 @@ impl PullPanel {
                     .children(map.map(|map| map.cached(StyleRefinement::default().size_full())))
                     .into_any_element()
             }
-            View::Info => info(&pull, self.waits(cx), cx),
             View::Review => self.review_body(&pull, cx),
         };
         div()
             .id("pull")
+            .test_support()
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::send_key))
+            .on_action(cx.listener(|this, _: &NextFile, window, cx| this.walk_files(false, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousFile, window, cx| this.walk_files(true, window, cx)))
             .track_focus(&self.focus)
             .col()
             .size_full()
-            .child(self.head(&pull, cx))
+            .children(self.head(&pull, cx))
             .child(div().flex_1().min_h_0().child(body))
             .child(self.send_bar(&pull, cx))
             .into_any_element()
     }
 
-    fn head(&self, pull: &Pull, cx: &mut Context<Self>) -> Div {
+    /// The name of the page and its controls. The sections have none: they are the page of the pull request, and
+    /// Back comes to them from the others.
+    fn head(&self, pull: &Pull, cx: &mut Context<Self>) -> Option<Div> {
+        let (name, controls): (&str, Vec<AnyElement>) = match self.view {
+            View::Sections => return None,
+            View::Files => ("Files", self.file_controls(pull, cx)),
+            View::Comments => ("Comments", vec![self.filters(cx).into_any_element()]),
+            View::Map => ("Map", self.versions(cx).into_iter().map(IntoElement::into_any_element).collect()),
+            View::Review => ("Check before the send", Vec::new()),
+        };
         let c = *cx.colors();
+        let name =
+            div().id("pull-page").test_support().aria_label(name).flex_none().text_color(c.text_soft).child(name);
+        let head = div().row().flex_none().gap(px(12.)).h(px(44.)).px(px(14.)).border_b_1().border_color(c.line);
+        Some(head.child(name).child(div().fill()).children(controls))
+    }
+
+    /// What the user read, the way to the file before and after, and the tree of the folders.
+    fn file_controls(&self, pull: &Pull, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (paths, at) = self.file_place(cx);
         let this = cx.weak_entity();
-        const VIEWS: [View; 5] = [View::Info, View::Files, View::Comments, View::Map, View::Review];
-        let current = VIEWS.iter().position(|view| *view == self.view).unwrap_or_default();
-        let counts = self.counts(cx);
-        let files = self.diff.read(cx).files().len().max(pull.files as usize);
-        let views = Segmented::new("pull-view", current)
-            .option("Info")
-            .counted("Files", files)
-            .counted("Comments", counts.all())
-            .waiting(counts.waits)
-            .option("Map")
-            .option("Review");
-        let views = views.on_pick(move |index, window, cx| {
-            if let Some(view) = VIEWS.get(index) {
-                let _ = this.update(cx, |this, cx| this.set_view(*view, window, cx));
-            }
-        });
-        div()
-            .col()
-            .flex_none()
-            .gap(px(8.))
-            .px(px(14.))
-            .pt(px(10.))
-            .pb(px(10.))
-            .border_b_1()
-            .border_color(c.line)
-            .child(div().id("pull-title").type_title().truncate().child(pull.title.clone()))
-            .child(div().row().gap(px(12.)).h(px(size::BUTTON)).child(views).child(div().fill()).children(
-                match self.view {
-                    View::Files => self.progress(pull, cx).map(IntoElement::into_any_element),
-                    View::Comments => Some(self.filters(cx).into_any_element()),
-                    View::Map => self.versions(cx).map(IntoElement::into_any_element),
-                    View::Info | View::Review => None,
-                },
-            ))
+        let step = move |back: bool, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.walk_files(back, window, cx));
+        };
+        let pager = Pager::new("pull-pager", "file", at, paths.len())
+            .keys(keys_of::<PreviousFile>(cx), keys_of::<NextFile>(cx))
+            .on_step(step);
+        let name = if self.tree { "Hide files" } else { "Show files" };
+        let toggle = Button::icon("toggle-files", Icon::Sidebar, name).small().quiet().selected(self.tree).on_click(
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.tree = !this.tree;
+                cx.notify();
+            }),
+        );
+        let mut controls: Vec<AnyElement> =
+            self.progress(pull, cx).into_iter().map(IntoElement::into_any_element).collect();
+        if paths.len() > 1 {
+            controls.push(pager.into_any_element());
+        }
+        controls.push(toggle.into_any_element());
+        controls
     }
 
     fn filters(&self, cx: &mut Context<Self>) -> Segmented {
@@ -96,7 +102,7 @@ impl PullPanel {
     }
 
     /// One line on what waits for the user in the comments, with the way to them.
-    fn waits(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn waits(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let talks = self.talks.read(cx).all().iter().filter(|talk| talk.waits).count();
         let ready = self.ready(cx);
         let mut parts = Vec::new();
@@ -115,7 +121,7 @@ impl PullPanel {
         }
         let see = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.filter = Filter::All;
-            this.set_view(View::Comments, window, cx);
+            this.visit(View::Comments, window, cx);
         });
         let line = div()
             .id("pull-waits")

@@ -224,8 +224,9 @@ fn label(stage: &mut Stage, id: impl Into<ElementId>) -> String {
 
 #[test]
 fn every_file_of_the_pull_request_is_in_the_tree_of_its_folders() {
-    let mut stage = open("review");
-    click(&mut stage, segment("pull-view", 1));
+    let mut stage = open("review-file");
+    assert!(stage.find(("tree", 0usize)).is_none(), "the diff takes the whole panel");
+    click(&mut stage, "toggle-files");
     let rows: Vec<_> = (0..7usize).map(|row| label(&mut stage, ("tree", row))).collect();
     let tree = ["pages, open", "pages/query.py", "pages/split.py", "pages/store.py", "tests, open"];
     assert_eq!(rows[..5], tree);
@@ -236,17 +237,54 @@ fn every_file_of_the_pull_request_is_in_the_tree_of_its_folders() {
 }
 
 #[test]
-fn the_panel_of_a_review_opens_on_the_infos() {
-    let mut stage = open("review-info");
-    assert!(stage.find("diff").is_none(), "the infos are the first view");
+fn the_panel_of_a_review_opens_on_its_sections() {
+    let mut stage = open("review-sections");
+    assert!(stage.find("diff").is_none(), "the sections are the first page");
     assert_eq!(label(&mut stage, "pull-state"), "Open");
     let people: Vec<_> = (0..3usize).map(|row| label(&mut stage, ("reviewer", row))).collect();
     let said = ["sacha requested changes, before last push", "you review pending", "camille approved"];
     assert_eq!(people, said);
     assert_eq!(label(&mut stage, ("check", 1usize)), "tests");
     assert!(stage.find("pull-body").is_some());
-    click(&mut stage, segment("pull-view", 1));
-    assert!(stage.find("pull-info").is_none());
+    assert_eq!(label(&mut stage, ("pull-file", 0usize)), "pages/query.py");
+
+    click(&mut stage, ("pull-file", 0usize));
+    assert!(stage.find("pull-sections").is_none());
+    assert!(stage.find("diff").is_some());
+    click(&mut stage, "lens-back");
+    assert!(stage.find("pull-sections").is_some(), "Back goes to the sections before the panel history");
+    assert_eq!(label(&mut stage, "lens-title"), "PR #7");
+}
+
+#[test]
+fn the_sections_open_the_map_and_all_the_comments() {
+    let mut stage = open("review-sections");
+    click(&mut stage, "pull-map");
+    assert!(stage.find("map-board").is_some());
+    click(&mut stage, "lens-back");
+    click(&mut stage, "pull-comments");
+    assert_eq!(label(&mut stage, "pull-page"), "Comments");
+    assert!(stage.find(segment("comments-filter", 0)).is_some());
+}
+
+#[test]
+fn the_pager_and_its_keys_walk_the_files() {
+    let mut stage = open("review-file");
+    assert_eq!(label(&mut stage, "pull-pager-place"), "3 of 5");
+    press(&mut stage, "f7");
+    assert_eq!(label(&mut stage, "pull-pager-place"), "4 of 5");
+    click(&mut stage, "pull-pager-previous");
+    assert_eq!(label(&mut stage, "pull-pager-place"), "3 of 5");
+    click(&mut stage, "lens-back");
+    assert!(stage.find("pull-sections").is_some(), "the steps between the files stay on the same page");
+}
+
+#[test]
+fn back_leaves_the_check_for_the_page_before_it() {
+    let mut stage = open("review-file");
+    click(&mut stage, "check-review");
+    assert_eq!(label(&mut stage, "pull-page"), "Check before the send");
+    click(&mut stage, "lens-back");
     assert!(stage.find("diff").is_some());
 }
 
@@ -257,7 +295,7 @@ fn a_sent_message_stays_in_the_list_until_the_forge_gives_it_back() {
     wait(&mut stage, 7);
     assert!(matches!(message(&mut stage, "rm_commit").state, MessageState::Sent { .. }));
 
-    click(&mut stage, segment("pull-view", 2));
+    click(&mut stage, segment("comments-filter", 0));
     window::screens::bring(&mut stage, "again-rm_commit");
     assert_eq!(label(&mut stage, "again-rm_commit"), "Take back", "the forge did not give the comment back yet");
 }

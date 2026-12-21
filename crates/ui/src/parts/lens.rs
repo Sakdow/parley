@@ -13,9 +13,26 @@ pub fn lens_page(id: impl Into<ElementId>, focus: &FocusHandle, content: impl In
     scrolled(id, focus, content).test_support()
 }
 
+/// A page of the panel that scrolls, in a view that keeps its focus on a box around the page.
+pub fn lens_scroll(id: impl Into<ElementId>, content: impl IntoElement) -> impl IntoElement {
+    div().id(id).test_support().size_full().overflow_y_scroll().child(column().child(content))
+}
+
 fn scrolled(id: impl Into<ElementId>, focus: &FocusHandle, content: impl IntoElement) -> Stateful<Div> {
-    let column = div().col().gap(px(SECTIONS)).max_w(px(size::READING + 48.)).px(px(24.)).pt(px(20.)).pb(px(48.));
-    div().id(id).track_focus(focus).size_full().overflow_y_scroll().child(column.child(content))
+    div().id(id).track_focus(focus).size_full().overflow_y_scroll().child(column().child(content))
+}
+
+fn column() -> Div {
+    div().col().gap(px(SECTIONS)).max_w(px(size::READING + 48.)).px(px(24.)).pt(px(20.)).pb(px(48.))
+}
+
+/// The top of a page of the panel: its title, then the lines under it.
+pub fn lens_title(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    lines: impl IntoIterator<Item = impl IntoElement>,
+) -> Div {
+    div().col().gap(px(6.)).child(div().id(id).test_support().type_title().child(title.into())).children(lines)
 }
 
 /// A page of the panel with a part that stays at the bottom, such as a box to write in.
@@ -205,7 +222,15 @@ impl RenderOnce for Pager {
             .flex_none()
             .gap(px(2.))
             .child(button(true, back_key))
-            .child(div().type_small().text_color(cx.colors().text_faint).child(place))
+            .child(
+                div()
+                    .id(SharedString::from(format!("{}-place", self.id)))
+                    .test_support()
+                    .aria_label(place.clone())
+                    .type_small()
+                    .text_color(cx.colors().text_faint)
+                    .child(place),
+            )
             .child(button(false, on_key))
     }
 }
