@@ -43,3 +43,4 @@ pub mod words;
 pub use keys::bind as bind_keys;
 pub use shell::{MIN_SIZE, Page, Shell, open_window};
 pub use thread::composer::Pastes;
+pub use update::open_new;

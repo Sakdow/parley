@@ -41,3 +41,4 @@ mod team;
 mod texts;
 mod top_bar;
 mod tray;
+mod update;

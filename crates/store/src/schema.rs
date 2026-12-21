@@ -1,6 +1,9 @@
 use anyhow::{Context as _, Result, bail};
 use rusqlite::{Connection, OptionalExtension as _};
-use std::{fs, path::Path};
+use std::{
+    fmt, fs, io,
+    path::{Path, PathBuf},
+};
 
 /// One step of the schema. An entry never changes after a release.
 struct Migration {
@@ -136,7 +139,29 @@ const MIGRATIONS: &[Migration] = &[
     },
 ];
 
-pub fn prepare(conn: &mut Connection) -> Result<()> {
+/// The database needs a program that knows more migrations than this one.
+#[derive(Debug)]
+pub struct TooNew {
+    version: usize,
+    oldest: usize,
+}
+
+impl fmt::Display for TooNew {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { version, oldest } = self;
+        write!(
+            f,
+            "the database has version {version}, and only a program that knows version {oldest} reads it. This \
+             program knows version {}. Update the program",
+            MIGRATIONS.len()
+        )
+    }
+}
+
+impl std::error::Error for TooNew {}
+
+/// `build` names this program in the copy that a migration keeps.
+pub fn prepare(conn: &mut Connection, build: &str) -> Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -154,58 +179,120 @@ pub fn prepare(conn: &mut Connection) -> Result<()> {
             .unwrap_or_default()
             .map_or(version, |oldest| oldest as usize);
         if oldest > MIGRATIONS.len() {
-            bail!(
-                "the database has version {version}, and only a program that knows version {oldest} reads it. This \
-                 program knows version {}. Update the program",
-                MIGRATIONS.len()
-            );
+            return Err(TooNew { version, oldest }.into());
         }
         return Ok(());
     }
     if version > 0 && version < MIGRATIONS.len() {
-        keep_copy(conn, version)?;
+        keep_copy(conn, version, build)?;
     }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS reader (id INTEGER PRIMARY KEY CHECK (id = 1), oldest INTEGER NOT NULL)",
+    )?;
+    // Each step says which programs read it, so a migration that stops half way never lets an older program in.
     for (index, migration) in MIGRATIONS.iter().enumerate().skip(version) {
         let tx = conn.transaction()?;
         tx.execute_batch(migration.sql).with_context(|| format!("the migration {} failed", index + 1))?;
         tx.pragma_update(None, "user_version", index as u32 + 1)?;
+        tx.execute("INSERT OR REPLACE INTO reader (id, oldest) VALUES (1, ?1)", [oldest(index + 1) as u32])?;
         tx.commit()?;
     }
-    let oldest = MIGRATIONS.iter().rposition(|migration| !migration.older_programs_read).map_or(0, |index| index + 1);
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS reader (id INTEGER PRIMARY KEY CHECK (id = 1), oldest INTEGER NOT NULL)",
-    )?;
-    conn.execute("INSERT OR REPLACE INTO reader (id, oldest) VALUES (1, ?1)", [oldest as u32])?;
+    conn.execute("INSERT OR REPLACE INTO reader (id, oldest) VALUES (1, ?1)", [oldest(MIGRATIONS.len()) as u32])?;
     Ok(())
 }
 
+/// The fewest migrations that a program must know to read a database after the first `steps`.
+fn oldest(steps: usize) -> usize {
+    MIGRATIONS.iter().take(steps).rposition(|migration| !migration.older_programs_read).map_or(0, |index| index + 1)
+}
+
 /// A copy of the database before a migration, beside it, so the user can go back to an older program. Only the last
-/// copy stays.
-fn keep_copy(conn: &Connection, version: usize) -> Result<()> {
+/// copy stays. The file `<copy>.maker` names the program that made the migration.
+fn keep_copy(conn: &Connection, version: usize, build: &str) -> Result<()> {
     let Some(path) = conn.path().filter(|path| !path.is_empty()).map(Path::new) else { return Ok(()) };
     let (Some(folder), Some(stem)) = (path.parent(), path.file_stem()) else { return Ok(()) };
     let stem = stem.to_string_lossy();
     for entry in fs::read_dir(folder)?.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with(&format!("{stem}-v")) && name.ends_with(".db") {
+        if name.starts_with(&format!("{stem}-v")) && (name.ends_with(".db") || name.ends_with(MAKER)) {
             fs::remove_file(entry.path())?;
         }
     }
     let copy = folder.join(format!("{stem}-v{version}.db"));
     conn.execute("VACUUM INTO ?1", [copy.to_string_lossy()])
         .with_context(|| format!("cannot copy the database to {} before its migration", copy.display()))?;
+    fs::write(maker_of(&copy), build).with_context(|| format!("cannot name the maker of {}", copy.display()))?;
     Ok(())
+}
+
+const MAKER: &str = ".maker";
+
+fn maker_of(copy: &Path) -> PathBuf {
+    let mut name = copy.as_os_str().to_owned();
+    name.push(MAKER);
+    PathBuf::from(name)
+}
+
+/// Puts back the copy that a migration of `maker` kept, if this program reads it. The database at `path` stays beside
+/// it as `<stem>-newer.db`, with its journal, and the result is its path. A copy of another program misses the work of
+/// that program, so it stays where it is.
+pub fn restore_copy(path: &Path, maker: &str) -> Result<PathBuf> {
+    let (Some(folder), Some(stem)) = (path.parent(), path.file_stem()) else {
+        bail!("{} is not the path of a database", path.display());
+    };
+    let stem = stem.to_string_lossy();
+    let copy = fs::read_dir(folder)?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let version: usize = name.strip_prefix(&format!("{stem}-v"))?.strip_suffix(".db")?.parse().ok()?;
+            (version <= MIGRATIONS.len()).then(|| (version, entry.path()))
+        })
+        .max_by_key(|(version, _)| *version)
+        .map(|(_, copy)| copy)
+        .context("no copy of the database is old enough for this program")?;
+    let made_by = fs::read_to_string(maker_of(&copy)).unwrap_or_default();
+    if made_by.trim() != maker {
+        bail!("the copy {} comes from another program than {maker}, so it stays where it is", copy.display());
+    }
+    let newer = folder.join(format!("{stem}-newer.db"));
+    let with = |path: &Path, suffix: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    for suffix in ["", "-wal", "-shm"] {
+        let aside = with(&newer, suffix);
+        if let Err(error) = fs::remove_file(&aside)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error).with_context(|| format!("cannot remove {}", aside.display()));
+        }
+    }
+    // The journal goes with its database, so the newer database keeps the steps that it did not write back yet.
+    for suffix in ["", "-wal", "-shm"] {
+        let (from, to) = (with(path, suffix), with(&newer, suffix));
+        if let Err(error) = fs::rename(&from, &to)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error).with_context(|| format!("cannot move {} aside", from.display()));
+        }
+    }
+    fs::copy(&copy, path).with_context(|| format!("cannot put back {}", copy.display()))?;
+    Ok(newer)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const BUILD: &str = "2026.12.21.3";
+
     /// A database as a newer program leaves it: one more step, which `oldest` programs read.
     fn newer(oldest: usize) -> Connection {
         let mut conn = Connection::open_in_memory().unwrap();
-        prepare(&mut conn).unwrap();
+        prepare(&mut conn, BUILD).unwrap();
         conn.pragma_update(None, "user_version", MIGRATIONS.len() as u32 + 1).unwrap();
         conn.execute("UPDATE reader SET oldest = ?1", [oldest as u32]).unwrap();
         conn
@@ -213,19 +300,55 @@ mod tests {
 
     #[test]
     fn a_newer_database_opens_when_its_new_steps_are_for_older_programs_too() {
-        prepare(&mut newer(MIGRATIONS.len())).unwrap();
+        prepare(&mut newer(MIGRATIONS.len()), BUILD).unwrap();
     }
 
     #[test]
     fn a_newer_database_that_needs_a_newer_program_says_why() {
-        let error = prepare(&mut newer(MIGRATIONS.len() + 1)).unwrap_err().to_string();
+        let error = prepare(&mut newer(MIGRATIONS.len() + 1), BUILD).unwrap_err().to_string();
         assert!(error.contains("Update the program"), "{error}");
+    }
+
+    #[test]
+    fn the_copy_that_a_migration_kept_comes_back_and_the_newer_database_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.db");
+        let mut conn = Connection::open(&path).unwrap();
+        prepare(&mut conn, BUILD).unwrap();
+        keep_copy(&conn, MIGRATIONS.len(), BUILD).unwrap();
+        conn.pragma_update(None, "user_version", MIGRATIONS.len() as u32 + 1).unwrap();
+        conn.execute("UPDATE reader SET oldest = ?1", [MIGRATIONS.len() as u32 + 1]).unwrap();
+        drop(conn);
+        let error = prepare(&mut Connection::open(&path).unwrap(), BUILD).unwrap_err();
+        assert!(error.downcast_ref::<TooNew>().is_some(), "{error:#}");
+
+        assert!(restore_copy(&path, "0.1.0-dev").is_err(), "a copy of another program misses its work");
+        let newer = restore_copy(&path, BUILD).unwrap();
+        prepare(&mut Connection::open(&path).unwrap(), BUILD).unwrap();
+        let version: u32 =
+            Connection::open(&newer).unwrap().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version as usize, MIGRATIONS.len() + 1, "the newer database stays as it was");
+        assert!(folder.path().join(format!("state-v{}.db", MIGRATIONS.len())).exists(), "the copy stays");
+    }
+
+    #[test]
+    fn without_a_copy_the_database_stays_where_it_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.db");
+        prepare(&mut Connection::open(&path).unwrap(), BUILD).unwrap();
+        assert!(restore_copy(&path, BUILD).is_err());
+        assert!(path.exists() && !folder.path().join("state-newer.db").exists());
+    }
+
+    #[test]
+    fn each_step_names_the_oldest_program_that_reads_it() {
+        assert_eq!((oldest(0), oldest(1), oldest(MIGRATIONS.len())), (0, 1, 1));
     }
 
     #[test]
     fn the_database_says_which_programs_read_it() {
         let mut conn = Connection::open_in_memory().unwrap();
-        prepare(&mut conn).unwrap();
+        prepare(&mut conn, BUILD).unwrap();
         let oldest: u32 = conn.query_row("SELECT oldest FROM reader", [], |row| row.get(0)).unwrap();
         assert_eq!(oldest, 1, "each step after the first one keeps the older programs");
     }
@@ -255,7 +378,7 @@ mod tests {
         object("message", "m2", r#"{"id":"m2","aside":false,"state":"draft"}"#);
         object("message", "m3", r#"{"id":"m3","aside":true,"state":{"sent":{"at":1,"remote":4}}}"#);
 
-        prepare(&mut conn).unwrap();
+        prepare(&mut conn, BUILD).unwrap();
         let origin = |id: &str| -> String {
             let sql = "SELECT json_extract(CAST(data AS TEXT), '$.origin') FROM turn WHERE id = ?1";
             conn.query_row(sql, [id], |row| row.get(0)).unwrap()
@@ -291,7 +414,7 @@ mod tests {
         object("thread", "th_3", r#"{"id":"th_3","model":null}"#);
         object("settings", "settings", r#"{"claude":{"model":"claude-sonnet-5-5","mode":"auto"}}"#);
 
-        prepare(&mut conn).unwrap();
+        prepare(&mut conn, BUILD).unwrap();
         let read = |id: &str, path: &str| -> Option<String> {
             let sql = "SELECT json_extract(CAST(data AS TEXT), ?2) FROM object WHERE id = ?1";
             conn.query_row(sql, [id, path], |row| row.get(0)).unwrap()
@@ -313,12 +436,12 @@ mod tests {
         drop(older);
         std::fs::write(folder.path().join("state-v0.db"), "an older copy").unwrap();
 
-        prepare(&mut Connection::open(&path).unwrap()).unwrap();
+        prepare(&mut Connection::open(&path).unwrap(), BUILD).unwrap();
         let copy = Connection::open(folder.path().join("state-v1.db")).unwrap();
         assert_eq!(copy.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0)).unwrap(), 1);
         assert!(!folder.path().join("state-v0.db").exists(), "only the last copy stays");
 
-        prepare(&mut Connection::open(&path).unwrap()).unwrap();
+        prepare(&mut Connection::open(&path).unwrap(), BUILD).unwrap();
         assert!(folder.path().join("state-v1.db").exists(), "a database without a migration makes no copy");
         assert!(!folder.path().join(format!("state-v{}.db", MIGRATIONS.len())).exists());
     }

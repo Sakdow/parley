@@ -61,7 +61,15 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
         Err(error) if error.kind() == io::ErrorKind::AddrInUse => return Ok(false),
         Err(error) => return Err(error).context("cannot open the socket"),
     };
-    let store = Store::open(&options.folder, &options.build)?;
+    let store = match Store::open(&options.folder, &options.build) {
+        Err(error) if error.downcast_ref::<store::TooNew>().is_some() => {
+            let Some(refused) = releases::went_back() else { return Err(error) };
+            let newer = Store::restore_copy(&options.folder, &refused).context(error)?;
+            tracing::warn!(refused, newer = %newer.display(), "the update did not start, so its database is aside");
+            Store::open(&options.folder, &options.build)?
+        }
+        opened => opened?,
+    };
     let readers = engine::Readers { path: store.path().to_path_buf(), free: Default::default() };
     let (hub, known) = (Arc::<hub::Hub>::default(), Arc::new(known::Known::open(&options.folder)));
     let state = Arc::default();
@@ -121,6 +129,7 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
     watch_faults(&engine, faults);
     server::start(engine.clone(), listener).context("cannot start the server")?;
     tracing::info!(build = engine.options.build, "the engine is ready");
+    tokio::spawn(releases::started());
 
     wait_for_stop(&engine).await;
     let closed = async {

@@ -213,6 +213,8 @@ cmd_drive() {
     exec target/debug/window --tell "$socket" "$@"
 }
 cmd_gallery() { cargo build --quiet -p gallery; exec target/debug/gallery "$@"; }
+# The real Claude Code against the texts of crates/prompts. Each call costs, so the CI runs only the tests of the crate.
+cmd_eval() { cargo build --quiet -p evals; exec target/debug/evals "$@"; }
 cmd_images() { APP_IMAGES=write cmd_test -E 'binary_id(window::behavior) & test(/^images::/)'; }
 # The tests that measure a time check it only in a release build. One at a time, so they do not share the processor.
 # The tests before them can leave the computer busy, so a measure that misses the budget runs once more. The report
@@ -279,6 +281,7 @@ usage() {
 ./dev drive <command>..  the real app without a display: clicks, keys, images
 ./dev images             saves the images of reference of the screens again
 ./dev gallery            all the components of the design system
+./dev eval [name] [..]   lists the evals, or runs one against the real Claude Code. Each call costs
 ./dev bench              measures the frames against the budget of 144 Hz, in a release build
 ./dev monkey [seed]      random clicks, keys and text on each screen. No screen may stop
 ./dev crashes            the calls that can stop a program, against tools/crashes.known

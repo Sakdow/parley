@@ -51,6 +51,7 @@ pub fn compose(engine: &Engine, thread: &Thread, forget: bool) -> Result<Launch,
         effort: thread.effort.map(Effort::flag),
         mode: thread.mode,
         unattended: false,
+        isolated: false,
         settings: settings(engine, thread),
         mcp_config: mcp(engine, thread),
         system_append: Some(append),
@@ -63,21 +64,14 @@ pub fn compose(engine: &Engine, thread: &Thread, forget: bool) -> Result<Launch,
     })
 }
 
-/// A session without a thread: no tool, no hook and no repository.
+/// A session without a thread: no tool, no hook, no MCP server and no repository.
 pub fn alone(engine: &Engine) -> Result<Launch, Refusal> {
+    let (binary, cwd) = (binary(engine)?, scratch(engine, "alone")?);
     Ok(Launch {
-        binary: binary(engine)?,
-        cwd: scratch(engine, "alone")?,
         model: engine.state().settings.claude.model.clone(),
-        unattended: true,
-        denied_tools: ["Bash", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "Agent", ASK_TOOL]
-            .into_iter()
-            .chain(WRITERS)
-            .map(String::from)
-            .collect(),
         env: engine.options.env.clone(),
         group: engine.memory.open(Heavy::App),
-        ..Launch::default()
+        ..Launch::text_only(binary, cwd)
     })
 }
 

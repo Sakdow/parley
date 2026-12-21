@@ -1,4 +1,4 @@
-use crate::{BUILD, Reader, Writer, folder, name, socket_path, split};
+use crate::{BUILD, Install, Reader, Writer, folder, name, socket_path, split};
 use interprocess::local_socket::{Stream, prelude::*};
 use protocol::{
     Live,
@@ -7,7 +7,7 @@ use protocol::{
 use std::{
     io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -21,6 +21,9 @@ use std::{
 const START: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_millis(25);
 const PAUSE: Duration = Duration::from_millis(500);
+/// A version on trial goes back after this number of failed starts in a row: an engine that stops with an error, or a
+/// window that stops before its first image.
+const FAILED_STARTS: u32 = 2;
 
 #[derive(Debug)]
 pub enum Event {
@@ -35,6 +38,18 @@ pub enum Event {
     Elsewhere {
         build: String,
     },
+    /// This version was on trial and its engine did not start. The launcher opens `version` again, and this program
+    /// must end. It is the last event.
+    WentBack {
+        version: String,
+    },
+}
+
+/// Why no engine of this build answers.
+enum Silent {
+    /// The engine that this program started stopped with an error.
+    Stopped,
+    Other(io::Error),
 }
 
 /// What an engine says first.
@@ -153,6 +168,7 @@ pub fn keep(
     let claim = Arc::new(AtomicBool::new(true));
     let mut owner = Owner::new(claim.clone());
     thread::spawn(move || {
+        let mut stopped = 0;
         loop {
             if let Some(wait) = owner.wait(&folder) {
                 if owner.told.as_ref() != Some(&wait) {
@@ -168,6 +184,7 @@ pub fn keep(
             owner.told = None;
             match open(&folder, &engine) {
                 Ok((mut reader, mut writer, welcome)) if welcome.ours() => {
+                    stopped = 0;
                     owner.connected();
                     for frame in greeting() {
                         if let Err(error) = wire::write(&mut writer, &frame) {
@@ -199,7 +216,20 @@ pub fn keep(
                     owner.lost();
                 }
                 Ok(_) => continue,
-                Err(error) => tracing::warn!(%error, "no engine answers"),
+                Err(Silent::Stopped) => {
+                    stopped += 1;
+                    tracing::warn!(stopped, "the engine stopped at its start");
+                    if stopped >= FAILED_STARTS
+                        && let Some(version) = go_back()
+                    {
+                        on(Event::WentBack { version });
+                        return;
+                    }
+                }
+                Err(Silent::Other(error)) => {
+                    stopped = 0;
+                    tracing::warn!(%error, "no engine answers");
+                }
             }
             on(Event::Lost);
             thread::sleep(PAUSE);
@@ -282,24 +312,68 @@ impl Owner {
     }
 }
 
-fn open(folder: &Path, engine: &Path) -> io::Result<(Reader, Writer, Welcome)> {
+fn open(folder: &Path, engine: &Path) -> Result<(Reader, Writer, Welcome), Silent> {
     if let Ok(found) = hello(folder, ClientKind::Window) {
         return Ok(found);
     }
-    start(folder, engine)?;
+    let mut child = start(folder, engine).map_err(Silent::Other)?;
     let limit = Instant::now() + START;
-    loop {
+    let opened = loop {
         match hello(folder, ClientKind::Window) {
-            Ok(found) => return Ok(found),
-            Err(error) if Instant::now() > limit => return Err(error),
+            Ok(found) => break Ok(found),
+            Err(_) if child.try_wait().is_ok_and(|status| status.is_some_and(|status| !status.success())) => {
+                break Err(Silent::Stopped);
+            }
+            Err(error) if Instant::now() > limit => break Err(Silent::Other(error)),
             Err(_) => thread::sleep(RETRY),
+        }
+    };
+    thread::spawn(move || child.wait());
+    opened
+}
+
+/// A window of this version starts. `true` if this version is on trial and its last windows stopped before their first
+/// image: the launcher now opens the version before it, and this window must open that version and end.
+pub fn window_starts() -> bool {
+    let Some(install) = Install::here() else { return false };
+    match install.count_start(BUILD) {
+        Ok(Some(starts)) if starts > FAILED_STARTS => go_back().is_some(),
+        Ok(_) => false,
+        Err(error) => {
+            tracing::warn!(%error, "a window that stops at its start cannot make this version go back");
+            false
+        }
+    }
+}
+
+/// The window drew its first image, so its next starts on trial count from zero.
+pub fn window_drew() {
+    if let Some(install) = Install::here()
+        && let Err(error) = install.window_drew()
+    {
+        tracing::warn!(%error, "the next starts of the window count the ones before");
+    }
+}
+
+/// The version on trial is this one and it does not start, so the launcher opens the version before it.
+fn go_back() -> Option<String> {
+    let install = Install::here()?;
+    let trial = install.trial().filter(|trial| trial.version == BUILD)?;
+    match install.go_back(&trial) {
+        Ok(()) => {
+            tracing::warn!(version = trial.version, previous = trial.previous, "the new version did not start");
+            Some(trial.previous)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the app cannot go back to the version before this one");
+            None
         }
     }
 }
 
 /// The engine has a process group of its own, so the end of the window does not stop it. If two
 /// windows start an engine at the same time, the second engine sees the first one and stops.
-fn start(state: &Path, engine: &Path) -> io::Result<()> {
+fn start(state: &Path, engine: &Path) -> io::Result<Child> {
     folder::private(state)?;
     let mut command = Command::new(engine);
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -309,7 +383,18 @@ fn start(state: &Path, engine: &Path) -> io::Result<()> {
     }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command.spawn()?;
-    thread::spawn(move || child.wait());
-    Ok(())
+    command.spawn()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_engine_that_stops_with_an_error_is_known_before_the_wait_ends() {
+        let folder = tempfile::tempdir().unwrap();
+        let started = Instant::now();
+        assert!(matches!(open(folder.path(), Path::new("false")), Err(Silent::Stopped)));
+        assert!(started.elapsed() < START);
+    }
 }

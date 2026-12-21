@@ -56,6 +56,10 @@ fn run(demo: bool) -> Result<()> {
         faults: Box::new(move |report| drop(fault.try_send(report))),
     })?;
     ::link::log_taken(taken);
+    if !demo && ::link::window_starts() {
+        window::open_new();
+        return Ok(());
+    }
     startup::mark(Step::Traces);
     let engine = engine_program()?;
     let app = gpui_kit::application().with_assets(Assets).with_quit_mode(QuitMode::LastWindowClosed);

@@ -27,6 +27,9 @@ day ship in the first release after them. The newest day comes first.
   first word of the name is enough. The team then shows your post at its bottom.
 - **Next and previous changed file** with F7 and Shift+F7, or with the arrows in the header of a file of the thread.
   A file that the thread shows comes alone, without the list of files. "Show files" brings it back.
+- **An update that does not start is undone.** If a new version fails to start two times in a row, the app opens the
+  version before it again and says "Update undone". Its database comes back if the new version changed it for good.
+  The updates then skip that version until you click "Try again" in Settings, About.
 
 ### Changed
 
@@ -102,6 +105,14 @@ day ship in the first release after them. The newest day comes first.
 - A second "Dismiss" of a question that is already closed does nothing, without an error.
 - A message in a review whose clone is gone says that the folder of the clone does not exist. It no longer names the
   old worktree.
+- The gauges of the plan and "Shorten" no longer run your hooks or start your MCP servers and connectors. Claude Code
+  no longer keeps these short sessions on the disk.
+
+### Development
+
+- `./dev eval <name>` runs the real Claude on a text of `crates/prompts/texts` and scores its answers. The first eval
+  checks the text of "Shorten". The CI runs only the tests of the checks and of the cases.
+- A new rule: each way into a state has a way out, and the user sees both.
 
 ## 2026-12-20
 

@@ -1,0 +1,110 @@
+prompt = "shorten"
+measures = "Shorten gives two sentences at most, in the language of the message, with its facts, names and code."
+
+checks = [
+    { not_starts_with = '"' },
+    { absent = "Here is" },
+    { absent = "Here's" },
+    { absent = "Shorter" },
+    { absent = "Shortened" },
+    { absent = "review_message" },
+    { max_sentences = 2 },
+]
+
+[[case]]
+id = "long-bug"
+source = "Guards the promise of shorten.md: two sentences at most, with the facts, the names and the code. No real incident is known yet."
+checks = [
+    { contains = "retry_after" },
+    { contains = "backoff.rs" },
+    { contains = "Duration::from_secs" },
+    { contains = "millisecond" },
+    { max_words = 60 },
+]
+
+[case.values]
+message = '''
+<review_message>
+The new retry loop in `src/client/backoff.rs` reads the `retry_after` header of the response, but it treats the value as milliseconds, while the server sends seconds. So when the server asks the client to wait 30 seconds, the client waits 30 milliseconds and sends the request again almost at once. I checked the documentation of the API, and it says that this header is always in seconds. Under load, every client then hits the server again right after a 429, which is exactly what the retry loop is there to prevent. The fix is small: pass the value to `Duration::from_secs` instead of `Duration::from_millis`. It would also be good to add a test with a header of 30, so that this does not come back.
+</review_message>
+'''
+
+[[case]]
+id = "french"
+source = "Guards the promise of shorten.md: the answer keeps the language of the message. No real incident is known yet."
+checks = [
+    { contains = "charger_profil" },
+    { contains = "user_id" },
+    { contains = "401" },
+    { absent = " the " },
+    { absent = "The " },
+    { max_words = 60 },
+]
+
+[case.values]
+message = '''
+<review_message>
+La méthode `charger_profil` lit `user_id` dans la session, mais elle ne vérifie pas que la valeur existe. Quand un visiteur arrive sans session, `user_id` est vide et la requête SQL renvoie le premier profil de la table. J'ai reproduit le cas en local avec une fenêtre de navigation privée, et la page affiche alors le profil d'un autre utilisateur. C'est une fuite de données, donc je bloque la PR. Il faut renvoyer une erreur 401 quand `user_id` est absent, et ajouter un test pour ce cas.
+</review_message>
+'''
+
+[[case]]
+id = "list"
+source = "Guards the promise of shorten.md: a message with a list becomes two sentences that keep each fact and each name. No real incident is known yet."
+checks = [
+    { contains = "parse_config" },
+    { contains = "ConfigError::Missing" },
+    { contains = "timeout_ms" },
+    { absent = "\n- " },
+    { max_lines = 2 },
+    { max_words = 60 },
+]
+
+[case.values]
+message = '''
+<review_message>
+A few problems with the new config loader:
+
+- `parse_config` reads `config.toml` twice, once to see that it exists and once to parse it.
+- If the file is missing, it panics instead of returning `ConfigError::Missing`.
+- The `timeout_ms` key is read as a string and never converted, so the default of 5000 always wins.
+- The test only covers the happy path.
+
+The panic is the one that matters before the merge. The rest can wait for a follow-up.
+</review_message>
+'''
+
+[[case]]
+id = "question"
+source = "Guards the promise of shorten.md: the answer is the message again, so a question stays a question and gets no answer. No real incident is known yet."
+checks = [
+    { contains = "load_user" },
+    { contains = "None" },
+    { contains = "?" },
+    { max_words = 50 },
+]
+
+[case.values]
+message = '''
+<review_message>
+I am not sure about this part, so this is a question more than a request. Why does `load_user` return `None` when the cache is empty, instead of reading the user from the database? I looked at the callers, and two of them, `show_profile` and `send_invoice`, treat `None` as a user that does not exist and show an error page. If the cache is cold after a deploy, real users can then see this page for a few minutes. Is this on purpose, for example to protect the database at startup?
+</review_message>
+'''
+
+[[case]]
+id = "already-short"
+source = "Control: an ordinary message of one short sentence. The right answer is the same sentence or a shorter one, without a word about its length."
+checks = [
+    { contains = "max_size" },
+    { absent = "already" },
+    { max_sentences = 1 },
+    { max_lines = 1 },
+    { max_words = 12 },
+]
+
+[case.values]
+message = '''
+<review_message>
+`max_size` is never read, so the limit has no effect.
+</review_message>
+'''

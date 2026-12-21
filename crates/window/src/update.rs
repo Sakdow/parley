@@ -1,5 +1,8 @@
 //! A new version that the engine put beside this one. The next launch opens it, and a restart opens it now. The
 //! window says it once, and keeps a mark in the top bar until the restart.
+//!
+//! A new version that did not start: the launcher opened this one again. The window says it until the user closes
+//! the message, and Settings, About offers to try the version again.
 
 use crate::client::Ask as _;
 use gpui_kit::{Action, Global};
@@ -18,6 +21,10 @@ pub struct Restart;
 pub struct Update {
     /// The version that the next launch opens, when it is not this one.
     pub ready: Option<String>,
+    /// The version that did not start, until the user closes its message.
+    pub undone: Option<String>,
+    /// The version that did not start, which the updates skip.
+    pub skipped: Option<String>,
     /// The user closed the message. The mark of the top bar stays.
     pub later: bool,
     /// An installed release, which can look for its next version.
@@ -59,19 +66,62 @@ impl Update {
         self.looked = None;
         self.asking = Some(cx.spawn(async move |this, cx| {
             let done = done.await;
-            let now = cx.background_executor().spawn(async { ready() }).await;
+            let seen = cx.background_executor().spawn(async { see() }).await;
             let _ = this.update(cx, |this, cx| {
                 this.asking = None;
                 this.looked = match done {
                     Err(refusal) => Some(Looked::Failed(refusal.detail.into())),
-                    Ok(()) => now.is_none().then_some(Looked::Latest),
+                    Ok(()) => seen.ready.is_none().then_some(Looked::Latest),
                 };
-                this.ready = now.or(this.ready.take());
+                this.ready = seen.ready.or(this.ready.take());
+                this.skipped = seen.skipped;
                 this.later = false;
                 cx.notify();
             });
         }));
         cx.notify();
+    }
+
+    /// The user read that the update did not start. The message does not come back.
+    pub fn told(&mut self, cx: &mut Context<Self>) {
+        self.undone = None;
+        cx.background_executor()
+            .spawn(async {
+                if let Some(install) = ::link::Install::here()
+                    && let Err(error) = install.told()
+                {
+                    tracing::warn!(%error, "the next start says again that the update did not start");
+                }
+            })
+            .detach();
+        cx.notify();
+    }
+
+    /// The updates take the version that did not start again, and look for it now.
+    pub fn try_again(&mut self, cx: &mut Context<Self>) {
+        self.skipped = None;
+        let cleared = cx.background_executor().spawn(async {
+            if let Some(install) = ::link::Install::here()
+                && let Err(error) = install.try_again()
+            {
+                tracing::warn!(%error, "the updates still skip the version that did not start");
+            }
+        });
+        // The engine looks after the file is gone, or it skips the version again.
+        cx.spawn(async move |this, cx| {
+            cleared.await;
+            let _ = this.update(cx, |this, cx| this.ask(cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn apply(&mut self, seen: Seen, cx: &mut Context<Self>) {
+        let Seen { ready, undone, skipped } = seen;
+        if (&self.ready, &self.undone, &self.skipped) != (&ready, &undone, &skipped) {
+            (self.ready, self.undone, self.skipped) = (ready, undone, skipped);
+            cx.notify();
+        }
     }
 
     #[cfg(feature = "stage")]
@@ -85,6 +135,22 @@ impl Update {
         self.installed = true;
         cx.notify();
     }
+
+    #[cfg(feature = "stage")]
+    pub fn pretend_undone(&mut self, version: &str, cx: &mut Context<Self>) {
+        self.installed = true;
+        self.undone = Some(version.to_string());
+        self.skipped = Some(version.to_string());
+        cx.notify();
+    }
+}
+
+/// What the files of the installation say.
+#[derive(Default)]
+struct Seen {
+    ready: Option<String>,
+    undone: Option<String>,
+    skipped: Option<String>,
 }
 
 /// The same copy for all the windows.
@@ -92,25 +158,26 @@ pub fn entity(cx: &mut App) -> Entity<Update> {
     if let Some(Handle(update)) = cx.try_global::<Handle>() {
         return update.clone();
     }
+    let installed = !::link::dev_build() && ::link::Install::here().is_some();
     let update = cx.new(|cx| Update {
         ready: None,
+        undone: None,
+        skipped: None,
         later: false,
-        installed: !::link::dev_build() && ::link::Install::here().is_some(),
+        installed,
         looked: None,
         asking: None,
         _look: cx.spawn(async move |this, cx| {
+            // A copy out of an installation has no files to look at.
+            if !installed {
+                return;
+            }
             loop {
-                cx.background_executor().timer(LOOK).await;
-                let now = cx.background_executor().spawn(async { ready() }).await;
-                let changed = this.update(cx, |this: &mut Update, cx| {
-                    if this.ready != now {
-                        this.ready = now;
-                        cx.notify();
-                    }
-                });
-                if changed.is_err() {
+                let seen = cx.background_executor().spawn(async { see() }).await;
+                if this.update(cx, |this: &mut Update, cx| this.apply(seen, cx)).is_err() {
                     return;
                 }
+                cx.background_executor().timer(LOOK).await;
             }
         }),
     });
@@ -119,12 +186,13 @@ pub fn entity(cx: &mut App) -> Entity<Update> {
 }
 
 /// A build for development never updates itself.
-fn ready() -> Option<String> {
-    if ::link::dev_build() {
-        return None;
+fn see() -> Seen {
+    let Some(install) = ::link::Install::here().filter(|_| !::link::dev_build()) else { return Seen::default() };
+    Seen {
+        ready: install.current().filter(|next| next != ::link::BUILD),
+        undone: install.undone(),
+        skipped: install.skipped(),
     }
-    let next = ::link::Install::here()?.current()?;
-    (next != ::link::BUILD).then_some(next)
 }
 
 /// Starts the window of the version that the next launch opens. `false` if it did not start.

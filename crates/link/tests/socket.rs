@@ -95,6 +95,7 @@ fn a_connection_comes_back() {
                 event @ (Event::Handover { .. } | Event::Elsewhere { .. }) => {
                     panic!("the build is the same: {event:?}")
                 }
+                event @ Event::WentBack { .. } => panic!("a build out of an installation has no trial: {event:?}"),
                 Event::Frame(frame) => panic!("{frame:?}"),
             }
         }

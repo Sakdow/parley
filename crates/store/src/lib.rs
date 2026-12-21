@@ -12,6 +12,7 @@ mod schema;
 
 pub use blob::Blobs;
 pub use read::{Entry, Found, Reader};
+pub use schema::TooNew;
 
 use anyhow::{Context as _, Result};
 use protocol::{wire::encode, *};
@@ -51,8 +52,15 @@ impl Store {
         std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
         let path = folder.join(DATABASE);
         let mut conn = Connection::open(&path).with_context(|| format!("cannot open {}", path.display()))?;
-        schema::prepare(&mut conn)?;
+        schema::prepare(&mut conn, build)?;
         Ok(Self { conn, path, build: build.into() })
+    }
+
+    /// Puts back the copy of the database that the last migration of `maker` kept. The newer database stays beside
+    /// it, and the result is its path. Only an update that did not start may call it: the copy misses all that came
+    /// after it.
+    pub fn restore_copy(folder: &Path, maker: &str) -> Result<PathBuf> {
+        schema::restore_copy(&folder.join(DATABASE), maker)
     }
 
     pub fn path(&self) -> &Path {

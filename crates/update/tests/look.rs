@@ -110,6 +110,25 @@ async fn a_new_release_waits_for_the_next_launch() {
 }
 
 #[tokio::test]
+async fn a_new_release_is_on_trial_and_one_that_did_not_start_stays_out() {
+    let fake = github(None).await;
+    let root = tempfile::tempdir().unwrap();
+    let install = installed(root.path());
+    let source = Source { api: &fake.base, repo: "you/app", token: Some("the-token") };
+    let client = reqwest::Client::new();
+
+    look(&client, &source, &install, RUNNING).await.unwrap();
+    let trial = install.trial().unwrap();
+    assert_eq!((trial.version.as_str(), trial.previous.as_str()), (NEXT, RUNNING));
+
+    install.go_back(&trial).unwrap();
+    assert_eq!(install.current().as_deref(), Some(RUNNING));
+    assert_eq!(look(&client, &source, &install, RUNNING).await.unwrap(), Found::Refused(NEXT.into()));
+    assert_eq!(install.current().as_deref(), Some(RUNNING));
+    assert_eq!(install.trial(), None);
+}
+
+#[tokio::test]
 async fn an_archive_with_another_sum_changes_nothing() {
     let fake = github(Some(&"0".repeat(64))).await;
     let root = tempfile::tempdir().unwrap();

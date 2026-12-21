@@ -2,7 +2,7 @@
 
 use super::launch;
 use crate::{Shared, failed};
-use claude::{Event, Session};
+use claude::{Session, Unanswered};
 use protocol::*;
 use std::time::Duration;
 
@@ -13,29 +13,14 @@ const LIMITS_AGE: Duration = Duration::from_secs(60);
 #[tracing::instrument(name = "session.ask", skip_all)]
 pub async fn ask(engine: &Shared, text: &str) -> Result<String, Refusal> {
     engine.known.claude_checked().await;
-    let (session, mut events) = Session::start(launch::alone(engine)?).map_err(failed)?;
-    session.send(text, &[]).map_err(failed)?;
-    let read = async {
-        let mut answer = String::new();
-        while let Some(event) = events.recv().await {
-            match event {
-                Event::Text { text, parent: None } => answer.push_str(&text),
-                Event::TurnEnd(end) => return end.error.map_or(Ok(answer), Err),
-                Event::Exited(exited) => return Err(exited.stderr),
-                _ => {}
-            }
-        }
-        Err(String::new())
-    };
-    let answer = tokio::time::timeout(ANSWER_WAIT, read).await;
-    session.close().await;
     let failure = |detail: &str| Refusal::new(RefusalCode::Failed, format!("Claude did not answer. {detail}"));
-    match answer {
-        Ok(Ok(text)) if !text.trim().is_empty() => Ok(text.trim().to_string()),
-        Ok(Ok(_)) => Err(failure("")),
-        Ok(Err(error)) => Err(failure(&error)),
-        Err(_) => Err(failure("It took too long")),
-    }
+    claude::ask(launch::alone(engine)?, text, ANSWER_WAIT).await.map_err(|error| match error {
+        Unanswered::Start(error) => failed(error),
+        Unanswered::Send(error) => failed(error),
+        Unanswered::Failed(detail) => failure(&detail),
+        Unanswered::Empty => failure(""),
+        Unanswered::Late => failure("It took too long"),
+    })
 }
 
 /// The limits of the plan. The model is not called.

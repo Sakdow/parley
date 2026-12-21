@@ -30,6 +30,7 @@ Read [docs/architecture.md](docs/architecture.md) before you change a crate boun
 | `./dev monkey [seed]` | Random clicks, keys and text on each screen. A stop prints the steps. |
 | `./dev trace` | Opens the last trace in Perfetto format. |
 | `./dev logs [engine\|window]` | Shows the last log. |
+| `./dev eval [name]` | Runs the real Claude on a text of `prompts` and scores the answers. Without a name, lists the evals. Never in the CI. |
 
 ## How to work fast
 
@@ -62,6 +63,7 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
 | A call to the forge | `review`, behind the `Forge` trait |
 | A call to the GitHub releases | `update` |
 | A text that Claude receives | `prompts/texts`, one file for each text |
+| A case that Claude must pass with a text | `crates/evals/cases`, one file for each eval |
 | A search of files or of text | `search` |
 | A limit of memory for a program | `group` |
 | A language server, a test run, a debugger, a formatter | `editor` |
@@ -82,6 +84,7 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
 8. A frame has 6.9 ms. Do no input or output and no parsing in `render`. Use a virtual list for a list that can grow.
 9. A public function that can take more than 1 ms has a `tracing` span.
 10. No text for Claude is in the code. It is a template of `prompts`, so the user can change it.
+11. Each way into a state has a way out, and the user sees both. A state that the user cannot leave is a fault.
 
 ## Changelog
 
@@ -119,6 +122,8 @@ build writes. Read [decision 019](docs/decisions/019-two-apps-share-the-data.md)
   false Gitea of the crates `fake-claude` and `fake-gitea`.
 - A new screen needs an entry in `window::screens` and a behavior test, as a module of `crates/window/tests/behavior`.
 - Tests never call the real Claude, the network or the real home folder.
+- A change of a text that Claude receives runs its eval, if it has one. A fault in the behavior of Claude gets a case
+  that fails on the old text and passes on the new one. See the evals in [docs/testing.md](docs/testing.md).
 - The CI runs `crates/engine/tests/engine/release.rs` with the engine of the last release. Run it with
   `APP_RELEASE_ENGINE=<path of an engine>` when you change a stored type.
 
