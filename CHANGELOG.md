@@ -70,6 +70,11 @@ day ship in the first release after them. The newest day comes first.
 - The gauges of the plan and "Shorten" no longer run your hooks or start your MCP servers and connectors. Claude Code
   no longer keeps these short sessions on the disk.
 
+### Development
+
+- `./dev eval <name>` runs the real Claude on a text of `crates/prompts/texts` and scores its answers. The first eval
+  checks the text of "Shorten". The CI runs only the tests of the checks and of the cases.
+
 ## 2026-12-20
 
 ### Added

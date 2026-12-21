@@ -136,6 +136,59 @@ follow the rules of the shared data, and the CI does not try it. On your compute
 APP_RELEASE_ENGINE=~/.local/share/parley/current/engine ./dev test engine
 ```
 
+## Evals
+
+An eval sends the texts of `crates/prompts/texts` to the real Claude Code and scores the answers. A unit test cannot do
+this. The answer of the model changes from one run to the next. A small change of a text can also move it.
+
+Run an eval after one of these changes:
+
+- A change of a text that Claude receives
+- A change of the description of a tool of the app
+- A fault in the behavior of Claude, to replay it
+
+Each eval is one file in `crates/evals/cases`. The file names one text of the catalog and says what the eval measures.
+Each case gives the values of the text and the checks of the answer. The checks at the top of the file apply to every
+case. The eval uses the original text in the program, never the text of the user.
+
+| Check | The answer passes when |
+|---|---|
+| `contains = "x"` | It holds the exact text |
+| `absent = "x"` | It does not hold the exact text |
+| `not_starts_with = "x"` | It does not start with the text |
+| `max_words = n` | It has n words or fewer |
+| `max_lines = n` | It has n lines with text or fewer |
+| `max_chars = n` | It has n characters or fewer |
+| `max_sentences = n` | It has n sentences or fewer. The code between backticks does not count |
+
+The rules of a case:
+
+1. The `source` names where the case comes from: a bad experience of a user, or the promise of the text.
+2. A case for a fault fails on the old text and passes on the new text. Run it on both.
+3. Add controls. A control is an ordinary input with a plain correct answer. It shows that a change keeps the usual case.
+4. Compare with a baseline on the same model. Never compare with an absolute score.
+
+Each case runs three times by default. The option `--samples` gives another number. A case fails when half of its
+samples or more fail. The run writes two files in its folder:
+
+- `results.jsonl`: one line for each sample, with the answer, the failed checks and the time
+- `run.json`: the model and the version of Claude Code
+
+The run also prints a table with the pass rate of each case, beside the rate of the baseline.
+
+CAUTION: Each sample is a paid call to the model. To try a new case, run it once.
+
+```bash
+./dev eval                                        # lists the evals
+./dev eval shorten --case long-bug --samples 1    # one case, once
+./dev eval shorten --out target/evals/before      # before the change of the text
+./dev eval shorten --baseline target/evals/before # after it
+```
+
+The CI never runs an eval. It runs the unit tests of `crates/evals`: the checks, and a test that reads each case file.
+This test fails when a case gives a value that its text does not have, or misses a value that the text needs. So a
+change of a text that breaks its eval fails in the CI.
+
 ## What a change needs
 
 | Change | Test |
@@ -149,3 +202,4 @@ APP_RELEASE_ENGINE=~/.local/share/parley/current/engine ./dev test engine
 | A list that can grow | A frame test on large data |
 | A new message of Claude Code | A line in a recorded session |
 | A change of a stored type, a setting or the schema | The test of the shared data, with the engine of the last release |
+| A change of a text that Claude receives | An eval case, and a run against a baseline |

@@ -131,6 +131,7 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | `gallery` | Shows all the components of `ui` | `ui`, `stage` |
 | `demo` | An engine in memory with neutral data | `protocol`, `core-logic`, `prompts` |
 | `window` | The screens and the connection to the engine | `protocol`, `prompts`, `ui`, `trace`, `stage`, `demo`, `link` |
+| `evals` | Runs the real Claude Code on the texts of `prompts` and scores the answers. Never in the CI | `prompts`, `claude` |
 | `fake-claude`, `fake-gitea` | The false programs of the tests | nothing |
 | `rules` | The checks that rustfmt and clippy do not know | nothing |
 

@@ -31,6 +31,7 @@ stage = ["ui"]
 gallery = ["ui", "stage"]
 demo = ["protocol", "core-logic", "prompts"]
 window = ["protocol", "ui", "trace", "stage", "demo", "link", "prompts"]
+evals = ["protocol", "prompts", "claude"]
 fake-claude = []
 fake-gitea = []
 rules = []
@@ -106,7 +107,7 @@ why = "A poisoned lock stops the app. Use `.lock().unwrap_or_else(PoisonError::i
 [[ban]]
 name = "print"
 code = ["println!(", "eprintln!(", "print!(", "eprint!("]
-except = ["fake-claude", "fake-gitea", "rules", "gallery"]
+except = ["fake-claude", "fake-gitea", "rules", "gallery", "evals"]
 why = "Nobody reads the output of the app. Use `tracing`, so the line goes to the log."
 
 [[ban]]
