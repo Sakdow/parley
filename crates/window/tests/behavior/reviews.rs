@@ -265,3 +265,12 @@ fn keep_or_a_typed_answer_leaves_the_point() {
     let answer = stage.update(|cx| cx.replica().decisions[&DecisionId::from("dec_withdraw")].answer.clone());
     assert_eq!(answer, Some(Answer::Deny { reason: Some("The cut is on purpose".into()) }));
 }
+
+#[test]
+fn each_point_of_claude_has_its_line_in_the_pass() {
+    let mut stage = open("review");
+    for step in [4usize, 5, 7, 9, 10] {
+        assert!(stage.find(("point", step)).is_some(), "the point of step {step} shows");
+    }
+    assert!(stage.find(("point", 3usize)).is_none(), "a command stays a line of work");
+}

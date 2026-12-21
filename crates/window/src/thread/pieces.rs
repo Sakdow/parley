@@ -77,10 +77,10 @@ pub enum Piece {
         pull: PullId,
         concluded: Option<Timestamp>,
     },
-    /// The messages that a review proposes.
-    Messages {
-        pull: PullId,
-        count: usize,
+    /// A point that Claude writes in a review, on its own line.
+    Point {
+        turn: u32,
+        step: u32,
     },
     /// The task of a subagent, above its conversation. `step` is its call in the main conversation.
     AgentHead {
@@ -98,7 +98,7 @@ pub enum Piece {
 impl Piece {
     /// A line of the work of Claude. Two of them follow each other without the space of a paragraph.
     pub fn is_line(&self) -> bool {
-        matches!(self, Self::Tool { .. } | Self::Think { .. } | Self::Work { .. })
+        matches!(self, Self::Tool { .. } | Self::Think { .. } | Self::Work { .. } | Self::Point { .. })
     }
 }
 
@@ -112,9 +112,8 @@ pub struct Show {
 /// What the thread shows from outside its page.
 #[derive(Debug, Default)]
 pub struct Around {
-    /// When the last pass of the review of the thread ended, and its messages.
+    /// When the last pass of the review of the thread ended.
     pub concluded: Option<Timestamp>,
-    pub messages: usize,
     /// The pull requests that each delivery opened, among those that the state knows.
     pub opened: HashMap<DeliveryId, Vec<PullId>>,
 }
@@ -177,11 +176,6 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
     for delivery in deliveries.into_iter().rev() {
         delivered(&mut pieces, delivery, around);
     }
-    if let ThreadKind::Review { pull } = &thread.kind
-        && around.messages > 0
-    {
-        pieces.push(Piece::Messages { pull: pull.clone(), count: around.messages });
-    }
     pieces
 }
 
@@ -237,6 +231,10 @@ fn steps(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail
             StepBody::Tool(tool) if tool.name == PLAN_DONE => {
                 close(&mut work, pieces, false);
                 pieces.push(Piece::Plan { turn: at.0, step: at.1, state: tool.state });
+            }
+            StepBody::Tool(tool) if is_point(tool) => {
+                close(&mut work, pieces, false);
+                pieces.push(Piece::Point { turn: at.0, step: at.1 });
             }
             _ => work = Some((work.map_or(at.1, |(from, _)| from), at.1)),
         }
@@ -301,10 +299,16 @@ fn lines<'a>(
             StepBody::Think { .. } if detail == Detail::Full => Piece::Think { turn, step: step.index },
             StepBody::Think { .. } => continue,
             StepBody::Tool(tool) if tool.name == PLAN_DONE => Piece::Plan { turn, step: step.index, state: tool.state },
+            StepBody::Tool(tool) if is_point(tool) => Piece::Point { turn, step: step.index },
             StepBody::Tool(_) => Piece::Tool { turn, step: step.index },
         });
     }
     last
+}
+
+/// A call that wrote a point of a review. A refused call stays in the work, where Claude tries again.
+fn is_point(tool: &ToolStep) -> bool {
+    tool.verb == ToolVerb::App && tool.name.rsplit("__").next() == Some("add_point") && tool.state != ToolState::Failed
 }
 
 /// The line that says that Claude works. A running tool shows its own spinner, so the line comes only after a
@@ -466,6 +470,36 @@ mod tests {
                 Piece::You { turn: 0, queued: false },
                 Piece::Work { turn: 0, from: 0, until: 3, running: false },
                 Piece::Say { turn: 0, step: 4 },
+            ]
+        );
+    }
+
+    fn point(state: ToolState) -> StepBody {
+        match tool(ToolVerb::App, "app.add_point") {
+            StepBody::Tool(tool) => StepBody::Tool(ToolStep { name: "mcp__app__add_point".into(), state, ..tool }),
+            other => other,
+        }
+    }
+
+    #[test]
+    fn a_point_of_a_review_has_its_own_line_and_a_refused_one_stays_in_the_work() {
+        let steps = vec![
+            tool(ToolVerb::Read, "a.rs"),
+            point(ToolState::Done),
+            tool(ToolVerb::Run, "npm test"),
+            point(ToolState::Failed),
+            point(ToolState::Done),
+            say("Two points."),
+        ];
+        assert_eq!(
+            pieces(TurnState::Done, steps, Detail::Normal),
+            [
+                Piece::You { turn: 0, queued: false },
+                Piece::Work { turn: 0, from: 0, until: 0, running: false },
+                Piece::Point { turn: 0, step: 1 },
+                Piece::Work { turn: 0, from: 2, until: 3, running: false },
+                Piece::Point { turn: 0, step: 4 },
+                Piece::Say { turn: 0, step: 5 },
             ]
         );
     }

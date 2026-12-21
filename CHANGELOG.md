@@ -20,6 +20,8 @@ day ship in the first release after them. The newest day comes first.
 
 - **Reviews in passes.** "Start review" asks what must hold after the pull request and where to look first. Claude
   then runs one pass in a throwaway copy, says how it knows each point, and proposes a verdict with its reason.
+- **The points of a review are lines of its conversation**, where Claude writes them, with their state now. The list
+  of all the points at the end of the conversation is gone.
 
 ### Removed
 

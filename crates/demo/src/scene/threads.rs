@@ -98,6 +98,26 @@ impl<'a> Script<'a> {
         }))
     }
 
+    /// A call of `add_point` that wrote a point of a review.
+    pub(super) fn point(&mut self, draft: &super::reviews::Draft) -> &mut Self {
+        let (_, anchor, kind, title, text, _) = draft;
+        let call = format!("call_{}_{}", self.turns, self.step);
+        let input = json!({ "path": anchor.path, "line": anchor.line, "side": anchor.side, "kind": kind, "title": title, "text": text });
+        self.step(StepBody::Tool(ToolStep {
+            call,
+            name: "mcp__app__add_point".into(),
+            verb: ToolVerb::App,
+            target: "app.add_point".into(),
+            input,
+            output: Some(Blob::inline("Draft saved.")),
+            state: ToolState::Done,
+            ended_at: Some(NOW),
+            parent: None,
+            cause: None,
+            background: false,
+        }))
+    }
+
     fn report(&mut self, changed: &[(&str, u32, u32)], report: Vec<ReportItem>) -> &mut Self {
         if let Some(mut turn) = self.turn.clone() {
             turn.report = report;
@@ -335,6 +355,8 @@ fn review(demo: &mut Demo) {
             12 * MINUTE,
         )
     };
+    let [text, commit, index, cut, test]: [_; 5] =
+        super::reviews::drafts().try_into().unwrap_or_else(|_| unreachable!("the review of pr_7 has 5 points"));
     Script::new(demo, thread)
         .ask(
             Origin::Review { pull: "pr_7".into() },
@@ -346,6 +368,14 @@ fn review(demo: &mut Demo) {
         .tool("Read", ToolVerb::Read, "pages/store.py", "160 lines")
         .tool("Grep", ToolVerb::Search, "full_text", "3 matches")
         .tool("Bash", ToolVerb::Run, "npm test -- search", "1 failure")
+        .point(&text)
+        .point(&commit)
+        .tool("Bash", ToolVerb::Run, "pytest -k store", "6 passed")
+        .point(&index)
+        .tool("Read", ToolVerb::Read, "pages/query.py", "88 lines")
+        .point(&cut)
+        .point(&test)
+        .tool("finish_review", ToolVerb::App, "app.finish_review", "Saved.")
         .say(
             "Five points. One blocks: the search node still reads a key that the PR removes, and its test fails in the copy.",
         );

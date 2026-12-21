@@ -271,7 +271,27 @@ pub fn fill(demo: &mut Demo) {
     messages(demo);
 }
 
+/// A point of Claude in the review of `pr_7`: its id, its line, its kind, its title, its text and its proof.
+pub(super) type Draft = (&'static str, Anchor, MessageKind, &'static str, &'static str, Option<Proof>);
+
 fn messages(demo: &mut Demo) {
+    for (id, anchor, kind, title, text, proof) in drafts() {
+        demo.put(Change::Message(ReviewMessage {
+            id: id.into(),
+            pull: "pr_7".into(),
+            anchor,
+            kind,
+            title: title.into(),
+            text: text.into(),
+            original: Some(text.into()),
+            proof,
+            state: MessageState::Draft,
+            at: ago(12 * MINUTE),
+        }));
+    }
+}
+
+pub(super) fn drafts() -> Vec<Draft> {
     let anchor =
         |path: &str, side: DiffSide, line: u32, text: &str| Anchor { path: path.into(), side, line, text: text.into() };
     let proof = |repo: Option<&str>, path: &str, line: u32, text: &str, proven: Proven, ran: &str| {
@@ -284,7 +304,7 @@ fn messages(demo: &mut Demo) {
             ran: ran.into(),
         })
     };
-    let drafts = [
+    vec![
         (
             "rm_text",
             anchor("pages/store.py", DiffSide::Old, 94, "            \"full_text\": page.text,"),
@@ -349,21 +369,7 @@ fn messages(demo: &mut Demo) {
             "A page without a title is the most frequent case. No test covers it.",
             proof(None, "tests/test_split.py", 11, "def test_an_empty_page_has_no_part():", Proven::Unconfirmed, ""),
         ),
-    ];
-    for (id, anchor, kind, title, text, proof) in drafts {
-        demo.put(Change::Message(ReviewMessage {
-            id: id.into(),
-            pull: "pr_7".into(),
-            anchor,
-            kind,
-            title: title.into(),
-            text: text.into(),
-            original: Some(text.into()),
-            proof,
-            state: MessageState::Draft,
-            at: ago(12 * MINUTE),
-        }));
-    }
+    ]
 }
 
 pub fn map() -> ArchMap {

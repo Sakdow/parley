@@ -13,13 +13,7 @@ use ui::{Place, prelude::*};
 const LINES: usize = 14;
 
 impl ThreadView {
-    pub(super) fn piece(
-        &mut self,
-        index: usize,
-        piece: &Piece,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn piece(&mut self, index: usize, piece: &Piece, cx: &mut Context<Self>) -> AnyElement {
         match piece {
             Piece::Branched => self.branched(cx),
             Piece::You { turn, .. } => self.you(index, *turn, cx),
@@ -37,7 +31,7 @@ impl ThreadView {
             Piece::Delivery { id, .. } => self.delivery(id, cx),
             Piece::Checks { pull } => self.checks_card(pull, cx),
             Piece::Joined { pull, .. } => self.joined(index, pull, cx),
-            Piece::Messages { pull, .. } => self.messages(pull, window, cx),
+            Piece::Point { turn, step } => self.point(*turn, *step, cx),
             Piece::AgentHead { turn, step } => self.agent_head(*turn, *step, cx),
             Piece::AgentEnd { turn, step, .. } => self.agent_end(index, *turn, *step, cx),
         }

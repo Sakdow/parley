@@ -235,8 +235,7 @@ impl ThreadView {
         };
         let pull = thread.pulls().next();
         let concluded = pull.and_then(|pull| replica.pulls.get(pull)?.review.conclusion.as_ref().map(|end| end.at));
-        let messages = pull.map_or(0, |pull| replica.messages_of(pull).len());
-        let around = pieces::Around { concluded, messages, opened: ci::opened_by(open, replica) };
+        let around = pieces::Around { concluded, opened: ci::opened_by(open, replica) };
         let show = pieces::Show { detail: replica.settings.detail, group_tools: replica.settings.group_tools };
         let new = match &self.agent {
             Some(call) => pieces::agent(open, call, show.detail),
@@ -385,7 +384,7 @@ impl ThreadView {
         }
         self.read_older(cx);
         let last = self.pieces.len() - 1;
-        let item = cx.processor(move |this: &mut Self, index: usize, window, cx| {
+        let item = cx.processor(move |this: &mut Self, index: usize, _, cx| {
             let Some(piece) = this.pieces.get(index).cloned() else { return div().into_any_element() };
             let close = piece.is_line() && this.pieces.get(index + 1).is_some_and(Piece::is_line);
             let below = if index == last {
@@ -403,7 +402,7 @@ impl ThreadView {
                 .px(px(24.))
                 .when(index == 0, |el| el.pt(px(20.)))
                 .pb(px(below))
-                .child(div().w_full().max_w(px(size::READING)).child(this.piece(index, &piece, window, cx)))
+                .child(div().w_full().max_w(px(size::READING)).child(this.piece(index, &piece, cx)))
                 .into_any_element()
         });
         div()

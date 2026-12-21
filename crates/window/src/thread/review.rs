@@ -1,4 +1,4 @@
-//! What a review adds to a conversation: its card in a work thread, and the list of its messages.
+//! What a review adds to a conversation: its card in a work thread, and the points that Claude writes.
 
 use super::ThreadView;
 use crate::{
@@ -102,39 +102,41 @@ impl ThreadView {
             .into_any_element()
     }
 
-    pub(super) fn messages(&mut self, pull: &PullId, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let c = *cx.colors();
-        let messages: Vec<ReviewMessage> = cx.replica().messages_of(pull).into_iter().cloned().collect();
-        let ready = messages.iter().filter(|m| m.state == MessageState::Draft).count();
-        let after = match ready {
-            0 => "No messages left to review.".to_string(),
-            1 => "1 message ready. Review it on the right, then send.".into(),
-            count => {
-                format!("{count} messages ready. Review on the right, then send one or all.")
-            }
+    /// A point that Claude wrote, with its state now. A click opens it in the pull request.
+    pub(super) fn point(&mut self, turn: u32, step: u32, cx: &mut Context<Self>) -> AnyElement {
+        let replica = cx.replica();
+        let body = self.step(turn, step, cx).map(|step| &step.body);
+        let kind = replica.threads.get(&self.id).map(|thread| &thread.kind);
+        let (Some(StepBody::Tool(tool)), Some(ThreadKind::Review { pull })) = (body, kind) else {
+            return div().into_any_element();
         };
-        let rows = messages.into_iter().enumerate().map(|(index, message)| {
-            let quiet = !matches!(message.state, MessageState::Draft);
-            let target = Target::Pull {
-                pull: pull.clone(),
-                path: Some(message.anchor.path.clone()),
-                line: Some(message.anchor.line),
-            };
-            Row::new(("proposed", index))
-                .rounded(px(0.))
-                .px(px(12.))
-                .min_h(px(32.))
-                .start(Dot::new(tone(message.kind)))
-                .child(
-                    div()
-                        .fill()
-                        .truncate()
-                        .text_color(if quiet { c.text_faint } else { c.text })
-                        .child(message.title.clone()),
-                )
-                .end(div().flex_none().type_small().text_color(c.text_faint).child(state(&message)))
-                .on_click(go::go(target))
-        });
-        div().col().gap(px(16.)).child(card_rows(rows, cx)).child(div().type_message().child(after)).into_any_element()
+        let c = *cx.colors();
+        let input = |name: &str| tool.input.get(name).cloned().unwrap_or_default();
+        let field = |name: &str| input(name).as_str().unwrap_or_default().to_string();
+        let (path, text) = (field("path"), field("text"));
+        let found = replica
+            .messages_of(pull)
+            .into_iter()
+            .find(|message| message.anchor.path == path && message.original.as_deref() == Some(text.as_str()));
+        let kind = serde_json::from_value(input("kind")).unwrap_or(MessageKind::Issue);
+        let title = found.map_or_else(|| field("title"), |message| message.title.clone());
+        let line = found.map(|message| message.anchor.line).or(input("line").as_u64().map(|line| line as u32));
+        let end = match found {
+            _ if tool.state == ToolState::Running => "writing…",
+            Some(message) => state(message),
+            None => "removed",
+        };
+        let to_read = found.is_some_and(|message| message.state == MessageState::Draft);
+        let target = Target::Pull { pull: pull.clone(), path: Some(path), line };
+        Row::new(("point", step as usize))
+            .name(title.clone())
+            .mx(px(-8.))
+            .px(px(8.))
+            .min_h(px(24.))
+            .start(div().w(px(size::ICON_SMALL)).flex().justify_center().child(Dot::new(tone(kind))))
+            .child(div().fill().truncate().text_color(if to_read { c.text } else { c.text_faint }).child(title))
+            .end(div().flex_none().type_small().text_color(c.text_faint).child(end))
+            .on_click(go::go(target))
+            .into_any_element()
     }
 }
