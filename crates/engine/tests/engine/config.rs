@@ -172,22 +172,21 @@ fn a_change_of_the_file_without_the_app_applies_at_the_next_start() {
 }
 
 #[test]
-fn the_models_of_claude_code_reach_the_windows_and_the_next_engine() {
+fn the_models_of_a_new_claude_code_reach_the_windows_before_a_thread_and_stay_for_the_next_engine() {
     let mut app = App::new(Scenario::new());
-    let folder = app.repo("nodes", &[BEFORE]);
-    let mut window = app.window();
-    let workspace = window.workspace("Work", &[&folder]);
-    let repo = Subject::Repo { repo: window.repo("nodes") };
-    let thread = window.thread(&workspace, vec![repo]);
-    let turn = window.send(&thread, "Hello");
-    window.end(&thread, &turn);
     let names = |window: &Window| window.replica.claude.models.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    assert!(names(&app.window()).is_empty(), "the test says that the fake offers nothing");
+    app.kill();
+    fs::remove_file(app.state().join("models.json")).unwrap();
+    app.start();
+    let mut window = app.window();
     window.until("the models", |window| (!window.replica.claude.models.is_empty()).then_some(()));
     assert_eq!(names(&window), ["Big 2", "Small 2", "Small 1"], "the default of Claude Code stays out");
+    assert_eq!(app.claude.starts().len(), 1);
     app.kill();
     app.start();
-    let window = app.window();
-    assert_eq!(names(&window), ["Big 2", "Small 2", "Small 1"], "the next engine offers them before a session");
+    assert_eq!(names(&app.window()), ["Big 2", "Small 2", "Small 1"], "the next engine offers them at once");
+    assert_eq!(app.claude.starts().len(), 1, "the same Claude Code is not asked again");
 }
 
 #[test]

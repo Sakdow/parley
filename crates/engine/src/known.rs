@@ -1,7 +1,7 @@
 //! What the engine knows and never writes in the database.
 
 use protocol::{ClaudeHealth, ClaudeModel, Gauge, Limits, SettingsFile, SetupItem, Share};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -12,6 +12,13 @@ use tokio::sync::watch;
 const LIMITS: &str = "limits.json";
 /// The models of the last session, so the menus offer them before the first session of this run.
 const MODELS: &str = "models.json";
+
+/// The models that a version of Claude Code offers.
+#[derive(Default, Serialize, Deserialize)]
+struct Offer {
+    version: Option<String>,
+    models: Vec<ClaudeModel>,
+}
 
 pub struct Known {
     folder: PathBuf,
@@ -24,14 +31,17 @@ pub struct Known {
 struct Inner {
     limits: Option<Limits>,
     claude: ClaudeHealth,
+    /// The version of Claude Code that gave the models.
+    models_of: Option<String>,
     settings_file: SettingsFile,
     setup: Vec<SetupItem>,
 }
 
 impl Known {
     pub fn open(folder: &Path) -> Self {
-        let claude = ClaudeHealth { models: read(folder, MODELS).unwrap_or_default(), ..ClaudeHealth::default() };
-        let inner = Inner { limits: read(folder, LIMITS), claude, ..Inner::default() };
+        let offer: Offer = read(folder, MODELS).unwrap_or_default();
+        let claude = ClaudeHealth { models: offer.models, ..ClaudeHealth::default() };
+        let inner = Inner { limits: read(folder, LIMITS), claude, models_of: offer.version, ..Inner::default() };
         Self { folder: folder.to_owned(), inner: Mutex::new(inner), checked: watch::Sender::new(false) }
     }
 
@@ -85,15 +95,25 @@ impl Known {
         changed
     }
 
+    /// The models came from the Claude Code that the last check found.
+    pub fn models_are_current(&self) -> bool {
+        let inner = self.inner();
+        inner.models_of.is_some() && inner.models_of == inner.claude.version
+    }
+
+    /// Tells whether the list changed. The version of Claude Code goes with it.
     pub fn set_models(&self, models: Vec<ClaudeModel>) -> bool {
         let mut inner = self.inner();
-        if inner.claude.models == models {
+        let version = inner.claude.version.clone();
+        let changed = inner.claude.models != models;
+        if !changed && inner.models_of == version {
             return false;
         }
         inner.claude.models.clone_from(&models);
+        inner.models_of.clone_from(&version);
         drop(inner);
-        write(&self.folder, MODELS, &models);
-        true
+        write(&self.folder, MODELS, &Offer { version, models });
+        changed
     }
 
     /// The stream gives only the two windows of the plan. The rest comes from the last complete answer.
@@ -164,10 +184,20 @@ mod tests {
             older: false,
             efforts: Vec::new(),
         };
+        let version = |text: &str| ClaudeHealth { version: Some(text.into()), ..ClaudeHealth::default() };
+        known.set_claude(version("2.1.348"));
+        assert!(!known.models_are_current());
         assert!(known.set_models(vec![opus.clone()]));
         assert!(!known.set_models(vec![opus.clone()]), "the same list changes nothing");
-        known.set_claude(ClaudeHealth { version: Some("2.1.348".into()), ..ClaudeHealth::default() });
+        assert!(known.models_are_current());
+        known.set_claude(version("2.1.348"));
         assert_eq!(known.claude().models, std::slice::from_ref(&opus));
-        assert_eq!(Known::open(folder.path()).claude().models, [opus]);
+        let next = Known::open(folder.path());
+        assert_eq!(next.claude().models, std::slice::from_ref(&opus));
+        next.set_claude(version("2.1.348"));
+        assert!(next.models_are_current(), "the next engine knows the version of its list");
+        next.set_claude(version("2.1.354"));
+        assert!(!next.models_are_current(), "a new Claude Code can offer other models");
+        assert_eq!(next.claude().models, [opus], "the old list stays until the new one comes");
     }
 }

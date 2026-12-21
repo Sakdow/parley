@@ -84,6 +84,8 @@ day ship in the first release after them. The newest day comes first.
 
 ### Fixed
 
+- **The model menus fill before the first thread.** The engine asks Claude Code for its models when it starts and
+  when the version of Claude Code changes. The model is not called.
 - **App errors** no longer list a failure that comes from your computer: a repository folder that moved, no Claude
   Code, no network or a setting to fill. The thread still shows what to do.
 - A question that waits for the forge no longer counts as a slow answer of the app.

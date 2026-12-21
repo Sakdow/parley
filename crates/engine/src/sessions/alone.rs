@@ -2,12 +2,13 @@
 
 use super::launch;
 use crate::{Shared, failed};
-use claude::{Session, Unanswered};
+use claude::{Event, Session, Unanswered};
 use protocol::*;
 use std::time::Duration;
 
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
 const LIMITS_AGE: Duration = Duration::from_secs(60);
+const MODELS_WAIT: Duration = Duration::from_secs(60);
 
 /// Asks one question and gives the text of the answer.
 #[tracing::instrument(name = "session.ask", skip_all)]
@@ -63,11 +64,44 @@ pub async fn refresh_limits(engine: Shared) {
     }
 }
 
-/// Looks for Claude Code and tells the windows if something changed.
+/// Looks for Claude Code and tells the windows if something changed. A Claude Code that the engine did not ask for
+/// its models yet gives them in a short session, so the menus do not wait for the first thread.
 pub async fn check(engine: &Shared) {
     let chosen = engine.state().settings.claude.binary.clone();
     let health = claude::find_binary(chosen.as_deref()).await;
-    if engine.known.set_claude(health.clone()) {
-        engine.live(Live::Claude(health));
+    let ok = health.ok;
+    if engine.known.set_claude(health) {
+        engine.live(Live::Claude(engine.known.claude()));
+    }
+    if ok && !engine.known.models_are_current() {
+        tokio::spawn(read_models(engine.clone()));
+    }
+}
+
+/// The model is not called.
+#[tracing::instrument(name = "session.models", skip_all)]
+async fn read_models(engine: Shared) {
+    let launch = launch::alone(&engine).map_err(|refusal| refusal.to_string());
+    let (session, mut events) =
+        match launch.and_then(|launch| Session::start(launch).map_err(|error| error.to_string())) {
+            Ok(started) => started,
+            Err(error) => {
+                tracing::warn!(%error, "Claude Code did not start to give its models");
+                return;
+            }
+        };
+    let models = tokio::time::timeout(MODELS_WAIT, async {
+        while let Some(event) = events.recv().await {
+            if let Event::Started { models, .. } = event {
+                return Some(models);
+            }
+        }
+        None
+    });
+    let models = models.await.ok().flatten();
+    session.close().await;
+    match models {
+        Some(models) => engine.show_models(models),
+        None => tracing::warn!("Claude Code gave no model"),
     }
 }

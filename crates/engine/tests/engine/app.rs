@@ -25,7 +25,8 @@ pub struct App {
 }
 
 impl App {
-    /// The engine reads the gauges only after a turn, so each `claude` process belongs to the story of the test.
+    /// The engine reads the gauges only after a turn, and it knows the models of the fake. So each `claude` process
+    /// belongs to the story of the test.
     pub fn new(scenario: Scenario) -> Self {
         Self::with_settings(scenario, Some(r#"{ "claude": { "limits_mins": 0 } }"#))
     }
@@ -39,6 +40,8 @@ impl App {
         if let Some(settings) = settings {
             fs::write(folder.path().join("state/config/settings.json"), settings).unwrap();
         }
+        let models = serde_json::json!({ "version": fake_claude::VERSION, "models": [] });
+        fs::write(folder.path().join("state/models.json"), models.to_string()).unwrap();
         std::os::unix::fs::symlink(fake_claude::bin_path(), folder.path().join("bin/claude")).unwrap();
         fs::write(
             folder.path().join("home/.gitconfig"),
