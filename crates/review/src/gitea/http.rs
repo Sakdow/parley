@@ -76,9 +76,10 @@ impl Http {
     }
 
     async fn read(&self, url: Url) -> Result<Answer> {
-        let response = self.reads.get(url).send().await.map_err(offline)?;
+        let path = url.path().to_string();
+        let response = self.reads.get(url).send().await.map_err(|error| on(&path, offline(error)))?;
         let status = response.status();
-        let answer = receive(response).await?;
+        let answer = receive(response).await.map_err(|error| on(&path, error))?;
         if status.is_success() { Ok(answer) } else { Err(refusal(status, &answer)) }
     }
 
@@ -146,6 +147,14 @@ async fn receive(mut response: Response) -> Result<Answer> {
         body.extend_from_slice(&chunk);
     }
     Ok(Answer { headers, body })
+}
+
+/// Says which read failed, so a slow request shows in the logs. The path holds no private name.
+fn on(path: &str, error: ForgeError) -> ForgeError {
+    match error {
+        ForgeError::Offline(reason) => ForgeError::Offline(format!("{reason}, {path}")),
+        other => other,
+    }
 }
 
 /// The address can hold a private name, so the reason does not repeat it.
