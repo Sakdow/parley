@@ -353,11 +353,11 @@ impl RenderOnce for Switch {
             .p(px(2.))
             .rounded_full()
             .border_1()
-            .border_color(c.line.opacity(0.))
+            .border_color(if on { c.inverse } else { c.line_strong })
             .focus_visible(move |s| s.border_color(c.link))
-            .bg(if on { c.text_soft } else { c.line_strong })
-            .when(on, |el| el.justify_end())
-            .child(div().size(px(12.)).rounded_full().bg(c.pane))
+            // On is full and bright, off is an empty outline: the two read apart without the knob.
+            .when(on, |el| el.bg(c.inverse).justify_end())
+            .child(div().size(px(12.)).rounded_full().bg(if on { c.on_inverse } else { c.text_faint }))
             .cursor_pointer()
             .when_some(self.on_toggle, |el, action| {
                 el.on_click(move |_, window, cx| {

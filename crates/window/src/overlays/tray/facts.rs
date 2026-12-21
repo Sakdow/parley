@@ -265,8 +265,24 @@ pub fn servers(servers: &[Server], muted: &[String], heavy: &[Share], filter: &s
 pub struct Part {
     pub label: SharedString,
     pub tokens: u32,
+    pub mark: Mark,
+}
+
+/// The color of a part, the same in the bar and before its name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    /// A source of Claude Code, in one of the five hues. The second part of a source is lighter.
+    Source { hue: usize, light: bool },
+    /// A part that Claude Code does not name, in the hue of its name.
+    Named,
     /// What the messages take. A new thread removes it.
-    pub talk: bool,
+    Talk,
+}
+
+impl Part {
+    pub fn is_talk(&self) -> bool {
+        self.mark == Mark::Talk
+    }
 }
 
 /// What Claude Code calls the messages in its list of weights.
@@ -278,9 +294,23 @@ pub fn parts(equipment: &Equipment, fill: Option<ContextFill>) -> Vec<Part> {
     let sum: u32 = fixed.iter().map(|weight| weight.tokens).sum();
     let rest = fill.map_or(0, |fill| fill.used.saturating_sub(sum));
     let talk = said.first().map_or(rest, |weight| weight.tokens);
-    let weights = fixed.iter().map(|weight| (part_name(&weight.label), weight.tokens, false));
-    let all = weights.chain([("Conversation".into(), talk, true)]).filter(|(_, tokens, _)| *tokens > 0);
-    all.map(|(label, tokens, talk)| Part { label, tokens, talk }).collect()
+    let weights = fixed.iter().map(|weight| (part_name(&weight.label), weight.tokens, mark_of(&weight.label)));
+    let all = weights.chain([("Conversation".into(), talk, Mark::Talk)]).filter(|(_, tokens, _)| *tokens > 0);
+    all.map(|(label, tokens, mark)| Part { label, tokens, mark }).collect()
+}
+
+fn mark_of(label: &str) -> Mark {
+    let (hue, light) = match label {
+        "system_tools" | "system_tools_deferred" => (0, false),
+        "system_prompt" => (0, true),
+        "skills" | "slash_commands" => (1, false),
+        "custom_agents" | "agents" => (2, false),
+        "mcp_tools" | "mcp_tools_deferred" => (3, false),
+        "mcp_instructions" => (3, true),
+        "memory_files" => (4, false),
+        _ => return Mark::Named,
+    };
+    Mark::Source { hue, light }
 }
 
 /// The words for a category of Claude Code. The estimates of the app have their words already.
@@ -380,7 +410,10 @@ mod tests {
         let equipment =
             Equipment { weights: vec![Weight { label: "Règles".into(), tokens: 300 }], ..Equipment::default() };
         let parts = parts(&equipment, Some(ContextFill { used: 1_000, size: 2_000 }));
-        assert_eq!(parts.iter().map(|part| (part.tokens, part.talk)).collect::<Vec<_>>(), [(300, false), (700, true)]);
+        assert_eq!(
+            parts.iter().map(|part| (part.tokens, part.is_talk())).collect::<Vec<_>>(),
+            [(300, false), (700, true)]
+        );
         assert_eq!(super::parts(&equipment, Some(ContextFill { used: 100, size: 2_000 })).len(), 1);
     }
 
@@ -390,7 +423,11 @@ mod tests {
         let weights = vec![weight("messages", 500), weight("system_tools", 300), weight("new_thing", 50)];
         let equipment = Equipment { weights, ..Equipment::default() };
         let parts = parts(&equipment, Some(ContextFill { used: 900, size: 2_000 }));
-        let names: Vec<_> = parts.iter().map(|part| (part.label.as_ref(), part.tokens, part.talk)).collect();
-        assert_eq!(names, [("Claude Code tools", 300, false), ("new thing", 50, false), ("Conversation", 500, true)]);
+        let names: Vec<_> = parts.iter().map(|part| (part.label.as_ref(), part.tokens, part.mark)).collect();
+        let tools = Mark::Source { hue: 0, light: false };
+        assert_eq!(
+            names,
+            [("Claude Code tools", 300, tools), ("new thing", 50, Mark::Named), ("Conversation", 500, Mark::Talk)]
+        );
     }
 }

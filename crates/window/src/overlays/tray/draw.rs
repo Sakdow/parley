@@ -1,6 +1,6 @@
 use super::{
     Tray,
-    facts::{self, Entry, Kind, RuleRow, ServerRow, SkillRow, Source},
+    facts::{self, Entry, Kind, Mark, Part, RuleRow, ServerRow, SkillRow, Source},
 };
 use crate::words;
 use ui::prelude::*;
@@ -25,10 +25,15 @@ fn title(text: &'static str, end: impl IntoElement, first: bool, cx: &App) -> Di
         .pb(px(5.))
 }
 
-/// One color by part, from the strongest. The name of each part is under the bar.
-fn shade(index: usize, cx: &App) -> Hsla {
-    let strength = [0.85, 0.6, 0.42, 0.3].get(index).copied().unwrap_or(0.22);
-    cx.colors().text.opacity(strength)
+/// The color of a part. The conversation is in the color of the text, and in the signal when the context is full.
+fn color_of(part: &Part, full: bool, cx: &App) -> Hsla {
+    let c = cx.colors();
+    match part.mark {
+        Mark::Talk if full => c.signal,
+        Mark::Talk => c.text_soft,
+        Mark::Source { hue, light } => c.hues.at(hue).opacity(if light { 0.5 } else { 1. }),
+        Mark::Named => c.hues.of(&part.label),
+    }
 }
 
 impl Tray {
@@ -275,7 +280,6 @@ impl Tray {
         let full = percent.is_some_and(|percent| percent >= FULL);
         let used: u32 = self.parts.iter().map(|part| part.tokens).sum();
         let size = self.fill.map_or(used, |fill| fill.size.max(used)).max(1) as f32;
-        let color = |at: usize, talk: bool| if talk && full { c.signal } else { shade(at, cx) };
         let fresh = cx.listener(|this, _: &ClickEvent, _, cx| this.start_fresh(cx));
         div()
             .col()
@@ -298,9 +302,9 @@ impl Tray {
                         None => "Context at first message".into(),
                     }))
                     .child(
-                        div().fill().flex().gap(px(2.)).h(px(6.)).rounded_full().overflow_hidden().bg(c.line).children(
-                            self.parts.iter().enumerate().map(|(at, part)| {
-                                div().h_full().w(relative(part.tokens as f32 / size)).bg(color(at, part.talk))
+                        div().fill().flex().gap(px(2.)).h(px(8.)).rounded_full().overflow_hidden().bg(c.line).children(
+                            self.parts.iter().map(|part| {
+                                div().h_full().w(relative(part.tokens as f32 / size)).bg(color_of(part, full, cx))
                             }),
                         ),
                     )
@@ -309,21 +313,19 @@ impl Tray {
                             .child(Button::new("fresh", "Start fresh").small().on_click(fresh))
                     }),
             )
-            .child(div().row().flex_wrap().gap_x(px(16.)).gap_y(px(2.)).children(self.parts.iter().enumerate().map(
-                |(at, part)| {
-                    div()
-                        .row()
-                        .gap(px(6.))
-                        .child(div().size(px(7.)).rounded(px(2.)).bg(color(at, part.talk)))
-                        .child(part.label.clone())
-                        .child(div().text_color(c.text_soft).child(words::thousands(part.tokens.into())))
-                },
-            )))
+            .child(div().row().flex_wrap().gap_x(px(16.)).gap_y(px(2.)).children(self.parts.iter().map(|part| {
+                div()
+                    .row()
+                    .gap(px(6.))
+                    .child(div().size(px(8.)).rounded(px(2.)).bg(color_of(part, full, cx)))
+                    .child(part.label.clone())
+                    .child(div().text_color(c.text_soft).child(words::thousands(part.tokens.into())))
+            })))
     }
 
     fn footer(&self, cx: &App) -> Div {
         let c = *cx.colors();
-        let fixed: u32 = self.parts.iter().filter(|part| !part.talk).map(|part| part.tokens).sum();
+        let fixed: u32 = self.parts.iter().filter(|part| !part.is_talk()).map(|part| part.tokens).sum();
         div()
             .row()
             .justify_between()
