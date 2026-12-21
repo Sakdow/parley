@@ -69,10 +69,11 @@ settings (see [configuration.md](configuration.md)). A debug build is slow every
 
 | Failure | Code |
 |---|---|
-| A frame of the window takes too long, at most one error a minute for each page | `window.slow_frame.<page>` |
+| A frame of the window takes too long, at most one error a minute for each page. A frame alone, under twice the limit, is only a warning | `window.slow_frame.<page>` |
 | The first image of a window comes late after the launch | `window.slow_start` |
-| The engine answers a question of a window late. The time of the forge and of a network that does not answer does not count | `engine.slow_answer.<query>` |
-| An operation takes more time than in the version before | `trace.slower.<span>` |
+| The first frame of a page comes late after its opening | `window.slow_opening.<page>` |
+| The engine answers a question of a window late. The time of the forge, of Claude Code and of a network that does not answer does not count | `engine.slow_answer.<query>` |
+| An operation takes more time than in the version before, in two runs. The error names the shortest one | `trace.slower.<span>` |
 | A window process leaves with open windows and without a crash report | `window.lost` |
 
 When a window process leaves with open windows, the engine reads its crash report at once. It does not wait for its own
@@ -84,7 +85,8 @@ editor shows both texts and asks which one to keep.
 ## Maintainer mode
 
 1. In the settings, link the source folder of the app.
-2. The engine opens a thread for the maintainer session. In this thread, Claude has no tool that writes a file.
+2. The engine opens a thread for the maintainer session. In this thread, Claude has no tool that writes a file, and
+   no hook of the project runs.
 3. Each new fault becomes a turn of this thread, with a limit for each hour.
 4. Claude reads the source and calls `classify_error`. The code of the app is wrong, or the cause is outside: a folder
    that moved, the network, a value of the user.

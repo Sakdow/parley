@@ -85,7 +85,8 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `two_lines`, `card_rows` | A title with its detail, rows in one card |
 | `Tabs`, `Tab` | The tabs of the panel |
 | `Segmented` | A choice between two to four values. `counted` adds a number to a value, `waiting` an orange dot |
-| `Switch` | A setting that is on or off |
+| `Switch` | A setting that is on or off. On is filled in the color of the main action, off is an outline |
+| `CheckRow` | A line that the user ticks: a box, a title, a mark and a detail at the end. Without `on_toggle` it shows no box and the reason instead |
 | `Stepper` | A number between a minus and a plus. A click moves it by one step, Shift and a click by ten |
 | `Field`, `text_area` | A text of one line, a text of several lines |
 | `code_editor` | The code editor |
@@ -104,12 +105,12 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `page_column`, `page_line` | The column of a page in the middle of the window, a line of a list in this column |
 | `page_title`, `page_marks`, `page_link` | The head of a page: the title and its actions, the marks under the title, a link that opens elsewhere |
 | `page_body`, `page_section` | The text of a page with its facts on the right, the title of a part of the text |
+| `form_part` | A part of a form: a title and its help over the controls |
 | `fact`, `fact_line`, `fact_group` | A fact in words, a fact with a part as its value, a group of facts with a small title |
 | `label_line`, `sub_line` | A name in a column of fixed width, then its controls. The controls of a group line up. A sub line belongs to the line above it, and its name steps in |
 | `StepCard` | A card in the thread. Its buttons are right under what they act on. Its rows go from edge to edge |
 | `ChangedFile`, `line_counts` | A file that a turn changed, with its added and removed lines. A click opens its blocks |
 | `ChangeBlock` | A block of a diff, with its place and its action. A long block opens with a click, a line takes a click, and a remark shows under its line |
-| `LiveStrip` | What Claude does now, with the time of the step and of the turn |
 | `PlanList`, `PlanMark` | The numbered steps of a plan, with the one that runs |
 | `QueuedMessage` | A message that waits for the end of the turn. A dashed edge at rest, a solid edge in its editor |
 | `OutputBlock`, `shown_lines` | What a command printed. A long text opens in place, a failed command shows its end |

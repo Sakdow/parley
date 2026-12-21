@@ -61,7 +61,6 @@ from the panel.
 | Changes card | The files that the last turn changed, their blocks, and the blocks that the user took out | Each block goes out of its file and comes back. A click on a line adds a remark, and the remarks leave in one message. Claude hears of the blocks that went out at the next message. A block that went out before a restart of the app does not come back |
 | Message menu | Change a message and send it again, go back to it, put the files back alone, or continue from it in a new thread | On the button ⋯ of a message, or on a right click. The letters E, R and N choose. It waits while Claude works. Claude forgets what follows the point, and those turns leave the thread. A switch puts the files back too. Escape closes the text area only while its text did not change |
 | Thread from a message | A new thread that continues the conversation of another one until a message | Its first line names the old thread and opens it. The old thread does not change. In the lists and the title bar, its title starts with "Follow-up:" |
-| Live strip | What Claude does now, since when, the time of the turn and the progress of its plan | Above the message box while a turn runs. The plan opens from it |
 | Draft | The text of the message box that the user did not send | The thread keeps it, also after a restart and in another window. In the list, a thread that is not open shows "Draft:" and its first line. The message takes it when it leaves. Up in an empty box gives back the last message of the user |
 | Checks card | The checks of a pull request that a delivery of the thread opened | Under the delivery, while the pull request lives. The failed checks come first. "Fix with Claude" sends their names, their text and the address of their log. Claude corrects them without a commit and without a push |
 | Code block | The code that a text of Claude shows, with its language | A button in its corner copies the code without the fence |
@@ -69,9 +68,9 @@ from the panel.
 | Messages that wait | The messages that start after the turn, in their order | Above the message box, not in the thread. Each one changes, goes, or leaves now until Claude Code has it |
 | Failed command | The end of the output of a command that failed, and its exit code | Opens by itself. One click puts its error in the message box |
 | End notification | The thread is over, with the files to read and what Claude did not do | Only when no window of the app is in front of the user. A click opens the thread |
-| Context line | Skills, rules, MCP servers and how full the context is | Always visible. Orange from 80 % |
+| Context line | Skills, rules, MCP servers, the plan of the turn and how full the context is | Always visible. Orange from 80 %. While a turn runs, "done / all" opens the plan above the message box |
 | Tray | What Claude knows, why, and its weight | Opens above the message box |
-| Right panel | One tab for each subject | Claude can open it at the right place. It takes the whole width when the thread folds |
+| Right panel | One tab for each subject | Claude can open it at the right place. It takes the whole width when the thread folds. A thread that the user starts opens without it |
 | New version | A message once, then a mark in the top bar until a restart | The engine looks 15 s after its start, then every few hours. "Check now" in Settings > About looks at once. The engine installs a release beside the current one. Restart opens it at once. It asks first if a text is not saved, and the old engine ends its work before the new one starts |
 | Changes of the thread | Above the tree of the code, the files that the thread changed | A switch shows what is not committed, or all that changed since the thread started. The mark of Claude is on the files that a turn changed. The other files are changes of the user |
 | Drawer | Problems, references, terminal, debugger | Closed by default, under the code |
@@ -90,11 +89,15 @@ that it proposes.
   not block the pull request.
 - The end of the pass gives the reason of the verdict, what holds and what Claude did not run. On a pull request of the
   user, the verdict is a comment.
-- The user edits the points, then sends one message or all of them. Nothing goes to the forge before the user sends.
+- The user edits the points and leaves out the ones that must not go. "Check and send" opens the Review view, then
+  "Send review" sends the points, the general message and the verdict as one review of the forge. Nothing goes to the
+  forge before the user sends.
 - In the conversation, each point that Claude writes is a line of the pass, between the work that found it. The line
   gives the kind, the title and the state of the point now. A click opens it under its line of code.
 - If a point of Claude no longer holds, Claude asks to remove it and says why. The point goes only if the user clicks
   "Remove". "Keep", or an answer in the message box, leaves it. Claude cannot remove a point of the user or a sent one.
+- If a point of Claude holds but its text is wrong, Claude puts its new text in it. If the user changed the text,
+  Claude asks first: "Replace" takes the text of Claude and "Keep mine" keeps the text of the user.
 - One pass runs at a time. The next pass starts with the intent, the focus and the repositories of the last one.
 - "Start from scratch", in the dialog of a next pass, archives the conversation and deletes the drafts of Claude.
   The general comment goes too. The messages that left and the drafts of the user stay.
@@ -126,11 +129,12 @@ The user answers a line under its discussion, and the conversation in the box at
 starts with the name of its author, because the conversation of the forge has no threads. An answer goes to the forge
 at once and does not wait for the review. If the engine stops before the forge has it, the engine does not send it
 again, so the forge never shows it twice. The Comments view of the panel shows the same discussion, with the drafts.
+A message that the user sent stays in that view, marked as sent, until the forge gives it back.
 
 The map shows the modules and their links before and after the pull request. It also shows the names that the pull
 request removes and that another repository still reads.
 
-The panel of a review has four views: Info, Files, Comments and Map. It opens on Info.
+The panel of a review has five views: Info, Files, Comments, Map and Review. It opens on Info.
 
 | View | What it shows |
 |---|---|
@@ -138,6 +142,12 @@ The panel of a review has four views: Info, Files, Comments and Map. It opens on
 | Files | The files in the tree of their folders, the folders first. A folder that holds only one folder shares its line. A click on a folder closes it. Each file shows its change letter, its comments, and a check when the user read it |
 | Comments | The general comments, then the comments on a line in the order of the files. A filter keeps all of them, the drafts, the comments of the user, or the comments of the other people. The tab shows an orange dot when a comment waits for the user |
 | Map | The map |
+| Review | The review as it leaves: the verdict, with the one that Claude proposes and why, the general message, and each comment of the round with a box. A click leaves a comment out of the review or puts it back. A comment whose line left the pull request stays out |
+
+The bar at the bottom of the panel counts the comments of the review and those left out. "Check and send" opens the
+Review view, and "Send review" sends it. Ctrl+Shift+Enter does the same two steps. A send waits 5 seconds, and "Undo"
+stops it. Then the bar gives the time of the send, its verdict and its comments, with "Take back" and a link to the
+forge. New comments after a send make the next round.
 
 The overview and the Info view put the facts on the right of the text. When the place is narrow, the facts go above
 the text.

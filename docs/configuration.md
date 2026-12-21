@@ -209,15 +209,17 @@ The three limits have the same text as the limits of memory. The text `none` tur
 
 | Key | Default | What becomes an error of the app |
 |---|---|---|
-| `slow.frame_ms` | 50 | A frame of the window takes longer. The error comes at most once a minute for each page |
-| `slow.start_ms` | 1000 | The first image of a window comes later after the launch |
-| `slow.answer_ms` | 2000 | The engine answers a question of a window later. The time of the forge does not count |
-| `slow.slower_percent` | 50 | An operation takes this share more time than in the version before, at the 95th percentile |
+| `slow.frame_ms` | 50 | A frame of the window takes longer. The error comes at most once a minute for each page. A frame alone, under twice the limit, is only a warning |
+| `slow.start_ms` | 1000 | The first image of a window comes later after the launch, or the first frame of a page after its opening |
+| `slow.answer_ms` | 2000 | The engine answers a question of a window later. The time of the forge and of Claude Code does not count |
+| `slow.slower_percent` | 50 | An operation takes this share more time than in the version before, at the 95th percentile, in two runs |
 
 Zero turns one of these checks off. A debug build is slow everywhere, so it checks none of them.
 
 Each process compares its operations every 10 minutes. It keeps the times of its last 5 versions in the `timings`
-folder of the state. An operation counts only with 200 measures in each version, and when it grows by 1 ms or more.
+folder of the state. An operation counts only with 200 measures in a run, and when it grows by 1 ms or more. One run
+can share the machine with a heavy build, so two runs of the version must be slower. A span that holds a slower one is
+slower too, so the error names only the shortest one.
 
 ### The app
 

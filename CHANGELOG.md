@@ -15,6 +15,9 @@ day ship in the first release after them. The newest day comes first.
   drafts and its general comment go. Sent messages and your own drafts stay.
 - **Claude can withdraw a point.** When a point of a review no longer holds, Claude asks to remove it and says why.
   The point goes only when you click "Remove".
+- **Claude can rewrite a point.** When a point holds but its text is wrong, Claude puts its new text in it. If you
+  changed the text of the point, Claude asks first, and "Keep mine" keeps your text.
+- **Paste an image** in the message box with Ctrl+V. The image goes with the message as a file.
 
 ### Changed
 
@@ -22,11 +25,22 @@ day ship in the first release after them. The newest day comes first.
   then runs one pass in a throwaway copy, says how it knows each point, and proposes a verdict with its reason.
 - **The points of a review are lines of its conversation**, where Claude writes them, with their state now. The list
   of all the points at the end of the conversation is gone.
+- **A thread that you start opens without the side panel.** The panel opens when you ask for it.
+- **A review leaves in one go.** The comment cards no longer have "Send". "Check and send" opens the new Review tab:
+  the verdict that Claude proposes, the general comment, and each comment with a box that leaves it out or puts it
+  back. "Send review" sends all of it as one Gitea review. Ctrl+Shift+Enter checks, then sends.
+- On a comment card, "Ignore" is now "Leave out" and "Restore" is "Put back".
+- **Switches read at a glance.** On is filled and bright, off is an empty outline.
+- **The bar of Claude's context** gives each source its own hue, the same before its name. The conversation keeps the
+  color of the text.
 
 ### Removed
 
 - **Review objectives**, with the settings `review.objective` and `review.hidden` and the text of one review in the
   launch dialog. A draft that waited outside its objective is discarded.
+- **The line above the message box** that told what Claude does now. The button of the plan is next to "Context",
+  under the message box.
+- **Send for one comment.** A comment leaves with its review.
 
 ### Fixed
 
@@ -36,6 +50,23 @@ day ship in the first release after them. The newest day comes first.
 - At each start, a repository learns the first commit and the remote that it did not have when you added it. A moved
   folder and its pull requests are then found again.
 - After "Restart", the new version starts without the launch variables of the old window.
+- **A comment that you send stays in the Comments list**, marked as sent, until Gitea gives it back. The list reads
+  the comments of Gitea again right after a send.
+- When Gitea does not answer in time, the log names the request that was too slow.
+- "View" on an "App fix proposed" notice no longer adds an app error.
+- A thread no longer shows "Unknown Claude Code message: system.permission_check_status" while Claude Code checks
+  the permission of a tool.
+- The Drafts filter of a pull request counts a comment on its way to Gitea.
+- Reading the limits of the plan no longer counts as a slow answer of the app. Claude Code and its API give them.
+- **A study of an app error runs without the hooks of the project.** A hook, such as a check at the end of a turn,
+  no longer adds app errors. A notice of Claude Code is now a warning, with its thread.
+- **"This version is slower"** needs two slower runs of the version, so one run beside a heavy build proves nothing.
+  It names one operation: the shortest one, closest to the cause.
+- **One slow frame alone**, under twice the limit, is a warning and not an app error. The first frame of each page
+  has the limit of a start.
+- A second "Dismiss" of a question that is already closed does nothing, without an error.
+- A message in a review whose clone is gone says that the folder of the clone does not exist. It no longer names the
+  old worktree.
 
 ## 2026-12-20
 
