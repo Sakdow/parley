@@ -10,7 +10,11 @@ pub async fn run(engine: Shared, job: Job) {
     let thread = thread_of(&effect);
     let part = kind(&effect);
     if let Err(refusal) = execute(&engine, effect, again).await {
-        tracing::error!(code = "effect.failed", part, error = %refusal, "An effect failed");
+        if from_outside(&engine, thread.as_ref(), &refusal) {
+            tracing::warn!(code = "effect.failed", part, error = %refusal, "An effect failed");
+        } else {
+            tracing::error!(code = "effect.failed", part, error = %refusal, "An effect failed");
+        }
         engine.trouble(thread, refusal);
     }
     if let Some(stored) = stored {
@@ -130,12 +134,29 @@ async fn execute(engine: &Shared, effect: Effect, again: bool) -> Result<(), Ref
 /// A turn whose message did not leave ends, so the thread does not stay at work.
 pub async fn prompt_failed(engine: &Shared, thread: &ThreadId, turn: &TurnId, refusal: &Refusal) {
     let part = refusal.code.name();
-    tracing::error!(code = "session.not_sent", part, error = %refusal, "A message did not leave");
+    if from_outside(engine, Some(thread), refusal) {
+        tracing::warn!(code = "session.not_sent", part, error = %refusal, "A message did not leave");
+    } else {
+        tracing::error!(code = "session.not_sent", part, error = %refusal, "A message did not leave");
+    }
     let running = engine.running_turn(thread).is_some_and(|running| &running.id == turn);
     let fact = AgentFact::NotSent { turn: turn.clone(), refusal: refusal.clone() };
     let _ = engine.brain.told(Fact::Agent { thread: thread.clone(), fact }).await;
     if !running {
         engine.trouble(Some(thread.clone()), refusal.clone());
+    }
+}
+
+/// The computer of the user is the cause, not the app: a folder that moved, no Claude Code, no network or a setting to
+/// fill. The app shows what to do, so the failure is a warning and not an error of the app.
+fn from_outside(engine: &Shared, thread: Option<&ThreadId>, refusal: &Refusal) -> bool {
+    match refusal.code {
+        RefusalCode::Offline | RefusalCode::ClaudeMissing | RefusalCode::NotConfigured => true,
+        RefusalCode::NotFound => thread.and_then(|thread| engine.thread(thread).ok()).is_some_and(|thread| {
+            let folders = engine.folders(&thread);
+            thread.cwd.iter().chain(folders.iter().map(|(_, folder)| folder)).any(|folder| !folder.is_dir())
+        }),
+        _ => false,
     }
 }
 

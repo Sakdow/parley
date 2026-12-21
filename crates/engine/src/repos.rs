@@ -346,16 +346,29 @@ pub async fn move_to(engine: &Shared, repo: &RepoId, path: PathBuf) -> Result<()
     engine.brain.told(core_logic::Fact::RepoRead { repo }).await
 }
 
-/// The repositories that the app knew before it kept their first commit learn it, so a move finds them later.
-pub async fn read_roots(engine: Shared) {
-    let unread: Vec<Repo> =
-        engine.state().repos.values().filter(|repo| repo.root.is_none() && repo.path.is_dir()).cloned().collect();
+/// A repository learns the first commit and the remote that it did not have when the app took it, so a move finds it
+/// later and its pull requests show. It had none when it had no commit or no remote yet.
+pub async fn read_missing(engine: Shared) {
+    let unread: Vec<Repo> = engine
+        .state()
+        .repos
+        .values()
+        .filter(|repo| (repo.root.is_none() || repo.slug.is_none()) && repo.path.is_dir())
+        .cloned()
+        .collect();
     for old in unread {
-        let (git, path) = (engine.git.clone(), old.path.clone());
-        let Some(root) = blocking(move || git.first_commit(&path)).await else { continue };
-        let repo = Repo { root: Some(root), ..old };
+        let (git, path, root, slug) = (engine.git.clone(), old.path.clone(), old.root.clone(), old.slug.clone());
+        let (root, slug) = blocking(move || {
+            let root = root.or_else(|| git.first_commit(&path));
+            (root, slug.or_else(|| git.slug(&path).ok().flatten()))
+        })
+        .await;
+        let repo = Repo { root, slug, ..old.clone() };
+        if repo == old {
+            continue;
+        }
         if let Err(refusal) = engine.brain.told(core_logic::Fact::RepoRead { repo }).await {
-            tracing::warn!(%refusal, "the first commit of a repository is not kept");
+            tracing::warn!(%refusal, "what the app read of a repository is not kept");
         }
     }
 }

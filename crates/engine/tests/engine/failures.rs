@@ -234,10 +234,6 @@ fn a_repository_that_moved_takes_its_threads_and_sends_the_message_again() {
     let turn = window.send(&thread, "Go");
     let failed = window.end(&thread, &turn);
     assert!(matches!(failed.failure, Some(TurnFailure::NotSent(_))), "{:?}", failed.failure);
-    let fault = window.until("the error of the app", |window| {
-        window.replica.faults.values().find(|fault| fault.last.code == "session.not_sent.not_found").cloned()
-    });
-    assert!(fault.last.message.starts_with("A message did not leave"), "{}", fault.last.message);
 
     let Reply::Moved(moved) = window.ask(Query::MovedRepo { repo: repo.clone() }).unwrap() else { panic!("no answer") };
     let new = fs::canonicalize(&new).unwrap();
@@ -252,6 +248,26 @@ fn a_repository_that_moved_takes_its_threads_and_sends_the_message_again() {
     assert_eq!(window.story(&thread, &turn), ["say Here."]);
     let Reply::Moved(moved) = window.ask(Query::MovedRepo { repo }).unwrap() else { panic!("no answer") };
     assert!(!moved.missing);
+    let faults: Vec<_> = window.replica.faults.values().map(|fault| fault.last.code.clone()).collect();
+    assert!(faults.is_empty(), "the thread tells the user: {faults:?}");
+}
+
+#[test]
+fn a_repository_learns_its_remote_at_the_next_start() {
+    let mut app = App::new(Scenario::new());
+    let folder = app.repo("shop", &[("a.txt", "1")]);
+    let mut window = app.window();
+    window.workspace("Work", &[&folder]);
+    let repo = window.repo("shop");
+    assert_eq!(window.replica.repos[&repo].slug, None);
+    app.git(&folder, &["remote", "add", "origin", "https://forge.example/team/shop.git"]);
+    drop(window);
+    app.kill();
+
+    app.start();
+    let mut window = app.window();
+    let slug = window.until("the remote of the repository", |window| window.replica.repos[&repo].slug.clone());
+    assert_eq!(slug, "team/shop");
 }
 
 #[test]

@@ -33,6 +33,10 @@ pub async fn save(engine: &Shared, thread: &ThreadId, turn: &TurnId) -> Result<(
     if !writes(&thread) || folders.is_empty() {
         return Ok(());
     }
+    if let Some((_, folder)) = folders.iter().find(|(_, folder)| !folder.is_dir()) {
+        let detail = format!("the folder {} does not exist", folder.display());
+        return Err(Refusal::new(RefusalCode::NotFound, detail));
+    }
     let (git, id) = (engine.git.clone(), CheckpointId::new());
     let name = id.to_string();
     let sizes = sizes(&engine.state().settings.keep);

@@ -62,11 +62,16 @@ impl Git {
         };
         let mut lines = output.lines().map(PathBuf::from);
         let path = lines.next().ok_or_else(|| Error::NotRepo { path: path.into() })?;
-        let mut origin = self.read(&path, "remote").args(["get-url", "origin"]);
-        let origin = origin.run()?;
-        let slug = (origin.code == Some(0)).then(|| slug::parse(&String::from_utf8_lossy(&origin.stdout))).flatten();
+        let slug = self.slug(&path)?;
         let root = self.first_commit(&path);
         Ok(RepoInfo { name: folder_name(&path), path, slug, parent: lines.next(), root })
+    }
+
+    /// `owner/name` on the forge, from the `origin` remote. A repository without this remote has none.
+    pub fn slug(&self, path: &Path) -> Result<Option<String>> {
+        let mut origin = self.read(path, "remote").args(["get-url", "origin"]);
+        let origin = origin.run()?;
+        Ok((origin.code == Some(0)).then(|| slug::parse(&String::from_utf8_lossy(&origin.stdout))).flatten())
     }
 
     /// The oldest commit of `HEAD`. A history with many first commits gives the smallest one, so the answer is stable.

@@ -217,7 +217,7 @@ The three limits have the same text as the limits of memory. The text `none` tur
 |---|---|---|
 | `slow.frame_ms` | 50 | A frame of the window takes longer. The error comes at most once a minute for each page |
 | `slow.start_ms` | 1000 | The first image of a window comes later after the launch |
-| `slow.answer_ms` | 2000 | The engine answers a question of a window later |
+| `slow.answer_ms` | 2000 | The engine answers a question of a window later. The time of the forge does not count |
 | `slow.slower_percent` | 50 | An operation takes this share more time than in the version before, at the 95th percentile |
 
 Zero turns one of these checks off. A debug build is slow everywhere, so it checks none of them.

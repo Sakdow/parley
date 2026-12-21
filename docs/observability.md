@@ -52,7 +52,9 @@ An error becomes a fault. A fault has the code, the place in the source, the ope
 user. Two reports with the same code and the same file are one fault with a count. A panic is also a fault, and the app
 reads it at its next start.
 
-Each failure that the user sees is also an error, so the maintainer can sort it:
+Each failure that the user sees is also an error, so the maintainer can sort it. A failure that comes from the computer
+of the user is a warning: a folder that moved, no Claude Code, no network or a setting to fill. The app shows what to
+do, and the code is the same.
 
 | Failure | Code |
 |---|---|
@@ -69,7 +71,7 @@ settings (see [configuration.md](configuration.md)). A debug build is slow every
 |---|---|
 | A frame of the window takes too long, at most one error a minute for each page | `window.slow_frame.<page>` |
 | The first image of a window comes late after the launch | `window.slow_start` |
-| The engine answers a question of a window late | `engine.slow_answer.<query>` |
+| The engine answers a question of a window late. The time of the forge and of a network that does not answer does not count | `engine.slow_answer.<query>` |
 | An operation takes more time than in the version before | `trace.slower.<span>` |
 | A window process leaves with open windows and without a crash report | `window.lost` |
 

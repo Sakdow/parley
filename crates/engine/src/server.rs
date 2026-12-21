@@ -77,11 +77,12 @@ fn serve(engine: &Shared, stream: Stream) {
     }
 }
 
-/// A window waits for this answer, so a slow one is an error of the app. A debug build is slow everywhere.
-fn slow_answer(engine: &Shared, query: &'static str, took: Duration) {
+/// A window waits for this answer, so a slow one is an error of the app. A debug build is slow everywhere. The time of
+/// the network is not the app's: an answer of the forge, or a network that does not answer.
+fn slow_answer(engine: &Shared, query: &'static str, network: bool, took: Duration) {
     let limit = u64::from(engine.state().settings.slow.answer_ms);
     let took_ms = took.as_millis() as u64;
-    if !cfg!(debug_assertions) && limit > 0 && took_ms > limit {
+    if !cfg!(debug_assertions) && !network && limit > 0 && took_ms > limit {
         tracing::error!(code = "engine.slow_answer", part = query, took_ms, limit, "A query took too long");
     }
 }
@@ -120,9 +121,10 @@ fn take(engine: &Shared, client: ClientId, frame: ToEngine) {
         ToEngine::Query { id, query } => {
             let engine = engine.clone();
             engine.tasks.clone().spawn(async move {
-                let (name, start) = (queries::kind(&query), Instant::now());
+                let (name, by_forge, start) = (queries::kind(&query), queries::by_forge(&query), Instant::now());
                 let result = queries::answer(&engine, query).await;
-                slow_answer(&engine, name, start.elapsed());
+                let offline = matches!(&result, Err(refusal) if refusal.code == RefusalCode::Offline);
+                slow_answer(&engine, name, by_forge || offline, start.elapsed());
                 engine.hub.send(client, &FromEngine::Reply { id, result });
             });
         }

@@ -115,7 +115,7 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
     tokio::spawn(clock::run(engine.clone()));
     tokio::spawn(clock::stop_when_closed(engine.clone()));
     tokio::spawn(repos::run(engine.clone()));
-    tokio::spawn(repos::read_roots(engine.clone()));
+    tokio::spawn(repos::read_missing(engine.clone()));
     tokio::spawn(code::run(engine.clone()));
     tokio::spawn(forge::watch(engine.clone()));
     tokio::spawn(memory::follow(engine.clone()));

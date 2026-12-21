@@ -12,6 +12,14 @@ day ship in the first release after them. The newest day comes first.
 - **Workspace pictures.** "Image…" puts a picture of the user in the band or in the emblem: PNG, JPEG, GIF, WebP, BMP
   or SVG, up to 16 MB. Zoom and Move frame it to the point, and Shift moves it by ten. The app keeps its own copy.
 
+### Fixed
+
+- **App errors** no longer list a failure that comes from your computer: a repository folder that moved, no Claude
+  Code, no network or a setting to fill. The thread still shows what to do.
+- A question that waits for the forge no longer counts as a slow answer of the app.
+- At each start, a repository learns the first commit and the remote that it did not have when you added it. A moved
+  folder and its pull requests are then found again.
+
 ## 2026-12-20
 
 ### Added

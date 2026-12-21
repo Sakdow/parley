@@ -258,6 +258,11 @@ async fn dump(engine: &Engine) -> Result<String, Refusal> {
     .map_err(failed)
 }
 
+/// Only the forge has the answer, so it takes the time of the network.
+pub fn by_forge(query: &Query) -> bool {
+    matches!(query, Query::Talks { .. })
+}
+
 pub fn kind(query: &Query) -> &'static str {
     match query {
         Query::Snapshot => "snapshot",
