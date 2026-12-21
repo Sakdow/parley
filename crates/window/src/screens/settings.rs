@@ -46,6 +46,16 @@ pub fn all() -> Vec<Screen> {
         screen("settings-memory", || Page::Settings(Section::Memory), |stage| stage.wait(ANSWER)),
         screen("settings-about", || Page::Settings(Section::About), installed),
         screen("update", || Page::Thread("th_bug".into()), ready),
+        screen("update-undone", || Page::Thread("th_bug".into()), undone),
+        screen(
+            "settings-about-skipped",
+            || Page::Thread("th_bug".into()),
+            |stage| {
+                undone(stage);
+                stage.click("undone-view");
+                stage.wait(ANSWER);
+            },
+        ),
         screen(
             "update-later",
             || Page::Thread("th_bug".into()),
@@ -97,6 +107,12 @@ fn pictures() -> Demo {
 /// A release that its installer put in place, so it can look for its next version.
 fn installed(stage: &mut Stage) {
     stage.update(|cx| crate::update::entity(cx).update(cx, |update, cx| update.pretend_installed(cx)));
+    stage.wait(ANSWER);
+}
+
+/// A new version did not start, and the launcher opened this one again.
+fn undone(stage: &mut Stage) {
+    stage.update(|cx| crate::update::entity(cx).update(cx, |update, cx| update.pretend_undone("2026.12.21.3", cx)));
     stage.wait(ANSWER);
 }
 

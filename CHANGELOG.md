@@ -18,6 +18,9 @@ day ship in the first release after them. The newest day comes first.
 - **Claude can rewrite a point.** When a point holds but its text is wrong, Claude puts its new text in it. If you
   changed the text of the point, Claude asks first, and "Keep mine" keeps your text.
 - **Paste an image** in the message box with Ctrl+V. The image goes with the message as a file.
+- **An update that does not start is undone.** If a new version fails to start two times in a row, the app opens the
+  version before it again and says "Update undone". Its database comes back if the new version changed it for good.
+  The updates then skip that version until you click "Try again" in Settings, About.
 
 ### Changed
 

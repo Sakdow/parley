@@ -75,13 +75,17 @@ pub fn mark(step: Step) {
     }
 }
 
-/// The first call is in the first frame, so the next frame finds it on the screen.
+/// The first call is in the first frame, so the next frame finds it on the screen. This first image also tells a
+/// version on trial that its window works.
 pub fn drawn(window: &Window) {
     if START.get().is_none_or(|start| start.has(Step::Window)) {
         return;
     }
     mark(Step::Window);
-    window.on_next_frame(|_, _| mark(Step::Image));
+    window.on_next_frame(|_, cx| {
+        mark(Step::Image);
+        cx.background_executor().spawn(async { ::link::window_drew() }).detach();
+    });
 }
 
 /// The content of the first page is in the state, so the next frame draws it and the one after it finds it on the screen.

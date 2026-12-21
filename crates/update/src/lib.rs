@@ -1,9 +1,9 @@
 //! New versions of the app, from the releases of a GitHub repository. A release has an archive for each system, and a
 //! `.sha256` file for each archive. The engine puts a new version beside the others in the installation, and the next
-//! launch opens it.
+//! launch opens it on trial: if its engine does not start, the launcher opens the version before it again.
 
 use anyhow::{Context as _, Result, bail, ensure};
-use link::Install;
+use link::{Install, PROGRAMS};
 pub use reqwest::Client;
 use reqwest::{
     Response, StatusCode,
@@ -16,8 +16,6 @@ use tokio::io::AsyncWriteExt as _;
 
 /// The address of the GitHub API.
 pub const GITHUB: &str = "https://api.github.com";
-/// The programs that an archive must hold.
-const PROGRAMS: [&str; 2] = ["window", "engine"];
 
 /// What a look at the repository found.
 #[derive(Debug, PartialEq, Eq)]
@@ -26,6 +24,8 @@ pub enum Found {
     Latest,
     /// The next launch opens this version.
     Ready(String),
+    /// This version did not start on this computer, so the app keeps its own.
+    Refused(String),
 }
 
 /// Where the releases are.
@@ -78,10 +78,13 @@ pub async fn look(client: &Client, source: &Source<'_>, install: &Install, build
     if !newer(&version, build) {
         return Ok(Found::Latest);
     }
+    if install.refused().as_deref() == Some(version.as_str()) {
+        return Ok(Found::Refused(version));
+    }
     if !PROGRAMS.iter().all(|program| install.version(&version).join(program).is_file()) {
         fetch(client, source, &release, install, &version).await?;
     }
-    install.choose(&version).context("cannot choose the new version")?;
+    install.try_out(&version, build).context("cannot choose the new version")?;
     prune(install, &[&version, build]);
     Ok(Found::Ready(version))
 }

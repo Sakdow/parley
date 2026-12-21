@@ -2,7 +2,7 @@
 
 use crate::{
     client::{Ask as _, News},
-    go::{self, Overlay, Target},
+    go::{self, Overlay, Section, Target},
     reviews::arrived::{self, Arrived},
     setup,
     shell::NOTICE,
@@ -73,6 +73,31 @@ impl Toasts {
             Toast::new("toast-setup", Tone::Signal, "Setup not finished", detail)
                 .child(Button::new("setup-later", "Later").small().quiet().on_click(later))
                 .child(Button::new("setup-open", "View").small().on_click(go::go(Target::Setup))),
+        )
+    }
+
+    /// The new version that did not start, until the user closes the message.
+    fn undone(cx: &mut Context<Self>) -> Option<Toast> {
+        let update = update::entity(cx);
+        let version = update.read(cx).undone.clone()?;
+        let told = update.clone();
+        let close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| told.update(cx, |update, cx| update.told(cx));
+        let about = go::go(Target::Settings(Section::About));
+        let view = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+            about(event, window, cx);
+            // The action leaves from the button of this message, so the message goes after the page opens.
+            let update = update.clone();
+            cx.defer(move |cx| update.update(cx, |update, cx| update.told(cx)));
+        };
+        Some(
+            Toast::new(
+                "toast-undone",
+                Tone::Plain,
+                "Update undone",
+                format!("Version {version} did not start. Back on {}.", ::link::BUILD),
+            )
+            .child(Button::new("undone-close", "Close").small().quiet().on_click(close))
+            .child(Button::new("undone-view", "View").small().on_click(view)),
         )
     }
 
@@ -265,10 +290,11 @@ impl Render for Toasts {
             .cloned()
             .collect();
         decisions.sort_by_key(|decision| std::cmp::Reverse(decision.created_at));
+        let undone = Self::undone(cx).map(IntoElement::into_any_element);
         let setup = self.setup(cx).map(IntoElement::into_any_element);
         let update = Self::update(cx).map(IntoElement::into_any_element);
         let cards = decisions.iter().filter_map(|decision| self.card(decision, cx));
-        let toasts: Vec<_> = setup.into_iter().chain(update).chain(cards).take(MAX).collect();
+        let toasts: Vec<_> = undone.into_iter().chain(setup).chain(update).chain(cards).take(MAX).collect();
         let notices: Vec<_> = self
             .notices
             .iter()

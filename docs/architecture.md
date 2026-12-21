@@ -101,6 +101,7 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | The link asks for the state and the first thread when it connects | A first image without its content |
 | The replica keeps only the threads that a view shows | A window that grows with each thread of the day |
 | A session of the app runs no hook and no MCP server of the user | A read of the gauges that runs the hooks of the user every 5 minutes |
+| A new version is on trial until its engine serves | An update that does not start and leaves the user without the app |
 
 ## Crates
 
@@ -200,12 +201,29 @@ one folder for each version, and a link `current` to the version that the launch
 ~/.local/share/parley-dev/...               the same for Parley Dev
 ```
 
+A new version is on trial until its engine serves. The file `trial` names it and the version before it.
+
+1. The engine of the new version starts and serves. It deletes `trial`, and the next launches keep this version.
+2. The new version fails to start two times in a row: its engine stops with an error, or its window stops before its
+   first image. Then the window moves `current` back to the version before it, opens the window of that version and
+   quits. The file `trial-starts` counts the starts of the window until its first image.
+3. The file `refused` names the new version. The updates skip it until a newer release comes.
+4. The old engine finds a database that only the new version reads. It puts back the copy that the migration of the
+   new version kept, and moves the newer database aside as `state-newer.db`. The new version never served, so the
+   copy misses no work. A copy that another program made, such as Parley Dev, stays where it is.
+5. The window of the old version says "Update undone" until the user closes the message. Settings, About names the
+   new version, and "Try again" deletes `refused` and the folder of that version. Then the engine looks for it at
+   once and downloads it again.
+
+The trial does not cover a window that the system cannot load, for example when a library is missing.
+
 The engine of an installed app looks at the latest release every `update.check_hours`. It downloads the archive, checks
 its SHA-256, unpacks it beside the current version and moves the link. The next launch opens the new version. The
 engine and the installer keep the running version and the new one, and delete the others. Parley Dev never updates
 itself.
 
-Before a migration of the database, the store keeps a copy of it as `state-v<version>.db`.
+Before a migration of the database, the store keeps a copy of it as `state-v<version>.db`. The file
+`state-v<version>.db.maker` names the program that made the migration.
 
 ## Configuration
 

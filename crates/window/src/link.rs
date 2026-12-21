@@ -20,6 +20,7 @@ pub fn engine(folder: PathBuf, program: PathBuf, cx: &mut App) -> Link {
             Event::Lost => Incoming::Lost,
             Event::Handover { build } => Incoming::Handover(build),
             Event::Elsewhere { build } => Incoming::Elsewhere(build),
+            Event::WentBack { version } => Incoming::WentBack(version),
             Event::Frame(frame) => Incoming::Frame(frame),
         };
         let _ = sender.try_send(incoming);

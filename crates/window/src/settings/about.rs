@@ -33,6 +33,15 @@ fn updates(update: &Entity<Update>, cx: &App) -> AnyElement {
     if let Some(next) = &state.ready {
         return fact("Updates", format!("Version {next} opens next launch"), cx).into_any_element();
     }
+    if let Some(skipped) = &state.skipped {
+        let entity = update.clone();
+        let again =
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| entity.update(cx, |update, cx| update.try_again(cx));
+        let button = Button::new("update-again", "Try again").small().busy(state.is_asking()).on_click(again);
+        // Nothing waits for the user, so the line has no accent.
+        return fact_action("update-skipped", "Updates", format!("{skipped} did not start"), false, button, cx)
+            .into_any_element();
+    }
     let settings = &cx.replica().settings.update;
     let (id, said, wrong): (&'static str, SharedString, bool) = match &state.looked {
         Some(Looked::Latest) => ("update-latest", "Up to date".into(), false),

@@ -63,6 +63,8 @@ pub enum Incoming {
     Lost,
     Handover(String),
     Elsewhere(String),
+    /// This version did not start, and the launcher opens the version before it.
+    WentBack(String),
 }
 
 type Waiting<T> = async_channel::Sender<Result<T, Refusal>>;
@@ -232,6 +234,14 @@ impl Client {
                 Incoming::Elsewhere(build) => {
                     self.connection = Connection::Elsewhere(edition_of(&build));
                     cx.emit(News::Connection);
+                }
+                Incoming::WentBack(version) => {
+                    tracing::warn!(version, "this version did not start, so the window of the version before it opens");
+                    cx.defer(|cx| {
+                        if crate::update::open_new() {
+                            crate::shell::leave(cx);
+                        }
+                    });
                 }
                 Incoming::Frame(frame) => self.frame(*frame, &mut touched, cx),
             }

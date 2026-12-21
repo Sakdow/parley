@@ -1,7 +1,8 @@
 //! The engine looks for a new version of the app in the releases of its repository, and puts it beside the current
-//! one. Only an installed app of the releases does it. The next launch opens the new version.
+//! one. Only an installed app of the releases does it. The next launch opens the new version, on trial until its engine
+//! serves.
 
-use crate::Shared;
+use crate::{Shared, blocking};
 use protocol::{Refusal, RefusalCode};
 use std::{process::Stdio, time::Duration};
 use update::{Found, GITHUB, Source};
@@ -51,6 +52,22 @@ pub async fn look_now(engine: &Shared) -> Result<(), Refusal> {
     })
 }
 
+/// The engine serves, so a version on trial stays.
+pub async fn started() {
+    let Some(install) = installed() else { return };
+    blocking(move || {
+        if let Err(error) = install.end_trial(link::BUILD) {
+            tracing::warn!(%error, "the next launch can go back to the version before this one");
+        }
+    })
+    .await;
+}
+
+/// The update that did not start, when the launcher opened this version again.
+pub fn went_back() -> Option<String> {
+    installed()?.went_back()
+}
+
 /// Only an installed app of the releases updates itself.
 fn installed() -> Option<link::Install> {
     link::Install::here().filter(|_| !link::dev_build())
@@ -65,6 +82,9 @@ async fn look(engine: &Shared, client: &update::Client, install: &link::Install)
     match &found {
         Found::Latest => tracing::debug!("the app has the last version"),
         Found::Ready(version) => tracing::info!(version, "a new version is ready, and the next launch opens it"),
+        Found::Refused(version) => {
+            tracing::info!(version, "the last version did not start here, so the app keeps its own")
+        }
     }
     Ok(found)
 }
