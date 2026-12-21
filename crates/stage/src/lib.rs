@@ -77,6 +77,11 @@ impl Stage {
         result
     }
 
+    /// The window that the clicks, the keys and the images are for. It can be closed since.
+    pub fn window(&self) -> Option<AnyWindowHandle> {
+        self.window
+    }
+
     /// The windows that are open, the oldest one first. The app can open one by itself.
     pub fn windows(&mut self) -> Vec<AnyWindowHandle> {
         self.cx.update(|cx| cx.windows())

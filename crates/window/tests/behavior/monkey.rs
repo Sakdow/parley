@@ -63,8 +63,11 @@ fn no_screen_stops_under_random_clicks_and_keys() {
             let mut stage = screen.open(Look::default()).unwrap();
             stage.wait(crate::common::ANSWER);
             for _ in 0..STEPS {
-                if stage.windows().is_empty() {
-                    break;
+                let windows = stage.windows();
+                let Some(&newest) = windows.last() else { break };
+                // A click can close the window of the steps while another one stays, as a user sees it.
+                if stage.window().is_none_or(|window| !windows.contains(&window)) {
+                    stage.turn_to(newest);
                 }
                 steps.push(stage.in_window(|window, cx| act(&mut random, window, cx)));
                 stage.wait(crate::common::ANSWER);
