@@ -2,7 +2,7 @@
 
 use crate::{Engine, Shared, failed, forge, not_found};
 use claude::Image;
-use prompts::{Original, Values, template};
+use prompts::{Original, Values};
 use protocol::*;
 use std::{collections::HashSet, fmt::Write as _};
 
@@ -27,7 +27,7 @@ pub async fn compose(engine: &Shared, thread: &Thread, turn: &Turn, recap: bool)
     let mut message = Message { text, images: Vec::new() };
     let text = match &turn.origin {
         Origin::You => you(engine, turn, &mut message.images).await?,
-        Origin::Objective { objective } => objective_text(engine, objective)?,
+        Origin::Review { pull } => review_text(engine, pull).await?,
         Origin::Fix { message } => fix_text(engine, message)?,
         Origin::Fresh { .. } => engine.write(&prompts::FRESH, scope.as_deref(), &fresh(&turn.text))?,
         Origin::Fault { fault } => engine.write(&prompts::STUDY, None, &study(&engine.fault(fault)?))?,
@@ -208,31 +208,34 @@ fn fence(text: &str) -> String {
 }
 
 /// The text of the user for this review only, or the configured one.
-pub fn review(
-    engine: &Engine,
-    pull: &Pull,
-    objectives: &[Objective],
-    repos: &[RepoId],
-    once: Option<&str>,
-) -> Result<String, Refusal> {
-    let values = {
+/// The message that starts a pass on a pull request. A part that the app cannot read stays out: a missing token or a
+/// map that fails does not stop the review.
+async fn review_text(engine: &Shared, id: &PullId) -> Result<String, Refusal> {
+    let pull = engine.pull(id)?;
+    let without =
+        |part: &'static str| move |refusal: &Refusal| tracing::info!(%refusal, part, "a pass starts without a part");
+    let files = forge::diff(engine, id).await.inspect_err(without("diff")).ok();
+    let map = forge::map(engine, id).await.inspect_err(without("map")).ok();
+    let discussion = forge::discussion(engine, &pull).await.inspect_err(without("discussion")).ok();
+    let copy = forge::copy(engine, id).await.inspect_err(without("copy")).ok();
+    let (mut points, repos, settings) = {
         let state = engine.state();
-        let repos: Vec<Repo> = repos.iter().filter_map(|id| state.repos.get(id)).cloned().collect();
-        review::objectives::values(pull, objectives, &repos, &state.settings.review)
+        let points: Vec<ReviewMessage> = state.messages.values().filter(|m| m.pull == *id).cloned().collect();
+        let repos: Vec<Repo> = pull.review.repos.iter().filter_map(|repo| state.repos.get(repo)).cloned().collect();
+        (points, repos, state.settings.review.clone())
     };
-    match once {
-        Some(text) => template::render(text, &values)
-            .map_err(|problem| Refusal::new(RefusalCode::Invalid, format!("The text has an error at {problem}"))),
-        None => engine.write(&prompts::REVIEW, Some(&pull.slug), &values),
-    }
-}
-
-fn objective_text(engine: &Engine, id: &ObjectiveId) -> Result<String, Refusal> {
-    let objective = engine.state().objectives.get(id).cloned();
-    let objective = objective.ok_or_else(|| not_found("this objective does not exist"))?;
-    let pull = engine.pull(&objective.pull)?;
-    let (repos, once) = (objective.repos.clone(), objective.prompt.clone());
-    review(engine, &pull, &[objective], &repos, once.as_deref())
+    points.sort_by(|a, b| (&a.anchor.path, a.anchor.line, a.at).cmp(&(&b.anchor.path, b.anchor.line, b.at)));
+    let known = review::pass::Known {
+        pull: &pull,
+        files: files.as_deref().map(Vec::as_slice),
+        map: map.as_ref(),
+        discussion: discussion.as_ref(),
+        points: &points,
+        repos: &repos,
+        copy: copy.as_deref(),
+        settings: &settings,
+    };
+    engine.write(&prompts::REVIEW, Some(&pull.slug), &review::pass::values(&known))
 }
 
 fn fix_text(engine: &Engine, id: &MessageId) -> Result<String, Refusal> {
@@ -325,7 +328,7 @@ mod tests {
 
     #[test]
     fn a_study_has_the_place_and_what_ran() {
-        let text = template::render(prompts::STUDY.text, &study(&fault())).unwrap();
+        let text = prompts::template::render(prompts::STUDY.text, &study(&fault())).unwrap();
         let parts = ["`store.commit`", "line 70", "Seen: 4 times", "  brain.decide\n  store.commit"];
         for part in parts.into_iter().chain(["classify_error", "propose_fix"]) {
             assert!(text.contains(part), "{part}\n{text}");
@@ -338,7 +341,7 @@ mod tests {
     fn a_study_of_the_memory_looks_for_what_the_process_keeps() {
         let mut memory = fault();
         memory.last.code = "memory.rise.window".into();
-        let text = template::render(prompts::STUDY.text, &study(&memory)).unwrap();
+        let text = prompts::template::render(prompts::STUDY.text, &study(&memory)).unwrap();
         assert!(text.starts_with("Study the memory of this app"), "{text}");
         assert!(text.contains("never releases") && !text.contains("what calls it"), "{text}");
     }
@@ -347,7 +350,7 @@ mod tests {
     fn a_study_of_a_slow_moment_looks_for_the_work_on_its_path() {
         let mut slow = fault();
         slow.last.code = "window.slow_frame.thread".into();
-        let text = template::render(prompts::STUDY.text, &study(&slow)).unwrap();
+        let text = prompts::template::render(prompts::STUDY.text, &study(&slow)).unwrap();
         assert!(text.contains("measures the time") && !text.contains("what calls it"), "{text}");
         assert!(!text.contains("never releases"), "{text}");
     }

@@ -82,7 +82,6 @@ pub fn all() -> Vec<Screen> {
         with("limits", || Page::Thread("th_bug".into()), open(Overlay::Limits)),
         with("palette", || Page::Thread("th_bug".into()), open(Overlay::Palette(PaletteMode::All))),
         with("tray", || Page::Thread("th_bug".into()), open(Overlay::Tray)),
-        with("launch", || Page::Review("pr_7".into()), open(Overlay::Launch("pr_7".into()))),
         with("deliver", || Page::Thread("th_bug".into()), open(Overlay::Deliver)),
         with("rule", || Page::Thread("th_bug".into()), open(Overlay::Rule("dec_rule".into()))),
         with("file", || Page::Thread("th_bug".into()), go(file("search/db.ts"))),

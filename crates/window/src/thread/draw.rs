@@ -59,7 +59,7 @@ impl ThreadView {
         }
         let c = *cx.colors();
         let caption = match &turn.origin {
-            Origin::Objective { .. } => Some((Icon::Goal, String::from("Review started"))),
+            Origin::Review { .. } => Some((Icon::Goal, String::from("Review started"))),
             Origin::Fix { .. } => Some((Icon::Edit, "Review message fix".into())),
             Origin::Fresh { .. } => Some((Icon::Refresh, "Fresh start with a summary".into())),
             Origin::Fault { .. } => Some((Icon::Bug, "App error to investigate".into())),

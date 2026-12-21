@@ -63,8 +63,6 @@ pub struct Twist {
     pub no_diff: Option<Refusal>,
     /// A pasted link gives no pull request.
     pub link_fails: Option<Refusal>,
-    /// The list of the objectives never comes.
-    pub no_templates: Option<Refusal>,
     /// Claude reads the source of the app and finds no cause.
     pub no_cure: bool,
     /// Changes the plan that the engine gives.
@@ -89,7 +87,6 @@ pub struct Twist {
     pub moved: Option<(RepoId, Vec<PathBuf>)>,
     /// The texts of the app never come.
     pub no_prompts: Option<Refusal>,
-    pub no_preview: Option<Refusal>,
     /// The forge does not give what people wrote on a pull request.
     pub no_talks: Option<Refusal>,
     /// The forge refuses each answer with this reason.
@@ -553,7 +550,6 @@ fn empty_page(thread: Thread) -> ThreadPage {
         decisions: Vec::new(),
         checkpoints: Vec::new(),
         deliveries: Vec::new(),
-        objectives: Vec::new(),
         messages: Vec::new(),
         live: String::new(),
         more: false,

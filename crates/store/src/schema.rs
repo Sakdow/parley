@@ -90,6 +90,30 @@ const MIGRATIONS: &[Migration] = &[
     ALTER TABLE step ADD COLUMN build TEXT;
 "#,
     },
+    Migration {
+        older_programs_read: true,
+        sql: r#"
+    -- A review is one pass of Claude, without objectives. A turn of an objective becomes a pass on its pull request.
+    UPDATE turn SET data = CAST(json_set(CAST(data AS TEXT), '$.origin', json(coalesce(
+        (SELECT json_object('review', json_object('pull', json_extract(CAST(o.data AS TEXT), '$.pull')))
+         FROM object o
+         WHERE o.kind = 'objective'
+           AND o.id = json_extract(CAST(turn.data AS TEXT), '$.origin.objective.objective')),
+        '"you"'))) AS BLOB)
+    WHERE json_extract(CAST(data AS TEXT), '$.origin.objective') IS NOT NULL;
+    -- A message out of its objective waited for the user. It leaves the drafts, and the user can take it back.
+    UPDATE object SET data = CAST(json_set(CAST(data AS TEXT), '$.state', 'discarded') AS BLOB)
+    WHERE kind = 'message'
+      AND json_extract(CAST(data AS TEXT), '$.aside') = 1
+      AND json_extract(CAST(data AS TEXT), '$.state') IN ('draft', 'lost');
+    DELETE FROM words WHERE rowid IN (
+        SELECT w.rowid FROM wording w JOIN object o ON o.id = w.object WHERE o.kind IN ('objective', 'template')
+    );
+    DELETE FROM wording WHERE object IN (SELECT id FROM object WHERE kind IN ('objective', 'template'));
+    DELETE FROM object WHERE kind IN ('objective', 'template');
+    DELETE FROM journal;
+"#,
+    },
 ];
 
 pub fn prepare(conn: &mut Connection) -> Result<()> {
@@ -184,6 +208,51 @@ mod tests {
         prepare(&mut conn).unwrap();
         let oldest: u32 = conn.query_row("SELECT oldest FROM reader", [], |row| row.get(0)).unwrap();
         assert_eq!(oldest, 1, "each step after the first one keeps the older programs");
+    }
+
+    #[test]
+    fn a_turn_of_an_objective_becomes_a_pass_on_its_pull_request() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for migration in &MIGRATIONS[..4] {
+            conn.execute_batch(migration.sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 4).unwrap();
+        let turn = |id: &str, idx: &str, origin: &str| {
+            let data = format!(r#"{{"id":"{id}","text":"x","origin":{origin}}}"#);
+            let sql = "INSERT INTO turn (id, thread, idx, open, data) VALUES (?1, 'th', ?2, 0, ?3)";
+            conn.execute(sql, [id, idx, &data]).unwrap();
+        };
+        turn("t1", "0", r#"{"objective":{"objective":"ob_1"}}"#);
+        turn("t2", "1", r#"{"objective":{"objective":"ob_gone"}}"#);
+        turn("t3", "2", r#""you""#);
+        let object = |kind: &str, id: &str, data: &str| {
+            conn.execute("INSERT INTO object (kind, id, parent, data) VALUES (?1, ?2, '', ?3)", [kind, id, data])
+                .unwrap();
+        };
+        object("objective", "ob_1", r#"{"id":"ob_1","pull":"pr_7"}"#);
+        object("template", "own-1", r#"{"key":"own-1"}"#);
+        object("message", "m1", r#"{"id":"m1","aside":true,"state":"draft"}"#);
+        object("message", "m2", r#"{"id":"m2","aside":false,"state":"draft"}"#);
+        object("message", "m3", r#"{"id":"m3","aside":true,"state":{"sent":{"at":1,"remote":4}}}"#);
+
+        prepare(&mut conn).unwrap();
+        let origin = |id: &str| -> String {
+            let sql = "SELECT json_extract(CAST(data AS TEXT), '$.origin') FROM turn WHERE id = ?1";
+            conn.query_row(sql, [id], |row| row.get(0)).unwrap()
+        };
+        assert_eq!(origin("t1"), r#"{"review":{"pull":"pr_7"}}"#);
+        assert_eq!(origin("t2"), "you", "an objective that is gone leaves a message of the user");
+        assert_eq!(origin("t3"), "you");
+        let kinds: u32 = conn
+            .query_row("SELECT count(*) FROM object WHERE kind IN ('objective', 'template')", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kinds, 0);
+        let state = |id: &str| -> String {
+            let sql = "SELECT json_extract(CAST(data AS TEXT), '$.state') FROM object WHERE id = ?1";
+            conn.query_row(sql, [id], |row| row.get(0)).unwrap()
+        };
+        assert_eq!((state("m1").as_str(), state("m2").as_str()), ("discarded", "draft"));
+        assert!(state("m3").contains("sent"), "a message that left stays as it is");
     }
 
     #[test]

@@ -176,17 +176,6 @@ mod tests {
                 Change::Pull(Box::new(fixtures::pull("p"))),
                 Change::ThreadGone("z".into()),
                 Change::TurnGone("z".into(), "t".into()),
-                Change::Template(
-                    "k".into(),
-                    ObjectiveTemplate {
-                        key: "k".into(),
-                        title: "T".into(),
-                        detail: String::new(),
-                        builtin: false,
-                        changed: false,
-                        uses: 0,
-                    },
-                ),
             ],
         });
         round_trip(FromEngine::Reply { id: "r".into(), result: Ok(Reply::Snapshot(Box::default())) });

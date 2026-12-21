@@ -150,7 +150,7 @@ impl PullPanel {
         })
     }
 
-    /// The objectives and the messages come in the replica. A pull request without a conversation has no
+    /// The messages come in the replica. A pull request without a conversation has no
     /// other way to get them after a restart.
     fn ask_review(&self, cx: &mut Context<Self>) {
         cx.ask(Query::Review { pull: self.pull.clone() }).detach();
@@ -435,7 +435,7 @@ impl PullPanel {
 
 /// The message leaves with “Send all”.
 fn is_ready(message: &ReviewMessage) -> bool {
-    !message.aside && message.state.is_editable() && message.state != MessageState::Lost
+    message.state.is_editable() && message.state != MessageState::Lost
 }
 
 fn key_of(message: &ReviewMessage) -> SharedString {

@@ -103,7 +103,6 @@ ids! {
     StepId "st",
     DecisionId "de",
     PullId "pr",
-    ObjectiveId "ob",
     MessageId "rm",
     CheckpointId "cp",
     DeliveryId "dl",

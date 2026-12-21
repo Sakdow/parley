@@ -17,9 +17,7 @@ pub struct State {
     pub decisions: BTreeMap<DecisionId, Decision>,
     pub checkpoints: BTreeMap<CheckpointId, Checkpoint>,
     pub pulls: BTreeMap<PullId, Pull>,
-    pub objectives: BTreeMap<ObjectiveId, Objective>,
     pub messages: BTreeMap<MessageId, ReviewMessage>,
-    pub templates: BTreeMap<String, ObjectiveTemplate>,
     pub deliveries: BTreeMap<DeliveryId, Delivery>,
     pub faults: BTreeMap<FaultId, Fault>,
 }
@@ -55,14 +53,10 @@ impl State {
             Change::CheckpointGone(id) => drop(self.checkpoints.remove(&id)),
             Change::Pull(p) => drop(self.pulls.insert(p.id.clone(), *p)),
             Change::PullGone(id) => {
-                self.objectives.retain(|_, o| o.pull != id);
                 self.messages.retain(|_, m| m.pull != id);
                 self.pulls.remove(&id);
             }
-            Change::Objective(o) => drop(self.objectives.insert(o.id.clone(), o)),
             Change::Message(m) => drop(self.messages.insert(m.id.clone(), m)),
-            Change::Template(key, t) => drop(self.templates.insert(key, t)),
-            Change::TemplateGone(key) => drop(self.templates.remove(&key)),
             Change::Delivery(d) => drop(self.deliveries.insert(d.id.clone(), d)),
             Change::Fault(f) => drop(self.faults.insert(f.id.clone(), f)),
             Change::FaultGone(id) => drop(self.faults.remove(&id)),

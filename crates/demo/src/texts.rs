@@ -75,44 +75,6 @@ impl Demo {
         (vec![FromEngine::Live(Live::PromptsChanged)], Ok(()))
     }
 
-    /// What Claude receives for this review.
-    pub(crate) fn review_prompt(&self, launch: &ReviewLaunch) -> Result<String, Refusal> {
-        let missing = || Refusal::new(RefusalCode::NotFound, "this pull request does not exist");
-        let pull = self.state.pulls.get(&launch.pull).ok_or_else(missing)?;
-        let settings = &self.state.settings.review;
-        let objectives = launch.objectives.iter().enumerate();
-        let objectives: Vec<String> = objectives
-            .map(|(index, draft)| format!("- `ob_{}`: {}\n  {}", index + 1, draft.title, draft.detail))
-            .collect();
-        let repos = launch.repos.iter().filter_map(|id| self.state.repos.get(id));
-        let repos: Vec<String> = repos.map(|repo| format!("  - {} in `{}`", repo.name, repo.path.display())).collect();
-        let body = if pull.body.trim().is_empty() { "(no description)" } else { pull.body.trim() };
-        let (head, base) = (&pull.head, &pull.base);
-        let about = format!(
-            "<pull_request>\nTitle: {}\nAuthor: {}\nBranches: {} into {}\nSize: +{} -{} in {} files\n\n{body}\n\
-             </pull_request>",
-            pull.title, pull.author, head.branch, base.branch, pull.added, pull.removed, pull.files
-        );
-        let values = template::Values::default()
-            .with("pull", format!("{}#{}", pull.slug, pull.number))
-            .with("pull_request", about)
-            .with("base", &base.sha)
-            .with("head", &head.sha)
-            .with("repos", repos.join("\n"))
-            .with("objectives", objectives.join("\n"))
-            .with("language", if settings.language == "fr" { "French" } else { "English" })
-            .flag("short", settings.short);
-        if let Some(text) = &launch.prompt {
-            return render(text, &values);
-        }
-        let own = |repo: Option<String>| self.texts.get(&("review".to_string(), repo)).map(String::as_str);
-        let general = render(own(None).unwrap_or(prompts::REVIEW.text), &values)?;
-        match own(Some(pull.slug.clone())) {
-            Some(text) => render(text, &values.with("general", general)),
-            None => Ok(general),
-        }
-    }
-
     /// The message that asks Claude to correct the checks of a pull request that failed.
     pub(crate) fn checks_text(&self, pull: &PullId) -> Result<String, Refusal> {
         let missing = || Refusal::new(RefusalCode::NotFound, "this pull request does not exist");

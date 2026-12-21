@@ -15,7 +15,7 @@ use crate::{
 };
 use gpui_kit::component::input::{InputEvent, InputState};
 use protocol::{
-    Command, Live, MessageState, ObjectiveTemplate, Pull, PullId, Query, Refusal, ReviewSettings,
+    Command, Live, MessageState, Pull, PullId, Query, Refusal,
     replica::{PullGroup, Touch},
 };
 use std::{collections::BTreeMap, time::Duration};
@@ -24,11 +24,6 @@ use ui::prelude::*;
 const GROUPS: [PullGroup; 4] = [PullGroup::ToRead, PullGroup::NotReviewed, PullGroup::Mine, PullGroup::Sent];
 /// A shorter wait shows nothing, so an empty page does not blink.
 const PATIENCE: Duration = Duration::from_millis(300);
-
-/// The engine gives all the objectives. The window offers only those that the user did not hide.
-pub fn is_hidden(objective: &ObjectiveTemplate, settings: &ReviewSettings) -> bool {
-    settings.hidden.contains(&objective.key)
-}
 
 #[derive(Debug, Clone, PartialEq)]
 enum Line {
@@ -197,9 +192,8 @@ impl ReviewsPage {
 
     /// The messages of a review that leave with “Send all”.
     fn ready(pull: &PullId, cx: &App) -> usize {
-        let is_ready = |m: &&protocol::ReviewMessage| {
-            !m.aside && matches!(m.state, MessageState::Draft | MessageState::Failed { .. })
-        };
+        let is_ready =
+            |m: &&protocol::ReviewMessage| matches!(m.state, MessageState::Draft | MessageState::Failed { .. });
         cx.replica().messages_of(pull).into_iter().filter(is_ready).count()
     }
 

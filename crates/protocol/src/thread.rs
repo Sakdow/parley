@@ -305,8 +305,9 @@ pub struct RevertedBlock {
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
     You,
-    Objective {
-        objective: ObjectiveId,
+    /// One pass of Claude on a pull request to review.
+    Review {
+        pull: PullId,
     },
     /// A review message the user wants to correct in this thread.
     Fix {

@@ -217,7 +217,20 @@ pub fn fill(demo: &mut Demo) {
             ReviewStage::Ready => {
                 review.thread = Some("th_review".into());
                 review.general = "The word search is useful. One blocker: the node still reads the removed key.".into();
+                review.verdict = Verdict::RequestChanges;
                 review.read = vec!["pages/split.py".into()];
+                review.intent = "The search node still gets the whole page".into();
+                review.repos = vec!["repo_nodes".into()];
+                review.conclusion = Some(Conclusion {
+                    verdict: Verdict::RequestChanges,
+                    reason: "1 blocking point, reproduced".into(),
+                    holds: vec![
+                        "The split keeps the titles of the page".into(),
+                        "The word search uses the new index".into(),
+                    ],
+                    not_run: vec!["The load test: no large table in the copy".into()],
+                    at: ago(11 * MINUTE),
+                });
             }
             ReviewStage::Sent => review.sent_at = Some(ago(DAY)),
             _ => {}
@@ -255,77 +268,48 @@ pub fn fill(demo: &mut Demo) {
             review,
         })));
     }
-    objectives(demo);
     messages(demo);
-    for template in templates() {
-        demo.put(Change::Template(template.key.clone(), template));
-    }
-}
-
-fn objectives(demo: &mut Demo) {
-    let answers = [
-        (
-            "obj_readers",
-            "Nothing breaks for table readers",
-            "Find readers in your other repos",
-            Truth::No,
-            "The search node still reads a key that the PR removes.",
-        ),
-        (
-            "obj_doc",
-            "The architecture follows the doc",
-            "Compare module links with the repo doc",
-            Truth::Unproven,
-            "A new link is not in the doc.",
-        ),
-    ];
-    for (index, (id, title, detail, verdict, text)) in answers.into_iter().enumerate() {
-        demo.put(Change::Objective(Objective {
-            id: id.into(),
-            pull: "pr_7".into(),
-            title: title.into(),
-            detail: detail.into(),
-            repos: vec!["repo_nodes".into()],
-            turn: Some(format!("th_review_t{index}").into()),
-            prompt: None,
-            answer: Some(ObjectiveAnswer { verdict, text: text.into() }),
-            at: ago((16 - 3 * index as i64) * MINUTE),
-        }));
-    }
 }
 
 fn messages(demo: &mut Demo) {
     let anchor =
         |path: &str, side: DiffSide, line: u32, text: &str| Anchor { path: path.into(), side, line, text: text.into() };
-    let proof = |repo: Option<&str>, path: &str, line: u32, text: &str| {
-        Some(Proof { repo: repo.map(String::from), path: path.into(), line, text: text.into() })
+    let proof = |repo: Option<&str>, path: &str, line: u32, text: &str, proven: Proven, ran: &str| {
+        Some(Proof {
+            repo: repo.map(String::from),
+            path: path.into(),
+            line,
+            text: text.into(),
+            proven,
+            ran: ran.into(),
+        })
     };
-    let readers = Some(ObjectiveId::from("obj_readers"));
-    let doc = Some(ObjectiveId::from("obj_doc"));
     let drafts = [
         (
             "rm_text",
-            readers.clone(),
             anchor("pages/store.py", DiffSide::Old, 94, "            \"full_text\": page.text,"),
             MessageKind::Blocking,
             "The node still reads this key",
             "The PR removes this key, and the search node still reads it. It then takes a single part instead of the page. Ship the node fix before this PR.",
-            proof(Some("nodes"), "search/operations.ts", 48, "const text = row.metadata.full_text ?? row.text;"),
-            false,
+            proof(
+                Some("nodes"),
+                "search/operations.ts",
+                48,
+                "const text = row.metadata.full_text ?? row.text;",
+                Proven::Reproduced,
+                "npm test -- search: 1 failure, the node returns 1 part of 6",
+            ),
         ),
         (
             "rm_commit",
-            doc.clone(),
             anchor("pages/store.py", DiffSide::New, 100, "        cur.execute(\"SET LOCAL synchronous_commit = off\")"),
             MessageKind::Issue,
             "A power cut loses the last pages",
             "Postgres confirms the write before it is on the disk. A power cut loses the last pages with no error.",
-            None,
-            false,
+            proof(None, "pages/store.py", 100, "cur.execute(\"SET LOCAL synchronous_commit = off\")", Proven::Read, ""),
         ),
         (
             "rm_index",
-            doc,
             anchor(
                 "pages/store.py",
                 DiffSide::New,
@@ -335,12 +319,17 @@ fn messages(demo: &mut Demo) {
             MessageKind::Suggestion,
             "The index is created for each page",
             "This line runs for each page. It belongs where the table is created.",
-            None,
-            false,
+            proof(
+                None,
+                "pages/store.py",
+                102,
+                "CREATE INDEX IF NOT EXISTS",
+                Proven::Checked,
+                "pytest -k store: 6 CREATE INDEX for 6 pages",
+            ),
         ),
         (
             "rm_cut",
-            readers.clone(),
             anchor(
                 "pages/query.py",
                 DiffSide::New,
@@ -350,55 +339,31 @@ fn messages(demo: &mut Demo) {
             MessageKind::Question,
             "The excerpt stops at 280 characters",
             "The node shows this text in full. Is the cut here on purpose?",
-            proof(Some("nodes"), "search/search.ts", 31, "return { json: { content: hit.text } };"),
-            false,
+            proof(Some("nodes"), "search/search.ts", 31, "return { json: { content: hit.text } };", Proven::Read, ""),
         ),
         (
             "rm_test",
-            readers,
             anchor("tests/test_split.py", DiffSide::New, 11, "def test_an_empty_page_has_no_part():"),
             MessageKind::Nitpick,
             "No test for a page without a title",
             "A page without a title is the most frequent case. No test covers it.",
-            None,
-            true,
+            proof(None, "tests/test_split.py", 11, "def test_an_empty_page_has_no_part():", Proven::Unconfirmed, ""),
         ),
     ];
-    for (id, objective, anchor, kind, title, text, proof, aside) in drafts {
+    for (id, anchor, kind, title, text, proof) in drafts {
         demo.put(Change::Message(ReviewMessage {
             id: id.into(),
             pull: "pr_7".into(),
-            objective,
             anchor,
             kind,
             title: title.into(),
             text: text.into(),
             original: Some(text.into()),
             proof,
-            aside,
             state: MessageState::Draft,
             at: ago(12 * MINUTE),
         }));
     }
-}
-
-pub fn templates() -> Vec<ObjectiveTemplate> {
-    [
-        ("own-readers", "Nothing breaks for table readers", "Find readers in your other repos", 4),
-        ("truth", "The description is accurate", "Check each claim in the code", 3),
-        ("doc", "The architecture follows the doc", "Compare module links with the repo doc", 2),
-        ("tests", "The tests cover the addition", "Remove the addition and see which tests fail", 0),
-        ("general", "General review", "Look for bugs, flaws and edge cases", 0),
-    ]
-    .map(|(key, title, detail, uses)| ObjectiveTemplate {
-        key: key.into(),
-        title: title.into(),
-        detail: detail.into(),
-        builtin: !key.starts_with("own-"),
-        changed: false,
-        uses,
-    })
-    .into()
 }
 
 pub fn map() -> ArchMap {

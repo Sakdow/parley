@@ -12,6 +12,16 @@ day ship in the first release after them. The newest day comes first.
 - **Workspace pictures.** "Image…" puts a picture of the user in the band or in the emblem: PNG, JPEG, GIF, WebP, BMP
   or SVG, up to 16 MB. Zoom and Move frame it to the point, and Shift moves it by ten. The app keeps its own copy.
 
+### Changed
+
+- **Reviews in passes.** "Start review" asks what must hold after the pull request and where to look first. Claude
+  then runs one pass in a throwaway copy, says how it knows each point, and proposes a verdict with its reason.
+
+### Removed
+
+- **Review objectives**, with the settings `review.objective` and `review.hidden` and the text of one review in the
+  launch dialog. A draft that waited outside its objective is discarded.
+
 ### Fixed
 
 - **App errors** no longer list a failure that comes from your computer: a repository folder that moved, no Claude

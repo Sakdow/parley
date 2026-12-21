@@ -87,17 +87,6 @@ pub fn bad_link(refusal: &Refusal) -> String {
     }
 }
 
-/// A title inside a sentence. A name in capitals stays as it is.
-pub fn inside(title: &str) -> String {
-    let mut letters = title.chars();
-    match (letters.next(), letters.next()) {
-        (Some(first), second) if !second.is_some_and(char::is_uppercase) => {
-            first.to_lowercase().chain(title.chars().skip(1)).collect()
-        }
-        _ => title.into(),
-    }
-}
-
 pub fn repo_name(slug: &str) -> &str {
     slug.rsplit('/').next().unwrap_or(slug)
 }
@@ -143,11 +132,5 @@ mod tests {
         assert_eq!(link(" https://git.atelier.test/atelier/pages/pulls/7/files?w=1#line "), expected);
         assert_eq!(link("https://git.atelier.test/atelier/pages/issues/7"), None);
         assert_eq!(link("pages 7"), None);
-    }
-
-    #[test]
-    fn a_title_goes_inside_a_sentence() {
-        let said = ["Nothing breaks", "Architecture follows the docs", "README up to date", ""].map(inside);
-        assert_eq!(said, ["nothing breaks", "architecture follows the docs", "README up to date", ""]);
     }
 }

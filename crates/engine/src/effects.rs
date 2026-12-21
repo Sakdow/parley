@@ -82,6 +82,7 @@ async fn execute(engine: &Shared, effect: Effect, again: bool) -> Result<(), Ref
             Ok(())
         }
         Effect::FetchPull { pull } => forge::fetch(engine, &pull).await,
+        Effect::DropCopy { pull } => forge::drop_copy(engine, &pull).await,
         Effect::Hold { pull, at } => {
             let wait = u64::try_from(at.0 - Timestamp::now().0).unwrap_or(0);
             tokio::time::sleep(Duration::from_millis(wait)).await;
@@ -201,6 +202,7 @@ fn kind(effect: &Effect) -> &'static str {
         Effect::PollPulls => "poll_pulls",
         Effect::FindPull { .. } => "find_pull",
         Effect::FetchPull { .. } => "fetch_pull",
+        Effect::DropCopy { .. } => "drop_copy",
         Effect::Hold { .. } => "hold",
         Effect::SendReview { .. } => "send_review",
         Effect::TakeBack { .. } => "take_back",

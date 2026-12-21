@@ -52,9 +52,7 @@ impl Reader {
         changes.extend(self.all("decision", Change::Decision)?);
         changes.extend(self.all("checkpoint", Change::Checkpoint)?);
         changes.extend(self.all("pull", Change::Pull)?);
-        changes.extend(self.all("objective", Change::Objective)?);
         changes.extend(self.all("message", Change::Message)?);
-        changes.extend(self.all("template", |t: ObjectiveTemplate| Change::Template(t.key.clone(), t))?);
         changes.extend(self.all("delivery", Change::Delivery)?);
         changes.extend(self.all("fault", Change::Fault)?);
         Ok(changes)
@@ -105,10 +103,8 @@ impl Reader {
         {
             pulls.push(pull.as_str().to_string());
         }
-        let mut objectives = Vec::new();
         let mut messages = Vec::new();
         for pull in &pulls {
-            objectives.extend(self.children("objective", pull)?);
             messages.extend(self.children("message", pull)?);
         }
         Ok(ThreadPage {
@@ -117,7 +113,6 @@ impl Reader {
             decisions: self.children("decision", &id)?,
             checkpoints: self.children("checkpoint", &id)?,
             deliveries: self.children("delivery", &id)?,
-            objectives,
             messages,
             live: String::new(),
             more,

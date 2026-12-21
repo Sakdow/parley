@@ -1,28 +1,22 @@
 //! The forge, and how Claude writes a review.
 
 use super::{
-    OpenMenu, SettingsPage,
+    SettingsPage,
     fields::Slot,
     row::{Line, choice, nearest, switch},
 };
 use crate::client::Ask as _;
 use protocol::{Command, ReviewSettings};
-use ui::{Place, prelude::*};
+use ui::prelude::*;
 
 const POLLS: [(u32, &str); 2] = [(60, "Every minute"), (300, "Every 5 minutes")];
 const HOLDS: [(u32, &str); 4] = [(0, "None"), (5, "5s"), (10, "10s"), (30, "30s")];
-const LAST: &str = "Last used on this repo";
 
 impl SettingsPage {
     pub(super) fn reviews(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let settings = self.settings(cx);
         let ReviewSettings { language, conventional, short, hold_secs, apart, .. } = settings.review.clone();
         let english = language == "en";
-        let chosen = settings.review.objective.as_deref();
-        let objective = self.objectives.iter().find(|known| Some(known.key.as_str()) == chosen);
-        let menu = (self.menu == Some(OpenMenu::Objective))
-            .then(|| floating(Place::BelowRight, self.objective_menu(chosen, cx), Self::close_menu(cx)));
-        let open = cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(OpenMenu::Objective, cx));
         [
             Line::new("Check for new PRs", "Polls the forge, even with the window closed.").control(choice(
                 "poll",
@@ -30,16 +24,6 @@ impl SettingsPage {
                 nearest(&[60, 300], settings.forge.poll_secs),
                 self.set(|s, secs| s.forge.poll_secs = secs, cx),
             )),
-            Line::new("Default objective for a new PR", "Changeable before you start.").control(
-                div()
-                    .relative()
-                    .child(
-                        Button::new("objective", objective.map_or(LAST.to_string(), |known| known.title.clone()))
-                            .after(Icon::ChevronDown)
-                            .on_click(open),
-                    )
-                    .children(menu),
-            ),
             self.token_line(settings.forge.has_token, cx),
             Line::new("Forge URL", "Where the app reads PRs and posts your comments.")
                 .wrong(self.wrong(Slot::Forge))
@@ -83,23 +67,6 @@ impl SettingsPage {
         ]
         .map(IntoElement::into_any_element)
         .into()
-    }
-
-    fn objective_menu(&self, chosen: Option<&str>, cx: &Context<Self>) -> Menu {
-        let pick = self.set(|s, key: Option<String>| s.review.objective = key, cx);
-        let last = pick.clone();
-        let first = Menu::new("objectives")
-            .width(330.)
-            .item(LAST, move |_, window, cx| last(None, window, cx))
-            .detail("Else, the general review")
-            .checked(chosen.is_none());
-        let hidden = &self.settings(cx).review.hidden;
-        self.objectives.iter().filter(|known| !hidden.contains(&known.key)).fold(first, |menu, known| {
-            let (pick, key) = (pick.clone(), known.key.clone());
-            menu.item(known.title.clone(), move |_, window, cx| pick(Some(key.clone()), window, cx))
-                .detail(known.detail.clone())
-                .checked(chosen == Some(known.key.as_str()))
-        })
     }
 
     fn token_line(&self, has: bool, cx: &mut Context<Self>) -> Line {

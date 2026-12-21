@@ -509,7 +509,7 @@ impl Draft<'_> {
         self.settle_folder(&mut thread);
         self.run(Effect::Checkpoint { thread: id.clone(), turn: next.id.clone() });
         self.run(Effect::Prompt { thread: id, turn: next.id.clone() });
-        self.objective_started(&next.origin)?;
+        self.review_started(&next.origin)?;
         self.put(Change::Turn(Turn { state: TurnState::Running, sent: true, started_at: self.now, ..next }));
         self.put(Change::Thread(at_work(thread)));
         Ok(())

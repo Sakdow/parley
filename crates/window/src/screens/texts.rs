@@ -68,7 +68,7 @@ pub fn all() -> Vec<Screen> {
             stage.update(|cx| cx.command(saved));
             stage.wait(PAUSE);
         }),
-        screen("texts-tool", |stage| show(stage, "tool.add_review_message")),
+        screen("texts-tool", |stage| show(stage, "tool.add_point")),
         Screen { scene: failed, ..screen("texts-failed", |stage| stage.wait(LOAD)) },
     ]
 }

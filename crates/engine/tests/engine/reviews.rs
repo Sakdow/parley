@@ -20,22 +20,36 @@ const MOVED: (&str, &str) = (
 );
 const LINE: &str = "export const half = (a: number) => a / 0;";
 
-fn message(line: u32, text: &str, aside: bool) -> serde_json::Value {
+/// The first words of the message that starts a pass.
+const PASS: &str = "Review the pull request";
+
+fn point(line: u32, text: &str) -> serde_json::Value {
     json!({ "path": "src/total.ts", "line": line, "line_text": LINE, "kind": "blocking", "title": "Division",
-            "text": text, "aside": aside,
-            "proof": { "path": "src/total.ts", "line": line, "text": LINE } })
+            "text": text,
+            "proof": { "path": "src/total.ts", "line": line, "text": LINE, "proven": "checked",
+                       "ran": "half(2) gives Infinity" } })
 }
 
-/// Claude answers the objective, then writes two messages and one that has no relation to the objective.
+fn finish() -> serde_json::Value {
+    json!({ "verdict": "request_changes", "general": "`half` divides by zero.", "reason": "1 blocking point, checked",
+            "holds": ["`total` adds the two values"], "not_run": [] })
+}
+
+/// Claude writes two points, then ends the pass with its verdict.
 fn review() -> Scenario {
     Scenario::new().turn(
-        Plays::new()
-            .mcp("app", "answer_objective", json!({ "verdict": "no", "text": "`half` divides by zero." }))
-            .mcp("app", "add_review_message", message(2, "This divides by zero.", false))
-            .mcp("app", "add_review_message", message(2, "Add a test of this function.", false))
-            .mcp("app", "add_review_message", message(2, "The name is not clear.", true))
-            .say("One answer and three messages."),
+        Plays::on(PASS)
+            .mcp("app", "add_point", point(2, "This divides by zero."))
+            .mcp("app", "add_point", point(2, "Add a test of this function."))
+            .mcp("app", "finish_review", finish())
+            .say("Two points."),
     )
+}
+
+/// The copies where Claude ran code during a pass.
+fn copies(app: &App) -> usize {
+    let Ok(repos) = std::fs::read_dir(app.state().join("copies")) else { return 0 };
+    repos.flatten().filter_map(|repo| std::fs::read_dir(repo.path()).ok()).map(Iterator::count).sum()
 }
 
 struct Desk {
@@ -46,8 +60,14 @@ struct Desk {
     pull: PullId,
 }
 
-fn objective(title: &str) -> ObjectiveDraft {
-    ObjectiveDraft { title: title.into(), detail: "Read each new function.".into() }
+fn launch(pull: &PullId, workspace: &WorkspaceId) -> ReviewLaunch {
+    ReviewLaunch {
+        pull: pull.clone(),
+        workspace: workspace.clone(),
+        intent: "Each function gives a number".into(),
+        focus: String::new(),
+        repos: Vec::new(),
+    }
 }
 
 impl Desk {
@@ -84,15 +104,8 @@ impl Desk {
         &self.window.replica.pulls[&self.pull]
     }
 
-    fn launch(&mut self, titles: &[&str]) -> ThreadId {
-        let launch = ReviewLaunch {
-            pull: self.pull.clone(),
-            workspace: self.workspace.clone(),
-            objectives: titles.iter().copied().map(objective).collect(),
-            repos: Vec::new(),
-            prompt: None,
-        };
-        self.window.command(Command::LaunchReview(launch)).unwrap();
+    fn launch(&mut self) -> ThreadId {
+        self.window.command(Command::LaunchReview(launch(&self.pull, &self.workspace))).unwrap();
         let id = self.pull.clone();
         self.window.until("the end of the review", |window| {
             (window.replica.pulls[&id].review.stage == ReviewStage::Ready).then_some(())
@@ -155,9 +168,9 @@ fn a_pull_request_finds_its_clone_on_the_disk_and_the_workspace_does_not_change(
     let repo = desk.window.until("the clone", |window| window.replica.pulls[&pull].repo.clone());
     assert!(desk.window.replica.workspaces[&desk.workspace].repos.is_empty());
 
-    let thread = desk.launch(&["The new functions are correct"]);
+    let thread = desk.launch();
     assert!(desk.window.replica.threads[&thread].repos().any(|known| known == &repo), "Claude reads the clone");
-    assert!(desk.window.replica.objectives.values().all(|objective| objective.answer.is_some()));
+    assert!(desk.pull().review.conclusion.is_some());
 
     let cwd = desk.window.replica.threads[&thread].cwd.clone().unwrap();
     let worktrees = std::fs::canonicalize(desk.app.state()).unwrap().join("worktrees");
@@ -173,14 +186,7 @@ fn a_review_without_a_clone_says_so_and_waits_for_a_new_launch() {
     std::fs::remove_dir_all(desk.app.path("repos")).unwrap();
     let refusal = desk.window.ask(Query::PullMap { pull: desk.pull.clone() }).unwrap_err();
     assert_eq!(refusal.code, RefusalCode::NoClone);
-    let launch = ReviewLaunch {
-        pull: desk.pull.clone(),
-        workspace: desk.workspace.clone(),
-        objectives: vec![objective("The new functions are correct"), objective("The tests cover them")],
-        repos: Vec::new(),
-        prompt: None,
-    };
-    desk.window.command(Command::LaunchReview(launch)).unwrap();
+    desk.window.command(Command::LaunchReview(launch(&desk.pull, &desk.workspace))).unwrap();
     let pull = desk.pull.clone();
     desk.window.until("the end of the review", |window| {
         (window.replica.pulls[&pull].review.stage == ReviewStage::New).then_some(())
@@ -189,13 +195,24 @@ fn a_review_without_a_clone_says_so_and_waits_for_a_new_launch() {
 }
 
 #[test]
-fn a_review_answers_its_objective_and_sends_one_message_then_the_others() {
+fn a_pass_proposes_a_verdict_and_the_user_sends_one_message_then_the_others() {
     let mut desk = Desk::new(review(), 1);
-    let thread = desk.launch(&["The new functions are correct"]);
+    let thread = desk.launch();
     assert_eq!(desk.window.replica.threads[&thread].kind, ThreadKind::Review { pull: desk.pull.clone() });
-    let answer = desk.window.replica.objectives.values().next().unwrap().answer.clone().unwrap();
-    assert_eq!((answer.verdict, answer.text.as_str()), (Truth::No, "`half` divides by zero."));
+    let review = &desk.pull().review;
+    let conclusion = review.conclusion.clone().expect("the end of the pass");
+    assert_eq!((conclusion.verdict, review.verdict), (Verdict::RequestChanges, Verdict::RequestChanges));
+    assert_eq!((review.general.as_str(), conclusion.holds.len()), ("`half` divides by zero.", 1));
+    let proof = desk.message("This divides by zero.").proof.unwrap();
+    assert_eq!((proof.proven, proof.ran.as_str()), (Proven::Checked, "half(2) gives Infinity"));
     assert_eq!(desk.remote.reviews(7), [], "nothing leaves without a click");
+
+    let asked = desk.app.claude.received().iter().map(ToString::to_string).find(|text| text.contains(PASS));
+    let asked = asked.expect("the message of the pass");
+    for part in ["Each function gives a number", "src/total.ts", "/copies/"] {
+        assert!(asked.contains(part), "{part}\n{asked}");
+    }
+    crate::app::until("the copy goes at the end of the pass", || (copies(&desk.app) == 0).then_some(()));
 
     let first = desk.message("This divides by zero.");
     let text = Some("`half` divides by zero for each value.".to_string());
@@ -219,7 +236,6 @@ fn a_review_answers_its_objective_and_sends_one_message_then_the_others() {
         (sent[1].0.as_str(), sent[1].1.as_str(), sent[1].2.len()),
         ("REQUEST_CHANGES", "One function is wrong.", 1)
     );
-    assert_eq!(desk.message("The name is not clear.").state, MessageState::Draft, "the user did not add this one");
     let stage = |w: &Window| w.replica.pulls.values().next().map(|pull| pull.review.stage);
     desk.window.until("the end", |window| (stage(window) == Some(ReviewStage::Sent)).then_some(()));
 }
@@ -227,7 +243,7 @@ fn a_review_answers_its_objective_and_sends_one_message_then_the_others() {
 #[test]
 fn a_cancel_keeps_the_messages() {
     let mut desk = Desk::new(review(), 30);
-    desk.launch(&["The new functions are correct"]);
+    desk.launch();
     desk.send(&[], true).unwrap();
     let message = desk.message("This divides by zero.");
     assert!(matches!(message.state, MessageState::Held { .. }), "{message:?}");
@@ -241,7 +257,7 @@ fn a_cancel_keeps_the_messages() {
 #[test]
 fn a_crash_after_the_send_does_not_send_twice() {
     let mut desk = Desk::new(review(), 0);
-    desk.launch(&["The new functions are correct"]);
+    desk.launch();
     desk.remote.gitea.fail(Fault::new("POST", "/reviews", Effect::Lost));
     desk.send(&[], true).unwrap();
     crate::app::until("the review on the forge", || (!desk.remote.reviews(7).is_empty()).then_some(()));
@@ -258,15 +274,11 @@ fn a_crash_after_the_send_does_not_send_twice() {
 fn a_joined_review_gives_its_messages_to_the_thread_that_corrects() {
     let mut desk = Desk::new(
         Scenario::new()
-            .turn(Plays::on("The new functions are correct").mcp(
-                "app",
-                "add_review_message",
-                message(2, "This divides by zero.", false),
-            ))
+            .turn(Plays::on(PASS).mcp("app", "add_point", point(2, "This divides by zero.")))
             .turn(Plays::on("This divides by zero.").edit_file("src/total.ts", "a + b", "b + a").say("Corrected.")),
         1,
     );
-    desk.launch(&["The new functions are correct"]);
+    desk.launch();
     let repo = Subject::Repo { repo: desk.window.repo("app") };
     let thread = desk.window.thread(&desk.workspace, vec![repo]);
     desk.window.command(Command::JoinReview { pull: desk.pull.clone(), thread: thread.clone() }).unwrap();
@@ -288,7 +300,7 @@ fn a_joined_review_gives_its_messages_to_the_thread_that_corrects() {
 #[test]
 fn the_messages_follow_the_new_commits() {
     let mut desk = Desk::new(review(), 1);
-    desk.launch(&["The new functions are correct"]);
+    desk.launch();
     assert_eq!(desk.message("This divides by zero.").anchor.line, 2);
     desk.remote.push(&desk.app, 7, &[MOVED]);
     desk.remote.poll(&mut desk.window);

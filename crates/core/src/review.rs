@@ -25,55 +25,31 @@ impl Draft<'_> {
         Ok(thread)
     }
 
+    /// One pass of Claude on the pull request. The conclusion of the last pass goes: it speaks of older code.
     pub fn launch_review(&mut self, launch: ReviewLaunch) -> Result<(), Refusal> {
-        if launch.objectives.is_empty() {
-            return Err(Refusal::new(RefusalCode::Invalid, "choose an objective"));
-        }
         let mut pull = self.pull(&launch.pull)?;
         let thread = self.review_thread(&mut pull, &launch.workspace)?;
+        if self.open_turns(&thread.id).iter().any(|turn| matches!(turn.origin, Origin::Review { .. })) {
+            return Err(wrong_state("the review runs already"));
+        }
+        pull.review.intent = launch.intent.trim().into();
+        pull.review.focus = launch.focus.trim().into();
+        pull.review.repos = launch.repos;
+        pull.review.conclusion = None;
         pull.review.stage = ReviewStage::Running;
         self.put(Change::Pull(Box::new(pull.clone())));
         self.run(Effect::FetchPull { pull: pull.id.clone() });
-        for (position, draft) in launch.objectives.into_iter().enumerate() {
-            let turn: TurnId = self.id();
-            let again = self.unanswered(&pull.id, &draft.title);
-            let objective = Objective {
-                id: again.unwrap_or_else(|| self.id()),
-                pull: pull.id.clone(),
-                title: draft.title.clone(),
-                detail: draft.detail.clone(),
-                repos: launch.repos.clone(),
-                turn: Some(turn.clone()),
-                prompt: launch.prompt.clone().filter(|text| !text.trim().is_empty()),
-                answer: None,
-                at: self.now + Duration::from_millis(position as u64),
-            };
-            let origin = Origin::Objective { objective: objective.id.clone() };
-            self.put(Change::Objective(objective));
-            let thread = self.thread(&thread.id)?;
-            self.start_turn(thread, turn, origin, draft.title, Vec::new(), SendWhen::AfterTurn)?;
-        }
+        let origin = Origin::Review { pull: pull.id.clone() };
+        let turn = self.id();
+        self.start_turn(thread, turn, origin, pull.title.clone(), Vec::new(), SendWhen::AfterTurn)?;
         self.close_notices(&pull.id);
         Ok(())
     }
 
-    /// An objective of the pull request with this title that has no answer and no open turn. A new launch gives it a
-    /// new turn, so the list does not show it twice.
-    fn unanswered(&self, pull: &PullId, title: &str) -> Option<ObjectiveId> {
-        let closed = |turn: &Option<TurnId>| {
-            turn.as_ref().and_then(|turn| self.state.turns.get(turn)).is_none_or(|turn| !turn.state.is_open())
-        };
-        let same = |o: &&Objective| &o.pull == pull && o.title == title && o.answer.is_none() && closed(&o.turn);
-        self.state.objectives.values().find(same).map(|objective| objective.id.clone())
-    }
-
-    /// An objective that starts makes its review run, even if a stop left the review without its stage.
-    pub fn objective_started(&mut self, origin: &Origin) -> Result<(), Refusal> {
-        let Origin::Objective { objective } = origin else { return Ok(()) };
-        let Some(pull) = self.state.objectives.get(objective).map(|objective| objective.pull.clone()) else {
-            return Ok(());
-        };
-        let mut pull = self.pull(&pull)?;
+    /// A pass that starts makes its review run, even if a stop left the review without its stage.
+    pub fn review_started(&mut self, origin: &Origin) -> Result<(), Refusal> {
+        let Origin::Review { pull } = origin else { return Ok(()) };
+        let mut pull = self.pull(pull)?;
         if pull.review.stage != ReviewStage::Running {
             pull.review.stage = ReviewStage::Running;
             self.put(Change::Pull(Box::new(pull)));
@@ -81,20 +57,15 @@ impl Draft<'_> {
         Ok(())
     }
 
-    /// A turn of a review ended. If it was the last one, the messages wait for the user. After a turn that did not
-    /// finish, the next objectives would meet the same failure, so they stop and the user launches the review again.
+    /// A turn of a review ended. If it was the last one, the messages wait for the user.
     pub fn review_turn_ended(&mut self, thread: &ThreadId, finished: bool) -> Result<(), Refusal> {
         let running = |p: &&Pull| p.review.thread.as_ref() == Some(thread) && p.review.stage == ReviewStage::Running;
         let Some(mut pull) = self.state.pulls.values().find(running).cloned() else { return Ok(()) };
-        if !finished {
-            for turn in self.open_turns(thread).into_iter().filter(|turn| turn.state == TurnState::Queued) {
-                self.put(Change::Turn(Turn { state: TurnState::Stopped, ended_at: Some(self.now), ..turn }));
-            }
-        }
         if !self.open_turns(thread).is_empty() {
             return Ok(());
         }
-        let count = self.drafts_of(&pull.id).iter().filter(|m| !m.aside).count() as u32;
+        self.run(Effect::DropCopy { pull: pull.id.clone() });
+        let count = self.drafts_of(&pull.id).len() as u32;
         if !finished && count == 0 {
             pull.review.stage = ReviewStage::New;
             self.put(Change::Pull(Box::new(pull)));
@@ -196,14 +167,12 @@ impl Draft<'_> {
         self.put(Change::Message(ReviewMessage {
             id: self.id(),
             pull,
-            objective: None,
             anchor,
             kind,
             title: crate::thread::title_from(&text),
             text,
             original: None,
             proof: None,
-            aside: false,
             state: MessageState::Draft,
             at: self.now,
         }));
@@ -270,11 +239,7 @@ impl Draft<'_> {
         }
         let at = self.now + Duration::from_secs(self.state.settings.review.hold_secs.into());
         let ids = if whole {
-            self.drafts_of(&pull.id)
-                .into_iter()
-                .filter(|m| !m.aside && m.state != MessageState::Lost)
-                .map(|m| m.id)
-                .collect()
+            self.drafts_of(&pull.id).into_iter().filter(|m| m.state != MessageState::Lost).map(|m| m.id).collect()
         } else {
             ids
         };
@@ -350,7 +315,7 @@ impl Draft<'_> {
         if whole {
             pull.review.general.clear();
         }
-        if self.drafts_of(&pull.id).iter().all(|m| m.aside || m.state == MessageState::Lost) {
+        if self.drafts_of(&pull.id).iter().all(|m| m.state == MessageState::Lost) {
             pull.review.stage = ReviewStage::Sent;
             self.close_notices(&pull.id);
         }

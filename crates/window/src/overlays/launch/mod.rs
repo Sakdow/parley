@@ -1,62 +1,24 @@
-//! Starts a review: what Claude must prove, on which code, and how it writes.
+//! Starts a review: what must hold after the pull request, where Claude looks first, and which repos it reads.
 
 mod draw;
-mod objectives;
-mod options;
 mod say;
-mod text;
 
 use crate::{
     client::{Ask as _, News},
     go::Close,
     panel::pull::other_repos,
-    words,
 };
-use gpui_kit::component::input::{InputEvent, InputState};
-use objectives::{Editing, Part};
-use protocol::{
-    Command, ObjectiveTemplate, PromptInfo, PullId, Query, Reply, RepoId, ReviewLaunch, ReviewSettings, WorkspaceId,
-    replica::Touch,
-};
-use std::{
-    collections::{BTreeSet, HashSet},
-    time::Duration,
-};
-use text::{Done, Once, SentText};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use protocol::{Command, PullId, RepoId, ReviewLaunch, ReviewSettings, WorkspaceId, replica::Touch};
+use std::collections::HashSet;
 use ui::prelude::*;
-
-/// A shorter wait shows nothing, so the dialog does not blink.
-const PATIENCE: Duration = Duration::from_millis(300);
-
-#[derive(Debug, Clone, PartialEq)]
-enum Load {
-    Started,
-    Slow,
-    Failed(String),
-    Ready,
-}
 
 pub struct Launch {
     pull: PullId,
     workspace: WorkspaceId,
-    title: Entity<InputState>,
-    detail: Entity<InputState>,
-    load: Load,
-    options: Vec<ObjectiveTemplate>,
-    checked: BTreeSet<String>,
-    /// One focus for the whole list. The arrows move the cursor in it.
-    list: FocusHandle,
-    cursor: usize,
-    scroll: ScrollHandle,
-    /// The objective that the user wants to remove, before the second click.
-    removing: Option<String>,
-    editing: Option<Editing>,
-    shows_hidden: bool,
+    intent: Entity<TextareaState>,
+    focus: Entity<InputState>,
     left_out: HashSet<RepoId>,
-    /// The text for Claude takes the place of the choices while the user reads it.
-    text: Option<(Entity<SentText>, Subscription)>,
-    once: Option<Once>,
-    text_error: Option<SharedString>,
     busy: bool,
     _subscriptions: [Subscription; 3],
 }
@@ -64,62 +26,37 @@ pub struct Launch {
 impl EventEmitter<DismissEvent> for Launch {}
 
 impl Launch {
+    /// The words and the repos of the last pass come back, so a second pass starts with one key.
     pub fn new(pull: PullId, workspace: WorkspaceId, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        let review = cx.replica().pulls.get(&pull).map(|pull| pull.review.clone()).unwrap_or_default();
         cx.new(|cx: &mut Context<Self>| {
-            let title = cx.new(|cx| InputState::new(window, cx).placeholder("A true or false statement"));
-            let detail = cx.new(|cx| InputState::new(window, cx).placeholder("Where to look, what matters (optional)"));
-            let typed = |_: &mut Self, _: Entity<InputState>, event: &InputEvent, cx: &mut Context<Self>| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            };
+            let intent = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(2, 6)
+                    .placeholder("What must hold after this PR, in your words")
+                    .default_value(review.intent.clone())
+            });
+            let focus = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Files or one question to look at first")
+                    .default_value(review.focus.clone())
+            });
             let subscriptions = [
-                cx.subscribe(&title, typed),
-                cx.subscribe(&detail, typed),
+                cx.subscribe(&intent, |_, _, _: &InputEvent, cx| cx.notify()),
+                cx.subscribe(&focus, |_, _, _: &InputEvent, cx| cx.notify()),
                 cx.subscribe(&cx.client(), |_, _, news, cx| {
                     if matches!(news, News::Loaded | News::Touch(Touch::Shell | Touch::Pull(_))) {
                         cx.notify();
                     }
                 }),
             ];
-            let this = Self {
-                pull,
-                workspace,
-                title,
-                detail,
-                load: Load::Started,
-                options: Vec::new(),
-                checked: BTreeSet::new(),
-                list: cx.focus_handle(),
-                cursor: 0,
-                scroll: ScrollHandle::new(),
-                removing: None,
-                editing: None,
-                shows_hidden: false,
-                left_out: HashSet::new(),
-                text: None,
-                once: None,
-                text_error: None,
-                busy: false,
-                _subscriptions: subscriptions,
+            let others = other_repos(&pull, &workspace, cx);
+            let left_out = match review.repos.is_empty() {
+                true => HashSet::new(),
+                false => others.into_iter().map(|(repo, _)| repo).filter(|repo| !review.repos.contains(repo)).collect(),
             };
-            this.ask_options(cx);
-            this.lose_patience(cx);
-            this
+            Self { pull, workspace, intent, focus, left_out, busy: false, _subscriptions: subscriptions }
         })
-    }
-
-    fn lose_patience(&self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PATIENCE).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.load == Load::Started {
-                    this.load = Load::Slow;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     fn others(&self, cx: &App) -> Vec<(RepoId, String)> {
@@ -141,10 +78,17 @@ impl Launch {
 
     /// The dialog stays open if the engine refuses, so the user loses no word.
     fn launch(&mut self, cx: &mut Context<Self>) {
-        let launch = self.asked(cx);
-        if launch.objectives.is_empty() || self.busy {
+        if self.busy {
             return;
         }
+        let repos = self.others(cx).into_iter().map(|(repo, _)| repo).filter(|repo| !self.left_out.contains(repo));
+        let launch = ReviewLaunch {
+            pull: self.pull.clone(),
+            workspace: self.workspace.clone(),
+            intent: self.intent.read(cx).value().trim().to_string(),
+            focus: self.focus.read(cx).value().trim().to_string(),
+            repos: repos.collect(),
+        };
         self.busy = true;
         let answer = cx.command_result(Command::LaunchReview(launch));
         cx.spawn(async move |this, cx| {
@@ -161,114 +105,26 @@ impl Launch {
         cx.notify();
     }
 
-    /// What the dialog asks to start. The preview of the text uses it too.
-    fn asked(&self, cx: &App) -> ReviewLaunch {
-        let repos = self.others(cx).into_iter().map(|(repo, _)| repo).filter(|repo| !self.left_out.contains(repo));
-        ReviewLaunch {
-            pull: self.pull.clone(),
-            workspace: self.workspace.clone(),
-            objectives: self.objectives(cx),
-            repos: repos.collect(),
-            prompt: self.once.as_ref().map(|once| once.sent.clone()),
-        }
-    }
-
-    fn open_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.text_error = None;
-        let prompts = cx.ask(Query::Prompts);
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = prompts.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                match answer {
-                    Ok(Reply::Prompts(prompts)) => {
-                        let review = prompts.into_iter().find(|prompt| prompt.key == prompts::REVIEW.key);
-                        review.into_iter().for_each(|review| this.show_text(review, window, cx));
-                    }
-                    Ok(_) => {}
-                    Err(refusal) => {
-                        let (_, detail) = words::refusal(&refusal);
-                        this.text_error = Some(words::join(["Text did not open".into(), detail]).into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn show_text(&mut self, prompt: PromptInfo, window: &mut Window, cx: &mut Context<Self>) {
-        let text = SentText::new(prompt, self.asked(cx), self.once.clone(), window, cx);
-        let events = cx.subscribe_in(&text, window, |this: &mut Self, _, done: &Done, window, cx| {
-            if let Done::Chosen(once) = done {
-                this.once.clone_from(once);
-            }
-            this.text = None;
-            this.title.focus_handle(cx).focus(window, cx);
-            cx.notify();
-        });
-        self.removing = None;
-        self.editing = None;
-        text.focus_handle(cx).focus(window, cx);
-        self.text = Some((text, events));
-    }
-
+    /// Enter in the intent writes a new line. Ctrl Enter starts from anywhere.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.text.is_some() {
-            return;
-        }
         let modifiers = event.keystroke.modifiers;
-        let key = event.keystroke.key.as_str();
-        if let Some(part) = self.editing.as_ref().and_then(|editing| editing.focused(window, cx)) {
-            if key == "enter" && (part == Part::Title || modifiers.secondary(cx)) {
-                self.save_edit(window, cx);
-                cx.stop_propagation();
-            }
+        if event.keystroke.key != "enter" {
             return;
         }
-        let writes = [&self.title, &self.detail].into_iter().any(|input| input.focus_handle(cx).is_focused(window));
-        let lists = self.list.is_focused(window);
-        let cursor = self.place(cx);
-        match key {
-            "enter" if modifiers.secondary(cx) => self.launch(cx),
-            _ if modifiers.modified() => return,
-            "enter" if writes || (lists && self.removing.is_none()) => self.launch(cx),
-            "down" if writes && !self.listed(false, cx).is_empty() => self.list.focus(window, cx),
-            _ if !lists => return,
-            "up" if cursor == 0 => self.title.focus_handle(cx).focus(window, cx),
-            "up" => self.cursor = cursor - 1,
-            "down" => self.cursor = cursor + 1,
-            "space" => self.toggle(cursor, cx),
-            "f2" => self.edit(cursor, window, cx),
-            "delete" | "backspace" => self.remove(cursor, cx),
-            "enter" => {
-                if let Some(key) = self.removing.take() {
-                    self.forget(key, window, cx);
-                }
-            }
-            _ => return,
+        let in_focus = self.focus.focus_handle(cx).is_focused(window);
+        if modifiers.secondary(cx) || (in_focus && !modifiers.modified()) {
+            self.launch(cx);
+            cx.stop_propagation();
         }
-        if lists {
-            self.scroll.scroll_to_item(self.place(cx));
-        }
-        cx.stop_propagation();
-        cx.notify();
     }
 
-    /// Escape answers the question, then leaves the form, then closes the dialog.
-    fn close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
-        if self.removing.take().is_some() {
-            cx.notify();
-        } else if self.editing.is_some() {
-            self.stop_editing(window, cx);
-        } else {
-            cx.propagate();
-        }
+    fn close(&mut self, _: &Close, _: &mut Window, cx: &mut Context<Self>) {
+        cx.propagate();
     }
 }
 
 impl Focusable for Launch {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.title.focus_handle(cx)
+        self.intent.focus_handle(cx)
     }
 }

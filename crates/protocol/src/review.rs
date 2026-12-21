@@ -161,6 +161,32 @@ pub struct Review {
     pub send: SendState,
     /// Removed names the user does not want to see on the map.
     pub ignored_names: Vec<String>,
+    /// What must hold after the pull request, in the words of the user. Empty when the user gives nothing.
+    #[serde(default)]
+    pub intent: String,
+    /// Files or one question that Claude looks at first. Empty when the user gives nothing.
+    #[serde(default)]
+    pub focus: String,
+    /// Other repositories that Claude reads. The next pass on the pull request starts with them.
+    #[serde(default)]
+    pub repos: Vec<RepoId>,
+    /// What Claude gave at the end of the last pass. `None` before a pass ends.
+    #[serde(default)]
+    pub conclusion: Option<Conclusion>,
+}
+
+/// The end of a pass of Claude. The user reads it before the send.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conclusion {
+    /// The verdict that Claude proposes. [`Review::verdict`] is the one that the user sends.
+    pub verdict: Verdict,
+    /// Why, in a few words, for example « 1 blocking point, reproduced ».
+    pub reason: String,
+    /// What Claude checked and found right.
+    pub holds: Vec<String>,
+    /// What Claude did not run, and why.
+    pub not_run: Vec<String>,
+    pub at: Timestamp,
 }
 
 /// The last send of a review. A send with no message still has the general message or the verdict.
@@ -200,55 +226,10 @@ pub enum Verdict {
     RequestChanges,
 }
 
-/// A sentence that is true or false. Claude answers it first.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Objective {
-    pub id: ObjectiveId,
-    pub pull: PullId,
-    pub title: String,
-    pub detail: String,
-    /// Other repositories that Claude can read.
-    pub repos: Vec<RepoId>,
-    pub turn: Option<TurnId>,
-    /// The text that the user wrote for this review only, in place of the configured one.
-    #[serde(default)]
-    pub prompt: Option<String>,
-    pub answer: Option<ObjectiveAnswer>,
-    pub at: Timestamp,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ObjectiveAnswer {
-    pub verdict: Truth,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Truth {
-    Yes,
-    No,
-    Unproven,
-}
-
-/// An objective the user can start again on another pull request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ObjectiveTemplate {
-    pub key: String,
-    pub title: String,
-    pub detail: String,
-    pub builtin: bool,
-    /// The user changed the words of an objective of the app.
-    #[serde(default)]
-    pub changed: bool,
-    pub uses: u32,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReviewMessage {
     pub id: MessageId,
     pub pull: PullId,
-    pub objective: Option<ObjectiveId>,
     pub anchor: Anchor,
     pub kind: MessageKind,
     pub title: String,
@@ -256,8 +237,6 @@ pub struct ReviewMessage {
     /// What Claude wrote first. `None` for a message of the user.
     pub original: Option<String>,
     pub proof: Option<Proof>,
-    /// Not related to the objective. It leaves only if the user adds it.
-    pub aside: bool,
     pub state: MessageState,
     pub at: Timestamp,
 }
@@ -295,6 +274,26 @@ pub struct Proof {
     pub path: String,
     pub line: u32,
     pub text: String,
+    #[serde(default)]
+    pub proven: Proven,
+    /// What Claude ran and what it saw. Empty for a point that comes from reading.
+    #[serde(default)]
+    pub ran: String,
+}
+
+/// How sure a point is, from the strongest proof to the weakest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Proven {
+    /// Claude made the failure happen.
+    Reproduced,
+    /// Claude ran something that confirms the point.
+    Checked,
+    /// Claude read the code and ran nothing.
+    #[default]
+    Read,
+    /// Claude could not confirm the point. Such a point never blocks the merge.
+    Unconfirmed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

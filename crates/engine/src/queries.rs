@@ -1,8 +1,7 @@
 //! The answers to the windows. A query changes nothing.
 
 use crate::{
-    Engine, Shared, blocking, checkpoints, code, config, delivery, failed, files, forge, not_found, prompt, repos,
-    sessions,
+    Engine, Shared, blocking, checkpoints, code, config, delivery, failed, files, forge, not_found, repos, sessions,
 };
 use protocol::*;
 use search::Cancel;
@@ -48,9 +47,7 @@ pub async fn answer(engine: &Shared, query: Query) -> Result<Reply, Refusal> {
         Query::PullDiff { pull } => Reply::Diff(Vec::clone(&*forge::diff(engine, &pull).await?)),
         Query::PullMap { pull } => Reply::Map(Box::new(forge::map(engine, &pull).await?)),
         Query::Talks { pull } => Reply::Talks(forge::talks(engine, &pull).await?),
-        Query::Templates { slug } => Reply::Templates(templates(engine, &slug)),
         Query::Prompts => Reply::Prompts(config::prompts(engine)?),
-        Query::ReviewPrompt(launch) => Reply::Text(review_prompt(engine, launch)?),
 
         Query::Equipment { thread } => Reply::Equipment(Box::new(equipment(engine, &thread).await?)),
         Query::FolderContext { repo, folder } => {
@@ -136,32 +133,6 @@ async fn blame(engine: &Engine, id: &RepoId, path: String) -> Result<Vec<BlameLi
     files::inside(&repo.path, &path)?;
     let git = engine.git.clone();
     blocking(move || git.repo(repo.path).blame(&path)).await.map_err(failed)
-}
-
-fn templates(engine: &Engine, slug: &str) -> Vec<ObjectiveTemplate> {
-    let state = engine.state();
-    let pulls: Vec<Pull> = state.pulls.values().cloned().collect();
-    let objectives: Vec<Objective> = state.objectives.values().cloned().collect();
-    let saved: Vec<ObjectiveTemplate> = state.templates.values().cloned().collect();
-    review::objectives::choices(slug, &pulls, &objectives, &saved, state.settings.review.objective.as_deref())
-}
-
-/// The objectives get their identifiers at the start, so here they have their place in the list.
-fn review_prompt(engine: &Engine, launch: ReviewLaunch) -> Result<String, Refusal> {
-    let pull = engine.pull(&launch.pull)?;
-    let objectives = launch.objectives.into_iter().enumerate().map(|(index, draft)| Objective {
-        id: format!("ob_{}", index + 1).into(),
-        pull: pull.id.clone(),
-        title: draft.title,
-        detail: draft.detail,
-        repos: launch.repos.clone(),
-        turn: None,
-        prompt: None,
-        answer: None,
-        at: Timestamp::now(),
-    });
-    let objectives: Vec<Objective> = objectives.collect();
-    prompt::review(engine, &pull, &objectives, &launch.repos, launch.prompt.as_deref())
 }
 
 async fn equipment(engine: &Shared, id: &ThreadId) -> Result<Equipment, Refusal> {
@@ -292,9 +263,7 @@ pub fn kind(query: &Query) -> &'static str {
         Query::PullDiff { .. } => "pull_diff",
         Query::PullMap { .. } => "pull_map",
         Query::Talks { .. } => "talks",
-        Query::Templates { .. } => "templates",
         Query::Prompts => "prompts",
-        Query::ReviewPrompt(_) => "review_prompt",
         Query::Review { .. } => "review",
         Query::Equipment { .. } => "equipment",
         Query::FolderContext { .. } => "folder_context",

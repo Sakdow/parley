@@ -24,8 +24,7 @@ use crate::{
 use fields::{Fields, Slot};
 use gpui_kit::component::input::{InputEvent, InputState};
 use protocol::{
-    Command, EngineStats, Forge, Maintainer, MemoryReport, ObjectiveTemplate, Query, Reply, Settings, WorkspaceId,
-    replica::Touch,
+    Command, EngineStats, Forge, Maintainer, MemoryReport, Query, Reply, Settings, WorkspaceId, replica::Touch,
 };
 use std::time::{Duration, Instant};
 use ui::prelude::*;
@@ -82,7 +81,6 @@ fn part_of(section: Section) -> Option<Part> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OpenMenu {
-    Objective,
     Model,
     Mode,
 }
@@ -112,7 +110,6 @@ pub struct SettingsPage {
     styling: Option<WorkspaceId>,
     /// The look that the user chose and that the engine did not confirm yet.
     draft: crate::sign::Draft,
-    objectives: Vec<ObjectiveTemplate>,
     /// The page of the texts. It keeps the drafts when the user goes back to the settings.
     texts: Option<Entity<Texts>>,
     in_texts: bool,
@@ -171,7 +168,6 @@ impl SettingsPage {
                 removing: None,
                 styling: None,
                 draft: Default::default(),
-                objectives: Vec::new(),
                 texts: None,
                 in_texts: false,
                 stats: None,
@@ -218,16 +214,6 @@ impl SettingsPage {
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.settings(cx);
         self.fields.fill(&settings, window, cx);
-        let slug = cx.replica().pulls.values().next().map(|pull| pull.slug.clone()).unwrap_or_default();
-        let objectives = cx.ask(Query::Templates { slug });
-        cx.spawn(async move |this, cx| {
-            let Ok(Reply::Templates(all)) = objectives.await else { return };
-            let _ = this.update(cx, |this, cx| {
-                this.objectives = all.into_iter().filter(|objective| objective.builtin).collect();
-                cx.notify();
-            });
-        })
-        .detach();
         self.count(cx);
     }
 

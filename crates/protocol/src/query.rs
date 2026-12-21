@@ -118,14 +118,9 @@ pub enum Query {
     Talks {
         pull: PullId,
     },
-    Templates {
-        slug: String,
-    },
     /// The texts that the app writes, with the changes of the user.
     Prompts,
-    /// What Claude receives if this review starts now.
-    ReviewPrompt(ReviewLaunch),
-    /// The objectives and the messages of a review. A page of its thread has them too.
+    /// The messages of a review. A page of its thread has them too.
     Review {
         pull: PullId,
     },
@@ -202,7 +197,6 @@ pub enum Reply {
     Diff(Vec<FileDiff>),
     Map(Box<ArchMap>),
     Talks(Vec<Talk>),
-    Templates(Vec<ObjectiveTemplate>),
     Prompts(Vec<PromptInfo>),
     Equipment(Box<Equipment>),
     FolderContext(FolderContext),
@@ -258,7 +252,6 @@ pub struct ThreadPage {
     pub decisions: Vec<Decision>,
     pub checkpoints: Vec<Checkpoint>,
     pub deliveries: Vec<Delivery>,
-    pub objectives: Vec<Objective>,
     pub messages: Vec<ReviewMessage>,
     /// Text that Claude writes now. The database does not have it.
     pub live: String,
@@ -267,7 +260,6 @@ pub struct ThreadPage {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReviewPage {
-    pub objectives: Vec<Objective>,
     pub messages: Vec<ReviewMessage>,
 }
 

@@ -134,19 +134,19 @@ impl Play {
         self.fact(Fact::PullSeen { pull, notice: Some(PullNotice::Arrived), workspace: Some("ws".into()) });
     }
 
-    fn launch(&mut self, titles: &[&str]) -> String {
+    fn launch(&mut self) -> String {
         self.command(Command::LaunchReview(ReviewLaunch {
             pull: "p".into(),
             workspace: "ws".into(),
-            objectives: titles.iter().map(|t| ObjectiveDraft { title: (*t).into(), detail: String::new() }).collect(),
-            repos: Vec::new(),
-            prompt: None,
+            intent: " Nothing breaks for the nodes ".into(),
+            focus: String::new(),
+            repos: vec!["nodes".into()],
         }));
         self.state.pulls[&"p".into()].review.thread.as_ref().expect("the review has a thread").to_string()
     }
 
     fn draft(&mut self, thread: &str, line: u32) -> MessageId {
-        let reply = self.tool(thread, "add_review_message", message_input(line, "let x = row.full_text;"));
+        let reply = self.tool(thread, "add_point", message_input(line, "let x = row.full_text;"));
         assert_eq!(reply, Some(ToolReply::Text("Draft saved.".into())));
         self.state.messages.values().find(|m| m.anchor.line == line).expect("the draft exists").id.clone()
     }
@@ -167,8 +167,14 @@ fn message_input(line: u32, proof: &str) -> Value {
     json!({
         "path": "src/store.py", "line": line, "side": "old", "line_text": "\"full_text\": text,",
         "kind": "blocking", "title": "A reader remains", "text": "The node still reads this key.",
-        "proof": { "repo": "nodes", "path": "node.ts", "line": 12, "text": proof },
+        "proof": { "repo": "nodes", "path": "node.ts", "line": 12, "text": proof, "proven": "reproduced",
+            "ran": "npm test: the node fails" },
     })
+}
+
+fn finish(verdict: &str) -> Value {
+    json!({ "verdict": verdict, "general": "The key leaves. A node still reads it.", "reason": "1 blocking point",
+        "holds": ["The migration runs", " "], "not_run": ["The load test: no data"] })
 }
 
 #[test]
@@ -472,10 +478,10 @@ fn a_turn_that_claude_starts_alone_does_not_end_the_turn_of_a_message() {
 }
 
 #[test]
-fn a_review_whose_turn_fails_stops_and_starts_again_with_the_same_objectives() {
+fn a_review_whose_pass_fails_stops_and_starts_again() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
-    let thread = play.launch(&["Contracts", "Tests"]);
+    let thread = play.launch();
     let error = Some("no clone".into());
     play.agent(
         &thread,
@@ -486,16 +492,32 @@ fn a_review_whose_turn_fails_stops_and_starts_again_with_the_same_objectives() {
     let thread_id: ThreadId = thread.as_str().into();
     assert!(play.state.turns.values().filter(|turn| turn.thread == thread_id).all(|turn| !turn.state.is_open()));
 
-    play.launch(&["Contracts", "Tests"]);
-    assert_eq!(play.state.objectives.len(), 2, "the objectives without an answer start again");
+    play.launch();
     assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Running);
+    let open = play.state.turns.values().filter(|turn| turn.thread == thread_id && turn.state.is_open()).count();
+    assert_eq!(open, 1, "one pass");
+}
+
+#[test]
+fn a_review_runs_one_pass_at_a_time() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    play.launch();
+    let again = ReviewLaunch {
+        pull: "p".into(),
+        workspace: "ws".into(),
+        intent: String::new(),
+        focus: String::new(),
+        repos: Vec::new(),
+    };
+    assert_eq!(play.refused(Command::LaunchReview(again)), RefusalCode::WrongState);
 }
 
 #[test]
 fn a_message_that_did_not_leave_ends_its_turn_with_the_reason() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
-    let thread = play.launch(&["Contracts"]);
+    let thread = play.launch();
     let running = play.state.turns.values().find(|turn| turn.state == TurnState::Running).unwrap().id.clone();
     let refusal = Refusal::new(RefusalCode::NoClone, "no clone of team/repo");
     play.agent(&thread, AgentFact::NotSent { turn: running.clone(), refusal: refusal.clone() });
@@ -520,7 +542,7 @@ fn a_pull_request_takes_its_clone_as_soon_as_the_folder_opens() {
 fn a_question_in_the_middle_of_a_review_does_not_end_the_review() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
-    let thread = play.launch(&["Contracts"]);
+    let thread = play.launch();
     play.say(&thread, "mine", "Look at the tests too", SendWhen::Now);
     play.agent(&thread, AgentFact::Took { turn: "mine".into() });
     assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Running);
@@ -781,25 +803,29 @@ fn a_new_pull_request_asks_and_starts_nothing() {
 }
 
 #[test]
-fn a_review_answers_its_objectives_one_after_the_other() {
+fn a_pass_ends_with_its_points_and_its_conclusion() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
-    let thread = play.launch(&["Nothing breaks", "The description is true"]);
+    let thread = play.launch();
     assert!(play.state.decisions.is_empty(), "the notice closes");
     assert_eq!(play.effects.iter().filter(|e| matches!(e, Effect::Prompt { .. })).count(), 1);
+    let review = &play.state.pulls[&"p".into()].review;
+    assert_eq!((review.intent.as_str(), review.repos.len()), ("Nothing breaks for the nodes", 1));
 
-    play.tool(&thread, "answer_objective", json!({ "verdict": "no", "text": "The node breaks." }));
     play.draft(&thread, 316);
-    play.end(&thread);
-    assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Running, "one objective remains");
-    play.tool(&thread, "answer_objective", json!({ "verdict": "yes", "text": "It is." }));
+    let proof = play.state.messages.values().next().and_then(|m| m.proof.clone()).expect("a proof");
+    assert_eq!((proof.proven, proof.ran.as_str()), (Proven::Reproduced, "npm test: the node fails"));
+    let reply = play.tool(&thread, "finish_review", finish("approve"));
+    assert!(matches!(reply, Some(ToolReply::Error(_))), "a blocking point refuses the approval");
+    play.tool(&thread, "finish_review", finish("request_changes"));
     play.end(&thread);
 
-    let verdicts: Vec<_> =
-        play.state.objectives.values().map(|o| o.answer.as_ref().expect("an answer").verdict).collect();
-    assert_eq!(verdicts.len(), 2);
-    assert!(verdicts.contains(&Truth::No) && verdicts.contains(&Truth::Yes));
-    assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Ready);
+    let review = &play.state.pulls[&"p".into()].review;
+    let conclusion = review.conclusion.as_ref().expect("a conclusion");
+    assert_eq!((conclusion.verdict, review.verdict), (Verdict::RequestChanges, Verdict::RequestChanges));
+    assert_eq!(conclusion.holds, ["The migration runs"], "an empty line goes");
+    assert_eq!(review.general, "The key leaves. A node still reads it.");
+    assert_eq!(review.stage, ReviewStage::Ready);
     assert!(
         play.state.decisions.values().any(|d| matches!(d.kind, DecisionKind::MessagesReady { count: 1, .. })),
         "the user learns that the messages are ready"
@@ -810,10 +836,49 @@ fn a_review_answers_its_objectives_one_after_the_other() {
 fn a_review_message_without_a_proof_is_refused() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
-    let thread = play.launch(&["Nothing breaks"]);
-    let reply = play.tool(&thread, "add_review_message", message_input(3, " "));
+    let thread = play.launch();
+    let reply = play.tool(&thread, "add_point", message_input(3, " "));
     assert!(matches!(reply, Some(ToolReply::Error(_))));
     assert!(play.state.messages.is_empty());
+}
+
+#[test]
+fn an_unconfirmed_point_does_not_block() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    let mut input = message_input(3, "let x = row.full_text;");
+    input["proof"]["proven"] = json!("unconfirmed");
+    let reply = play.tool(&thread, "add_point", input.clone());
+    assert!(matches!(reply, Some(ToolReply::Error(_))));
+    input["kind"] = json!("question");
+    play.tool(&thread, "add_point", input);
+    assert_eq!(play.state.messages.len(), 1);
+}
+
+#[test]
+fn a_point_that_claude_ran_says_what_it_ran() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    let mut input = message_input(3, "let x = row.full_text;");
+    input["proof"]["ran"] = json!(" ");
+    let reply = play.tool(&thread, "add_point", input.clone());
+    assert!(matches!(reply, Some(ToolReply::Error(_))));
+    input["proof"]["proven"] = json!("read");
+    play.tool(&thread, "add_point", input);
+    assert_eq!(play.state.messages.values().next().and_then(|m| m.proof.as_ref()).map(|p| p.ran.as_str()), Some(""));
+}
+
+#[test]
+fn the_review_of_my_own_pull_request_sends_a_comment() {
+    let mut play = Play::new();
+    play.see_pull(Pull { mine: true, ..pull("p") });
+    let thread = play.launch();
+    play.tool(&thread, "finish_review", finish("approve"));
+    let review = &play.state.pulls[&"p".into()].review;
+    assert_eq!(review.conclusion.as_ref().map(|c| c.verdict), Some(Verdict::Approve));
+    assert_eq!(review.verdict, Verdict::Comment, "the forge refuses another verdict on my own pull request");
 }
 
 #[test]
@@ -835,7 +900,7 @@ fn a_review_joins_one_thread_at_a_time() {
 fn correct_needs_a_joined_thread() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
-    let review = play.launch(&["Nothing breaks"]);
+    let review = play.launch();
     let message = play.draft(&review, 316);
     let code = play.refused(Command::Fix { message: message.clone(), thread: FixTarget::Joined });
     assert_eq!(code, RefusalCode::NotFound, "the window asks which thread");
@@ -852,7 +917,7 @@ fn correct_needs_a_joined_thread() {
 fn messages_leave_after_the_delay() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
-    let thread = play.launch(&["Nothing breaks"]);
+    let thread = play.launch();
     let message = play.draft(&thread, 316);
     play.command(Command::SendMessages { pull: "p".into(), messages: vec![message.clone()], whole: false });
     play.fact(Fact::HoldElapsed { pull: "p".into() });
@@ -875,7 +940,7 @@ fn messages_leave_after_the_delay() {
 fn a_refused_send_gives_the_draft_back() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
-    let thread = play.launch(&["Nothing breaks"]);
+    let thread = play.launch();
     let message = play.draft(&thread, 316);
     play.command(Command::SendMessages { pull: "p".into(), messages: Vec::new(), whole: true });
     play.now = play.now + Duration::from_secs(6);
@@ -909,7 +974,7 @@ fn an_approval_leaves_without_a_message() {
 fn the_last_message_sent_alone_does_not_take_the_verdict() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
-    let thread = play.launch(&["Nothing breaks"]);
+    let thread = play.launch();
     let (first, second) = (play.draft(&thread, 316), play.draft(&thread, 320));
     let one =
         |message: &MessageId| Command::SendMessages { pull: "p".into(), messages: vec![message.clone()], whole: false };
@@ -930,7 +995,7 @@ fn the_last_message_sent_alone_does_not_take_the_verdict() {
 fn a_message_taken_back_is_a_draft_with_the_others_of_its_review() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
-    let thread = play.launch(&["Nothing breaks"]);
+    let thread = play.launch();
     let (first, second) = (play.draft(&thread, 316), play.draft(&thread, 320));
     assert_eq!(play.refused(Command::TakeBack { message: first.clone() }), RefusalCode::WrongState);
     play.fact(Fact::MessagesSent {
@@ -964,7 +1029,7 @@ fn my_own_pull_request_accepts_only_a_comment() {
 fn a_draft_follows_its_line_or_is_lost() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
-    let thread = play.launch(&["Nothing breaks"]);
+    let thread = play.launch();
     let message = play.draft(&thread, 316);
     play.fact(Fact::AnchorsMoved { moves: vec![(message.clone(), None)] });
     assert_eq!(play.state.messages[&message].state, MessageState::Lost);

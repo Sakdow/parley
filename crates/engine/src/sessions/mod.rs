@@ -208,7 +208,7 @@ impl Sessions {
                     thread = engine.thread(&thread.id)?;
                 }
                 Ok(_) => {}
-                Err(refusal) if matches!(turn.origin, Origin::Objective { .. }) => return Err(refusal),
+                Err(refusal) if matches!(turn.origin, Origin::Review { .. }) => return Err(refusal),
                 Err(refusal) => tracing::info!(%refusal, "the turn reads the pull request without its worktree"),
             }
         }

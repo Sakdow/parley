@@ -42,14 +42,12 @@ pub fn note(id: &str, pull: &protocol::Pull, line: u32, text: &str) -> ReviewMes
     ReviewMessage {
         id: id.into(),
         pull: pull.id.clone(),
-        objective: None,
         anchor: Anchor { path: "src/a.ts".into(), side: DiffSide::New, line, text: String::new() },
         kind: MessageKind::Question,
         title: String::new(),
         text: text.into(),
         original: None,
         proof: None,
-        aside: false,
         state: MessageState::Draft,
         at: NOW,
     }

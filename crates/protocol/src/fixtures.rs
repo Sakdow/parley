@@ -136,7 +136,6 @@ pub fn page(thread: Thread) -> ThreadPage {
         decisions: Vec::new(),
         checkpoints: Vec::new(),
         deliveries: Vec::new(),
-        objectives: Vec::new(),
         messages: Vec::new(),
         live: String::new(),
         more: false,

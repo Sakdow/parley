@@ -8,7 +8,8 @@ A native app in Rust that replaces an editor for work with Claude Code. The conv
 pull requests come beside it.
 
 - **Threads that survive a crash.** An engine owns the `claude` processes. If a window crashes, the work continues.
-- **Reviews.** A pull request arrives, Claude answers your objective, and you choose the messages to send.
+- **Reviews.** A pull request arrives. Claude checks it against your intent, proves each point, and you choose the
+  messages to send.
 - **Code.** Explorer, editor, language servers, tests, debugger, terminal and delivery.
 - **144 Hz.** A frame has 6.9 ms, and the tests measure it.
 

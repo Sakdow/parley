@@ -314,7 +314,7 @@ impl Client {
                 Reply::Thread(empty)
             }
             Reply::Review(page) => {
-                let pull = page.objectives.first().map(|o| &o.pull).or_else(|| page.messages.first().map(|m| &m.pull));
+                let pull = page.messages.first().map(|m| &m.pull);
                 let touch = pull.cloned().map(Touch::Pull);
                 self.replica.load_review(page);
                 if let Some(touch) = touch {

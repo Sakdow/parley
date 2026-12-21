@@ -1,6 +1,6 @@
 //! How a `claude` process starts for a thread.
 
-use crate::{Engine, failed};
+use crate::{Engine, failed, forge};
 use claude::{APP_SERVER, ASK_TOOL, Launch, WRITERS};
 use core_logic::tools;
 use prompts::Values;
@@ -25,8 +25,13 @@ pub fn compose(engine: &Engine, thread: &Thread, forget: bool) -> Result<Launch,
         let detail = format!("the folder {} does not exist", cwd.display());
         return Err(Refusal::new(RefusalCode::NotFound, detail));
     }
-    let add_dirs: Vec<PathBuf> =
+    let mut add_dirs: Vec<PathBuf> =
         folders.iter().map(|(_, folder)| folder.clone()).filter(|folder| !cwd.starts_with(folder)).collect();
+    if matches!(thread.kind, ThreadKind::Review { .. }) {
+        let copies = forge::copies(engine);
+        std::fs::create_dir_all(&copies).map_err(failed)?;
+        add_dirs.push(copies);
+    }
     let scope = engine.scope(thread);
     let config = Values::default().with("config", engine.options.config.display().to_string());
     let append = engine.write(&prompts::SYSTEM, scope.as_deref(), &config)?;

@@ -13,8 +13,8 @@ pub const SERVER: &str = "app";
 pub enum AppTool {
     OpenInFace(OpenInFace),
     ProposeRule(ProposeRule),
-    AnswerObjective(AnswerObjective),
-    AddReviewMessage(AddReviewMessage),
+    AddPoint(AddPoint),
+    FinishReview(FinishReview),
     ReadReview(ReadReview),
     AskDecision(AskDecision),
     ReportTurn(ReportTurn),
@@ -43,13 +43,7 @@ pub struct ProposeRule {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct AnswerObjective {
-    pub verdict: Truth,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct AddReviewMessage {
+pub struct AddPoint {
     pub path: String,
     pub line: u32,
     /// `old` for a line that the pull request removes.
@@ -60,8 +54,6 @@ pub struct AddReviewMessage {
     pub title: String,
     pub text: String,
     pub proof: ProofInput,
-    #[serde(default)]
-    pub aside: bool,
 }
 
 fn new_side() -> DiffSide {
@@ -75,6 +67,20 @@ pub struct ProofInput {
     pub path: String,
     pub line: u32,
     pub text: String,
+    pub proven: Proven,
+    #[serde(default)]
+    pub ran: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FinishReview {
+    pub verdict: Verdict,
+    pub general: String,
+    pub reason: String,
+    #[serde(default)]
+    pub holds: Vec<String>,
+    #[serde(default)]
+    pub not_run: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -138,7 +144,7 @@ impl AppTool {
 pub fn list(thread: &Thread) -> Vec<Value> {
     let mut tools = vec![open_in_face(), ask_decision()];
     if thread.is_review() {
-        tools.extend([answer_objective(), add_review_message(), read_review()]);
+        tools.extend([add_point(), finish_review(), read_review()]);
         return tools;
     }
     if thread.kind == ThreadKind::Maintain {
@@ -159,8 +165,8 @@ pub fn descriptions() -> Vec<(String, String)> {
         ask_decision(),
         propose_rule(),
         report_turn(),
-        answer_objective(),
-        add_review_message(),
+        add_point(),
+        finish_review(),
         read_review(),
         classify_error(),
         propose_fix(),
@@ -270,34 +276,42 @@ fn propose_fix() -> Value {
     )
 }
 
-fn answer_objective() -> Value {
+fn add_point() -> Value {
     tool(
-        "answer_objective",
-        "Gives the answer to the objective of this review. Call it before you write the messages.",
-        &["verdict", "text"],
-        json!({
-            "verdict": one_of(&["yes", "no", "unproven"], "yes: the sentence is true. no: it is false. unproven: you cannot prove it."),
-            "text": text("The answer in one or two sentences, in the language of the messages."),
-        }),
-    )
-}
-
-fn add_review_message() -> Value {
-    tool(
-        "add_review_message",
-        "Writes a draft message on a line of the pull request. The user reads it, changes it and sends it. Nothing goes to the forge now.",
+        "add_point",
+        "Writes one point of the review on a line of the pull request. The user reads it, changes it and sends it. Nothing goes to the forge now.",
         &["path", "line", "line_text", "kind", "title", "text", "proof"],
         json!({
             "path": text("Path of the file, relative to the repository."),
             "line": number("Line number in the version given by `side`."),
             "side": one_of(&["new", "old"], "old only for a line that the pull request removes."),
             "line_text": text("The exact text of this line."),
-            "kind": one_of(&["blocking", "issue", "question", "suggestion", "nitpick"], "Type of the message."),
+            "kind": one_of(&["blocking", "issue", "question", "suggestion", "nitpick"], "blocking: the pull request must not merge with it. The app adds the label in front of the text."),
             "title": text("At most 8 words. Only the user sees it."),
-            "text": text("The message, without a label. At most three short sentences."),
-            "proof": { "type": "object", "required": ["path", "line", "text"], "description": "The line of code that proves the message.", "properties": {
-                "repo": text("Name of the repository, if it is another one."), "path": text("Path of the file."), "line": number("Line number."), "text": text("The exact text of the line.") } },
-            "aside": { "type": "boolean", "description": "true if the message has no relation with the objective." },
+            "text": text("The message, without a label. Two to four sentences: the fact, the consequence, the request."),
+            "proof": { "type": "object", "required": ["path", "line", "text", "proven"], "description": "What proves the point.", "properties": {
+                "repo": text("Name of the repository, if it is another one."),
+                "path": text("Path of the file that shows the point."),
+                "line": number("Line number."),
+                "text": text("The exact text of the line."),
+                "proven": one_of(&["reproduced", "checked", "read", "unconfirmed"], "reproduced: you made the failure happen. checked: you ran something that confirms the point. read: you read the code and ran nothing. unconfirmed: you could not confirm it."),
+                "ran": text("For reproduced and checked: the command or the test that you ran, and what you saw. One or two lines."),
+            } },
+        }),
+    )
+}
+
+fn finish_review() -> Value {
+    tool(
+        "finish_review",
+        "Ends the pass: the verdict that you propose and the general comment. Call it one time, after the last point. The user reads all and sends it.",
+        &["verdict", "general", "reason"],
+        json!({
+            "verdict": one_of(&["approve", "request_changes", "comment"], "request_changes if one point is blocking. approve if nothing blocks. comment if you are not sure."),
+            "general": text("The general comment of the review, in Markdown. Two to five short sentences: what the pull request does, what holds, what must change."),
+            "reason": text("Why this verdict, in at most 8 words, for example « 1 blocking point, reproduced »."),
+            "holds": { "type": "array", "items": { "type": "string" }, "description": "What you checked and found right. One short sentence each." },
+            "not_run": { "type": "array", "items": { "type": "string" }, "description": "What you did not run, and why. One short sentence each." },
         }),
     )
 }
@@ -305,10 +319,17 @@ fn add_review_message() -> Value {
 fn read_review() -> Value {
     tool(
         "read_review",
-        "Reads the review that is joined to this conversation: the objectives, the answers and the messages with their state.",
+        "Reads the review that is joined to this conversation: the points with their state, and the end of the last pass.",
         &[],
         json!({ "pull": number("Number of the pull request, if there is more than one.") }),
     )
+}
+
+fn review_of(thread: &Thread) -> Result<&PullId, Refusal> {
+    match &thread.kind {
+        ThreadKind::Review { pull } => Ok(pull),
+        _ => Err(Refusal::new(RefusalCode::Invalid, "this conversation is not a review")),
+    }
 }
 
 impl Draft<'_> {
@@ -366,40 +387,72 @@ impl Draft<'_> {
                 self.ask(thread.workspace.clone(), Some(thread.id.clone()), turn, DecisionKind::Rule(rule));
                 done("The user reads the rule. Continue. Do not write the file yourself.")
             }
-            AppTool::AnswerObjective(input) => {
-                let mut objective = self.running_objective(thread)?;
-                objective.answer = Some(ObjectiveAnswer { verdict: input.verdict, text: input.text });
-                self.put(Change::Objective(objective));
-                done("Saved. Now write the messages, if there are any.")
-            }
-            AppTool::AddReviewMessage(input) => {
-                if input.proof.text.trim().is_empty() || input.proof.path.trim().is_empty() {
-                    return Err(invalid("a message needs a proof: the line of code that shows it"));
+            AppTool::AddPoint(input) => {
+                let proof = input.proof;
+                if proof.text.trim().is_empty() || proof.path.trim().is_empty() {
+                    return Err(invalid("a point needs a proof: the line of code that shows it"));
                 }
-                let ThreadKind::Review { pull } = &thread.kind else {
-                    return Err(invalid("this conversation is not a review"));
-                };
+                if input.kind == MessageKind::Blocking && proof.proven == Proven::Unconfirmed {
+                    return Err(invalid("an unconfirmed point does not block: make it an issue or a question"));
+                }
+                let ran = matches!(proof.proven, Proven::Reproduced | Proven::Checked);
+                if ran && proof.ran.trim().is_empty() {
+                    return Err(invalid("say what you ran and what you saw, in `ran`"));
+                }
+                let pull = review_of(thread)?;
                 let anchor = Anchor { path: input.path, side: input.side, line: input.line, text: input.line_text };
                 let same = self.all_messages(pull).into_iter().any(|m| m.anchor == anchor && m.text == input.text);
                 if same {
-                    return done("This message exists already.");
+                    return done("This point exists already.");
                 }
-                let proof = input.proof;
+                let ran = if ran { proof.ran.trim().into() } else { String::new() };
                 self.put(Change::Message(ReviewMessage {
                     id: self.id(),
                     pull: pull.clone(),
-                    objective: self.running_objective(thread).ok().map(|o| o.id),
                     anchor,
                     kind: input.kind,
                     title: input.title,
                     original: Some(input.text.clone()),
                     text: input.text,
-                    proof: Some(Proof { repo: proof.repo, path: proof.path, line: proof.line, text: proof.text }),
-                    aside: input.aside,
+                    proof: Some(Proof {
+                        repo: proof.repo,
+                        path: proof.path,
+                        line: proof.line,
+                        text: proof.text,
+                        proven: proof.proven,
+                        ran,
+                    }),
                     state: MessageState::Draft,
                     at: self.now,
                 }));
                 done("Draft saved.")
+            }
+            AppTool::FinishReview(input) => {
+                let mut pull = self.pull(review_of(thread)?)?;
+                if input.general.trim().is_empty() || input.reason.trim().is_empty() {
+                    return Err(invalid("give the general comment and the reason"));
+                }
+                let blocks = self
+                    .all_messages(&pull.id)
+                    .iter()
+                    .any(|m| m.kind == MessageKind::Blocking && m.state.is_editable() && m.state != MessageState::Lost);
+                if blocks && input.verdict == Verdict::Approve {
+                    return Err(invalid("a point blocks: propose request_changes, or change the kind of the point"));
+                }
+                let lines = |all: Vec<String>| -> Vec<String> {
+                    all.into_iter().map(|line| line.trim().to_string()).filter(|line| !line.is_empty()).collect()
+                };
+                pull.review.general = input.general.trim().into();
+                pull.review.verdict = if pull.mine { Verdict::Comment } else { input.verdict };
+                pull.review.conclusion = Some(Conclusion {
+                    verdict: input.verdict,
+                    reason: input.reason.trim().into(),
+                    holds: lines(input.holds),
+                    not_run: lines(input.not_run),
+                    at: self.now,
+                });
+                self.put(Change::Pull(Box::new(pull)));
+                done("Saved. The user reads the review and sends it. Stop here.")
             }
             AppTool::ReadReview(input) => {
                 let pull = match &thread.kind {
@@ -500,13 +553,6 @@ impl Draft<'_> {
                 self.put(Change::Turn(Turn { report, ..turn }));
                 done("The user sees the report.")
             }
-        }
-    }
-
-    fn running_objective(&self, thread: &Thread) -> Result<Objective, Refusal> {
-        match self.running_turn(&thread.id).map(|t| t.origin) {
-            Some(Origin::Objective { objective }) => self.objective(&objective),
-            _ => Err(Refusal::new(RefusalCode::Invalid, "no objective runs")),
         }
     }
 

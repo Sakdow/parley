@@ -336,6 +336,36 @@ pub async fn review_folder(engine: &Shared, pull: &PullId) -> Result<PathBuf, Re
     made.await.map_err(failed)
 }
 
+/// A throwaway copy of a pull request where Claude changes and runs the code during a pass. Each pass gets a new one.
+pub async fn copy(engine: &Shared, id: &PullId) -> Result<PathBuf, Refusal> {
+    let (pull, repo) = have_commits(engine, id).await?;
+    let path = copy_path(engine, &pull, &repo);
+    let (git, head) = (engine.git.clone(), pull.head.sha.clone());
+    let made = blocking(move || {
+        let clone = git.repo(&repo.path);
+        clone.remove_worktree(&path, true)?;
+        clone.detached_worktree(&path, &head).map(|tree| tree.path)
+    });
+    made.await.map_err(failed)
+}
+
+pub async fn drop_copy(engine: &Shared, id: &PullId) -> Result<(), Refusal> {
+    let pull = engine.pull(id)?;
+    let Some(repo) = pull.repo.as_ref().and_then(|repo| engine.repo(repo).ok()) else { return Ok(()) };
+    let (git, path) = (engine.git.clone(), copy_path(engine, &pull, &repo));
+    blocking(move || git.repo(&repo.path).remove_worktree(&path, true)).await.map_err(failed)
+}
+
+fn copy_path(engine: &Engine, pull: &Pull, repo: &Repo) -> PathBuf {
+    let name = format!("{}-pr-{}", repo.name, pull.number);
+    copies(engine).join(repo.id.as_str()).join(name)
+}
+
+/// The folder of the copies where the passes of the reviews change and run the code.
+pub fn copies(engine: &Engine) -> PathBuf {
+    engine.options.folder.join("copies")
+}
+
 /// Gets the commits of a pull request, then moves the messages that wait to the new place of their lines.
 #[tracing::instrument(name = "forge.fetch", skip_all)]
 pub async fn fetch(engine: &Shared, id: &PullId) -> Result<(), Refusal> {
@@ -554,10 +584,14 @@ pub async fn answer(engine: &Shared, id: &PullId, place: Option<&TalkPlace>, tex
     Ok(())
 }
 
+pub async fn discussion(engine: &Shared, pull: &Pull) -> Result<review::Discussion, Refusal> {
+    let forge = client(engine).await?;
+    review::discussion(&*forge, &PullAt::from(pull), pull.mine).await.map_err(refused)
+}
+
 /// What the other people wrote on a pull request of the user, as a message for Claude.
 pub async fn remarks(engine: &Shared, pull: &Pull) -> Result<String, Refusal> {
-    let forge = client(engine).await?;
-    let discussion = review::discussion(&*forge, &PullAt::from(pull), pull.mine).await.map_err(refused)?;
+    let discussion = discussion(engine, pull).await?;
     engine.write(&prompts::TREAT, Some(&pull.slug), &review::prompt::treat(pull, &discussion))
 }
 

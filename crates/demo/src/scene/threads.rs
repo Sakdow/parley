@@ -337,25 +337,16 @@ fn review(demo: &mut Demo) {
     };
     Script::new(demo, thread)
         .ask(
-            Origin::Objective { objective: "obj_readers".into() },
-            "Nothing breaks for table readers",
+            Origin::Review { pull: "pr_7".into() },
+            "Keep the structure of a page and add a word search",
             16 * MINUTE,
-            Some(14 * MINUTE),
-        )
-        .tool("Read", ToolVerb::Read, "pages/store.py", "160 lines")
-        .tool("Grep", ToolVerb::Search, "full_text", "3 matches")
-        .tool("Read", ToolVerb::Read, "search/operations.ts", "118 lines")
-        .say(
-            "No, the search node breaks. It still reads a key that the PR removes. So it returns a single part instead of the page.",
-        )
-        .ask(
-            Origin::Objective { objective: "obj_doc".into() },
-            "The architecture follows the doc",
-            13 * MINUTE,
-            Some(12 * MINUTE),
+            Some(11 * MINUTE),
         )
         .tool("Read", ToolVerb::Read, "CLAUDE.md", "80 lines")
+        .tool("Read", ToolVerb::Read, "pages/store.py", "160 lines")
+        .tool("Grep", ToolVerb::Search, "full_text", "3 matches")
+        .tool("Bash", ToolVerb::Run, "npm test -- search", "1 failure")
         .say(
-            "Two links between modules are new. Only one is a concern: the search now writes to the storage.",
+            "Five points. One blocks: the search node still reads a key that the PR removes, and its test fails in the copy.",
         );
 }

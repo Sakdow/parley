@@ -342,6 +342,10 @@ pub enum Effect {
     FetchPull {
         pull: PullId,
     },
+    /// Removes the copy where Claude changed and ran the code of a pull request during a pass.
+    DropCopy {
+        pull: PullId,
+    },
     Hold {
         pull: PullId,
         at: Timestamp,
@@ -415,7 +419,10 @@ impl Effect {
     /// The engine must run these effects again if it stopped before their end. The others are useless
     /// after a new start, or a second run is dangerous.
     pub fn survives_restart(&self) -> bool {
-        matches!(self, Self::SendReview { .. } | Self::WriteRule { .. } | Self::FetchPull { .. })
+        matches!(
+            self,
+            Self::SendReview { .. } | Self::WriteRule { .. } | Self::FetchPull { .. } | Self::DropCopy { .. }
+        )
     }
 }
 

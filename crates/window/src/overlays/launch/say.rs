@@ -12,17 +12,8 @@ pub fn high(limits: &Limits, alert: u32) -> Option<(&'static str, Gauge)> {
     high.filter(|(_, gauge)| gauge.percent >= alert as f32).max_by(|a, b| a.1.percent.total_cmp(&b.1.percent))
 }
 
-/// Claude answers each objective in its own turn.
-pub fn cost(gauge: Gauge, objectives: usize) -> String {
-    match objectives {
-        _ if gauge.percent >= SHORT => "The review can stop before the end".into(),
-        0 | 1 => "1 objective takes 1 Claude turn".into(),
-        count => format!("{count} objectives take {count} Claude turns"),
-    }
-}
-
-pub fn launch(objectives: usize) -> String {
-    if objectives < 2 { "Start".into() } else { format!("Start {objectives} objectives") }
+pub fn cost(gauge: Gauge) -> &'static str {
+    if gauge.percent >= SHORT { "The review can stop before the end" } else { "A review is one long Claude turn" }
 }
 
 #[cfg(test)]
@@ -49,14 +40,8 @@ mod tests {
     }
 
     #[test]
-    fn the_cost_follows_the_number_of_objectives() {
-        assert_eq!(cost(gauge(80.), 3), "3 objectives take 3 Claude turns");
-        assert_eq!(cost(gauge(95.), 3), "The review can stop before the end");
-    }
-
-    #[test]
-    fn the_words_agree_with_the_number() {
-        assert_eq!(launch(1), "Start");
-        assert_eq!(launch(2), "Start 2 objectives");
+    fn a_limit_near_its_end_can_stop_the_review() {
+        assert_eq!(cost(gauge(80.)), "A review is one long Claude turn");
+        assert_eq!(cost(gauge(95.)), "The review can stop before the end");
     }
 }

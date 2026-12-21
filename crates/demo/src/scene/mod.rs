@@ -14,7 +14,7 @@ use protocol::*;
 
 pub use chat::{drafted, failed_command, live, moved, proposed_plan, queued};
 pub use context::{equipment, folder, limits};
-pub use reviews::{found, map, ran, templates};
+pub use reviews::{found, map, ran};
 pub use setup::{first_start, setup, unset};
 pub use threads::long;
 

@@ -85,14 +85,12 @@ pub(crate) mod tests {
         ReviewMessage {
             id: id.into(),
             pull: "pr_1".into(),
-            objective: None,
             anchor: Anchor { path: "src/a.ts".into(), side: DiffSide::New, line: 4, text: "const a = 1;".into() },
             kind,
             title: title.into(),
             text: text.into(),
             original: None,
             proof: None,
-            aside: false,
             state: MessageState::Draft,
             at: Timestamp(0),
         }

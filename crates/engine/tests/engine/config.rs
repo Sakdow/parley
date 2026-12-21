@@ -40,13 +40,13 @@ fn prompt(window: &mut Window, key: &str) -> PromptInfo {
     all.into_iter().find(|prompt| prompt.key == key).unwrap_or_else(|| panic!("no text {key}"))
 }
 
-fn launch(pull: &PullId, workspace: &WorkspaceId, prompt: Option<&str>) -> ReviewLaunch {
+fn launch(pull: &PullId, workspace: &WorkspaceId) -> ReviewLaunch {
     ReviewLaunch {
         pull: pull.clone(),
         workspace: workspace.clone(),
-        objectives: vec![ObjectiveDraft { title: "The value is right".into(), detail: String::new() }],
+        intent: "The value is right".into(),
+        focus: String::new(),
         repos: Vec::new(),
-        prompt: prompt.map(String::from),
     }
 }
 
@@ -57,41 +57,25 @@ fn the_text_of_a_review_is_the_one_of_the_user() {
     let mut window = app.window();
     let workspace = window.workspace("Work", &[&remote.clone]);
     remote.connect(&mut window, 1);
-    for number in [7, 8] {
-        remote.pull(&app, number, "feat: change the value", &[AFTER]);
-    }
+    remote.pull(&app, 7, "feat: change the value", &[AFTER]);
     remote.poll(&mut window);
-    let pull = |window: &mut Window, number: u32| {
-        window.until("the pull request", |window| {
-            window.replica.pulls.values().find(|pull| pull.number == number).map(|pull| pull.id.clone())
-        })
-    };
-    let (first, second) = (pull(&mut window, 7), pull(&mut window, 8));
+    let pull = window.until("the pull request", |window| window.replica.pulls.values().next().map(|p| p.id.clone()));
 
-    let wrong = save(&mut window, "review", None, "Check {{objectives}}\nin {{pul}}").unwrap_err();
+    let wrong = save(&mut window, "review", None, "Check {{files}}\nin {{pul}}").unwrap_err();
     assert_eq!(wrong.code, RefusalCode::Invalid);
     assert!(wrong.detail.contains("line 2") && wrong.detail.contains("pul"), "{}", wrong.detail);
-    save(&mut window, "review", None, "HOUSE RULE\n{{objectives}}\n{{pull_request}}").unwrap();
+    save(&mut window, "review", None, "HOUSE RULE {{intent}}\n{{files}}\n{{pull_request}}").unwrap();
     save(&mut window, "review", Some(SLUG), "{{general}}\nONLY IN THIS REPOSITORY").unwrap();
     let saved = prompt(&mut window, "review");
     assert_eq!(saved.repos.keys().collect::<Vec<_>>(), [SLUG]);
     assert!(saved.general.unwrap().starts_with("HOUSE RULE"));
     assert!(window.live.iter().any(|live| matches!(live, Live::PromptsChanged)));
 
-    let seen = window.ask(Query::ReviewPrompt(launch(&first, &workspace, None))).unwrap();
-    let Reply::Text(seen) = seen else { panic!("{seen:?}") };
-    assert!(seen.starts_with("HOUSE RULE") && seen.ends_with("ONLY IN THIS REPOSITORY"), "{seen}");
-
-    window.command(Command::LaunchReview(launch(&first, &workspace, None))).unwrap();
-    let asked = until("the review", || app.asked().into_iter().find(|text| text.contains("The value is right")));
-    for part in ["HOUSE RULE", "feat: change the value", "ONLY IN THIS REPOSITORY"] {
+    window.command(Command::LaunchReview(launch(&pull, &workspace))).unwrap();
+    let asked = until("the review", || app.asked().into_iter().find(|text| text.contains("HOUSE RULE")));
+    for part in ["HOUSE RULE The value is right", "feat: change the value", "ONLY IN THIS REPOSITORY"] {
         assert!(asked.contains(part), "{part}\n{asked}");
     }
-
-    let once = "ONLY THIS TIME\n{{objectives}}";
-    window.command(Command::LaunchReview(launch(&second, &workspace, Some(once)))).unwrap();
-    let asked = until("the other review", || app.asked().into_iter().find(|text| text.contains("ONLY THIS TIME")));
-    assert!(asked.contains("The value is right") && !asked.contains("HOUSE RULE"), "{asked}");
 
     window.command(Command::ResetPrompt { key: "review".into(), repo: None }).unwrap();
     assert_eq!(prompt(&mut window, "review").general, None);
@@ -184,27 +168,6 @@ fn a_change_of_the_file_without_the_app_applies_at_the_next_start() {
     window.end(&thread, &turn);
     let starts = app.claude.starts();
     assert!(starts.last().unwrap().windows(2).any(|pair| pair == ["--effort", "low"]), "{starts:?}");
-}
-
-#[test]
-fn an_objective_of_the_app_can_have_the_words_of_the_user() {
-    let app = App::new(Scenario::new());
-    let mut window = app.window();
-    let templates = |window: &mut Window| {
-        let Reply::Templates(all) = window.ask(Query::Templates { slug: SLUG.into() }).unwrap() else { panic!() };
-        all
-    };
-    let before = templates(&mut window);
-    let first = before.iter().find(|template| template.builtin).unwrap().clone();
-    let change = Command::SaveObjective { key: Some(first.key.clone()), title: "My words".into(), detail: "d".into() };
-    window.command(change).unwrap();
-    let after = templates(&mut window);
-    assert_eq!(after.len(), before.len(), "the change does not add an objective");
-    let changed = after.iter().find(|template| template.key == first.key).unwrap();
-    assert_eq!((changed.title.as_str(), changed.builtin, changed.changed), ("My words", true, true));
-    window.command(Command::ForgetObjective { key: first.key.clone() }).unwrap();
-    let back = templates(&mut window).into_iter().find(|template| template.key == first.key).unwrap();
-    assert_eq!(back, first);
 }
 
 #[test]

@@ -62,15 +62,6 @@ pub fn all() -> Vec<Screen> {
         ),
         screen("review-arrived", || Page::Thread("th_bug".into()), arrived, |stage| stage.wait(LOAD)),
         screen(
-            "review-arrived-choice",
-            || Page::Thread("th_bug".into()),
-            arrived,
-            |stage| {
-                stage.wait(LOAD);
-                stage.click("arrived-objective");
-            },
-        ),
-        screen(
             "review-arrived-started",
             || Page::Thread("th_bug".into()),
             arrived,

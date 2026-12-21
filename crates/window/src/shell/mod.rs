@@ -361,7 +361,7 @@ impl Shell {
         }
     }
 
-    /// A review without a conversation gets one when the first objective starts.
+    /// A review without a conversation gets one when its first pass starts.
     fn start_conversation(&mut self, pull: &PullId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = cx.replica().pulls.get(pull).and_then(|pull| pull.review.thread.clone()) else { return };
         let page = Page::Review(pull.clone());

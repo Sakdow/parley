@@ -32,6 +32,7 @@ impl Lane {
             | Effect::Show { thread, .. } => Self::Thread(thread.clone()),
             Effect::Deliver { plan, .. } => Self::Thread(plan.thread.clone()),
             Effect::FetchPull { pull }
+            | Effect::DropCopy { pull }
             | Effect::Hold { pull, .. }
             | Effect::SendReview { pull, .. }
             | Effect::TakeBack { pull, .. }

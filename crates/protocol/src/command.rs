@@ -210,10 +210,6 @@ pub enum Command {
     Recover {
         message: MessageId,
     },
-    /// Adds an unrelated message to the messages to send.
-    Include {
-        message: MessageId,
-    },
     Fix {
         message: MessageId,
         thread: FixTarget,
@@ -243,17 +239,6 @@ pub enum Command {
     TakeBack {
         message: MessageId,
     },
-    /// With the key of an objective, the new text takes the place of its text.
-    SaveObjective {
-        key: Option<String>,
-        title: String,
-        detail: String,
-    },
-    /// An objective of the app takes its original text again.
-    ForgetObjective {
-        key: String,
-    },
-
     /// Replaces a text of [`PromptInfo`], for all the repositories or for the one with this slug.
     SavePrompt {
         key: String,
@@ -420,17 +405,13 @@ pub enum SendWhen {
 pub struct ReviewLaunch {
     pub pull: PullId,
     pub workspace: WorkspaceId,
-    pub objectives: Vec<ObjectiveDraft>,
-    pub repos: Vec<RepoId>,
-    /// A text for this review only, in place of the configured one.
+    /// What must hold after the pull request, in the words of the user. Empty when the user gives nothing.
     #[serde(default)]
-    pub prompt: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ObjectiveDraft {
-    pub title: String,
-    pub detail: String,
+    pub intent: String,
+    /// Files or one question that Claude looks at first. Empty when the user gives nothing.
+    #[serde(default)]
+    pub focus: String,
+    pub repos: Vec<RepoId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

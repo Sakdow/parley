@@ -50,7 +50,7 @@ fn the_panel_key_opens_the_diff_beside_the_overview() {
 fn the_review_starts_from_the_overview() {
     let mut stage = open("review-mine");
     click(&mut stage, "start-review");
-    assert!(is_there(&mut stage, "launch"), "the objectives open");
+    assert!(is_there(&mut stage, "launch"), "the dialog opens");
 }
 
 #[test]

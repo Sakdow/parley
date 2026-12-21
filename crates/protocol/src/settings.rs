@@ -262,10 +262,6 @@ pub struct ReviewSettings {
     pub hold_secs: u32,
     /// The conversations of the reviews stay out of the list of threads.
     pub apart: bool,
-    /// The key of the objective to propose first. `None` takes the last one that the user chose in the repository.
-    pub objective: Option<String>,
-    /// The keys of the objectives of the app that the user does not want to see.
-    pub hidden: Vec<String>,
     /// Names of folders or ends of file names that the map of a pull request leaves out, with the usual ones.
     pub map_skips: Vec<String>,
 }
@@ -278,8 +274,6 @@ impl Default for ReviewSettings {
             short: true,
             hold_secs: 5,
             apart: true,
-            objective: None,
-            hidden: Vec::new(),
             map_skips: Vec::new(),
         }
     }

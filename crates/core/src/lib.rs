@@ -33,9 +33,6 @@ pub struct Context<'a> {
     pub ids: &'a mut IdGen,
 }
 
-/// The key of an objective that the user wrote starts with this.
-const OWN: &str = "own-";
-
 pub type Decided = Result<Outcome, Refusal>;
 
 pub fn decide(state: &State, input: Input, cx: &mut Context) -> Decided {
@@ -113,10 +110,6 @@ impl Draft<'_> {
 
     pub fn decision(&self, id: &DecisionId) -> Result<Decision, Refusal> {
         latest!(self, Decision, id, self.state.decisions).ok_or_else(|| missing("decision", id))
-    }
-
-    pub fn objective(&self, id: &ObjectiveId) -> Result<Objective, Refusal> {
-        latest!(self, Objective, id, self.state.objectives).ok_or_else(|| missing("objective", id))
     }
 
     pub fn fault(&self, id: &FaultId) -> Result<Fault, Refusal> {
@@ -361,7 +354,6 @@ impl Draft<'_> {
                     m.text = original.clone();
                 }
             })?,
-            Include { message } => self.edit_message(&message, |m| m.aside = false)?,
             Discard { message } => self.edit_message(&message, |m| m.state = MessageState::Discarded)?,
             Recover { message } => {
                 let message = self.message(&message)?;
@@ -388,17 +380,6 @@ impl Draft<'_> {
                 }
                 self.run(Effect::AnswerTalk { pull: pull.id, place, text: text.trim().into() });
             }
-            SaveObjective { key, title, detail } => {
-                if title.trim().is_empty() {
-                    return Err(Refusal::new(RefusalCode::Invalid, "write the sentence to check"));
-                }
-                let key = key.unwrap_or_else(|| format!("{OWN}{}", self.id::<ObjectiveId>()));
-                let builtin = !key.starts_with(OWN);
-                let template =
-                    ObjectiveTemplate { key: key.clone(), title, detail, builtin, changed: builtin, uses: 0 };
-                self.put(Change::Template(key, template));
-            }
-            ForgetObjective { key } => self.put(Change::TemplateGone(key)),
 
             Deliver(plan) => self.deliver(plan)?,
 

@@ -11,9 +11,7 @@
 2 crates/window/src/overlays/deliver/mod.rs
 40 crates/window/src/overlays/deliver/plan.rs
 6 crates/window/src/overlays/deliver/sent.rs
-27 crates/window/src/overlays/launch/draw.rs
-18 crates/window/src/overlays/launch/options.rs
-10 crates/window/src/overlays/launch/text.rs
+21 crates/window/src/overlays/launch/draw.rs
 16 crates/window/src/overlays/limits.rs
 20 crates/window/src/overlays/palette/draw.rs
 8 crates/window/src/overlays/rule.rs
@@ -45,7 +43,7 @@
 5 crates/window/src/panel/pull/writing.rs
 10 crates/window/src/panel/terminal.rs
 2 crates/window/src/panel/terminal/screen.rs
-16 crates/window/src/reviews/arrived.rs
+13 crates/window/src/reviews/arrived.rs
 36 crates/window/src/reviews/draw.rs
 4 crates/window/src/reviews/overview.rs
 37 crates/window/src/reviews/talks.rs
@@ -57,7 +55,7 @@
 6 crates/window/src/settings/keys.rs
 18 crates/window/src/settings/memory.rs
 9 crates/window/src/settings/places.rs
-4 crates/window/src/settings/reviews.rs
+3 crates/window/src/settings/reviews.rs
 10 crates/window/src/settings/row.rs
 30 crates/window/src/setup.rs
 22 crates/window/src/shell/draw.rs

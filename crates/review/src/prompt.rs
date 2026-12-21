@@ -1,6 +1,6 @@
 //! The values of the short requests that a click on a message or on a pull request sends to Claude.
 
-use crate::{Discussion, message::label, objectives::about};
+use crate::{Discussion, message::label, pass::about};
 use prompts::Values;
 use protocol::{CheckState, DiffSide, MessageKind, Pull, ReviewMessage};
 
@@ -31,7 +31,9 @@ pub fn fix(message: &ReviewMessage, pull: &Pull) -> Values {
     let anchor = &message.anchor;
     let proof = message.proof.as_ref().map(|proof| {
         let repo = proof.repo.as_ref().map(|r| format!(" in {r}")).unwrap_or_default();
-        format!("`{}`, line {}{repo}: `{}`", proof.path, proof.line, proof.text.trim())
+        let ran = proof.ran.trim();
+        let ran = if ran.is_empty() { String::new() } else { format!("\n- The review ran: {ran}") };
+        format!("`{}`, line {}{repo}: `{}`{ran}", proof.path, proof.line, proof.text.trim())
     });
     let remark = [message.title.trim(), message.text.trim()].into_iter().filter(|t| !t.is_empty());
     Values::default()
@@ -92,7 +94,7 @@ pub(crate) fn name(pull: &Pull) -> String {
     format!("{}#{}", pull.slug, pull.number)
 }
 
-fn place(path: &str, side: DiffSide, line: u32) -> String {
+pub(crate) fn place(path: &str, side: DiffSide, line: u32) -> String {
     let side = if side == DiffSide::Old { " of the file before the change" } else { "" };
     format!("`{path}`, line {line}{side}")
 }
@@ -102,7 +104,7 @@ mod tests {
     use super::*;
     use crate::{RemoteRemark, Talk, message::tests::message};
     use prompts::{Original, template};
-    use protocol::{Check, Checks, Proof, Timestamp, fixtures};
+    use protocol::{Check, Checks, Proof, Proven, Timestamp, fixtures};
 
     fn written(original: &Original, values: &Values) -> String {
         template::render(original.text, values).unwrap()
@@ -128,6 +130,8 @@ mod tests {
             path: "src/read.ts".into(),
             line: 12,
             text: "  const s = row.snippet;".into(),
+            proven: Proven::Read,
+            ran: String::new(),
         });
         let text = fix_prompt(&finding, &fixtures::pull("pr_1"));
         for part in [

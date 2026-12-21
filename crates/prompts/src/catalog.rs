@@ -84,14 +84,21 @@ originals! {
 
     REVIEW "review" Review
     "Start review"
-    "Sent for each objective of a review."
+    "Sent at the start of each pass of a review."
     [
-        needed("objectives", "Objectives, with their id"),
         needed("pull_request", "Title, author, branches and description"),
+        needed("files", "Changed files, in the order of the diff"),
         value("pull", "Repo and number"),
+        value("checks", "State of the checks"),
         value("base", "Base commit"),
         value("head", "PR commit"),
+        value("intent", "What must hold, in your words"),
+        value("focus", "What Claude looks at first"),
+        value("map", "Modules, imports and removed names"),
+        value("talks", "Comments and reviews on the PR"),
+        value("points", "Points of the earlier passes"),
         value("repos", "Other repos to read"),
+        value("copy", "Throwaway copy where Claude runs code"),
         value("short", "Present if “Short messages” is on"),
         value("language", "Language of the messages"),
     ]

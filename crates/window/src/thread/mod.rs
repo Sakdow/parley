@@ -229,11 +229,10 @@ impl ThreadView {
         let (Some(thread), Some(open)) = (replica.threads.get(&self.id), replica.open.get(&self.id)) else {
             return cx.notify();
         };
-        let (objectives, messages) = match thread.pulls().next() {
-            Some(pull) => (replica.objectives_of(pull).len(), replica.messages_of(pull).len()),
-            None => (0, 0),
-        };
-        let around = pieces::Around { objectives, messages, opened: ci::opened_by(open, replica) };
+        let pull = thread.pulls().next();
+        let concluded = pull.and_then(|pull| replica.pulls.get(pull)?.review.conclusion.as_ref().map(|end| end.at));
+        let messages = pull.map_or(0, |pull| replica.messages_of(pull).len());
+        let around = pieces::Around { concluded, messages, opened: ci::opened_by(open, replica) };
         let show = pieces::Show { detail: replica.settings.detail, group_tools: replica.settings.group_tools };
         let new = match &self.agent {
             Some(call) => pieces::agent(open, call, show.detail),

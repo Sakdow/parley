@@ -32,8 +32,7 @@ pub struct Replica {
     pub status: HashMap<RepoId, RepoStatus>,
     /// Only the threads that a window asked for.
     pub open: HashMap<ThreadId, OpenThread>,
-    /// Objectives and messages of the reviews. A thread and the Reviews page read the same list.
-    pub objectives: BTreeMap<ObjectiveId, Objective>,
+    /// Messages of the reviews. A thread and the Reviews page read the same list.
     pub messages: BTreeMap<MessageId, ReviewMessage>,
 }
 
@@ -100,7 +99,6 @@ impl Replica {
         self.claude = snapshot.claude;
         self.settings_file = snapshot.settings_file;
         self.open.clear();
-        self.objectives.clear();
         self.messages.clear();
     }
 
@@ -118,7 +116,6 @@ impl Replica {
         open.deliveries.extend(page.deliveries.into_iter().map(|d| (d.id.clone(), d)));
         open.live = page.live;
         open.more = page.more;
-        self.objectives.extend(page.objectives.into_iter().map(|o| (o.id.clone(), o)));
         self.messages.extend(page.messages.into_iter().map(|m| (m.id.clone(), m)));
         self.decisions.extend(page.decisions.into_iter().map(|d| (d.id.clone(), d)));
         self.threads.insert(id.clone(), page.thread);
@@ -126,7 +123,6 @@ impl Replica {
     }
 
     pub fn load_review(&mut self, page: ReviewPage) {
-        self.objectives.extend(page.objectives.into_iter().map(|o| (o.id.clone(), o)));
         self.messages.extend(page.messages.into_iter().map(|m| (m.id.clone(), m)));
     }
 
@@ -165,17 +161,11 @@ impl Replica {
                 self.pulls.remove(&id);
                 return Touch::Pull(id);
             }
-            Change::Objective(o) => {
-                let pull = o.pull.clone();
-                self.objectives.insert(o.id.clone(), o);
-                return Touch::Pull(pull);
-            }
             Change::Message(m) => {
                 let pull = m.pull.clone();
                 self.messages.insert(m.id.clone(), m);
                 return Touch::Pull(pull);
             }
-            Change::Template(..) | Change::TemplateGone(_) => {}
             Change::Fault(f) => {
                 self.faults.insert(f.id.clone(), f);
             }
@@ -349,16 +339,8 @@ impl Replica {
 
     pub fn messages_of(&self, pull: &PullId) -> Vec<&ReviewMessage> {
         let mut messages: Vec<_> = self.messages.values().filter(|m| &m.pull == pull).collect();
-        messages.sort_by(|a, b| {
-            (a.aside, &a.anchor.path, a.anchor.line, a.at).cmp(&(b.aside, &b.anchor.path, b.anchor.line, b.at))
-        });
+        messages.sort_by(|a, b| (&a.anchor.path, a.anchor.line, a.at).cmp(&(&b.anchor.path, b.anchor.line, b.at)));
         messages
-    }
-
-    pub fn objectives_of(&self, pull: &PullId) -> Vec<&Objective> {
-        let mut objectives: Vec<_> = self.objectives.values().filter(|o| &o.pull == pull).collect();
-        objectives.sort_by_key(|o| o.at);
-        objectives
     }
 }
 

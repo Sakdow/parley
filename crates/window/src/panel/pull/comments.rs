@@ -95,7 +95,7 @@ impl PullPanel {
     }
 
     /// The comments that the filter keeps: those outside the code, those on the code in the order of the diff, then
-    /// the drafts outside the objective and those whose line left the pull request.
+    /// the drafts whose line left the pull request.
     pub(super) fn comment_items(&self, cx: &App) -> Vec<Item> {
         let filter = self.filter;
         let talks = self.talks.read(cx).all();
@@ -121,10 +121,9 @@ impl PullPanel {
             self.diff.read(cx).files().iter().enumerate().map(|(index, file)| (file.path.as_ref(), index)).collect();
         let at = |path: &str, line: u32| (order.get(path).copied().unwrap_or(usize::MAX), line);
         let is_lost = |message: &&&ReviewMessage| message.state == MessageState::Lost;
-        let is_aside = |message: &&&ReviewMessage| message.aside && !is_lost(message);
         let mut placed: Vec<((usize, u32), SharedString)> = drafts
             .iter()
-            .filter(|message| !is_lost(message) && !is_aside(message))
+            .filter(|message| !is_lost(message))
             .map(|message| (at(&message.anchor.path, message.anchor.line), key_of(message)))
             .collect();
         for talk in talks.iter().filter(|talk| filter.takes(talk)) {
@@ -143,7 +142,6 @@ impl PullPanel {
                 items.extend(group.into_iter().map(Item::Note));
             }
         };
-        group("Outside the goal", drafts.iter().filter(is_aside).map(|message| key_of(message)).collect());
         group("Line gone from the PR", drafts.iter().filter(is_lost).map(|message| key_of(message)).collect());
         items
     }
@@ -151,7 +149,7 @@ impl PullPanel {
     /// The count of comments on each file, for the tree.
     pub(super) fn file_notes(&self, cx: &App) -> HashMap<SharedString, usize> {
         let mut notes: HashMap<SharedString, usize> = HashMap::new();
-        let drafts = self.messages(cx).into_iter().filter(|message| is_draft(message) && !message.aside);
+        let drafts = self.messages(cx).into_iter().filter(|message| is_draft(message));
         for path in drafts.map(|message| message.anchor.path.clone()) {
             *notes.entry(path.into()).or_default() += 1;
         }

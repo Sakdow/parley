@@ -302,7 +302,7 @@ impl Card {
     }
 
     fn actions(&self, message: &ReviewMessage, cx: &mut Context<Self>) -> Div {
-        let is_mine = message.objective.is_none() && message.original.is_none();
+        let is_mine = message.original.is_none();
         let failed = matches!(message.state, MessageState::Failed { .. });
         let is_empty = self.text.read(cx).value(cx).trim().is_empty();
         let discard = cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -412,9 +412,6 @@ impl Card {
             button.on_click(move |_, _, cx| cx.command(command.clone()))
         };
         let action = match &message.state {
-            MessageState::Draft => {
-                Some(button("Add", Some("Sent with the other messages"), Command::Include { message: id }))
-            }
             MessageState::Held { .. } => {
                 Some(button("Cancel", None, Command::CancelSend { pull: message.pull.clone() }))
             }
@@ -425,7 +422,7 @@ impl Card {
             )),
             MessageState::Discarded => Some(button("Restore", None, Command::Recover { message: id })),
             MessageState::Lost => Some(button("Ignore", None, Command::Discard { message: id })),
-            MessageState::Sending | MessageState::Failed { .. } => None,
+            MessageState::Draft | MessageState::Sending | MessageState::Failed { .. } => None,
         };
         let is_lost = message.state == MessageState::Lost;
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -444,7 +441,7 @@ impl Card {
                     .pl(px(12.))
                     .pr(px(4.))
                     .rounded(px(size::RADIUS_CARD))
-                    .start(Dot::new(if message.aside { Tone::Faint } else { message_tone(message.kind) }))
+                    .start(Dot::new(message_tone(message.kind)))
                     .child(div().flex_none().text_color(c.text_soft).child(kind_label(message.kind)))
                     .child(div().fill().truncate().text_color(c.text_faint).child(message.title.clone()))
                     .end(
@@ -506,7 +503,7 @@ impl Focusable for Card {
 impl Render for Card {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(message) = self.message(cx).cloned() else { return div() };
-        let is_open = message.state.is_editable() && !message.aside && message.state != MessageState::Lost;
+        let is_open = message.state.is_editable() && message.state != MessageState::Lost;
         let content = if is_open { self.full(&message, cx) } else { self.line(&message, cx) };
         div().capture_key_down(cx.listener(Self::key_down)).child(content)
     }

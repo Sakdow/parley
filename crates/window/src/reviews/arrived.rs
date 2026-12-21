@@ -1,17 +1,12 @@
 //! The notification of a new pull request. The user starts the review from it without leaving the thread.
 
-use super::{is_hidden, say};
 use crate::{
     client::Ask as _,
-    go::{self, Overlay, Target},
+    go::{self, Target},
     panel::pull::{lines, other_repos},
     words,
 };
-use gpui_kit::accesskit::Role;
-use protocol::{
-    Answer, Command, Decision, DecisionId, ObjectiveDraft, ObjectiveTemplate, PullId, Query, Reply, ReviewLaunch,
-    Timestamp, WorkspaceId,
-};
+use protocol::{Answer, Command, Decision, DecisionId, PullId, ReviewLaunch, Timestamp, WorkspaceId};
 use std::time::Duration;
 use ui::prelude::*;
 
@@ -24,9 +19,6 @@ pub struct Arrived {
     workspace: WorkspaceId,
     pull: PullId,
     at: Timestamp,
-    templates: Vec<ObjectiveTemplate>,
-    picked: usize,
-    choosing: bool,
     started: bool,
 }
 
@@ -100,21 +92,7 @@ impl Arrived {
         at: Timestamp,
         cx: &mut App,
     ) -> Entity<Self> {
-        cx.new(|cx: &mut Context<Self>| {
-            let slug = cx.replica().pulls.get(&pull).map(|pull| pull.slug.clone()).unwrap_or_default();
-            let templates = cx.ask(Query::Templates { slug });
-            cx.spawn(async move |this, cx| {
-                let Ok(Reply::Templates(mut templates)) = templates.await else { return };
-                let _ = this.update(cx, |this: &mut Self, cx| {
-                    templates.retain(|template| !is_hidden(template, &cx.replica().settings.review));
-                    this.templates = templates;
-                    cx.notify();
-                });
-            })
-            .detach();
-            let (templates, picked) = (Vec::new(), 0);
-            Self { decision, workspace, pull, at, templates, picked, choosing: false, started: false }
-        })
+        cx.new(|_| Self { decision, workspace, pull, at, started: false })
     }
 
     /// The review runs and the notification says it.
@@ -126,17 +104,15 @@ impl Arrived {
         cx.command(Command::Decide { decision: self.decision.clone(), answer: Answer::Dismiss });
     }
 
-    /// Without an objective to propose, the dialog asks for one. The engine closes the decision when the
-    /// review starts.
-    fn launch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(template) = self.templates.get(self.picked) else { return self.detail(window, cx) };
-        let objective = ObjectiveDraft { title: template.title.clone(), detail: template.detail.clone() };
+    /// One click starts a pass with the other repos of the workspace. The engine closes the decision when the review
+    /// starts.
+    fn launch(&mut self, cx: &mut Context<Self>) {
         let launch = ReviewLaunch {
             pull: self.pull.clone(),
             workspace: self.workspace.clone(),
-            objectives: vec![objective],
+            intent: String::new(),
+            focus: String::new(),
             repos: other_repos(&self.pull, &self.workspace, cx).into_iter().map(|(repo, _)| repo).collect(),
-            prompt: None,
         };
         self.started = true;
         let answer = cx.command_result(Command::LaunchReview(launch));
@@ -152,63 +128,6 @@ impl Arrived {
         })
         .detach();
         cx.notify();
-    }
-
-    fn detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close(cx);
-        window.dispatch_action(Box::new(go::Open(Overlay::Launch(self.pull.clone()))), cx);
-    }
-
-    /// The objective of the review. The user changes it here, or opens the dialog for more.
-    fn objective(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let c = *cx.colors();
-        let picked = self.templates.get(self.picked)?;
-        let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.choosing = !this.choosing;
-            cx.notify();
-        });
-        let button = div()
-            .id("arrived-objective")
-            .test_support()
-            .role(Role::Button)
-            .aria_label(format!("Change goal: {}", picked.title))
-            .tab_index(0)
-            .row()
-            .gap(px(5.))
-            .h(px(26.))
-            .px(px(5.))
-            .rounded(px(size::RADIUS))
-            .border_1()
-            .border_color(c.line.opacity(0.))
-            .text_color(c.text_soft)
-            .cursor_pointer()
-            .hover(move |s| s.bg(c.hover))
-            .focus_visible(move |s| s.border_color(c.link))
-            .on_click(toggle)
-            .child(icon(Icon::Goal).size(px(size::ICON_SMALL)).text_color(c.text_faint))
-            .child(div().min_w_0().truncate().child(format!("Goal: {}", say::inside(&picked.title))))
-            .child(icon(Icon::ChevronDown).size(px(13.)).text_color(c.text_faint));
-        let menu = self.choosing.then(|| {
-            let this = cx.weak_entity();
-            let choose = move |picked: Option<usize>, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    (this.choosing, this.picked) = (false, picked.unwrap_or(this.picked));
-                    cx.notify();
-                });
-            };
-            let menu = Menu::new("objectives").width(WIDTH - 22.);
-            let menu = self.templates.iter().enumerate().fold(menu, |menu, (index, template)| {
-                let choose = choose.clone();
-                menu.item(template.title.clone(), move |_, _, cx| choose(Some(index), cx)).checked(index == self.picked)
-            });
-            let more = cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.choosing = false;
-                this.detail(window, cx);
-            });
-            let menu = menu.footer(Button::new("arrived-more", "Multiple goals").small().quiet().on_click(more));
-            floating(Place::Above, menu, move |_, cx| choose(None, cx))
-        });
-        Some(div().relative().ml(px(-6.)).mt(px(13.)).flex().child(button.max_w_full()).children(menu))
     }
 }
 
@@ -231,7 +150,7 @@ impl Render for Arrived {
                 .child(line);
             return card.into_any_element();
         }
-        let launch = cx.listener(|this, _: &ClickEvent, window, cx| this.launch(window, cx));
+        let launch = cx.listener(|this, _: &ClickEvent, _, cx| this.launch(cx));
         let later = cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx));
         let open = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.close(cx);
@@ -249,7 +168,6 @@ impl Render for Arrived {
         let card = notice("New PR to review", self.at, cx)
             .child(div().mt(px(6.)).truncate().child(pull.title.clone()))
             .child(about)
-            .children(self.objective(cx))
             .child(
                 div()
                     .row()

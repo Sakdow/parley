@@ -72,10 +72,10 @@ pub enum Piece {
     Checks {
         pull: PullId,
     },
-    /// The card of a review in a work thread.
+    /// The card of a review in a work thread. It draws again when a pass ends.
     Joined {
         pull: PullId,
-        objectives: usize,
+        concluded: Option<Timestamp>,
     },
     /// The messages that a review proposes.
     Messages {
@@ -112,8 +112,8 @@ pub struct Show {
 /// What the thread shows from outside its page.
 #[derive(Debug, Default)]
 pub struct Around {
-    /// The objectives and the messages of the review of the thread.
-    pub objectives: usize,
+    /// When the last pass of the review of the thread ended, and its messages.
+    pub concluded: Option<Timestamp>,
     pub messages: usize,
     /// The pull requests that each delivery opened, among those that the state knows.
     pub opened: HashMap<DeliveryId, Vec<PullId>>,
@@ -139,7 +139,7 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
             Origin::Joined { pull } => {
                 let here = thread.pulls().any(|p| p == pull);
                 pieces.push(if here {
-                    Piece::Joined { pull: pull.clone(), objectives: around.objectives }
+                    Piece::Joined { pull: pull.clone(), concluded: around.concluded }
                 } else {
                     Piece::Event { turn: index }
                 });

@@ -217,10 +217,7 @@ fn write(tx: &Connection, build: &str, change: &Change) -> Result<()> {
             tx.prepare_cached("DELETE FROM object WHERE parent = ?1")?.execute([id.as_str()])?;
             gone("pull", id.as_str())
         }
-        Change::Objective(o) => object("objective", o.id.as_str(), o.pull.as_str(), o),
         Change::Message(m) => object("message", m.id.as_str(), m.pull.as_str(), m),
-        Change::Template(key, t) => object("template", key, "", t),
-        Change::TemplateGone(key) => gone("template", key),
         Change::Fault(f) => object("fault", f.id.as_str(), "", f),
         Change::FaultGone(id) => gone("fault", id.as_str()),
         Change::Delivery(d) => object("delivery", d.id.as_str(), d.thread.as_str(), d),

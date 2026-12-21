@@ -405,7 +405,6 @@ impl Work {
                 Ok(Reply::Thread(Box::new(page)))
             }
             Query::Review { pull } => Ok(Reply::Review(ReviewPage {
-                objectives: state.objectives.values().filter(|o| o.pull == pull).cloned().collect(),
                 messages: state.messages.values().filter(|m| m.pull == pull).cloned().collect(),
             })),
             _ => Err(Refusal::new(RefusalCode::Invalid, "this query does not read the state")),

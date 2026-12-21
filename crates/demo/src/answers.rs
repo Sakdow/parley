@@ -7,20 +7,6 @@ const PULL: &str = include_str!("../assets/pull.diff");
 const COMMITTED: &str = "--- a/search/db.test.ts\n+++ b/search/db.test.ts\n@@ -12,3 +12,8 @@ describe('fetchPages', () => {\n   it('reads the pages', async () => {\n     expect(await fetchPages(client, ['a'])).toHaveLength(1);\n   });\n+\n+  it('keeps the whole text of a page', async () => {\n+    const pages = await fetchPages(client, ['long']);\n+    expect(pages.get('long')).toHaveLength(4200);\n+  });\n });\n";
 
 impl Demo {
-    /// The one of the settings first, then the most used, then those that the app has, then those of the user.
-    fn templates(&self) -> Vec<ObjectiveTemplate> {
-        let known = scene::templates();
-        let saved = &self.state.templates;
-        let originals = known.iter().filter(|known| known.builtin && !saved.contains_key(&known.key));
-        let mut templates: Vec<_> = saved.values().chain(originals).cloned().collect();
-        let first = self.state.settings.review.objective.as_ref();
-        templates.sort_by_key(|template| {
-            let place = known.iter().position(|other| other.key == template.key).unwrap_or(known.len());
-            (first != Some(&template.key), std::cmp::Reverse(template.uses), place)
-        });
-        templates
-    }
-
     /// A saved proposal is a rule. A refused one is gone.
     fn folder(&self, repo: RepoId, folder: String) -> FolderContext {
         let globs = vec![format!("{folder}/**")];
@@ -91,7 +77,6 @@ impl Demo {
                 page.decisions =
                     self.state.decisions.values().filter(|d| d.thread.as_ref() == Some(&thread)).cloned().collect();
                 let pulls: Vec<_> = page.thread.pulls().cloned().collect();
-                page.objectives = self.state.objectives.values().filter(|o| pulls.contains(&o.pull)).cloned().collect();
                 page.messages = self.state.messages.values().filter(|m| pulls.contains(&m.pull)).cloned().collect();
                 Reply::Thread(Box::new(page))
             }
@@ -115,7 +100,6 @@ impl Demo {
             },
             Query::PullMap { .. } => Reply::Map(Box::new(self.twist.map.clone().unwrap_or_else(scene::map))),
             Query::Review { pull } => Reply::Review(ReviewPage {
-                objectives: self.state.objectives.values().filter(|o| o.pull == pull).cloned().collect(),
                 messages: self.state.messages.values().filter(|m| m.pull == pull).cloned().collect(),
             }),
             Query::RestorePlan { checkpoint } => {
@@ -142,17 +126,9 @@ impl Demo {
                 Reply::Text(self.terminals.get(&terminal).map(|shell| shell.text(from, to)).unwrap_or_default())
             }
             Query::Trace => Reply::Text("/tmp/trace.json".into()),
-            Query::Templates { .. } => match self.twist.no_templates.clone() {
-                Some(refusal) => return Err(refusal),
-                None => Reply::Templates(self.templates()),
-            },
             Query::Prompts => match self.twist.no_prompts.clone() {
                 Some(refusal) => return Err(refusal),
                 None => Reply::Prompts(self.prompts()),
-            },
-            Query::ReviewPrompt(launch) => match self.twist.no_preview.clone() {
-                Some(refusal) => return Err(refusal),
-                None => Reply::Text(self.review_prompt(&launch)?),
             },
             Query::Tree { folder, .. } => Reply::Tree(self.disk.tree(&folder)),
             Query::File { repo, path, .. } => Reply::File(self.disk.file(repo, path)?),
@@ -365,7 +341,6 @@ fn turns_before(page: &ThreadPage, before: Option<u32>, limit: u32) -> ThreadPag
         decisions: page.decisions.clone(),
         checkpoints: page.checkpoints.clone(),
         deliveries: page.deliveries.clone(),
-        objectives: page.objectives.clone(),
         messages: page.messages.clone(),
         live: page.live.clone(),
         more,

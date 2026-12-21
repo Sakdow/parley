@@ -119,13 +119,7 @@ fn run_hook(engine: &Shared, thread: &ThreadId, event: &str, payload: Value) -> 
 fn review(engine: &Engine, pull: &PullId) -> String {
     let state = engine.state();
     let Some(pull) = state.pulls.get(pull) else { return "This pull request is not known.".into() };
-    let objectives: Vec<Value> = state
-        .objectives
-        .values()
-        .filter(|objective| objective.pull == pull.id)
-        .map(|objective| json!({ "title": objective.title, "detail": objective.detail, "answer": objective.answer }))
-        .collect();
-    let messages: Vec<Value> = state
+    let points: Vec<Value> = state
         .messages
         .values()
         .filter(|message| message.pull == pull.id && message.state != MessageState::Discarded)
@@ -139,7 +133,9 @@ fn review(engine: &Engine, pull: &PullId) -> String {
         .collect();
     let review = json!({
         "pull_request": format!("{}#{}", pull.slug, pull.number), "title": pull.title, "url": pull.url,
-        "branch": pull.head.branch, "objectives": objectives, "messages": messages,
+        "branch": pull.head.branch, "intent": pull.review.intent, "focus": pull.review.focus,
+        "points": points, "general": pull.review.general, "verdict": pull.review.verdict,
+        "end_of_last_pass": pull.review.conclusion,
     });
     serde_json::to_string_pretty(&review).unwrap_or_default()
 }

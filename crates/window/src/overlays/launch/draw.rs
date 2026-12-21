@@ -4,12 +4,10 @@ use gpui_kit::accesskit::Role;
 use protocol::ReviewSettings;
 use ui::prelude::*;
 
-const WIDTH: f32 = 820.;
+const WIDTH: f32 = 760.;
 const HEAD: f32 = 45.;
 const FOOT: f32 = 45.;
-const SIDE: f32 = 300.;
-/// The height of the dialog while the user reads the text for Claude.
-const TEXT: f32 = 640.;
+const SIDE: f32 = 280.;
 /// What the shell keeps under the dialog, and the top bar.
 const OUTSIDE: f32 = 46. + size::TOP_BAR + 12.;
 
@@ -38,49 +36,61 @@ impl Launch {
             .child(Button::icon("close", Icon::Close, "Close").key("Esc").on_click(close))
     }
 
-    /// A sentence of the user is an objective as soon as it is written.
-    fn own_field(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// A field in a box. The border darkens while the field has the keyboard.
+    fn field(&self, id: &'static str, focused: bool, field: impl IntoElement, cx: &App) -> AnyElement {
         let c = *cx.colors();
-        let written = self.own(cx).is_some();
-        let focused = [&self.title, &self.detail].into_iter().any(|input| input.focus_handle(cx).is_focused(window));
-        let keep = cx.listener(|this, _: &ClickEvent, window, cx| this.keep(window, cx));
         div()
-            .col()
+            .id(id)
+            .test_support()
             .flex_none()
             .mx(px(2.))
-            .mb(px(8.))
-            .pl(px(10.))
-            .pr(px(if written { 4. } else { 10. }))
+            .px(px(10.))
+            .py(px(7.))
             .rounded(px(8.))
             .bg(c.pane)
             .border_1()
             .border_color(if focused { c.text_faint } else { c.line_strong })
-            .child(
-                div()
-                    .row()
-                    .h(px(34.))
-                    .gap(px(8.))
-                    .child(div().fill().child(Field::new(&self.title, "Objective").bare()))
-                    .when(written, |el| {
-                        el.child(
-                            Button::new("keep", "Keep")
-                                .small()
-                                .quiet()
-                                .tip("Offer it in future reviews")
-                                .on_click(keep),
-                        )
-                    }),
-            )
-            .when(written, |el| {
-                el.child(
-                    div()
-                        .row()
-                        .h(px(34.))
-                        .border_t_1()
-                        .border_color(c.line)
-                        .child(Field::new(&self.detail, "Objective detail").bare()),
-                )
-            })
+            .child(field)
+            .into_any_element()
+    }
+
+    /// What the app gives Claude before it starts. The user does not write it.
+    fn given(&self, cx: &App) -> Div {
+        let c = *cx.colors();
+        let line = |text: &'static str| {
+            div()
+                .row()
+                .gap(px(8.))
+                .child(icon(Icon::Check).size(px(size::ICON_SMALL)).text_color(c.text_faint))
+                .child(text)
+        };
+        div()
+            .col()
+            .gap(px(6.))
+            .px(px(8.))
+            .text_color(c.text_soft)
+            .child(line("The diff, the map of the repo and the CI"))
+            .child(line("Every comment and review on the PR"))
+            .child(line("A throwaway copy to run the code"))
+    }
+
+    fn form(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let focused = |handle: FocusHandle| handle.is_focused(window);
+        let intent = detail_area(&self.intent, "Intent");
+        let intent = self.field("launch-intent", focused(self.intent.focus_handle(cx)), intent, cx);
+        let focus = Field::new(&self.focus, "Focus").bare();
+        let focus = self.field("launch-focus", focused(self.focus.focus_handle(cx)), focus, cx);
+        div()
+            .col()
+            .fill()
+            .px(px(10.))
+            .pb(px(18.))
+            .child(label("Intent", "optional", cx))
+            .child(intent)
+            .child(label("Focus", "optional", cx))
+            .child(focus)
+            .child(label("Claude starts from", div(), cx).pt(px(22.)))
+            .child(self.given(cx))
     }
 
     fn choice(
@@ -154,40 +164,10 @@ impl Launch {
                 cx,
             ))
             .child(self.style("short", "Short messages", review.short, |r, on| r.short = on, cx))
-            .child(self.text_row(cx))
-    }
-
-    /// The way to the text for Claude. Nothing else says that this review has its own.
-    fn text_row(&self, cx: &mut Context<Self>) -> Div {
-        let c = *cx.colors();
-        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.open_text(window, cx));
-        let drop = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.once = None;
-            cx.notify();
-        });
-        let is_own = self.once.is_some();
-        let name = if is_own { "Text changed for this review" } else { "View sent text" };
-        let arrow = icon(Icon::ChevronRight).size(px(size::ICON_SMALL)).text_color(c.text_faint);
-        let row = Row::new("sent").child(div().fill().truncate().child(name)).end(arrow).on_click(open);
-        let row = if is_own { row } else { row.text_color(c.text_soft) };
-        div()
-            .col()
-            .mt(px(12.))
-            .pt(px(8.))
-            .border_t_1()
-            .border_color(c.line)
-            .child(div().row().gap(px(2.)).child(div().fill().child(row)).when(is_own, |el| {
-                el.child(Button::icon("sent-drop", Icon::Restore, "Restore default text").small().on_click(drop))
-            }))
-            .children(
-                self.text_error
-                    .clone()
-                    .map(|error| div().px(px(8.)).type_small().text_color(c.text_faint).child(error)),
-            )
     }
 
     /// Nothing shows while the limits are low.
-    fn cost(&self, objectives: usize, cx: &App) -> Option<impl IntoElement + use<>> {
+    fn cost(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let (c, replica) = (*cx.colors(), cx.replica());
         let (name, gauge) = say::high(replica.limits.as_ref()?, replica.settings.alerts.limits)?;
         let reset = gauge.resets_at.map(|at| words::reset(cx.now(), at, cx.zone()));
@@ -209,18 +189,15 @@ impl Launch {
                     div().flex_none().text_color(c.signal_text).child(format!("{name} limit at {:.0}%", gauge.percent)),
                 )
                 .child(Meter::new(gauge.percent).width(64.).tone(Tone::Signal))
-                .child(div().flex_none().text_color(c.text_soft).child(say::cost(gauge, objectives)))
+                .child(div().flex_none().text_color(c.text_soft).child(say::cost(gauge)))
                 .child(div().fill().text_right().truncate().children(reset)),
         )
     }
 
-    fn foot(&self, objectives: usize, cx: &mut Context<Self>) -> Div {
+    fn foot(&self, cx: &mut Context<Self>) -> Div {
         let c = *cx.colors();
         let start = cx.listener(|this, _: &ClickEvent, _, cx| this.launch(cx));
-        let note = match objectives {
-            0 => "Check an objective or write one",
-            _ => "Nothing goes to Gitea before you click",
-        };
+        let note = "Nothing goes to Gitea before you send";
         div()
             .row()
             .flex_none()
@@ -231,40 +208,7 @@ impl Launch {
             .border_t_1()
             .border_color(c.line)
             .child(div().fill().truncate().type_small().text_color(c.text_faint).child(note))
-            .child(
-                Button::new("launch", say::launch(objectives))
-                    .primary()
-                    .key("Enter")
-                    .disabled(objectives == 0)
-                    .busy(self.busy)
-                    .on_click(start),
-            )
-    }
-}
-
-impl Launch {
-    fn choices(&self, dialog: Stateful<Div>, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let objectives = self.objectives(cx).len();
-        dialog
-            .child(self.head(cx))
-            .child(
-                div()
-                    .flex()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .col()
-                            .fill()
-                            .px(px(6.))
-                            .pb(px(9.))
-                            .child(label("What must Claude prove?", div(), cx))
-                            .child(self.own_field(window, cx))
-                            .child(self.options(window, cx)),
-                    )
-                    .child(self.side(cx)),
-            )
-            .children(self.cost(objectives, cx))
-            .child(self.foot(objectives, cx))
+            .child(Button::new("launch", "Start review").primary().key("Ctrl Enter").busy(self.busy).on_click(start))
     }
 }
 
@@ -286,9 +230,9 @@ impl Render for Launch {
             .overflow_hidden()
             .capture_key_down(cx.listener(Self::key_down))
             .on_action(cx.listener(Self::close))
-            .map(|el| match &self.text {
-                Some((text, _)) => el.h(px(TEXT)).child(text.clone()),
-                None => self.choices(el, window, cx),
-            })
+            .child(self.head(cx))
+            .child(div().flex().min_h_0().child(self.form(window, cx)).child(self.side(cx)))
+            .children(self.cost(cx))
+            .child(self.foot(cx))
     }
 }

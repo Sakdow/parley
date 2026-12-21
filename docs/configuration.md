@@ -38,7 +38,7 @@ file. The settings page shows the original text and the difference.
 | `recap` | Claude Code lost the conversation of the thread, for example after its repository moved |
 | `summarize` | You start again from a summary |
 | `fresh` | The new thread starts from the summary |
-| `review` | A review starts. The app sends it one time for each objective |
+| `review` | A pass of a review starts |
 | `fix` | You click "Fix" on a message |
 | `shorten` | You click "Shorten" on a message |
 | `treat` | You open a thread on a pull request of yours |
@@ -68,10 +68,6 @@ A text can have values between braces. The settings page gives the values of eac
 - A value is never read as a text with values. The title of a pull request cannot change your text.
 - Some protections are in the app and not in a text. In a review, Claude has no tool that writes a file, also if you
   change its text.
-
-### One review only
-
-The launch dialog shows the text of the review. You can change it for this review only. This change is not in a file.
 
 ## The settings
 
@@ -158,11 +154,9 @@ The token is not in the file. It is in the keyring of the system.
 | `forge.muted` | `[]` | Repositories that the Reviews page does not show |
 | `review.language` | `fr` | The language of the messages |
 | `review.conventional` | `true` | Put the kind in front of a message, such as `issue (blocking):` |
-| `review.short` | `true` | Messages of three sentences at most |
+| `review.short` | `true` | Messages of 2 to 4 sentences |
 | `review.hold_secs` | 5 | Seconds during which you can cancel a send |
 | `review.apart` | `true` | The conversations of the reviews stay out of the list of threads |
-| `review.objective` | `null` | The key of the objective to propose first |
-| `review.hidden` | `[]` | The keys of the objectives that you do not want to see |
 | `review.map_skips` | `[]` | Folders or ends of file names that the map of a pull request does not show |
 
 ### Delivery

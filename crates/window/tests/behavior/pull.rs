@@ -113,7 +113,7 @@ fn a_whole_review_leaves_after_five_seconds() {
     click(&mut stage, "send-all");
     wait(&mut stage, 7);
     let all = messages(&mut stage);
-    assert!(all.iter().filter(|message| !message.aside).all(|m| matches!(m.state, MessageState::Sent { .. })));
+    assert!(all.iter().all(|m| matches!(m.state, MessageState::Sent { .. })));
     assert!(stage.find("see-forge").is_some());
 }
 

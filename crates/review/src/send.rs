@@ -33,10 +33,10 @@ pub enum PlanError {
     NotReady(MessageId),
 }
 
-/// The messages that leave with "send all". A message that is not related to an objective stays until the user adds it.
+/// The messages that leave with "send all".
 pub fn ready(messages: &[ReviewMessage]) -> Vec<&ReviewMessage> {
     let waits = |m: &&ReviewMessage| matches!(m.state, MessageState::Draft | MessageState::Failed { .. });
-    messages.iter().filter(waits).filter(|m| !m.aside).collect()
+    messages.iter().filter(waits).collect()
 }
 
 /// Checks the rules of the forge and writes the review. One message alone leaves with [`Verdict::Comment`] and an empty
@@ -380,11 +380,11 @@ mod tests {
     }
 
     #[test]
-    fn a_remark_out_of_the_objective_waits_for_the_user() {
-        let aside = ReviewMessage { aside: true, ..note("m1") };
+    fn a_message_whose_line_is_gone_waits_for_the_user() {
+        let discarded = ReviewMessage { state: MessageState::Discarded, ..note("m1") };
         let lost = ReviewMessage { state: MessageState::Lost, ..note("m2") };
         let failed = ReviewMessage { state: MessageState::Failed { reason: "x".into() }, ..note("m3") };
-        let all = [aside, lost, failed, note("m4")];
+        let all = [discarded, lost, failed, note("m4")];
         assert_eq!(ready(&all).iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["m3", "m4"]);
         assert!(plan(&fixtures::pull("pr_1"), ready(&all), Verdict::Comment, "", &ReviewSettings::default()).is_ok());
     }

@@ -80,18 +80,29 @@ from the panel.
 
 ## Reviews
 
-A pull request has one review conversation. An objective is a sentence that is true or false. Claude answers it first
-with yes, no or "not proven". The messages come after this answer.
+A pull request has one review conversation. A review runs in passes. Before a pass, the user writes the intent (what
+must hold after the pull request) and can add a focus (files or one question to look at first). Claude reads the diff,
+the map of the repository, the checks and the discussion. Then it writes its points and ends the pass with a verdict
+that it proposes.
 
-- A message sits under its line of code, with its proof. The user edits it, then sends one message or all of them.
-- A message that has no relation to the objective stays aside. It leaves only if the user adds it.
+- A point sits under its line of code, with its proof. The proof says how Claude knows: it reproduced the fault, it
+  checked it with a command, it read the code, or it could not confirm it. A point that Claude could not confirm does
+  not block the pull request.
+- The end of the pass gives the reason of the verdict, what holds and what Claude did not run. On a pull request of the
+  user, the verdict is a comment.
+- The user edits the points, then sends one message or all of them. Nothing goes to the forge before the user sends.
+- One pass runs at a time. The next pass starts with the intent, the focus and the repositories of the last one.
+- "Start review" on the notice of a new pull request starts a pass at once, with the other repositories of the
+  workspace.
 - A review can be joined to one work thread. The two places show the same list of messages.
 - A draft follows its line when the pull request changes. If the line is gone, the message says it.
 - A review reads the commits in the local clone. If the app does not know the clone, it finds it in the folders where
   it looks for repositories. The clone belongs to the pull request, so the workspace does not change.
 - Claude reads the files of the pull request in a worktree of the clone, on the head commit and without a branch. The
   worktree is in the folder of the app. The clone of the user keeps its branch and its files.
-- A review turn that fails stops the review. The objectives without an answer start again at the next launch.
+- For each pass, Claude gets a throwaway copy of the pull request, where it changes and runs the code. The app deletes
+  the copy at the end of the pass.
+- A pass that fails stops the review. The next launch starts a new pass.
 
 A pull request without a review conversation opens on its overview. The overview takes the whole page: the title,
 the description, the discussion, and the facts of the forge in a column on the right. The review starts from the
