@@ -100,6 +100,7 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | The engine reads `settings.json` before it accepts a window | A change in a window that the file then replaces |
 | The link asks for the state and the first thread when it connects | A first image without its content |
 | The replica keeps only the threads that a view shows | A window that grows with each thread of the day |
+| A session of the app runs no hook and no MCP server of the user | A read of the gauges that runs the hooks of the user every 5 minutes |
 
 ## Crates
 

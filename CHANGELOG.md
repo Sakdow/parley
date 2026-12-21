@@ -67,6 +67,8 @@ day ship in the first release after them. The newest day comes first.
 - A second "Dismiss" of a question that is already closed does nothing, without an error.
 - A message in a review whose clone is gone says that the folder of the clone does not exist. It no longer names the
   old worktree.
+- The gauges of the plan and "Shorten" no longer run your hooks or start your MCP servers and connectors. Claude Code
+  no longer keeps these short sessions on the disk.
 
 ## 2026-12-20
 
