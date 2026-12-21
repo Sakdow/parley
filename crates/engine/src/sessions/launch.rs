@@ -51,7 +51,7 @@ pub fn compose(engine: &Engine, thread: &Thread, forget: bool) -> Result<Launch,
         effort: thread.effort.map(Effort::flag),
         mode: thread.mode,
         unattended: false,
-        settings: settings(engine),
+        settings: settings(engine, thread),
         mcp_config: mcp(engine, thread),
         system_append: Some(append),
         add_dirs,
@@ -125,7 +125,11 @@ fn mcp(engine: &Engine, thread: &Thread) -> Value {
     } } })
 }
 
-fn settings(engine: &Engine) -> Value {
+fn settings(engine: &Engine, thread: &Thread) -> Value {
+    // A study only reads. A hook of the project, such as a check at the end of a turn, makes errors that are not its own.
+    if thread.kind == ThreadKind::Maintain {
+        return json!({ "disableAllHooks": true });
+    }
     let command = format!("{} bridge hook", quoted(&engine.options.bridge));
     json!({ "hooks": { "InstructionsLoaded": [{ "hooks": [{ "type": "command", "command": command, "timeout": 10 }] }] } })
 }

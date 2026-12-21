@@ -67,6 +67,7 @@ fn an_error_is_studied_and_its_correction_waits_for_the_user() {
         args.windows(3).any(|tools| tools == ["Edit", "Write", "NotebookEdit"]),
         "the study writes no file: {args:?}"
     );
+    assert!(args.iter().any(|arg| arg.contains(r#""disableAllHooks":true"#)), "no hook of the project runs: {args:?}");
 
     window.command(Command::ReportFault(report("store.commit"))).unwrap();
     window.until("the count", |window| (fault(window, "store.commit")?.count == 2).then_some(()));

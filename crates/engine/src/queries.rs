@@ -229,9 +229,9 @@ async fn dump(engine: &Engine) -> Result<String, Refusal> {
     .map_err(failed)
 }
 
-/// Only the forge has the answer, so it takes the time of the network.
-pub fn by_forge(query: &Query) -> bool {
-    matches!(query, Query::Talks { .. })
+/// Only a remote service has the answer (the forge, or Claude Code and its API), so it takes the time of the network.
+pub fn is_remote(query: &Query) -> bool {
+    matches!(query, Query::Talks { .. } | Query::LimitsDetail)
 }
 
 pub fn kind(query: &Query) -> &'static str {
@@ -277,5 +277,16 @@ pub fn kind(query: &Query) -> &'static str {
         Query::EngineStats => "engine_stats",
         Query::Memory => "memory",
         Query::Trace => "trace",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_limits_wait_on_the_network_and_a_file_does_not() {
+        assert!(is_remote(&Query::LimitsDetail));
+        assert!(!is_remote(&Query::Snapshot));
     }
 }

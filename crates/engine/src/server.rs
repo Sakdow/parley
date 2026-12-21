@@ -121,10 +121,10 @@ fn take(engine: &Shared, client: ClientId, frame: ToEngine) {
         ToEngine::Query { id, query } => {
             let engine = engine.clone();
             engine.tasks.clone().spawn(async move {
-                let (name, by_forge, start) = (queries::kind(&query), queries::by_forge(&query), Instant::now());
+                let (name, remote, start) = (queries::kind(&query), queries::is_remote(&query), Instant::now());
                 let result = queries::answer(&engine, query).await;
                 let offline = matches!(&result, Err(refusal) if refusal.code == RefusalCode::Offline);
-                slow_answer(&engine, name, by_forge || offline, start.elapsed());
+                slow_answer(&engine, name, remote || offline, start.elapsed());
                 engine.hub.send(client, &FromEngine::Reply { id, result });
             });
         }

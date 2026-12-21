@@ -221,11 +221,16 @@ fn notice(engine: &Shared, slot: &Slot, kind: &str, text: String) {
         "local_command_output" | "informational" => slot.tell(engine, AgentFact::Text { text, parent: None }),
         "api_retry" => tracing::info!(text, "Claude Code tries again"),
         "auth_status" => {
-            tracing::error!(code = "session.auth", part = kind, "Claude Code asks for a login");
+            tracing::error!(code = "session.auth", part = kind, thread = %slot.thread, "Claude Code asks for a login");
             engine.trouble(Some(slot.thread.clone()), Refusal::new(RefusalCode::NotConfigured, text));
         }
+        // A hook or a setting of the project tells it. The fault, if there is one, is not in the app.
+        "notification" => {
+            tracing::warn!(part = kind, thread = %slot.thread, text, "Claude Code tells something");
+            engine.trouble(Some(slot.thread.clone()), Refusal::new(RefusalCode::Failed, text));
+        }
         _ => {
-            tracing::error!(code = "session.notice", part = kind, "Claude Code tells a problem");
+            tracing::error!(code = "session.notice", part = kind, thread = %slot.thread, "Claude Code tells a problem");
             engine.trouble(Some(slot.thread.clone()), Refusal::new(RefusalCode::Failed, text));
         }
     }
