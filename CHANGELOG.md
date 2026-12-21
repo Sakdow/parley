@@ -77,6 +77,7 @@ day ship in the first release after them. The newest day comes first.
 
 - `./dev eval <name>` runs the real Claude on a text of `crates/prompts/texts` and scores its answers. The first eval
   checks the text of "Shorten". The CI runs only the tests of the checks and of the cases.
+- A new rule: each way into a state has a way out, and the user sees both.
 
 ## 2026-12-20
 

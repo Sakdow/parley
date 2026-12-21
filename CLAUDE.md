@@ -85,6 +85,7 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
 8. A frame has 6.9 ms. Do no input or output and no parsing in `render`. Use a virtual list for a list that can grow.
 9. A public function that can take more than 1 ms has a `tracing` span.
 10. No text for Claude is in the code. It is a template of `prompts`, so the user can change it.
+11. Each way into a state has a way out, and the user sees both. A state that the user cannot leave is a fault.
 
 ## Changelog
 
