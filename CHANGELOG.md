@@ -27,6 +27,8 @@ day ship in the first release after them. The newest day comes first.
   first word of the name is enough. The team then shows your post at its bottom.
 - **Next and previous changed file** with F7 and Shift+F7, or with the arrows in the header of a file of the thread.
   A file that the thread shows comes alone, without the list of files. "Show files" brings it back.
+- **Stop all** in the head of the team stops the subagents that work in the background. Each one shows "Stopped" at
+  once. Claude goes on with its turn. The Stop button of the message box stops only the turn.
 - **An update that does not start is undone.** If a new version fails to start two times in a row, the app opens the
   version before it again and says "Update undone". Its database comes back if the new version changed it for good.
   The updates then skip that version until you click "Try again" in Settings, About.

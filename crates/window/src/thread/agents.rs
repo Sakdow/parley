@@ -21,8 +21,10 @@ impl ThreadView {
     /// The line of one subagent, in the detailed modes. It opens the agent in the panel.
     pub(super) fn agent_line(&mut self, step: &Step, tool: &ToolStep, cx: &mut Context<Self>) -> AnyElement {
         let end = match tool.state {
+            ToolState::Done => words::count(self.agent_steps(&tool.call, cx), "step"),
+            _ if tool.stopped => "stopped".to_string(),
             ToolState::Failed | ToolState::Refused => "failed".to_string(),
-            _ => words::count(self.agent_steps(&tool.call, cx), "step"),
+            ToolState::Running => words::count(self.agent_steps(&tool.call, cx), "step"),
         };
         work::tool_row(step, tool, None, cx)
             .end(end)

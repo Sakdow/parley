@@ -84,6 +84,7 @@ impl Draft<'_> {
                         parent,
                         cause: None,
                         background: false,
+                        stopped: false,
                     }),
                 );
                 if thread.activity != activity && turn.state.is_open() {

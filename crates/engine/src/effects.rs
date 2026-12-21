@@ -32,6 +32,7 @@ async fn execute(engine: &Shared, effect: Effect, again: bool) -> Result<(), Ref
             Ok(())
         }
         Effect::Interrupt { thread } => engine.sessions.interrupt(engine, &thread).await,
+        Effect::StopAgents { thread } => engine.sessions.stop_agents(&thread).await,
         Effect::AnswerPermission { thread, call, allow, rule, message } => {
             engine.sessions.answer(&thread, &call, allow, rule, message)
         }
@@ -164,6 +165,7 @@ fn from_outside(engine: &Shared, thread: Option<&ThreadId>, refusal: &Refusal) -
 fn thread_of(effect: &Effect) -> Option<ThreadId> {
     match effect {
         Effect::Interrupt { thread }
+        | Effect::StopAgents { thread }
         | Effect::AnswerPermission { thread, .. }
         | Effect::SetMode { thread, .. }
         | Effect::SetModel { thread, .. }
@@ -181,6 +183,7 @@ fn kind(effect: &Effect) -> &'static str {
     match effect {
         Effect::Prompt { .. } => "prompt",
         Effect::Interrupt { .. } => "interrupt",
+        Effect::StopAgents { .. } => "stop_agents",
         Effect::AnswerPermission { .. } => "answer_permission",
         Effect::AnswerTool { .. } => "answer_tool",
         Effect::SetMode { .. } => "set_mode",

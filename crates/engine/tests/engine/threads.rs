@@ -454,3 +454,27 @@ fn the_gauges_of_the_plan_are_there_before_the_first_turn() {
     assert!(limits.five_hours.is_some() && limits.week.is_some(), "{limits:?}");
     assert_eq!(app.claude.starts().len(), 1, "one process reads the gauges, without the model");
 }
+
+#[test]
+fn stop_all_ends_the_subagents_of_the_background_and_the_thread_goes_on() {
+    let plays = Plays::new().background("Bench", |agent| agent.wait(60_000).say("Measured."), |then| then.say("Over."));
+    let app = App::new(Scenario::new().turn(plays.say("Started.")));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Measure");
+    window.end(&thread, &turn);
+    let agent = |window: &crate::app::Window| {
+        window.replica.open[&thread].steps_of(&turn).find_map(|step| match &step.body {
+            StepBody::Tool(tool) if tool.verb == ToolVerb::Agent => Some(tool.clone()),
+            _ => None,
+        })
+    };
+    window.until("the agent in the background", |window| agent(window).filter(|tool| tool.background).map(drop));
+    window.command(Command::StopAgents { thread: thread.clone() }).unwrap();
+    let ended = window.until("the end of the agent", |window| agent(window).filter(|tool| tool.ended_at.is_some()));
+    assert_eq!((ended.state, ended.stopped), (ToolState::Failed, true));
+    let asked =
+        app.claude.received().into_iter().filter(|line| line.pointer("/request/subtype") == Some(&json!("stop_task")));
+    assert_eq!(asked.count(), 1);
+}

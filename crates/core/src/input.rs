@@ -254,6 +254,9 @@ pub enum Effect {
     Interrupt {
         thread: ThreadId,
     },
+    StopAgents {
+        thread: ThreadId,
+    },
     AnswerPermission {
         thread: ThreadId,
         call: String,
@@ -408,6 +411,7 @@ impl Effect {
         matches!(
             self,
             Self::Interrupt { .. }
+                | Self::StopAgents { .. }
                 | Self::AnswerPermission { .. }
                 | Self::AnswerTool { .. }
                 | Self::Show { .. }

@@ -39,6 +39,7 @@ pub fn proposed_plan(demo: &mut Demo) {
             parent: None,
             cause: None,
             background: false,
+            stopped: false,
         }));
     let kind = DecisionKind::Permission {
         call: "call_plan".into(),
@@ -89,6 +90,7 @@ pub fn live(demo: &mut Demo) {
             parent: None,
             cause: None,
             background: false,
+            stopped: false,
         }))
         .tool("Edit", ToolVerb::Edit, "crates/window/src/words.rs", "+38 −0")
         .tool("Edit", ToolVerb::Edit, "crates/window/src/thread/draw.rs", "+71 −22")
@@ -157,6 +159,7 @@ error: could not compile `window` (lib) due to 2 previous errors";
             parent: None,
             cause: None,
             background: false,
+            stopped: false,
         }))
         .say("Clippy rejects an unwrap in draw.rs. I replace it with a let else.")
         .call("Edit", ToolVerb::Edit, "crates/window/src/thread/draw.rs", None, None);

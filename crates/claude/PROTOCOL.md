@@ -196,6 +196,7 @@ The MCP servers are in the process group of the program.
 | `get_context_usage` with `"detail":"summary"` | `totalTokens`, `maxTokens`, `categories` and `mcpTools`, with the tokens of each tool. About 9 ms |
 | `set_permission_mode` with `mode` | `{"mode":".."}`, and a `system` message with subtype `status` |
 | `set_model` with `model` | `{"model":".."}`. The value `null` gives the default model |
+| `stop_task` with `task_id` | No content. A `task_notification` with the status `stopped` then ends the task. An unknown id gives `invalid_task_id`. `interrupt` does not stop a subagent in the background |
 | `apply_flag_settings` with `settings` | No content. The new permissions replace those of `--settings` |
 | `mcp_status` | The servers and their state |
 | `mcp_toggle` with `serverName` and `enabled` | No content |

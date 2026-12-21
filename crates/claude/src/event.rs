@@ -176,6 +176,12 @@ pub struct BackgroundTask {
     pub call: Option<String>,
 }
 
+impl BackgroundTask {
+    pub fn is_agent(&self) -> bool {
+        self.kind == "local_agent"
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Exited {
     /// `None` if a signal ended the process.

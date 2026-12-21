@@ -71,3 +71,22 @@ fn the_box_of_the_team_forgets_the_question_on_cancel() {
     assert!(!is_there(&mut stage, "post-cancel"));
     assert!(answers(&mut stage).is_empty());
 }
+
+#[test]
+fn stop_all_stops_the_agents_that_work_and_leaves_once_they_stop() {
+    let mut stage = open("chat-team");
+    stage.click(("team", 0usize));
+    stage.wait(EFFECT);
+    stage.click("stop-agents");
+    stage.wait(ANSWER);
+    let working = replica(&mut stage, |replica| {
+        let open = &replica.open[&"th_team".into()];
+        let agents = open.steps.values().flat_map(|steps| steps.values()).filter_map(|step| match &step.body {
+            StepBody::Tool(tool) if tool.verb == ToolVerb::Agent && tool.state == ToolState::Running => Some(tool),
+            _ => None,
+        });
+        agents.map(|tool| tool.stopped).collect::<Vec<_>>()
+    });
+    assert!(!working.is_empty() && working.iter().all(|stopped| *stopped), "{working:?}");
+    assert!(!is_there(&mut stage, "stop-agents"), "no agent works anymore");
+}

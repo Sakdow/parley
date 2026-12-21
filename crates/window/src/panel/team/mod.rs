@@ -13,7 +13,7 @@ use crate::{
 };
 use gpui_kit::component::input::InputState;
 use protocol::{
-    PostId, StepBody, ThreadId,
+    Command, PostId, StepBody, ThreadId,
     replica::{OpenThread, Touch},
 };
 use ui::prelude::*;
@@ -167,8 +167,19 @@ fn rows(agents: &[Agent]) -> Div {
 }
 
 impl PanelView for TeamPanel {
-    fn actions(&mut self, _: &mut Window, _: &mut Context<Self>) -> Vec<AnyElement> {
-        Vec::new()
+    /// "Stop all" while an agent works. Claude goes on with its turn.
+    fn actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let replica = cx.replica();
+        let Some(open) = replica.open.get(&self.thread) else { return Vec::new() };
+        if self.agent.is_some() || !team::of(open).iter().any(|agent| agent.state() == AgentState::Working) {
+            return Vec::new();
+        }
+        let thread = self.thread.clone();
+        let stop = Button::new("stop-agents", "Stop all")
+            .quiet()
+            .before(Icon::Stop)
+            .on_click(move |_, _, cx| cx.command(Command::StopAgents { thread: thread.clone() }));
+        vec![stop.into_any_element()]
     }
 }
 

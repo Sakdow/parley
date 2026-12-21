@@ -22,6 +22,8 @@ pub enum AgentState {
     Working,
     Done,
     Failed,
+    /// The user stopped it.
+    Stopped,
 }
 
 impl AgentState {
@@ -30,6 +32,7 @@ impl AgentState {
             Self::Working => "Working",
             Self::Done => "Done",
             Self::Failed => "Failed",
+            Self::Stopped => "Stopped",
         }
     }
 }
@@ -161,6 +164,7 @@ impl RenderOnce for AgentRow {
             AgentState::Working => (Waves::new().into_any_element(), c.text_soft),
             AgentState::Done => (icon(Icon::Check).size(px(size::ICON_SMALL)).into_any_element(), c.text_faint),
             AgentState::Failed => (icon(Icon::Warning).size(px(size::ICON_SMALL)).into_any_element(), c.removed),
+            AgentState::Stopped => (icon(Icon::Stop).size(px(size::ICON_SMALL)).into_any_element(), c.text_faint),
         };
         let name = div()
             .row()

@@ -323,6 +323,7 @@ mod tests {
             parent: parent.map(str::to_owned),
             cause: None,
             background: false,
+            stopped: false,
         }
     }
 

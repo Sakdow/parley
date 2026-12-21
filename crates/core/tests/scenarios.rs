@@ -483,6 +483,33 @@ fn a_claude_that_exits_ends_the_calls_in_the_background() {
 }
 
 #[test]
+fn stop_all_marks_the_subagents_of_the_background_and_asks_claude_code_to_end_them() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    assert_eq!(play.refused(Command::StopAgents { thread: "a".into() }), RefusalCode::WrongState);
+    let agent = AgentFact::ToolStart {
+        call: "bench".into(),
+        name: "Agent".into(),
+        verb: ToolVerb::Agent,
+        target: String::new(),
+        input: json!({}),
+        parent: None,
+    };
+    play.agent("a", agent);
+    play.agent("a", AgentFact::Backgrounded { call: "bench".into() });
+    play.command(Command::StopAgents { thread: "a".into() });
+    assert!(play.took(|effect| matches!(effect, Effect::StopAgents { thread } if thread.as_str() == "a")));
+    let stopped = play.state.calls.values().any(|step| matches!(&step.body, StepBody::Tool(tool) if tool.stopped));
+    assert!(stopped, "the agent shows as stopped before Claude Code ends it");
+    assert_eq!(play.refused(Command::StopAgents { thread: "a".into() }), RefusalCode::WrongState, "it stops once");
+    let end = AgentFact::TaskEnd { call: "bench".into(), state: ToolState::Failed, summary: Blob::inline("Stopped") };
+    play.agent("a", end);
+    assert!(play.state.calls.is_empty());
+    assert_eq!(play.turn("t1").state, TurnState::Running, "Claude goes on with its turn");
+}
+
+#[test]
 fn a_turn_that_claude_starts_alone_does_not_end_the_turn_of_a_message() {
     let mut play = Play::new();
     play.open_thread("a");

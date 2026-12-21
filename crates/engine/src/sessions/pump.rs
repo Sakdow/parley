@@ -191,6 +191,7 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
         Event::Background { tasks } => {
             let mut inner = slot.inner();
             inner.background = !tasks.is_empty();
+            inner.agents = tasks.iter().filter(|task| task.is_agent()).map(|task| task.id.clone()).collect();
             inner.last_used = Instant::now();
         }
         Event::Notice { kind, text } => notice(engine, slot, &kind, text),
@@ -248,6 +249,7 @@ fn ended(engine: &Shared, slot: &Arc<Slot>, exited: claude::Exited) {
         inner.asks.clear();
         inner.current = None;
         (inner.working, inner.background) = (false, false);
+        inner.agents.clear();
         (std::mem::take(&mut inner.sent), std::mem::take(&mut inner.stopping))
     };
     slot.save_tracker();

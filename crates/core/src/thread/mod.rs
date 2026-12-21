@@ -171,6 +171,26 @@ impl Draft<'_> {
         Ok(())
     }
 
+    /// The subagents in the background show as stopped at once. Claude Code ends each one after it.
+    pub fn stop_agents(&mut self, id: &ThreadId) -> Result<(), Refusal> {
+        let working = |step: &&Step| {
+            &step.thread == id
+                && matches!(&step.body, StepBody::Tool(tool) if tool.verb == ToolVerb::Agent && tool.background && !tool.stopped)
+        };
+        let steps: Vec<Step> = self.state.calls.values().filter(working).cloned().collect();
+        if steps.is_empty() {
+            return Err(wrong_state("no subagent works in the background"));
+        }
+        for step in steps {
+            if let StepBody::Tool(tool) = &step.body {
+                let tool = ToolStep { stopped: true, ..tool.clone() };
+                self.put(Change::Step(Step { body: StepBody::Tool(tool), ..step }));
+            }
+        }
+        self.run(Effect::StopAgents { thread: id.clone() });
+        Ok(())
+    }
+
     pub fn resume(&mut self, id: &ThreadId) -> Result<(), Refusal> {
         let thread = self.thread(id)?;
         if !matches!(thread.status, ThreadStatus::Interrupted { .. } | ThreadStatus::Failed { .. }) {

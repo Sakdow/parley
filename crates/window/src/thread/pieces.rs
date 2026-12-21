@@ -378,6 +378,7 @@ mod tests {
             parent: None,
             cause: None,
             background: false,
+            stopped: false,
         })
     }
 

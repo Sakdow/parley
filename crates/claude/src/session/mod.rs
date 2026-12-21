@@ -252,6 +252,11 @@ impl Session {
     }
 
     /// Applies from the next call to the model. `None` goes back to the default model.
+    /// Ends a task of the background, such as a subagent. Its end comes as `TaskEnd`.
+    pub async fn stop_task(&self, task: &str) -> Result<(), Error> {
+        self.link.request(json!({"subtype": "stop_task", "task_id": task}), REQUEST_WAIT).await.map(drop)
+    }
+
     pub async fn set_model(&self, model: Option<&str>) -> Result<(), Error> {
         self.link.request(json!({"subtype": "set_model", "model": model}), REQUEST_WAIT).await.map(drop)
     }

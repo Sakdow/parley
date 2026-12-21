@@ -37,6 +37,8 @@ pub(crate) struct State {
     /// The answers to the permissions, by request.
     pub answers: HashMap<String, Value>,
     pub tasks: Vec<Value>,
+    /// The tasks that `stop_task` ended. Their agents stop before their next action.
+    pub stopped_tasks: HashSet<String>,
     /// The process groups of the commands that run.
     pub commands: HashSet<u32>,
     /// Number of stops. What started before the last one must end.

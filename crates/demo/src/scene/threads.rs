@@ -96,6 +96,7 @@ impl<'a> Script<'a> {
             parent: None,
             cause: cause.map(String::from),
             background: false,
+            stopped: false,
         }))
     }
 
@@ -114,7 +115,8 @@ impl<'a> Script<'a> {
             ended_at: ended.filter(|_| found.is_some()),
             parent: None,
             cause: None,
-            background: false,
+            background: true,
+            stopped: false,
         }))
     }
 
@@ -135,6 +137,7 @@ impl<'a> Script<'a> {
             parent: Some(agent.into()),
             cause: None,
             background: false,
+            stopped: false,
         }))
     }
 
@@ -190,6 +193,7 @@ impl<'a> Script<'a> {
             parent: None,
             cause: None,
             background: false,
+            stopped: false,
         }))
     }
 

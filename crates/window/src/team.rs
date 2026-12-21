@@ -131,7 +131,8 @@ pub fn tally(team: &[Agent]) -> String {
         0 => String::new(),
         n => format!("{n} asks you"),
     };
-    words::join([part(AgentState::Working), asks, part(AgentState::Failed), part(AgentState::Done)])
+    let ended = [AgentState::Failed, AgentState::Stopped, AgentState::Done].map(part);
+    words::join([part(AgentState::Working), asks].into_iter().chain(ended))
 }
 
 impl Agent<'_> {
@@ -153,11 +154,13 @@ impl Agent<'_> {
         self.text("prompt").unwrap_or_default()
     }
 
+    /// A stopped agent shows as stopped before Claude Code ends it.
     pub fn state(&self) -> AgentState {
-        match self.tool.state {
-            ToolState::Running => AgentState::Working,
-            ToolState::Failed | ToolState::Refused => AgentState::Failed,
-            ToolState::Done => AgentState::Done,
+        match (self.tool.state, self.tool.stopped) {
+            (ToolState::Done, _) => AgentState::Done,
+            (_, true) => AgentState::Stopped,
+            (ToolState::Running, false) => AgentState::Working,
+            (ToolState::Failed | ToolState::Refused, false) => AgentState::Failed,
         }
     }
 
@@ -228,6 +231,7 @@ mod tests {
             parent: parent.map(String::from),
             cause: None,
             background: false,
+            stopped: false,
         })
     }
 
@@ -284,6 +288,26 @@ mod tests {
         assert_eq!(addressee("  all of you, stop ", &team), (None, "all of you, stop".into()));
         assert_eq!(addressee("@nobody here", &team), (None, "@nobody here".into()));
         assert_eq!(addressee("@target stop", &team), (None, "@target stop".into()), "two agents have this word");
+    }
+
+    #[test]
+    fn a_stopped_agent_shows_as_stopped_unless_it_finished_first() {
+        let stopped = |state| match tool("a", ToolVerb::Agent, state, None) {
+            StepBody::Tool(tool) => StepBody::Tool(ToolStep { stopped: true, ..tool }),
+            other => other,
+        };
+        let open = open(vec![
+            stopped(ToolState::Running),
+            stopped(ToolState::Failed),
+            stopped(ToolState::Done),
+            tool("b", ToolVerb::Agent, ToolState::Failed, None),
+        ]);
+        let team = of(&open);
+        let states: Vec<_> = team.iter().map(Agent::state).collect();
+        let wanted = [AgentState::Stopped, AgentState::Stopped, AgentState::Done, AgentState::Failed];
+        assert_eq!(states.len(), 4);
+        assert!(wanted.iter().all(|state| states.contains(state)), "{states:?}");
+        assert_eq!(tally(&team), "1 failed, 2 stopped, 1 done");
     }
 
     #[test]

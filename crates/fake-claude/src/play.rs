@@ -146,6 +146,9 @@ fn turn(world: &Arc<World>, scenario: &mut Scenario, next: Next, stops: u64) -> 
 impl Speaker<'_> {
     fn play(&mut self, actions: Vec<Action>) -> Result<(), End> {
         for action in actions {
+            if self.agent.as_ref().is_some_and(|agent| self.world.state().stopped_tasks.contains(&agent.task)) {
+                return Err(End::Stopped { on_tool: false });
+            }
             self.one(action)?;
         }
         Ok(())
@@ -291,6 +294,7 @@ impl Speaker<'_> {
             self.read_messages();
             return Ok(false);
         }
+        let launched = matches!(call.effect, Effect::Agent { background: true, .. });
         let output = match &mut call.effect {
             Effect::Agent { label, background, actions, then } => {
                 let agent = Agent { task: self.world.id("task"), call: id.clone(), label: std::mem::take(label) };
@@ -304,7 +308,15 @@ impl Speaker<'_> {
         };
         match output {
             Ok(output) => {
-                self.result(&id, &output, json!({"permission_decision": {"decision": "accept"}}));
+                let note = json!({"permission_decision": {"decision": "accept"}});
+                match launched {
+                    true => {
+                        let mut line = result_line(&id, &output, note);
+                        line["tool_use_result"] = json!({"isAsync": true, "status": "async_launched"});
+                        self.emit(line);
+                    }
+                    false => self.result(&id, &output, note),
+                }
                 let input = json!({"tool_name": call.name, "tool_input": call.input, "tool_use_id": id,
                                    "tool_response": output.content});
                 let event = if output.fails { "PostToolUseFailure" } else { "PostToolUse" };
@@ -386,11 +398,8 @@ impl Speaker<'_> {
         Ok(None)
     }
 
-    fn result(&self, id: &str, output: &Output, mut note: Value) {
-        note["id"] = id.into();
-        let block =
-            json!({"type": "tool_result", "tool_use_id": id, "content": output.content, "is_error": output.fails});
-        self.emit(json!({"type": "user", "message": {"role": "user", "content": [block]}, "tool_result_meta": [note]}));
+    fn result(&self, id: &str, output: &Output, note: Value) {
+        self.emit(result_line(id, output, note));
     }
 
     /// The messages that came during the tool join the turn.
@@ -433,7 +442,7 @@ impl Speaker<'_> {
 
     fn start_task(&self, agent: Agent, actions: Vec<Action>, then: Vec<Action>) -> Output {
         let row = json!({"task_id": agent.task, "task_type": "local_agent", "description": agent.label,
-                         "subagent_type": "general-purpose"});
+                         "subagent_type": "general-purpose", "tool_use_id": agent.call});
         let turns = self.world.change(|state| {
             state.tasks.push(row);
             state.turns
@@ -445,6 +454,9 @@ impl Speaker<'_> {
             let turn_over = world.wait(stops, None, |state| (state.turns > turns).then_some(()));
             let mut child = Speaker::child(&world, agent.clone(), stops);
             let finished = turn_over.is_ok() && child.play(actions).is_ok();
+            if world.state().stopped_tasks.contains(&agent.task) {
+                return;
+            }
             ended(&world, &agent, finished, &child.said);
             world.change(|state| state.tasks.retain(|task| task["task_id"] != agent.task.as_str()));
             world.show_tasks();
@@ -510,6 +522,12 @@ fn ended(world: &World, agent: &Agent, finished: bool, said: &str) {
         .emit(json!({"type": "system", "subtype": "task_updated", "task_id": agent.task, "patch": {"status": status}}));
     world.emit(json!({"type": "system", "subtype": "task_notification", "task_id": agent.task, "status": status,
         "tool_use_id": agent.call, "summary": said}));
+}
+
+fn result_line(id: &str, output: &Output, mut note: Value) -> Value {
+    note["id"] = id.into();
+    let block = json!({"type": "tool_result", "tool_use_id": id, "content": output.content, "is_error": output.fails});
+    json!({"type": "user", "message": {"role": "user", "content": [block]}, "tool_result_meta": [note]})
 }
 
 /// Never cuts a character.

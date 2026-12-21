@@ -53,6 +53,8 @@ struct Inner {
     private: Option<Private>,
     working: bool,
     background: bool,
+    /// The tasks of the subagents that work in the background.
+    agents: Vec<String>,
     /// The folders or the servers changed. The process must start again before the next message.
     stale: bool,
     stopping: bool,
@@ -174,6 +176,7 @@ impl Sessions {
                     private: None,
                     working: false,
                     background: false,
+                    agents: Vec::new(),
                     stale: false,
                     stopping: false,
                     lost: false,
@@ -290,6 +293,19 @@ impl Sessions {
             Some(session) => session.set_mode(mode).await.map_err(failed),
             None => Ok(()),
         }
+    }
+
+    pub async fn stop_agents(&self, thread: &ThreadId) -> Result<(), Refusal> {
+        let Some(slot) = self.known(thread) else { return Ok(()) };
+        let (session, agents) = {
+            let inner = slot.inner();
+            (inner.running.as_ref().map(|running| running.session.clone()), inner.agents.clone())
+        };
+        let Some(session) = session else { return Ok(()) };
+        for task in agents {
+            session.stop_task(&task).await.map_err(failed)?;
+        }
+        Ok(())
     }
 
     pub async fn set_model(&self, thread: &ThreadId, model: Option<&str>) -> Result<(), Refusal> {
@@ -444,6 +460,7 @@ async fn close(slot: &Slot) {
         inner.sent.clear();
         inner.asks.clear();
         (inner.working, inner.background, inner.stopping) = (false, false, false);
+        inner.agents.clear();
         inner.running.take()
     };
     if let Some(running) = running {

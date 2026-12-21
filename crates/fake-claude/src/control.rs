@@ -109,6 +109,18 @@ fn answer(world: &World, kind: &str, body: &Value) -> Option<Value> {
             world.emit(json!({"type": "system", "subtype": "status", "status": null, "permissionMode": mode}));
             json!({"mode": mode})
         }
+        "stop_task" => {
+            let task = body["task_id"].as_str().unwrap_or_default().to_owned();
+            let row = world.change(|state| {
+                let at = state.tasks.iter().position(|row| row["task_id"] == task.as_str())?;
+                state.stopped_tasks.insert(task.clone());
+                Some(state.tasks.remove(at))
+            })?;
+            world.emit(json!({"type": "system", "subtype": "task_notification", "task_id": task, "status": "stopped",
+                "tool_use_id": row["tool_use_id"], "summary": "Stopped by the user."}));
+            world.show_tasks();
+            Value::Null
+        }
         "set_model" => {
             let model = body["model"].as_str().unwrap_or(&world.options.model).to_owned();
             world.change(|state| state.model = model.clone());

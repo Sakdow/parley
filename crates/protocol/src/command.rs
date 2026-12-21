@@ -63,6 +63,10 @@ pub enum Command {
     Stop {
         thread: ThreadId,
     },
+    /// Stops the subagents of the thread that work in the background. The turn goes on.
+    StopAgents {
+        thread: ThreadId,
+    },
     Resume {
         thread: ThreadId,
     },
@@ -340,7 +344,7 @@ pub enum Command {
 impl Command {
     /// These commands do not wait behind the other work of a thread.
     pub fn is_urgent(&self) -> bool {
-        matches!(self, Self::Stop { .. } | Self::Decide { .. } | Self::CancelSend { .. })
+        matches!(self, Self::Stop { .. } | Self::StopAgents { .. } | Self::Decide { .. } | Self::CancelSend { .. })
     }
 }
 

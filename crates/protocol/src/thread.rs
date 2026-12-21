@@ -499,6 +499,9 @@ pub struct ToolStep {
     /// The call goes on in the background after its result, so it can end after its turn.
     #[serde(default)]
     pub background: bool,
+    /// The user stopped it. Claude Code then ends it as failed.
+    #[serde(default)]
+    pub stopped: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

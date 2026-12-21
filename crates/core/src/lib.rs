@@ -260,6 +260,7 @@ impl Draft<'_> {
             Send(outgoing) => self.send(outgoing)?,
             Queued { turn, action } => self.change_queued(&turn, action)?,
             Stop { thread } => self.stop(&thread)?,
+            StopAgents { thread } => self.stop_agents(&thread)?,
             Resume { thread } => self.resume(&thread)?,
             Post { thread, to, text, answers } => self.post(&thread, to, text, answers)?,
             Rename { thread, title } => {

@@ -19,6 +19,7 @@ impl Lane {
         match effect {
             Effect::Prompt { thread, .. }
             | Effect::Interrupt { thread }
+            | Effect::StopAgents { thread }
             | Effect::AnswerPermission { thread, .. }
             | Effect::SetMode { thread, .. }
             | Effect::SetModel { thread, .. }
