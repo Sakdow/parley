@@ -337,29 +337,17 @@ fn support(demo: &mut Demo) {
         .tool("Edit", ToolVerb::Edit, "search/operations.ts", "ok")
         .tool("Bash", ToolVerb::Run, "npm test -- search/page.test.ts", "14 passed")
         .say(
-            "I read the parts in `part` order. I strip the header of each one, then the text that two neighbors share.",
+            "I read the parts in `part` order. I strip the header of each one, then the text that two neighbors share. I did not run the integration tests: they need Docker.",
         )
         .report(
             &[("search/db.ts", 32, 0), ("search/page.ts", 31, 0), ("search/operations.ts", 3, 2)],
             vec![
-                ReportItem {
-                    kind: ReportKind::Done,
-                    title: "The node rebuilds the page".into(),
-                    detail: "One SQL query for all the pages found".into(),
-                    ask: None,
-                    files: ["search/db.ts", "search/page.ts", "search/operations.ts"].map(String::from).into(),
-                    found: false,
-                    settled: false,
-                },
-                ReportItem {
-                    kind: ReportKind::NotDone,
-                    title: "Integration tests not run".into(),
-                    detail: "They need Docker".into(),
-                    ask: Some("Run the integration tests.".into()),
-                    files: Vec::new(),
-                    found: false,
-                    settled: false,
-                },
+                ReportItem::new(
+                    ReportKind::Done,
+                    "The node rebuilds the page",
+                    "One SQL query for all the pages found",
+                ),
+                ReportItem::new(ReportKind::NotDone, "Integration tests not run", "They need Docker"),
             ],
         );
     demo.put(Change::Decision(Decision {

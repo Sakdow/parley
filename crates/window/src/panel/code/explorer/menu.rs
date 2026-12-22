@@ -1,9 +1,8 @@
 //! The menu of a row: what opens, what is new, where the entry is, and its end.
 
-use super::{Explorer, Key, Kind, RowMenu, Stop, Wish, entries::Making};
-use crate::{client::Ask as _, go, keys, panel::code::keys::files};
+use super::{Explorer, Kind, RowMenu, Stop, Wish, entries::Making};
+use crate::{go, keys, panel::code::keys::files, thread::work};
 use protocol::Attachment;
-use std::path::PathBuf;
 use ui::prelude::*;
 
 const SHOW: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in folder" };
@@ -35,14 +34,6 @@ impl Explorer {
             self.focus.focus(window, cx);
         }
         cx.notify();
-    }
-
-    /// The folder of the disk. A worktree has its own.
-    fn root(&self, key: &Key, cx: &App) -> PathBuf {
-        let replica = cx.replica();
-        let worktree = key.0.worktree().and_then(|thread| replica.threads.get(&thread)?.cwd.clone());
-        let repo = || replica.repos.get(&key.0.base()).map(|repo| repo.path.clone());
-        worktree.or_else(repo).unwrap_or_default()
     }
 
     pub(super) fn menu_of(&self, menu: &RowMenu, cx: &mut Context<Self>) -> Menu {
@@ -96,7 +87,8 @@ impl Explorer {
         let folder = act(|this, stop, window, cx| this.name(stop, Making::Folder, window, cx));
         items = items.item("New file", file).icon(Icon::Plus).key(keys::of::<files::NewFile>(cx)).apart();
         items = items.item("New folder", folder).icon(Icon::Folder).key(keys::of::<files::NewFolder>(cx));
-        let full = if key.1.is_empty() { self.root(key, cx) } else { self.root(key, cx).join(&key.1) };
+        let root = work::folder_of(&key.0, cx).unwrap_or_default();
+        let full = if key.1.is_empty() { root } else { root.join(&key.1) };
         let path = full.display().to_string();
         if key.1.is_empty() {
             items = items.item("Copy path", copy(path)).icon(Icon::Copy).apart();

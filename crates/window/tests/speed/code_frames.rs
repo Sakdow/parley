@@ -3,10 +3,14 @@
 
 use crate::common::*;
 use gpui_kit::test::TestWindowExt as _;
+use protocol::{Command, TextEdit};
 use stage::{BUDGET, Frames, Stage};
 use std::time::{Duration, Instant};
 use ui::prelude::*;
-use window::go::{Go, Target};
+use window::{
+    client::Ask as _,
+    go::{Go, Target},
+};
 
 const FRAMES: usize = 600;
 
@@ -47,7 +51,7 @@ fn open_file(stage: &mut Stage, path: &str, line: Option<u32>) -> Duration {
     let file = Target::File { repo: "repo_nodes".into(), path: path.into(), line };
     let took =
         stage.longest_wait(Duration::from_millis(200), |window, cx| window.dispatch_action(Box::new(Go(file)), cx));
-    assert!(is_there(stage, "editor"), "{path} is open");
+    assert!(is_there(stage, "editor") || is_there(stage, "document"), "{path} is open");
     took
 }
 
@@ -89,4 +93,25 @@ fn the_tree_scrolls_at_144_hz() {
         window.scroll("explorer", by(if index % 20 < 10 { 1. } else { -1. }), cx);
     });
     check("scroll of the tree", &frames);
+}
+
+/// A section with a title, two texts, a list and a code.
+fn section(index: usize) -> String {
+    format!(
+        "\n## Part {index}\n\nThe node reads a **question** and gives the [pages](db.ts#L{index}) that answer it.\n\n\
+         - One line with `code` in it\n- Another line, a little longer than the first one\n\n```sh\nrun {index}\n```\n\n\
+         A last text, on one line or on two, as the width of the panel gives it the room that it needs to show.\n"
+    )
+}
+
+#[test]
+fn a_long_page_scrolls_at_144_hz() {
+    let mut stage = open("page");
+    let end = (u32::MAX, 1);
+    let text = (0..400).map(section).collect();
+    let edit = TextEdit { path: "search/README.md".into(), from: end, to: end, text };
+    stage.update(|cx| cx.command(Command::ApplyEdits { repo: "repo_nodes".into(), edits: vec![edit] }));
+    stage.wait(Duration::from_millis(600));
+    let frames = stage.frames(FRAMES, |_, window, cx| window.scroll("document", by(5.), cx));
+    check("scroll of a page of 2 000 blocks", &frames);
 }

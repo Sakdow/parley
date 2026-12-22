@@ -66,3 +66,39 @@ fn a_written_answer_goes_as_text() {
     let text = Some("The options, with an example".to_string());
     assert_eq!(answer(&mut stage), Some(Answer::Choose { picked: Vec::new(), text }));
 }
+
+#[test]
+fn other_puts_the_cursor_in_the_message_and_lets_a_number_start_the_answer() {
+    let mut stage = asked(false);
+    stage.click(("choice", 3usize));
+    stage.wait(EFFECT);
+    assert_eq!(answer(&mut stage), None, "the user did not write yet");
+    stage.press("2");
+    stage.write(" of the examples");
+    stage.press("enter");
+    stage.wait(EFFECT);
+    let text = Some("2 of the examples".to_string());
+    assert_eq!(answer(&mut stage), Some(Answer::Choose { picked: Vec::new(), text }));
+}
+
+#[test]
+fn escape_leaves_other_for_the_choices() {
+    let mut stage = asked(false);
+    stage.press("4");
+    stage.press("escape");
+    stage.press("1");
+    stage.wait(EFFECT);
+    assert_eq!(answer(&mut stage), Some(Answer::Choose { picked: vec![0], text: None }));
+}
+
+#[test]
+fn with_many_choices_the_button_sends_the_checks_and_the_text() {
+    let mut stage = asked(true);
+    stage.press("1");
+    stage.press("4");
+    stage.write("The licence");
+    stage.click("answer");
+    stage.wait(EFFECT);
+    let text = Some("The licence".to_string());
+    assert_eq!(answer(&mut stage), Some(Answer::Choose { picked: vec![0], text }));
+}

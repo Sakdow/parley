@@ -5,8 +5,9 @@ use crate::{
     client::Ask as _,
     go::*,
     overlays::{self, Scope},
+    thread::work,
 };
-use ui::prelude::*;
+use ui::{OpenPath, prelude::*};
 
 impl Shell {
     pub(super) fn go(&mut self, Go(target): &Go, window: &mut Window, cx: &mut Context<Self>) {
@@ -60,6 +61,20 @@ impl Shell {
             panel.focus_handle(cx).focus(window, cx);
         }
         cx.notify();
+    }
+
+    /// A link of a text names a file, or a folder with a `/` at its end.
+    pub(super) fn open_path(&mut self, link: &OpenPath, window: &mut Window, cx: &mut Context<Self>) {
+        let place = match self.thread(cx) {
+            Some(thread) => work::place_of(&thread, &link.path, cx),
+            None => work::repo_of(&link.path, cx),
+        };
+        let Some((repo, path)) = place else { return };
+        let target = match path.strip_suffix('/') {
+            Some(folder) => Target::Folder { repo, folder: folder.into() },
+            None => Target::File { repo, path, line: link.line },
+        };
+        self.show_in_panel(target, true, window, cx);
     }
 
     pub(super) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {

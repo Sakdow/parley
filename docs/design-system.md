@@ -14,10 +14,11 @@ A quiet tool for long days. Greys make the structure and the text makes the orde
 - **No decoration.** An animation explains where a part comes from. A part that you use often has no animation.
 - **Nothing moves** when a text arrives. The live text grows at the end only.
 - **The mark.** Two voices send waves to each other. Your voice is on the left, in the color of the text. The voice of
-  Claude is on the right, in teal. Their far waves cross in the middle. The teal is only in the mark and in a wait.
+  Claude is on the right, in teal. Their far waves cross in the middle. The teal is only in the mark, in a wait and on
+  the icon of `CLAUDE.md`.
 - **Five mark hues.** Blue, violet, rose, amber and sage tell people and repositories apart. A name always gets the
-  same hue. A hue is never the only sign: the name or the letter stays beside it. Only the orange says that something
-  waits.
+  same hue. The hues also give the kind of a file on its icon, and they color the notes of a Markdown text. A hue is never
+  the only sign: the name or the letter stays beside it. Only the orange says that something waits.
 - **Workspace signs.** A hue, a drawing and an emblem tell the windows apart. They come from the name, and the user can
   change them. They stay quiet: the drawing fades before the name, and the band takes 5 % of the hue.
 
@@ -93,18 +94,23 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `Stepper` | A number between a minus and a plus. A click moves it by one step, Shift and a click by ten |
 | `Field`, `text_area` | A text of one line, a text of several lines |
 | `code_editor` | The code editor |
-| `markdown`, `prose` | A text of Claude |
+| `markdown`, `prose` | A short text in Markdown, a text that fills a column. See [Markdown](#markdown) |
+| `Document` | A Markdown file as a page that scrolls, with the facts at its top, its titles as targets of links and the images of its repository |
+| `DiagramView` | One Mermaid diagram on a whole page: the wheel zooms, the mouse moves the drawing, `0` fits it |
 | `Menu`, `floating`, `floating_at`, `tip`, `with_menu` | What opens above the page. `with_menu` holds a button and the menu that floats from it. `Menu::keyboard` moves in the menu with the arrows. A `disabled` item shows the reason in its detail |
 | `Toast`, `Banner` | A news that goes away, a news that stays |
 | `Empty` | A page with nothing: the reason and what to do |
 | `Meter`, `Dot`, `Waves` | A gauge, a state, a wait |
 | `Avatar`, `RepoMark`, `ChangeLetter` | A person or Claude in a disc, a repository in a square, the letter of a changed file. The first two take the hue of the name |
 | `Sign`, `Band`, `Emblem` | The signs of a workspace, the band at the top of the sidebar, the emblem in a square of four cells |
+| `Picture`, `picture_page` | An image of the disk or a drawing in memory, over a line of facts. It fits its place or has its real size. It gives back its memory when it rests |
+| `SafeSvg` | The only way to draw an SVG that is not an asset of the app. It opens no file and no address |
 | `Framed` | A picture of the user in the band or the emblem, with its zoom and its move. It fills its frame and keeps its corners |
 | `crumb`, `top_line` | The emblem and the name of the workspace in the top bar, the line of its hue along the top of the window |
 | `HuePicker`, `look_editor`, `look_panel` | The choice of a hue (Auto, then the five hues), the band in a card over the controls of the look, the controls of the look in a panel under the band |
 | `Mark`, `Wordmark`, `dev_badge` | The mark of the app, the mark with the name, the badge of a build for development |
 | `icon`, `key_hint`, `section_title` | Small parts |
+| `whole_label` | A small text that shows whole or not at all, on a line without much room |
 | `page_column`, `page_line` | The column of a page in the middle of the window, a line of a list in this column |
 | `page_title`, `page_marks`, `page_link` | The head of a page: the title and its actions, the marks under the title, a link that opens elsewhere |
 | `page_body`, `page_section` | The text of a page with its facts on the right, the title of a part of the text |
@@ -116,14 +122,15 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `WorkHead` | The line that folds a run of tools. For a finished turn, "Worked for" and its time come first and a rule ends the line |
 | `TeamRow` | The subagents of a turn on one line: their count, what they do, their faces, a chevron. Waves while one works |
 | `SwarmCard` | The card of the swarm: its head with its count and a switch, then its rows, each under a rule |
-| `AgentRow`, `agent_timeline` | One subagent in the swarm: its face, its name and kind, what it says now, its tasks done or its steps, its state, its time and a chevron. Open, it shows its last posts with their time and its buttons |
+| `AgentRow`, `agent_timeline` | One subagent in the swarm: its face, its name and kind, what it says now, its tasks done or its steps, its state, its time and a chevron. Open, it shows its last posts, each after its time on one line, and its buttons |
 | `TaskGroup` | The task list of Claude or of one agent: its face, its name, the count of tasks done, then its tasks |
 | `AgentTitle`, `agent_text` | The top of the page of one agent: its face, what it found, its state. A text of the agent among its tools |
 | `quote` | A text that someone gave, with a rule on its left, such as the task of an agent. It folds to a height |
 | `lens_page`, `lens_sections`, `lens_section` | A page of the panel that scrolls in the width of reading, its sections, and one section with its small title |
-| `lens_page_with`, `lens_section_with` | A page of the panel with a part that stays at the bottom, such as a box. A section with something at the end of its title, such as filters |
+| `lens_page_with`, `lens_section_with` | A page of the panel with a part that stays at the bottom, such as a box. It holds a table, so it takes the width of the panel up to `PAGE`. A section with something at the end of its title, such as filters |
 | `lens_title`, `lens_scroll`, `faint_line` | The title of a subject with its lines of facts, sections that scroll without the keyboard, a line that says why a section is empty or waits |
-| `FileLine` | A file of a pull request: a check when the user read it, its name and its folder, its comments, its added and removed lines |
+| `file_icon` | The icon of a file or of a folder, from `FileIcon::of` or `FileIcon::folder`. Faded for a file that Git ignores |
+| `FileLine` | A file of a pull request: a check when the user read it, its icon, its name and its folder, its comments, its added and removed lines |
 | `PostRow`, `post_feed` | A post of the swarm: who writes to whom, its kind as a tag with its own hue, its time, its text, and the answers under a question. A question to the user has the signal. The posts one under the other |
 | `PostBox` | The box at the bottom of the swarm: a button that picks who gets the post, then the field. The list of names opens above it. While the user answers a question, the question shows above it with "Cancel" |
 | `TurnFiles`, `FileChip`, `line_counts` | The files of a turn on one line: their count and size, "Review", then a chip for each of the largest files, with its added and removed lines |
@@ -139,10 +146,32 @@ column of 236 px on the right. In a narrow place, the actions go under the title
 Each part that you can click has these states: rest, hover, focus, pressed and disabled. It also has a role and a name
 for a screen reader.
 
+## Markdown
+
+All the texts in Markdown have one style. The module `prose` of `ui` holds it.
+
+| Part | Look |
+|---|---|
+| Title | 24, 19, 16, 15 and 13 px on a page, 17, 15, 14 and 13 px in a card |
+| Code | On the `raised` surface, under a line of 30 px with the language and the copy button |
+| Table | No frame. A line under the head and between the rows |
+| Note, such as `[!NOTE]` | A line of 2 px and a title in its hue. Never the orange of the signal |
+| `<details>` | A title with a chevron. A click opens the part in place |
+| Mermaid block | The drawing in a frame, at most 480 px high. Under the pointer: Source, Copy, Expand |
+| Image of the repository | At most the width of the column |
+| Image of the web | Its text and a link. Nothing loads from the network |
+
+The crate `diagram` draws the diagrams with the colors and the fonts of the look on screen. The work runs beside the
+window. While Claude writes a block, its source shows. A link opens the browser only for the web and for mail. A link to a
+file opens the panel.
+
 ## Icons
 
 The icons are in `crates/ui/assets/icons`. They have a grid of 16 px and a line of 1.35 px. An icon alone in a button
 needs a name, because the tip and the screen reader use it.
+
+The icons of the files are in `crates/ui/assets/files`. They come from Catppuccin vscode-icons, under the MIT license.
+Each color of an icon is a mask, and the app gives it a hue. They have one size, 16 px. None is orange.
 
 ## Mark
 

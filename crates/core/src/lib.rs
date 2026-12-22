@@ -315,12 +315,6 @@ impl Draft<'_> {
                 self.run(Effect::Summarize { thread: thread.id });
             }
             Decide { decision, answer } => self.decide(&decision, answer)?,
-            SettleReport { turn, item } => {
-                let mut turn = self.turn(&turn)?;
-                let line = turn.report.get_mut(item as usize).ok_or_else(|| missing("report line", item))?;
-                line.settled = true;
-                self.put(Change::Turn(turn));
-            }
             Restore { checkpoint } => self.restore(&checkpoint)?,
             RevertBlock { checkpoint, block, old_path } => self.revert_block(&checkpoint, block, old_path)?,
             Rewind { thread, turn, files, text } => self.rewind(thread, turn, files, text)?,

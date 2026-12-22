@@ -18,7 +18,8 @@ const STATE: f32 = 88.;
 const TIME: f32 = 52.;
 /// The text of an opened agent starts under its name.
 const INDENT: f32 = EDGE + AGENT_FACE + 12.;
-const STAMP: f32 = 44.;
+/// Holds `59m 59s` on one line.
+const STAMP: f32 = 56.;
 const TASK_FACE: f32 = 20.;
 const BOX: f32 = 36.;
 
@@ -200,7 +201,8 @@ impl RenderOnce for AgentRow {
             None => progress.text_color(c.text_faint).child(self.meta),
         };
         let state = div().row().gap(px(6.)).w(px(STATE)).flex_none().type_small().text_color(tone).child(mark);
-        let time = div().row().justify_end().w(px(TIME)).flex_none().type_small().text_color(c.text_faint);
+        let time =
+            div().row().justify_end().w(px(TIME)).flex_none().whitespace_nowrap().type_small().text_color(c.text_faint);
         let open = self.opened.is_some();
         let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
         let line = div()
@@ -246,14 +248,15 @@ pub fn agent_timeline(
     let c = *cx.colors();
     let lines: Vec<_> = lines.into_iter().collect();
     let count = lines.len();
-    let rows = lines.into_iter().enumerate().map(move |(at, (stamp, text))| {
+    let stamp = move || div().w(px(STAMP)).flex_none().whitespace_nowrap().type_small().text_color(c.text_faint);
+    let rows = lines.into_iter().enumerate().map(move |(at, (time, text))| {
         let newest = at + 1 == count;
         div()
             .row()
-            .items_start()
+            .items_baseline()
             .gap(px(12.))
             .min_h(px(24.))
-            .child(div().w(px(STAMP)).flex_none().type_small().text_color(c.text_faint).child(stamp))
+            .child(stamp().child(time))
             .child(div().fill().text_color(if newest { c.text } else { c.text_soft }).child(text))
     });
     div()
@@ -261,6 +264,7 @@ pub fn agent_timeline(
         .gap(px(4.))
         .pl(px(INDENT))
         .pr(px(EDGE))
+        .pt(px(8.))
         .pb(px(12.))
         .children(rows)
         .child(div().row().gap(px(4.)).pt(px(6.)).ml(px(STAMP + 4.)).children(actions))

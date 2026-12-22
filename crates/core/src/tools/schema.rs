@@ -62,14 +62,12 @@ pub(super) fn propose_rule() -> Value {
 pub(super) fn report_turn() -> Value {
     tool(
         "report_turn",
-        "Fills the report that the user reads at the end of a turn. Call it one time, at the end of a turn that changes files. Give at most three items.",
+        "Gives the lines of the commit message and of the pull request that the app proposes. The user does not see them in the conversation. Call it one time, at the end of a turn that changes files. Give at most three items.",
         &["items"],
         json!({ "items": { "type": "array", "maxItems": 3, "items": { "type": "object", "required": ["kind", "title"], "properties": {
-            "kind": one_of(&["done", "not_done", "unasked"], "done: the request is complete. not_done: a part is missing, for example tests that you did not run. unasked: you added something that the user did not ask for."),
+            "kind": one_of(&["done", "not_done"], "done: a part of the work that is complete. not_done: a part that is still missing, for example tests that you did not run. Give again a missing part of an earlier turn: only the last call counts."),
             "title": text("A short sentence in the language of the user."),
             "detail": text("The reason or the size. One short sentence."),
-            "ask": text("For not_done: the message that the user can send to you to do it."),
-            "files": { "type": "array", "items": { "type": "string" }, "description": "Paths of the files of this item." },
         } } } }),
     )
 }

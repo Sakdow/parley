@@ -23,6 +23,7 @@ mod known;
 mod lanes;
 mod memory;
 mod notify;
+mod previews;
 mod prompt;
 mod queries;
 mod releases;

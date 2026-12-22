@@ -3,15 +3,19 @@
 
 mod shapes;
 
-use super::{On, OnClick};
+use super::{On, OnClick, picture::UserPicture};
 use crate::{Button, Hues, Icon, Layout as _, Tokens as _, Type as _, icon, size};
 use gpui_kit::{
-    AnyElement, App, Background, Bounds, ClickEvent, Corners, Div, ElementId, Hsla, ImgResourceLoader, PathBuilder,
-    Pixels, RenderImage, Resource, SharedString, TestSupportExt as _, Window, canvas, div, fill, linear_color_stop,
-    linear_gradient, point, prelude::*, px,
+    AnyElement, App, Background, Bounds, ClickEvent, Corners, Div, ElementId, Hsla, PathBuilder, Pixels, RenderImage,
+    SharedString, TestSupportExt as _, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
+    prelude::*, px,
 };
 use shapes::{At, EMBLEM_SIDE};
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
 /// The drawing behind the name of a workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,11 +81,11 @@ impl Sign {
 /// An image of the user over the whole of its parent, zoomed and moved in this frame. `scale` turns points of the frame at
 /// its full size into points here. The image is cut to the frame and to its round corners.
 fn framed(image: &Framed, scale: f32, radius: f32) -> impl IntoElement + use<> {
-    let source = Resource::Path(Arc::from(image.file.as_path()));
+    let source: Arc<Path> = image.file.as_path().into();
     let zoom = f32::from(image.zoom) / 100.;
     let shift = point(px(f32::from(image.x) * scale), px(f32::from(image.y) * scale));
     let load = move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-        window.use_asset::<ImgResourceLoader>(&source, cx).and_then(Result::ok)
+        window.use_asset::<UserPicture>(&source, cx).flatten()
     };
     let paint = move |bounds: Bounds<Pixels>, data: Option<Arc<RenderImage>>, window: &mut Window, _: &mut App| {
         let Some(data) = data else { return };

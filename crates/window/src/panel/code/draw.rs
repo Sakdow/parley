@@ -1,6 +1,7 @@
 use super::{
     CodePanel, Wish,
     changes::Since,
+    file::Way,
     keys::{self, *},
     nav::Spot,
     tree::Key,
@@ -13,6 +14,25 @@ const EXPLORER: f32 = 228.;
 /// The files of the menu of the path.
 const RECENT: usize = 10;
 
+/// What the panel can show of a file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Face {
+    Diff,
+    File,
+    Way(Way),
+}
+
+impl Face {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Diff => "Diff",
+            Self::File => "File",
+            Self::Way(Way::Preview) => "Preview",
+            Self::Way(Way::Source) => "Source",
+        }
+    }
+}
+
 impl CodePanel {
     /// `+29 −2`, without the part that is zero.
     fn counts(added: u32, removed: u32, cx: &App) -> AnyElement {
@@ -24,25 +44,56 @@ impl CodePanel {
         div().row().flex_none().gap(px(4.)).type_small().children(parts.into_iter().flatten()).into_any_element()
     }
 
-    fn switch(&self, selected: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// The faces of a file, if it has more than one. A file that did not change has no diff.
+    fn switch(&self, has_diff: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let way = self.file().and_then(|file| file.read(cx).way());
+        let ways: &[Face] =
+            if way.is_some() { &[Face::Way(Way::Preview), Face::Way(Way::Source)] } else { &[Face::File] };
+        let faces: Vec<Face> = has_diff.then_some(Face::Diff).into_iter().chain(ways.iter().copied()).collect();
+        let now = match self.spot {
+            Spot::File(..) => way.map_or(Face::File, Face::Way),
+            _ => Face::Diff,
+        };
+        if faces.len() < 2 {
+            return None;
+        }
+        let selected = faces.iter().position(|face| *face == now).unwrap_or_default();
+        let options = faces.iter().fold(Segmented::new("view", selected), |all, face| all.option(face.label()));
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.switch_to(index, window, cx));
+            let Some(face) = faces.get(index).copied() else { return };
+            let _ = this.update(cx, |this, cx| this.switch_to(face, window, cx));
         };
-        Segmented::new("view", selected).option("Diff").option("File").on_pick(pick).into_any_element()
+        Some(options.on_pick(pick).into_any_element())
     }
 
-    fn switch_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn switch_to(&mut self, face: Face, window: &mut Window, cx: &mut Context<Self>) {
         let key = match &self.spot {
             Spot::File(key, _) => Some(key.clone()),
             _ => self.diff.read(cx).current(),
         };
-        let wish = match (index, key) {
-            (0, Some((repo, path))) => Wish::Diff { repo, path: Some(path) },
-            (_, Some((repo, path))) => Wish::File { repo, path, at: None },
-            _ => return,
+        let wish = match (face, key) {
+            (Face::Way(way), _) => {
+                return self.on_file(window, cx, |file, window, cx| file.show_as(way, window, cx));
+            }
+            (Face::Diff, Some((repo, path))) => Wish::Diff { repo, path: Some(path) },
+            (Face::File, Some((repo, path))) => Wish::File { repo, path, at: None },
+            (_, None) => return,
         };
         self.wish(&wish, window, cx);
+    }
+
+    /// The size of an image: all of it in its place, or its real one.
+    fn zoom(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let is_full = self.file()?.read(cx).is_full(cx)?;
+        let this = cx.weak_entity();
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.on_file(window, cx, |file, _, cx| file.set_full(index == 1, cx));
+            });
+        };
+        let zoom = Segmented::new("zoom", usize::from(is_full)).option("Fit").option("100 %");
+        Some(zoom.on_pick(pick).into_any_element())
     }
 
     fn header(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -70,7 +121,7 @@ impl CodePanel {
                 let turn = changes.turn.clone().filter(|_| changes.since == Since::Turn && files > 0);
                 let counts = (files > 0).then(|| Self::counts(added, removed, cx));
                 let revert = turn.map(|checkpoint| self.revert_all(checkpoint, cx));
-                let switch = (files > 0).then(|| self.switch(0, cx));
+                let switch = self.switch(files > 0, cx).filter(|_| files > 0);
                 Some(
                     bar.children(self.tree_toggle(cx))
                         .child(div().fill().truncate().child(title))
@@ -84,12 +135,12 @@ impl CodePanel {
             Spot::File(key, _) => {
                 let change = self.changes.read(cx).file(&key.0, &key.1).map(|file| (file.added, file.removed));
                 let counts = change.map(|(added, removed)| Self::counts(added, removed, cx));
-                let switch = change.map(|_| self.switch(1, cx));
+                let (zoom, switch) = (self.zoom(cx), self.switch(change.is_some(), cx));
                 let path = self.path(&key, cx);
                 let save = self.save_button(cx);
                 let pager = change.and_then(|_| self.pager(cx));
                 let bar = bar.children(self.tree_toggle(cx)).child(path).children(save).children(counts);
-                Some(bar.children(pager).children(switch).into_any_element())
+                Some(bar.children(pager).children(zoom).children(switch).into_any_element())
             }
         }
     }
@@ -244,9 +295,9 @@ impl CodePanel {
     /// The keys of the panel. They act on the file that shows, wherever the keyboard is.
     fn with_keys(&self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         macro_rules! file {
-            ($root:expr, $($action:ident $method:ident),* $(,)?) => {
+            ($root:expr, $on:ident, $($action:ident $method:ident),* $(,)?) => {
                 $root$(.on_action(cx.listener(|this, _: &$action, window, cx| {
-                    this.on_file(window, cx, |file, window, cx| file.$method(window, cx));
+                    this.$on(window, cx, |file, window, cx| file.$method(window, cx));
                 })))*
             };
         }
@@ -255,15 +306,15 @@ impl CodePanel {
                 $root$(.on_action(cx.listener(|this, _: &$action, _, cx| this.debug(DebugAction::$step, cx))))*
             };
         }
+        let root = file![root, on_file, Save save, GoLine go_line];
         let root = file![
             root,
-            Save save,
+            on_text,
             Definition definition,
             About about,
             References references,
             Rename rename,
             Fixes fixes,
-            GoLine go_line,
             NextProblem next_problem,
             PreviousProblem previous_problem,
             Breakpoint toggle_breakpoint,

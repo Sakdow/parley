@@ -462,18 +462,29 @@ pub struct FileStat {
     pub removed: u32,
 }
 
-/// One line of the report at the end of a turn.
+/// One line of what Claude says that a turn did. Ship proposes the texts of the commit and of the pull request from it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportItem {
     pub kind: ReportKind,
     pub title: String,
     pub detail: String,
-    /// What the button sends to Claude.
+    /// The installed release cannot read a line without `files`, `found` and `settled`.
+    #[serde(default)]
     pub ask: Option<String>,
+    #[serde(default)]
     pub files: Vec<String>,
-    /// The engine added this line because Claude did not say it.
+    #[serde(default)]
     pub found: bool,
+    /// The installed release sets it when the user asks for the missing part. Ship then leaves the line out.
+    #[serde(default)]
     pub settled: bool,
+}
+
+impl ReportItem {
+    pub fn new(kind: ReportKind, title: impl Into<String>, detail: impl Into<String>) -> Self {
+        let (title, detail) = (title.into(), detail.into());
+        Self { kind, title, detail, ask: None, files: Vec::new(), found: false, settled: false }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

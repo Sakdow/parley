@@ -1,6 +1,6 @@
 use super::{
     Palette,
-    find::{Entry, Row as Found},
+    find::{Entry, Row as Found, Start},
     grep,
 };
 use crate::{go::PaletteMode, words};
@@ -64,14 +64,14 @@ impl Palette {
                 .child(title.clone())
                 .into_any_element(),
             Entry::Row(row) => self.row(at, row, on, cx).on_click(open).into_any_element(),
-            Entry::File { name, folder, count } => div()
+            Entry::File { icon, name, folder, count } => div()
                 .flex()
                 .items_end()
                 .h(high)
                 .pb(px(5.))
                 .gap(px(8.))
                 .px(px(9.))
-                .child(icon(Icon::File).text_color(c.text_faint).mb(px(2.)))
+                .child(file_icon(*icon, false).mb(px(2.)))
                 .child(div().flex_none().child(name.clone()))
                 .child(div().fill().truncate().text_color(c.text_faint).child(folder.clone()))
                 .child(div().text_color(c.text_faint).child(count.to_string()))
@@ -107,9 +107,10 @@ impl Palette {
             .selected(on)
             .h(px(size::NAV_ROW))
             .gap(px(10.))
-            .start(match &row.sign {
-                Some(sign) => Emblem::new(sign).size(size::ICON).into_any_element(),
-                None => icon(row.icon).text_color(if on { c.text } else { c.text_soft }).into_any_element(),
+            .start(match &row.start {
+                Start::Icon(glyph) => icon(*glyph).text_color(if on { c.text } else { c.text_soft }).into_any_element(),
+                Start::File(glyph) => file_icon(*glyph, false).into_any_element(),
+                Start::Sign(sign) => Emblem::new(sign).size(size::ICON).into_any_element(),
             })
             .child(div().max_w_full().flex_shrink_1().truncate().child(marked(&row.label, &row.marks, cx)))
             .when(!row.detail.is_empty(), |el| {

@@ -3,6 +3,7 @@
 use super::find::Entry;
 use protocol::{Grep, Place, RepoId};
 use std::ops::Range;
+use ui::FileIcon;
 
 /// More lines do not help the user. The palette says that it stopped here.
 pub const LIMIT: u32 = 500;
@@ -35,8 +36,9 @@ pub fn entries(places: &[Place], text: &str, options: Options) -> Vec<Entry> {
     let mut at = 0;
     for group in places.chunk_by(|a, b| a.repo == b.repo && a.path == b.path) {
         let (folder, name) = group[0].path.rsplit_once('/').unwrap_or(("", &group[0].path));
+        let icon = FileIcon::of(name);
         let (name, folder) = (name.to_string().into(), folder.to_string().into());
-        entries.push(Entry::File { name, folder, count: group.len() });
+        entries.push(Entry::File { icon, name, folder, count: group.len() });
         for place in group {
             let (line, marks) = shown(place, text, options);
             entries.push(Entry::Line { at, number: place.line, text: line.into(), marks });

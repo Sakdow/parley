@@ -13,6 +13,7 @@ use ui::prelude::{Action, ElementId};
 
 const PAUSE: Duration = Duration::from_millis(60);
 const LOAD: Duration = Duration::from_millis(400);
+const FLOW: &str = "flowchart LR\n  A[Question] --> B{Near parts?}\n  B -->|yes| C[(Pages)]\n  B -->|no| D[No answer]";
 
 fn thread() -> Page {
     Page::Thread("th_bug".into())
@@ -20,6 +21,11 @@ fn thread() -> Page {
 
 fn file(path: &str, line: Option<u32>) -> Box<dyn Action> {
     Box::new(Go(Target::File { repo: "repo_nodes".into(), path: path.into(), line }))
+}
+
+/// The file comes, then its text, then its diagrams.
+fn drawn(stage: &mut Stage) {
+    (0..3).for_each(|_| stage.wait(LOAD));
 }
 
 fn folder(folder: &str) -> Box<dyn Action> {
@@ -130,7 +136,19 @@ pub fn all() -> Vec<Screen> {
         screen("folder-wrong", vec![folder("tables")], |stage| stage.wait(LOAD)),
         screen("folder-rule", vec![folder("songs")], |stage| stage.wait(LOAD)),
         screen("folder-none", vec![folder("credentials")], |stage| stage.wait(LOAD)),
-        screen("binary", vec![file("search/pipeline.png", None)], |stage| stage.wait(LOAD)),
+        screen("binary", vec![file("search/pages.bin", None)], |stage| stage.wait(LOAD)),
+        screen("image", vec![file("search/pipeline.png", None)], |stage| stage.wait(LOAD)),
+        screen("image-full", vec![file("search/pipeline.png", None)], |stage| {
+            stage.wait(LOAD);
+            stage.click("picture");
+            stage.wait(PAUSE);
+        }),
+        screen("image-broken", vec![file("search/broken.png", None)], |stage| stage.wait(LOAD)),
+        screen("svg", vec![file("search/flow.svg", None)], |stage| stage.wait(LOAD)),
+        screen("page", vec![file("search/README.md", None)], drawn),
+        screen("mermaid", vec![file("search/flow.mmd", None)], drawn),
+        screen("diagram", vec![Box::new(ui::ExpandDiagram(FLOW.into()))], drawn),
+        screen("svg-source", vec![file("search/flow.svg", Some(4))], |stage| stage.wait(LOAD)),
         screen("huge", vec![file("fixtures/pages.sql", None)], |stage| stage.wait(LOAD)),
         screen("long", vec![file("fixtures/pages.ts", Some(12_000))], |stage| stage.wait(LOAD)),
     ]

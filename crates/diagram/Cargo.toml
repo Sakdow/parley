@@ -1,0 +1,17 @@
+[package]
+name = "diagram"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+resvg.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+merman = { version = "=0.13.1", features = ["parity-svg"] }
+skrifa = "0.50"
+svgtypes = "0.16"

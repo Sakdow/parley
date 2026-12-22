@@ -1,5 +1,6 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileDiff {
@@ -148,6 +149,68 @@ pub struct FileText {
     /// Lines that differ from the last commit, from 1, both ends included.
     pub changed: Vec<(u32, u32)>,
     pub binary: bool,
+    /// The file is an image. An SVG has its text too.
+    #[serde(default)]
+    pub image: Option<ImageInfo>,
+}
+
+/// What the user reads of an image, and what the window loads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageInfo {
+    pub kind: ImageKind,
+    /// The image itself, or a smaller copy if it is too large for a window.
+    pub shown: PathBuf,
+    /// The width and the height of the image in the file, in pixels. `None` for an SVG, and for an image that the
+    /// engine cannot read.
+    pub size: Option<(u32, u32)>,
+    /// The size of the file.
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImageKind {
+    Png,
+    Jpeg,
+    Gif,
+    WebP,
+    Bmp,
+    Ico,
+    Tiff,
+    Qoi,
+    Svg,
+}
+
+impl ImageKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Jpeg => "JPEG",
+            Self::Gif => "GIF",
+            Self::WebP => "WebP",
+            Self::Bmp => "BMP",
+            Self::Ico => "ICO",
+            Self::Tiff => "TIFF",
+            Self::Qoi => "QOI",
+            Self::Svg => "SVG",
+        }
+    }
+
+    /// The kind that the name of a file promises.
+    pub fn of_path(path: &str) -> Option<Self> {
+        let (_, extension) = path.rsplit_once('.')?;
+        Some(match extension.to_ascii_lowercase().as_str() {
+            "png" => Self::Png,
+            "jpg" | "jpeg" => Self::Jpeg,
+            "gif" => Self::Gif,
+            "webp" => Self::WebP,
+            "bmp" => Self::Bmp,
+            "ico" => Self::Ico,
+            "tif" | "tiff" => Self::Tiff,
+            "qoi" => Self::Qoi,
+            "svg" => Self::Svg,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

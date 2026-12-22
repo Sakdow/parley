@@ -5,7 +5,10 @@ use crate::{
     words,
 };
 use protocol::*;
-use std::ops::Range;
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
 use ui::prelude::*;
 
 /// More lines than this do not help to read a group. The last ones say the most.
@@ -148,17 +151,36 @@ pub(crate) fn is_file(tool: &ToolStep) -> bool {
     matches!(tool.verb, ToolVerb::Read | ToolVerb::Edit | ToolVerb::Write)
 }
 
-/// The file that a step names, in one of the repositories of the thread.
+/// The file that a step or a link names, in one of the repositories of the thread.
 pub(crate) fn place_of(thread: &ThreadId, target: &str, cx: &App) -> Option<(RepoId, String)> {
     let replica = cx.replica();
     let thread = replica.threads.get(thread)?;
     if !target.starts_with('/') {
         return Some((thread.repos().next()?.clone(), target.into()));
     }
-    replica.repos.values().find_map(|repo| {
-        let path = std::path::Path::new(target).strip_prefix(&repo.path).ok()?;
+    let own = || {
+        let repo = replica.repos.get(thread.repos().next()?)?;
+        thread.place_of(repo).worktree()?;
+        let path = Path::new(target).strip_prefix(thread.cwd.as_ref()?).ok()?;
         Some((repo.id.clone(), path.to_string_lossy().into_owned()))
-    })
+    };
+    own().or_else(|| repo_of(target, cx))
+}
+
+/// The folder of a repository on the disk. A worktree has its own.
+pub(crate) fn folder_of(repo: &RepoId, cx: &App) -> Option<PathBuf> {
+    let replica = cx.replica();
+    let worktree = repo.worktree().and_then(|thread| replica.threads.get(&thread)?.cwd.clone());
+    worktree.or_else(|| replica.repos.get(&repo.base()).map(|repo| repo.path.clone()))
+}
+
+/// The repository that has a file of the disk. A submodule is in the folder of another repository, so the nearest wins.
+pub(crate) fn repo_of(path: &str, cx: &App) -> Option<(RepoId, String)> {
+    let found = cx.replica().repos.values().filter_map(|repo| {
+        let inside = Path::new(path).strip_prefix(&repo.path).ok()?;
+        Some((repo, inside.to_string_lossy().into_owned()))
+    });
+    found.min_by_key(|(_, inside)| inside.len()).map(|(repo, inside)| (repo.id.clone(), inside))
 }
 
 /// The line of a tool: what Claude did, on what, then how it ended. `place` is the file of a tool on files. What a
@@ -316,7 +338,7 @@ fn own_tool(name: &str) -> Option<(&'static str, &'static str)> {
         "open_in_face" => ("Showing code", "Showed code"),
         "ask_decision" => ("Asking a question", "Asked a question"),
         "propose_rule" => ("Proposing a rule", "Proposed a rule"),
-        "report_turn" => ("Writing the report", "Wrote the report"),
+        "report_turn" => ("Writing the PR notes", "Wrote the PR notes"),
         "add_point" => ("Writing a review point", "Wrote a review point"),
         "withdraw_point" => ("Asking to remove a point", "Asked to remove a point"),
         "update_point" => ("Changing a point", "Changed a point"),
@@ -347,7 +369,7 @@ mod tests {
             .filter(|name| own_tool(name).is_none())
             .collect();
         assert_eq!(without, Vec::<String>::new());
-        assert_eq!(own_tool("mcp__app__report_turn"), Some(("Writing the report", "Wrote the report")));
+        assert_eq!(own_tool("mcp__app__report_turn"), Some(("Writing the PR notes", "Wrote the PR notes")));
     }
 
     #[test]

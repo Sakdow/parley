@@ -205,7 +205,7 @@ impl Deliver {
         } else if repo.body.read(cx).value().trim().is_empty() {
             "No description"
         } else {
-            "From Claude’s reports"
+            "From Claude’s notes"
         };
         let title = format!("Push and PR to {}", plan.base);
         let line = Self::step(("pull", at), Step::Pull(at), on, title, detail, cx);

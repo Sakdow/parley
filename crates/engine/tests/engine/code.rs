@@ -266,3 +266,47 @@ fn a_test_says_if_it_passes() {
         }
     }
 }
+
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::GrayImage::new(width, height).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+
+#[test]
+fn an_image_opens_with_its_kind_and_its_size() {
+    let drawing = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n";
+    let mut desk = Desk::new(&[("logo.svg", drawing), ("notes.md", "BM is short for bitmap\n")]);
+    let place = desk.folder.join("shot.png");
+    fs::write(&place, png(30, 20)).unwrap();
+    let file = desk.file("shot.png", None).unwrap();
+    let image = file.image.unwrap();
+    assert_eq!((image.kind, image.size, image.shown.as_path()), (ImageKind::Png, Some((30, 20)), place.as_path()));
+    assert_eq!(image.bytes, fs::metadata(&place).unwrap().len());
+    assert!(file.binary && file.text.is_empty());
+
+    fs::write(&place, png(40, 10)).unwrap();
+    let again = desk.file("shot.png", None).unwrap();
+    assert_ne!(again.hash, file.hash, "the window sees that the bytes changed");
+    assert_eq!(again.image.unwrap().size, Some((40, 10)));
+    fs::write(&place, &png(40, 10)[..12]).unwrap();
+    assert_eq!(desk.file("shot.png", None).unwrap().image.unwrap().size, None, "a broken image has no size");
+
+    let file = desk.file("logo.svg", None).unwrap();
+    assert_eq!((file.text.as_str(), file.binary, file.image.unwrap().kind), (drawing, false, ImageKind::Svg));
+    assert_eq!(desk.file("logo.svg", Some("HEAD")).unwrap().image, None, "an old version is not on the disk");
+    assert_eq!(desk.file("notes.md", None).unwrap().image, None);
+}
+
+#[test]
+fn a_window_gets_a_smaller_copy_of_a_large_image() {
+    let mut desk = Desk::new(&[("a.txt", TEXT)]);
+    fs::write(desk.folder.join("wide.png"), png(9000, 30)).unwrap();
+    let file = desk.file("wide.png", None).unwrap();
+    let image = file.image.unwrap();
+    assert_eq!(image.size, Some((9000, 30)));
+    assert!(image.shown.ends_with(format!("previews/{}.png", file.hash)), "{:?}", image.shown);
+    assert_eq!(image::image_dimensions(&image.shown).unwrap(), (8192, 27));
+    fs::File::create(desk.folder.join("huge.png")).unwrap().set_len(200 << 20).unwrap();
+    assert_eq!(desk.file("huge.png", None).unwrap_err().code, RefusalCode::TooLarge);
+}

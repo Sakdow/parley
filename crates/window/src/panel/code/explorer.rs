@@ -45,7 +45,7 @@ struct RowMenu {
 
 struct Found {
     text: String,
-    files: Vec<FoundFile>,
+    files: Vec<(FoundFile, FileIcon)>,
 }
 
 pub struct Explorer {
@@ -317,7 +317,11 @@ impl Explorer {
                 files.retain(|file| this.scope.has(&file.repo));
                 files.iter_mut().for_each(|file| file.repo = this.scope.place(&file.repo));
                 this.cursor = files.first().map(|file| Stop::Found((file.repo.clone(), file.path.clone())));
-                this.found = Some(Found { text, files });
+                let with_icon = |file: FoundFile| {
+                    let icon = FileIcon::of(&file.path);
+                    (file, icon)
+                };
+                this.found = Some(Found { text, files: files.into_iter().map(with_icon).collect() });
                 this.scroll.scroll_to_item(0, ScrollStrategy::Top);
                 cx.notify();
             });
@@ -334,7 +338,7 @@ impl Explorer {
 
     fn stops(&self, cx: &App) -> Vec<Stop> {
         if let Some(found) = &self.found {
-            return found.files.iter().map(|file| Stop::Found((file.repo.clone(), file.path.clone()))).collect();
+            return found.files.iter().map(|(file, _)| Stop::Found((file.repo.clone(), file.path.clone()))).collect();
         }
         let changes = self.changes.read(cx).files().map(|(repo, file)| Stop::Change((repo.clone(), file.path.clone())));
         let nodes = self.nodes.iter().filter(|node| node.is_real()).map(|node| Stop::Node(node.key.clone()));
@@ -354,7 +358,7 @@ impl Explorer {
             }
             Stop::Found(key) => {
                 let files = self.found.iter().flat_map(|found| &found.files);
-                let index = files.into_iter().position(|file| (&file.repo, &file.path) == (&key.0, &key.1));
+                let index = files.into_iter().position(|(file, _)| (&file.repo, &file.path) == (&key.0, &key.1));
                 self.scroll.scroll_to_item(index.unwrap_or(0), ScrollStrategy::Nearest);
             }
         }

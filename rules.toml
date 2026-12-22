@@ -25,7 +25,8 @@ engine = [
     "protocol", "core-logic", "store", "claude", "context", "git", "graph", "review", "secrets", "editor",
     "search", "trace", "link", "prompts", "group", "update",
 ]
-ui = []
+diagram = []
+ui = ["diagram"]
 stage = ["ui"]
 gallery = ["ui", "stage"]
 demo = ["protocol", "core-logic", "prompts"]

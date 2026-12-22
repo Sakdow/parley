@@ -7,6 +7,21 @@ day ship in the first release after them. The newest day comes first.
 
 ### Added
 
+- **Mermaid diagrams.** A Mermaid block shows as a drawing in the colors of the app, in a message, a plan, a pull request
+  or a file. Its tools show the source, copy it, or expand the diagram in the whole panel with a zoom. A diagram that
+  does not draw keeps its source and says which line is wrong.
+- **Markdown files open as a page.** The Code panel shows a `.md` file in Preview, with Source beside it. The page has the
+  facts at the top of the file, the notes of GitHub, the parts that fold and the images of the repository. A `.mmd` file
+  opens as a diagram.
+- **Images show in the Code panel.** A PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI or SVG file opens as an image, with its
+  kind, its size and its weight below. Fit and 100 % change its size, and a click on the image does the same. An SVG has
+  its Source beside its Preview. A GIF moves, and stays still with less motion.
+- **Links to files work.** A link to a file in a message or in a page opens the file in the panel, at its line. A link to
+  a title goes to the title.
+- **Icons for files.** Each file and each folder has an icon of its kind in the code, the palette, the attachments and
+  the files of a pull request. The icons take the colors of your theme, and a file that Git ignores is faded.
+- **"Other" in a question of Claude.** The last choice takes your own answer in the message box. If the question takes
+  several answers, the checks go with your text.
 - **Tasks in the swarm.** The Tasks view shows the task list of Claude, then the list of each agent, with the task at
   work and the count done. The row of an agent shows its tasks done on a bar. The setting `claude.tasks` gives Claude
   its task tools on each model. It is on by default. A thread that runs now gets them when Claude starts again.
@@ -22,7 +37,9 @@ day ship in the first release after them. The newest day comes first.
 - **Team is now Swarm**, in the subjects, the head of the panel and the texts.
 - **The swarm is one card** with Agents, Tasks and Posts. An agent opens in place, with its last posts, "Open" for its
   page and "Write to" for the box. The agents of the last turn come first. The posts show the questions that wait
-  first, then the newest, and each kind has its own hue.
+  first, then the newest, and each kind has its own hue. The card takes the width of the panel, up to 1000 px.
+- **Markdown has one style** in the whole app: tables without frames, a line with the language above each code, and
+  titles in clear steps. An image of the web shows as its text and a link, so that no text loads from the network.
 - The task tools of Claude show in the thread only in the full detail. The Tasks view of the swarm shows the list.
 
 ### Fixed
@@ -31,6 +48,19 @@ day ship in the first release after them. The newest day comes first.
   Before, a post to agents that had ended stayed unread.
 - **A skill that you pick with `/` runs.** The first skill starts the message as its command, as in Claude Code.
   Before, Claude got the name of the skill and called it itself, and a skill such as `doctor` refuses that call.
+- **An SVG reads no other file.** An SVG of a repository or of a workspace picture could show another image of the disk.
+  It now shows only what its own text holds.
+- **The first code of a language no longer stops the window.** A message or a page with code shows at once, and its
+  colors come after.
+- The times in an open agent of the swarm stay on one line.
+- The archive of a release holds the licenses of the fonts and of the icons.
+- Under the message box, "Claude’s context" no longer runs under the count of agents in a narrow thread.
+
+### Removed
+
+- **The report at the end of a turn**, with its "Do it" button. Claude says in its answer what it did not do and what it
+  added. Ship still proposes the commit message and the PR description. Its "Not done yet" part now comes from the last
+  turn only. An earlier turn that changed files keeps one line with their size.
 
 ## 2026-12-21
 

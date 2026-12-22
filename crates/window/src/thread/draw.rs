@@ -1,9 +1,5 @@
 use super::{Piece, ThreadView, ci};
-use crate::{
-    client::Ask as _,
-    go::{self, Target},
-    team, words,
-};
+use crate::{client::Ask as _, team, words};
 use gpui_kit::component::text::TextViewState;
 use protocol::*;
 use ui::prelude::*;
@@ -30,7 +26,7 @@ impl ThreadView {
             Piece::Plan { turn, step, .. } => self.proposed_plan(*turn, *step, cx),
             Piece::Live { .. } => self.live_text(cx),
             Piece::Ended { turn } => self.ended(*turn, cx),
-            Piece::Report { turn, .. } => self.report(*turn, cx),
+            Piece::PastChanges { turn } => self.past_changes(*turn, cx),
             Piece::Changes { turn } => self.changes(*turn, cx),
             Piece::Delivery { id, .. } => self.delivery(id, cx),
             Piece::Checks { pull } => self.checks_card(pull, cx),
@@ -311,76 +307,6 @@ impl ThreadView {
             TurnState::Interrupted => quiet_line(Icon::Pause, "Interrupted".into(), cx).into_any_element(),
             _ => quiet_line(Icon::Stop, "Stopped by you".into(), cx).into_any_element(),
         }
-    }
-
-    fn report(&mut self, at: u32, cx: &mut Context<Self>) -> AnyElement {
-        let Some(turn) = self.turn(at, cx).cloned() else { return div().into_any_element() };
-        let c = *cx.colors();
-        let repo = self.thread(cx).and_then(|thread| thread.repos().next()).cloned();
-        let (added, removed) = turn.changed.iter().fold((0, 0), |sum, file| (sum.0 + file.added, sum.1 + file.removed));
-        let mut items = turn.report.clone();
-        if items.is_empty() {
-            items.push(ReportItem {
-                kind: ReportKind::Done,
-                title: "Files changed".into(),
-                detail: String::new(),
-                ask: None,
-                files: turn.changed.iter().map(|file| file.path.clone()).collect(),
-                found: false,
-                settled: false,
-            });
-        }
-        // The line of the files under the report gives their size.
-        let card =
-            cx.replica().open.get(&self.id).and_then(|open| open.changes_turn()).map(|turn| turn.index) == Some(at);
-        let rows = items.into_iter().enumerate().map(|(index, item)| {
-            let shows_files = item.kind != ReportKind::NotDone && !item.files.is_empty() && repo.is_some();
-            let detail = if shows_files && index == 0 && !turn.changed.is_empty() && !card {
-                words::size_of(turn.changed.len(), added, removed)
-            } else {
-                item.detail.clone()
-            };
-            let (glyph, color) = match item.kind {
-                ReportKind::Done => (Icon::Check, c.added),
-                ReportKind::NotDone if item.settled => (Icon::Check, c.text_faint),
-                ReportKind::NotDone => (Icon::Warning, c.signal),
-                ReportKind::Unasked => (Icon::Plus, c.text_faint),
-            };
-            let title = match item.kind {
-                ReportKind::Unasked if item.found => {
-                    let names = item.files.iter().map(|path| words::file_name(path).to_string());
-                    format!("Changed but not in the report: {}", words::join(names))
-                }
-                ReportKind::Unasked => format!("Beyond your request: {}", item.title),
-                _ => item.title.clone(),
-            };
-            let row = Row::new(("report", at as usize * 100 + index))
-                .name(title.clone())
-                .px(px(0.))
-                .py(px(5.))
-                .gap(px(10.))
-                .items_start()
-                .start(icon(glyph).mt(px(2.)).text_color(color))
-                .child(div().col().fill().child(title).when(!detail.is_empty(), |el| {
-                    el.child(div().type_small().text_color(c.text_faint).line_clamp(3).child(detail))
-                }));
-            match (item.ask, &repo) {
-                (Some(ask), _) if !item.settled => {
-                    let turn = turn.id.clone();
-                    let run = cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.command(Command::SettleReport { turn: turn.clone(), item: index as u32 });
-                        this.say(ask.clone(), Vec::new(), SendWhen::Now, cx);
-                    });
-                    row.end(Button::new(("ask", index), "Do it").small().on_click(run))
-                }
-                (_, Some(repo)) if shows_files => {
-                    let target = Target::Changes { repo: repo.clone(), path: item.files.first().cloned(), turn: false };
-                    row.end(icon(Icon::ChevronRight).text_color(c.text_faint)).on_click(go::go(target))
-                }
-                _ => row,
-            }
-        });
-        plain_rows(rows).into_any_element()
     }
 
     fn delivery(&mut self, id: &DeliveryId, cx: &mut Context<Self>) -> AnyElement {

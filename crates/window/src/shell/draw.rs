@@ -242,6 +242,10 @@ impl Render for Shell {
             .on_action(cx.listener(Self::next_detail))
             .on_action(cx.listener(Self::focus_message))
             .on_action(cx.listener(Self::attach))
+            .on_action(cx.listener(Self::open_path))
+            .on_action(cx.listener(|this, ui::ExpandDiagram(text): &ui::ExpandDiagram, window, cx| {
+                this.show_in_panel(Target::Diagram(text.clone()), true, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &NewThread, window, cx| this.show(Page::New, window, cx)))
             .on_action(cx.listener(|this, _: &OpenReviews, window, cx| this.show(Page::Reviews, window, cx)))
             .on_action(cx.listener(|this, _: &OpenCode, window, cx| this.show(Page::Files, window, cx)))

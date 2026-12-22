@@ -430,6 +430,7 @@ impl Look {
         let syntax = Arc::new(syntax(&palette, self.dark));
         toolkit(&palette, &syntax, self, cx);
         crate::code::block::install(syntax.clone(), cx);
+        crate::prose::diagram::follow(&self, &palette, cx);
         cx.set_global(Design { look: self, palette, syntax });
         cx.refresh_windows();
     }

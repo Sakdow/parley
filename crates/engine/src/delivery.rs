@@ -115,7 +115,7 @@ fn propose(
     let base = open.map_or(base, |pull| pull.base.branch);
     let forge = engine.state().settings.forge.has_token && repo.slug.is_some();
     let pull = if forge && !push {
-        let body = facts().with("done", &done).with("not_done", list(turns, ReportKind::NotDone));
+        let body = facts().with("done", &done).with("not_done", list(last_told(turns), ReportKind::NotDone));
         Some(PullDraft { title: write(&prompts::PULL_TITLE, &facts())?, body: write(&prompts::PULL_BODY, &body)? })
     } else {
         None
@@ -137,9 +137,14 @@ fn title(text: &str, longest: usize) -> String {
     }
 }
 
+/// A later turn can do what an earlier one left, so only the last report says what is missing.
+fn last_told(turns: &[Turn]) -> Option<&Turn> {
+    turns.iter().rfind(|turn| !turn.report.is_empty())
+}
+
 /// What the reports of the turns say about one kind of work.
-fn list(turns: &[Turn], kind: ReportKind) -> String {
-    let items = turns.iter().flat_map(|turn| &turn.report).filter(|item| item.kind == kind && !item.settled);
+fn list<'a>(turns: impl IntoIterator<Item = &'a Turn>, kind: ReportKind) -> String {
+    let items = turns.into_iter().flat_map(|turn| &turn.report).filter(|item| item.kind == kind && !item.settled);
     let lines = items.map(|item| {
         let detail = if item.detail.is_empty() { String::new() } else { format!(" : {}", item.detail) };
         format!("- {}{detail}", item.title)
@@ -340,31 +345,31 @@ mod tests {
     #[test]
     fn the_body_says_what_is_done_and_what_is_not() {
         let thread = fixtures::thread("a");
-        let item = |kind, title: &str, settled| ReportItem {
-            kind,
-            title: title.into(),
-            detail: String::new(),
-            ask: None,
-            files: Vec::new(),
-            found: false,
-            settled,
-        };
-        let report = vec![
-            item(ReportKind::Done, "Search reads the whole text", false),
-            item(ReportKind::NotDone, "Tests", false),
-            item(ReportKind::NotDone, "Seen before", true),
+        let item = |kind, title: &str| ReportItem::new(kind, title, "");
+        let turn = |index, report| Turn { report, ..fixtures::turn(&format!("t{index}"), &thread, index) };
+        let turns = [
+            turn(0, vec![item(ReportKind::Done, "Search reads the whole text"), item(ReportKind::NotDone, "Pages")]),
+            turn(
+                1,
+                vec![
+                    item(ReportKind::Done, "Search counts the pages"),
+                    item(ReportKind::NotDone, "Tests"),
+                    ReportItem { settled: true, ..item(ReportKind::NotDone, "Seen before") },
+                ],
+            ),
+            turn(2, Vec::new()),
         ];
-        let turns = [Turn { report, ..fixtures::turn("t", &thread, 0) }];
         let body = |turns: &[Turn]| {
             let values = Values::default()
                 .with("done", list(turns, ReportKind::Done))
-                .with("not_done", list(turns, ReportKind::NotDone))
+                .with("not_done", list(last_told(turns), ReportKind::NotDone))
                 .with("title", "")
                 .with("repo", "")
                 .with("branch", "");
             prompts::template::render(prompts::PULL_BODY.text, &values).unwrap()
         };
-        assert_eq!(body(&turns), "- Search reads the whole text\n\nNot done yet\n\n- Tests");
+        let done = "- Search reads the whole text\n- Search counts the pages";
+        assert_eq!(body(&turns), format!("{done}\n\nNot done yet\n\n- Tests"));
         assert_eq!(body(&[]), "");
     }
 }

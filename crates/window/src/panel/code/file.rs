@@ -6,10 +6,14 @@ pub mod drafts;
 mod draw;
 mod language;
 mod marks;
+mod preview;
 mod run;
 
 use super::{Scope, Wish, debug::Breakpoints, text, tree::Key};
-use crate::client::{Ask as _, Client, News};
+use crate::{
+    client::{Ask as _, Client, News},
+    words,
+};
 use ask::{GoLine, Rename};
 use conflict::Conflict;
 use drafts::{Draft, Drafts};
@@ -19,8 +23,10 @@ use gpui_kit::component::input::{
 };
 use language::Card;
 use marks::Marks;
+pub use preview::has_text;
 use protocol::{
-    BlameLine, Command, FileText, Fix, Live, Problem, Query, Refusal, RefusalCode, Reply, RepoId, TestCase, TextEdit,
+    BlameLine, Command, FileText, Fix, ImageInfo, Live, Problem, Query, Refusal, RefusalCode, Reply, RepoId, TestCase,
+    TextEdit,
 };
 use run::Failure;
 use std::{ops::Range, rc::Rc, time::Duration};
@@ -36,10 +42,18 @@ const REST: Duration = Duration::from_millis(450);
 pub enum State {
     Loading,
     Ready,
+    Image(ImageInfo),
     Binary,
     TooLarge,
     Missing,
     Failed(Refusal),
+}
+
+/// The two faces of a text that makes something to look at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Preview,
+    Source,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +83,10 @@ pub struct FileView {
     pub path: String,
     pub state: State,
     editor: Entity<EditorState>,
+    /// The face that the user wants, if the file has two.
+    way: Way,
+    picture: Entity<Picture>,
+    sheet: Option<preview::Sheet>,
     /// The text on the disk and its hash, as this view knows them.
     saved: Rope,
     base: String,
@@ -118,8 +136,13 @@ impl FileView {
             let breakpoints = Breakpoints::global(cx);
             let marks = Rc::new(Marks::new(repo.clone(), path.clone()));
             let (editor, strip) = Self::editor(&repo, &path, &marks, window, cx);
+            let picture = cx.new(|cx| Picture::new(words::file_name(&path).to_string(), cx));
             let subscriptions = vec![
                 cx.subscribe_in(&client, window, Self::hear),
+                cx.subscribe(&picture, |_, _, _: &PictureChanged, cx| {
+                    cx.emit(Changed);
+                    cx.notify();
+                }),
                 cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, _, cx| match event {
                     InputEvent::Change => this.changed(cx),
                     InputEvent::Blur => drop(this.forget(cx)),
@@ -146,6 +169,9 @@ impl FileView {
                 path,
                 state: State::Loading,
                 editor,
+                way: Way::Preview,
+                picture,
+                sheet: None,
                 saved: Rope::new(),
                 base: String::new(),
                 dirty: false,
@@ -270,7 +296,7 @@ impl FileView {
     fn receive(&mut self, answer: Result<Reply, Refusal>, window: &mut Window, cx: &mut Context<Self>) {
         let is_ready = matches!(self.state, State::Ready);
         match answer {
-            Ok(Reply::File(file)) if file.binary => self.state = State::Binary,
+            Ok(Reply::File(file)) if file.binary => self.state = self.without_text(file, cx),
             Ok(Reply::File(file)) => self.take(file, window, cx),
             Ok(_) => return,
             Err(refusal) => match refusal.code {
@@ -293,7 +319,7 @@ impl FileView {
         if !matches!(self.state, State::Ready) {
             self.state = State::Ready;
             self.editor.update(cx, |editor, cx| editor.set_value(file.text.clone(), window, cx));
-            if self.focus.is_focused(window) {
+            if self.focus.is_focused(window) && self.shows_text() {
                 self.editor.update(cx, |editor, cx| editor.focus(window, cx));
             }
             self.settle(disk, file.hash.clone());
@@ -313,6 +339,7 @@ impl FileView {
         self.blame.clear();
         self.find_tests(cx);
         self.underline(cx);
+        self.draw_preview(cx);
         if let Some(place) = self.wanted.take() {
             self.reach(place, window, cx);
         }
@@ -363,6 +390,7 @@ impl FileView {
         let dirty = text.len() != self.saved.len() || *text != self.saved;
         self.card = None;
         self.rest = None;
+        self.draw_preview(cx);
         if dirty != self.dirty {
             self.dirty = dirty;
             cx.emit(Changed);
@@ -435,7 +463,9 @@ impl FileView {
         card || fixes || menu
     }
 
+    /// A place is in the text, so the text shows.
     pub fn go_to(&mut self, place: (u32, u32), window: &mut Window, cx: &mut Context<Self>) {
+        self.way = Way::Source;
         if matches!(self.state, State::Ready) {
             self.reach(place, window, cx);
         } else {
@@ -621,9 +651,6 @@ impl FileView {
 
 impl Focusable for FileView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        match self.state {
-            State::Ready => self.editor.focus_handle(cx),
-            _ => self.focus.clone(),
-        }
+        self.focused(cx)
     }
 }

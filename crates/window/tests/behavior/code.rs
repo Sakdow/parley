@@ -413,3 +413,78 @@ fn a_file_that_cannot_open_says_why() {
     assert_eq!(path(&mut stage), "search/old.ts");
     assert!(!is_there(&mut stage, "save"));
 }
+
+fn chosen(stage: &mut Stage, switch: &'static str) -> Option<String> {
+    let mut options = (0..3_usize).filter_map(|index| stage.find((switch, index)));
+    let on = options.find(|option| option.selected() == Some(true));
+    on.and_then(|option| option.label().map(String::from))
+}
+
+#[test]
+fn an_image_fits_or_has_its_real_size() {
+    let mut stage = open("image");
+    assert_eq!(path(&mut stage), "search/pipeline.png");
+    assert_eq!(chosen(&mut stage, "zoom").as_deref(), Some("Fit"));
+    assert_eq!(chosen(&mut stage, "view"), None, "an image that did not change shows one way");
+    stage.click(("zoom", 1_usize));
+    assert_eq!(chosen(&mut stage, "zoom").as_deref(), Some("100 %"));
+    stage.click("picture");
+    assert_eq!(chosen(&mut stage, "zoom").as_deref(), Some("Fit"));
+    stage.click("picture");
+    assert_eq!(chosen(&mut stage, "zoom").as_deref(), Some("100 %"));
+    go(&mut stage, "search/db.ts", None);
+    assert!(!is_there(&mut stage, "picture") && chosen(&mut stage, "zoom").is_none());
+}
+
+#[test]
+fn a_drawing_shows_first_and_a_line_opens_its_text() {
+    let mut stage = open("svg");
+    assert_eq!(chosen(&mut stage, "view").as_deref(), Some("Preview"));
+    assert!(is_there(&mut stage, "picture") && !is_there(&mut stage, "editor"));
+    assert_eq!(chosen(&mut stage, "zoom"), None, "the drawing is smaller than its place");
+    stage.click(("view", 1_usize));
+    assert!(is_there(&mut stage, "editor") && !is_there(&mut stage, "picture"));
+    assert!(editor(&mut stage).starts_with("<svg"), "the keyboard goes to the text");
+    stage.click(("view", 0_usize));
+    go(&mut stage, "search/db.ts", Some(12));
+    go(&mut stage, "search/flow.svg", None);
+    assert_eq!(chosen(&mut stage, "view").as_deref(), Some("Preview"), "the way stays");
+    go(&mut stage, "search/db.ts", Some(12));
+    dispatch(&mut stage, window::go::Back);
+    assert_eq!(chosen(&mut stage, "view").as_deref(), Some("Preview"), "the way back brings the same page");
+    stage.press("ctrl-g");
+    assert_eq!(chosen(&mut stage, "view").as_deref(), Some("Source"), "a line is in the text");
+    assert!(is_there(&mut stage, "line-field"));
+    let mut stage = open("svg-source");
+    assert_eq!(chosen(&mut stage, "view").as_deref(), Some("Source"));
+}
+
+#[test]
+fn a_drawing_follows_its_text() {
+    let mut stage = open("svg-source");
+    assert!(editor(&mut stage).starts_with("<svg"));
+    stage.write("not a drawing");
+    stage.click(("view", 0_usize));
+    stage.wait(LOAD);
+    assert!(is_there(&mut stage, "copy-path"), "the preview shows the text that is not saved");
+    assert!(is_there(&mut stage, "save"));
+    stage.click(("view", 1_usize));
+    stage.press("ctrl-a");
+    let text = disk(&mut stage, "search/flow.svg");
+    stage.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
+    stage.press("ctrl-v");
+    stage.click(("view", 0_usize));
+    stage.wait(LOAD);
+    assert!(is_there(&mut stage, "picture") && !is_there(&mut stage, "copy-path"));
+    window::screens::write_elsewhere(&mut stage, "search/flow.svg", "</broken>");
+    stage.wait(LOAD);
+    assert!(is_there(&mut stage, "copy-path"), "the drawing changes with the file on the disk");
+}
+
+#[test]
+fn a_broken_image_says_it_and_gives_its_path() {
+    let mut stage = open("image-broken");
+    assert!(!is_there(&mut stage, "picture") && chosen(&mut stage, "zoom").is_none());
+    stage.click("copy-path");
+    assert_eq!(clipboard(&mut stage), "search/broken.png");
+}

@@ -41,6 +41,8 @@ pub enum Target {
         path: Option<String>,
         line: Option<u32>,
     },
+    /// The source of a diagram, to draw it in the whole panel.
+    Diagram(gpui_kit::SharedString),
     /// The subagents of the thread, in the panel.
     Team,
     /// One subagent of the thread, by the call that starts it.

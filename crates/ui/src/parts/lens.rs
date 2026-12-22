@@ -10,20 +10,25 @@ const SECTIONS: f32 = 24.;
 
 /// A page of the panel that scrolls, with the focus of its view. Its column keeps the width of reading.
 pub fn lens_page(id: impl Into<ElementId>, focus: &FocusHandle, content: impl IntoElement) -> impl IntoElement {
-    scrolled(id, focus, content).test_support()
+    scrolled(id, focus, column(size::READING).child(content)).test_support()
 }
 
 /// A page of the panel that scrolls, in a view that keeps its focus on a box around the page.
 pub fn lens_scroll(id: impl Into<ElementId>, content: impl IntoElement) -> impl IntoElement {
-    div().id(id).test_support().size_full().overflow_y_scroll().child(column().child(content))
+    div().id(id).test_support().size_full().overflow_y_scroll().child(column(size::READING).child(content))
 }
 
 fn scrolled(id: impl Into<ElementId>, focus: &FocusHandle, content: impl IntoElement) -> Stateful<Div> {
-    div().id(id).track_focus(focus).size_full().overflow_y_scroll().child(column().child(content))
+    div().id(id).track_focus(focus).size_full().overflow_y_scroll().child(content)
 }
 
-fn column() -> Div {
-    div().col().gap(px(SECTIONS)).max_w(px(size::READING + 48.)).px(px(24.)).pt(px(20.)).pb(px(48.))
+fn column(width: f32) -> Div {
+    centered(width).col().gap(px(SECTIONS)).pt(px(20.)).pb(px(48.))
+}
+
+/// Takes the whole panel up to `width`, then stays in its middle.
+fn centered(width: f32) -> Div {
+    div().w_full().max_w(px(width + 2. * size::PAGE_MARGIN)).mx_auto().px(px(size::PAGE_MARGIN))
 }
 
 /// The top of a page of the panel: its title, then the lines under it.
@@ -35,7 +40,8 @@ pub fn lens_title(
     div().col().gap(px(6.)).child(div().id(id).test_support().type_title().child(title.into())).children(lines)
 }
 
-/// A page of the panel with a part that stays at the bottom, such as a box to write in.
+/// A page of the panel with a part that stays at the bottom, such as a box to write in. It holds a table, so its column
+/// is as wide as a page of the app.
 pub fn lens_page_with(
     id: impl Into<ElementId>,
     (focus, scroll): (&FocusHandle, &ScrollHandle),
@@ -43,9 +49,12 @@ pub fn lens_page_with(
     foot: impl IntoElement,
     cx: &App,
 ) -> impl IntoElement {
-    let bottom = div().flex_none().px(px(24.)).pt(px(10.)).pb(px(14.)).border_t_1().border_color(cx.colors().line);
-    let page = div().flex_1().min_h_0().child(scrolled(id, focus, content).track_scroll(scroll).test_support());
-    div().col().size_full().child(page).child(bottom.child(div().max_w(px(size::READING)).child(foot)))
+    let bottom = div().flex_none().pt(px(10.)).pb(px(14.)).border_t_1().border_color(cx.colors().line);
+    let page = div()
+        .flex_1()
+        .min_h_0()
+        .child(scrolled(id, focus, column(size::PAGE).child(content)).track_scroll(scroll).test_support());
+    div().col().size_full().child(page).child(bottom.child(centered(size::PAGE).child(foot)))
 }
 
 /// The sections of a page of the panel, one under the other.

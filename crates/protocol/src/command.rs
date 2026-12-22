@@ -145,10 +145,6 @@ pub enum Command {
         decision: DecisionId,
         answer: Answer,
     },
-    SettleReport {
-        turn: TurnId,
-        item: u32,
-    },
     Restore {
         checkpoint: CheckpointId,
     },

@@ -564,26 +564,12 @@ impl Draft<'_> {
 
     fn measured(&mut self, id: &TurnId, changed: Vec<FileStat>) -> Result<(), Refusal> {
         let turn = self.turn(id)?;
-        let mut report = turn.report.clone();
-        let quiet: Vec<String> =
-            changed.iter().map(|file| &file.path).filter(|path| !says(&report, path)).cloned().collect();
-        if !turn.report.is_empty() && !quiet.is_empty() {
-            report.push(ReportItem {
-                kind: ReportKind::Unasked,
-                title: String::new(),
-                detail: String::new(),
-                ask: None,
-                files: quiet,
-                found: true,
-                settled: false,
-            });
-        }
         let files = changed.len() as u32;
         let thread = self.thread(&turn.thread)?;
         if files > 0 && thread.status == ThreadStatus::Idle && thread.kind == ThreadKind::Work {
             self.put(Change::Thread(Thread { activity: Activity::ReadyToShip { files }, ..thread }));
         }
-        self.put(Change::Turn(Turn { changed, report, ..turn }));
+        self.put(Change::Turn(Turn { changed, ..turn }));
         self.tell_end(id)
     }
 
@@ -611,16 +597,6 @@ impl Draft<'_> {
         let turn = self.id();
         self.start_turn(new, turn, Origin::Fresh { from: from.clone() }, summary, Vec::new(), SendWhen::Now)
     }
-}
-
-/// Whether the report names the file, in its list or in its words.
-fn says(report: &[ReportItem], path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    report.iter().any(|item| {
-        item.files.iter().any(|told| path.ends_with(told.as_str()) || told.ends_with(path))
-            || item.title.contains(name)
-            || item.detail.contains(name)
-    })
 }
 
 fn at_work(thread: Thread) -> Thread {

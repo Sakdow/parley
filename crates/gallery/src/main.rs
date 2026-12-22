@@ -2,8 +2,11 @@
 
 extern crate gpui_kit as gpui;
 
+mod picture;
 mod pull;
+mod sign;
 mod team;
+mod text;
 
 use anyhow::Result;
 use gpui_kit::component::input::{InputState, TextareaState};
@@ -24,6 +27,7 @@ struct Gallery {
     field: Entity<InputState>,
     area: Entity<TextareaState>,
     queued: Entity<TextareaState>,
+    pictures: Vec<Entity<Picture>>,
 }
 
 impl Gallery {
@@ -39,6 +43,7 @@ impl Gallery {
             queued: cx.new(|cx| {
                 TextareaState::new(window, cx).default_value("Do the same for Claude’s answers, in Markdown.")
             }),
+            pictures: picture::load(cx),
         })
     }
 
@@ -139,107 +144,6 @@ impl Gallery {
                 .end("Line gone from the PR"),
         ];
         card_rows(rows, cx)
-    }
-
-    /// The hues tell people, repositories and changes apart. Each one comes with its word.
-    fn hues(cx: &App) -> impl IntoElement {
-        let c = *cx.colors();
-        let person = |name: &'static str| div().row().gap(px(6.)).child(Avatar::new(name)).child(name);
-        let people = div()
-            .row()
-            .gap(px(16.))
-            .children(["sacha", "camille", "robin"].map(person))
-            .child(div().row().gap(px(6.)).child(Avatar::claude()).child("Claude"));
-        let repo = |name: &'static str| div().row().gap(px(6.)).child(RepoMark::new(name)).child(name);
-        let repos = div().row().gap(px(16.)).children(["nodes", "pages", "stack"].map(repo));
-        let change = |change: FileChange, name: &'static str| {
-            div().row().gap(px(4.)).child(ChangeLetter::new(change)).child(name)
-        };
-        let changes = div()
-            .row()
-            .gap(px(16.))
-            .type_code()
-            .child(change(FileChange::Added, "split.py"))
-            .child(change(FileChange::Modified, "store.py"))
-            .child(change(FileChange::Deleted, "old.py"))
-            .child(change(FileChange::Renamed, "query.py"));
-        let state = |dot: Dot, name: &'static str| div().row().gap(px(7.)).child(dot).child(name);
-        let states = div()
-            .row()
-            .gap(px(16.))
-            .child(state(Dot::new(Tone::Good), "Open"))
-            .child(state(Dot::hue(c.hues.violet), "Merged"))
-            .child(state(Dot::new(Tone::Bad), "Closed"))
-            .child(state(Dot::new(Tone::Plain).hollow(), "Draft"));
-        let tabs = Segmented::new("comment-filters", 0)
-            .counted("All", 11)
-            .counted("Drafts", 2)
-            .counted("Mine", 4)
-            .counted("Others", 5);
-        div().col().gap(px(14.)).child(people).child(repos).child(changes).child(states).child(div().row().child(tabs))
-    }
-
-    /// A band and an emblem that show pictures of the user.
-    fn pictured() -> Sign {
-        let picture = |name: &str, zoom, y| Framed {
-            file: PathBuf::from(format!("{}/../demo/assets/{name}", env!("CARGO_MANIFEST_DIR"))),
-            zoom,
-            x: 0,
-            y,
-        };
-        Sign {
-            band_image: Some(picture("dunes.svg", 120, -6)),
-            emblem_image: Some(picture("mark.svg", 100, 0)),
-            ..Sign::of("Trips")
-        }
-    }
-
-    /// The signs of workspaces: each drawing in its band, an open band, emblems and the choice of a hue.
-    fn signs(cx: &App) -> impl IntoElement {
-        let sign = |name: &'static str, drawing: Drawing| Sign { drawing, ..Sign::of(name) };
-        let band = |index: usize, sign: Sign, open: bool| {
-            div().w(px(size::SIDEBAR)).child(Band::new(("band", index), &sign).detail("3 repos").open(open))
-        };
-        let bands = div()
-            .row()
-            .flex_wrap()
-            .gap(px(12.))
-            .child(band(0, sign("Orbit", Drawing::Waves), false))
-            .child(band(1, sign("Atlas", Drawing::Contours), true))
-            .child(band(2, sign("Lab", Drawing::Dots), false))
-            .child(band(3, sign("Docs", Drawing::None), false))
-            .child(band(4, Self::pictured(), false));
-        let names = ["Orbit", "Atlas", "Lab", "Infra", "Design", "Mobile", "Docs", "Data"];
-        let emblems =
-            |size: f32| div().row().gap(px(12.)).children(names.map(|name| Emblem::new(&Sign::of(name)).size(size)));
-        let shuffled =
-            div().row().gap(px(12.)).children((0..8).map(|emblem| Emblem::new(&Sign { emblem, ..Sign::of("Lab") })));
-        let rose = Sign { hue: 2, ..sign("Atlas", Drawing::Contours) };
-        let emblem = [
-            Button::new("look-shuffle", "Shuffle").small().before(Icon::Shuffle),
-            Button::new("look-reset", "Reset").small().quiet().disabled(true),
-        ];
-        let editor = look_editor(Band::new("look-band", &rose).detail("1 repo"), cx)
-            .child(label_line("Color", [HuePicker::new("hue-rose", Some(2))], cx))
-            .child(label_line("Emblem", emblem, cx));
-        let more = Button::new("panel-more", "Name and repos").small().quiet().after(Icon::ChevronRight);
-        let lines = [
-            label_line("Color", [HuePicker::new("panel-hue", None)], cx),
-            label_line("Band", [Button::new("panel-image", "Image…").small().quiet()], cx),
-            sub_line("Zoom", [Stepper::new("panel-zoom", "Zoom", "120 %")], cx),
-        ];
-        let panel = look_panel(|_, _, _| {}, lines, more, cx);
-        div()
-            .col()
-            .gap(px(14.))
-            .child(bands)
-            .child(emblems(size::EMBLEM))
-            .child(emblems(size::EMBLEM_SMALL))
-            .child(shuffled)
-            .child(HuePicker::new("hue-auto", None))
-            .child(editor)
-            .child(panel)
-            .text_color(cx.colors().text)
     }
 
     /// The checks of a pull request in a thread, one line for each state.
@@ -490,11 +394,14 @@ impl Render for Gallery {
                     .children([Tone::Signal, Tone::Good, Tone::Bad, Tone::Plain, Tone::Faint].map(Dot::new))
                     .child(Dot::new(Tone::Plain).hollow())
                     .child(div().row().gap(px(6.)).child("5h").child(Meter::new(42.).width(26.)).child("42%"))
-                    .child(key_hint("Ctrl K", cx)),
+                    .child(key_hint("Ctrl K", cx))
+                    .child(whole_label("Whole or not at all"))
+                    .child(div().w(px(40.)).child(whole_label("Whole or not at all"))),
                 cx,
             ))
             .child(Self::part("Brand", Self::brand(), cx))
-            .child(Self::part("Icons", Self::line().gap(px(14.)).children(Icon::ALL.iter().map(|i| icon(*i))), cx));
+            .child(Self::part("Icons", Self::line().gap(px(14.)).children(Icon::ALL.iter().map(|i| icon(*i))), cx))
+            .child(Self::part("File icons", pull::file_icons(), cx));
         let right = div()
             .col()
             .fill()
@@ -533,19 +440,28 @@ impl Render for Gallery {
                 "Rows",
                 div()
                     .col()
-                    .child(Row::new("r1").start(icon(Icon::Pull)).child("Reviews").end(div().text_color(c.signal_text).child("5")))
-                    .child(Row::new("r2").start(icon(Icon::Plus)).child("New thread").end(key_hint("Ctrl N", cx)).on_click(|_, _, _| {}))
                     .child(
-                        Row::new("r3")
-                            .selected(true)
-                            .start(Dot::new(Tone::Signal))
-                            .py(px(5.))
-                            .child(two_lines("Support bot, truncated pages", "custom-nodes, ready to ship", cx)),
-                    ),
+                        Row::new("r1")
+                            .start(icon(Icon::Pull))
+                            .child("Reviews")
+                            .end(div().text_color(c.signal_text).child("5")),
+                    )
+                    .child(
+                        Row::new("r2")
+                            .start(icon(Icon::Plus))
+                            .child("New thread")
+                            .end(key_hint("Ctrl N", cx))
+                            .on_click(|_, _, _| {}),
+                    )
+                    .child(Row::new("r3").selected(true).start(Dot::new(Tone::Signal)).py(px(5.)).child(two_lines(
+                        "Support bot, truncated pages",
+                        "custom-nodes, ready to ship",
+                        cx,
+                    ))),
                 cx,
             ))
-            .child(Self::part("Color marks", Self::hues(cx), cx))
-            .child(Self::part("Workspace signs", Self::signs(cx), cx))
+            .child(Self::part("Color marks", sign::hues(cx), cx))
+            .child(Self::part("Workspace signs", sign::signs(cx), cx))
             .child(Self::part(
                 "Subjects and the lens",
                 div()
@@ -553,8 +469,29 @@ impl Render for Gallery {
                     .child(
                         div().row().h(px(size::TAB_BAR)).px(px(4.)).border_b_1().border_color(c.line).child(
                             ChipBand::new(vec![
-                                Chip::new("chip-pr", Icon::Pull, "PR #7", cx.listener(|this, _, _, cx| { this.tab = 0; cx.notify() })).selected(self.tab == 0).on_close("chip-pr-close", |_, _, _| {}),
-                                Chip::new("chip-code", Icon::Folder, "Code", cx.listener(|this, _, _, cx| { this.tab = 1; cx.notify() })).count(3).selected(self.tab == 1).on_close("chip-code-close", |_, _, _| {}),
+                                Chip::new(
+                                    "chip-pr",
+                                    Icon::Pull,
+                                    "PR #7",
+                                    cx.listener(|this, _, _, cx| {
+                                        this.tab = 0;
+                                        cx.notify()
+                                    }),
+                                )
+                                .selected(self.tab == 0)
+                                .on_close("chip-pr-close", |_, _, _| {}),
+                                Chip::new(
+                                    "chip-code",
+                                    Icon::Folder,
+                                    "Code",
+                                    cx.listener(|this, _, _, cx| {
+                                        this.tab = 1;
+                                        cx.notify()
+                                    }),
+                                )
+                                .count(3)
+                                .selected(self.tab == 1)
+                                .on_close("chip-code-close", |_, _, _| {}),
                             ])
                             .add(Button::icon("add", Icon::Plus, "Add to thread").small(), None),
                         ),
@@ -575,7 +512,14 @@ impl Render for Gallery {
                         ])
                     })
                     .child(div().col().py(px(6.)).children(SOURCE.split('\n').enumerate().map(|(index, text)| {
-                        let kind = [LineKind::Same, LineKind::Same, LineKind::Added, LineKind::Added, LineKind::Removed, LineKind::Same][index];
+                        let kind = [
+                            LineKind::Same,
+                            LineKind::Same,
+                            LineKind::Added,
+                            LineKind::Added,
+                            LineKind::Removed,
+                            LineKind::Same,
+                        ][index];
                         let number = index as u32 + 1;
                         code::line(
                             index,
@@ -594,11 +538,8 @@ impl Render for Gallery {
                 cx,
             ))
             .child(Self::part("Page", Self::page(cx), cx))
-            .child(Self::part(
-                "Markdown",
-                markdown("md", "The node looks for `full_text`. **Two causes**:\n\n1. the 08:50 deploy\n2. a missing key\n\n```rust\nlet page = read(id)?;\n```", cx),
-                cx,
-            ))
+            .child(Self::part("Images", picture::page(&self.pictures, cx), cx))
+            .child(Self::part("Markdown", text::page(cx), cx))
             .child(Self::part(
                 "Command to copy",
                 div()
@@ -618,18 +559,31 @@ impl Render for Gallery {
                     .child(
                         Menu::new("menu")
                             .title("Permissions")
-                            .item("Auto", |_, _, _| {}).detail("Asks before a risky command").checked(self.menu)
-                            .item("Plan", |_, _, _| {}).detail("Changes no file")
-                            .item("Copy", |_, _, _| {}).icon(Icon::Copy).key("Ctrl C").apart(),
+                            .item("Auto", |_, _, _| {})
+                            .detail("Asks before a risky command")
+                            .checked(self.menu)
+                            .item("Plan", |_, _, _| {})
+                            .detail("Changes no file")
+                            .item("Copy", |_, _, _| {})
+                            .icon(Icon::Copy)
+                            .key("Ctrl C")
+                            .apart(),
                     )
                     .child(
                         Menu::new("message-actions")
                             .width(300.)
-                            .item("Edit and rerun", |_, _, _| {}).icon(Icon::Edit).key("E")
+                            .item("Edit and rerun", |_, _, _| {})
+                            .icon(Icon::Edit)
+                            .key("E")
                             .detail("The new text replaces this one")
-                            .item("Resume from here", |_, _, _| {}).icon(Icon::Restore).key("R")
-                            .detail("Stop Claude first").disabled(true)
-                            .item("New thread from here", |_, _, _| {}).icon(Icon::Branch).key("N")
+                            .item("Resume from here", |_, _, _| {})
+                            .icon(Icon::Restore)
+                            .key("R")
+                            .detail("Stop Claude first")
+                            .disabled(true)
+                            .item("New thread from here", |_, _, _| {})
+                            .icon(Icon::Branch)
+                            .key("N")
                             .detail("This thread stays as is"),
                     )
                     .child(
@@ -668,7 +622,7 @@ fn main() -> Result<()> {
     if let Some(at) = args.iter().position(|arg| arg == "--image") {
         let path = args.get(at + 1).map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("give a file after --image"))?;
         let mut stage = stage::Stage::new(look)?;
-        stage.open((1440., 2800.), |window, cx| Gallery::new(look, window, cx))?;
+        stage.open((1440., 4600.), |window, cx| Gallery::new(look, window, cx))?;
         return stage.save(&path);
     }
     gpui_kit::application().with_assets(ui::Assets).run(move |cx| {

@@ -211,9 +211,6 @@ impl Work {
             Ok(None) => {}
             Err(error) => tracing::warn!(%error, "no receipt can be read"),
         }
-        if let Command::SettleReport { turn, .. } = &command {
-            self.hydrate(turn);
-        }
         let urgent = command.is_urgent();
         // An error about an error would not end.
         let quiet = matches!(command, Command::ReportFault(_));

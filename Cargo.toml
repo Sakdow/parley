@@ -19,7 +19,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+gif = "0.14"
+image = { version = "0.25", default-features = false, features = [
+    "bmp", "gif", "ico", "jpeg", "png", "qoi", "tiff", "webp",
+] }
+resvg = "0.49"
 tokio = { version = "1", features = ["full"] }
 tempfile = "3"
 
@@ -27,6 +31,7 @@ claude = { path = "crates/claude" }
 core-logic = { path = "crates/core" }
 context = { path = "crates/context" }
 demo = { path = "crates/demo" }
+diagram = { path = "crates/diagram" }
 editor = { path = "crates/editor" }
 fake-claude = { path = "crates/fake-claude" }
 fake-gitea = { path = "crates/fake-gitea" }

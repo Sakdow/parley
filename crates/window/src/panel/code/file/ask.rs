@@ -1,6 +1,6 @@
 //! The small fields over the text: the new name of a symbol and the line to reach.
 
-use super::{FileView, text};
+use super::{FileView, Way, text};
 use crate::{client::Ask as _, panel::code::Wish, words};
 use gpui_kit::component::input::{InputEvent, InputState};
 use protocol::{Place as CodePlace, Query, Reply};
@@ -108,6 +108,12 @@ impl FileView {
     }
 
     pub fn go_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.way() == Some(Way::Preview) {
+            self.show_as(Way::Source, window, cx);
+        }
+        if !self.shows_text() {
+            return cx.propagate();
+        }
         self.forget(cx);
         let editor = self.editor.read(cx);
         let (from, scroll) = (editor.cursor(), editor.scroll_offset());

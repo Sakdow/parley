@@ -74,6 +74,7 @@ impl Panel {
                 let number = cx.replica().pulls.get(pull).map_or(0, |pull| pull.number);
                 (Icon::Pull, format!("PR #{number}"))
             }
+            Key::Diagram(_) => (Icon::Diagram, "Diagram".into()),
             Key::Team => (Icon::Team, "Swarm".into()),
             Key::Agent(call) => {
                 let name = self.with_agent(call, cx, |agent| agent.name());

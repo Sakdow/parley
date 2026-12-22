@@ -1,5 +1,5 @@
 //! The files of the last turn that changed files, on one line under its last text. Their diff, the revert of a block
-//! and the remarks on lines are in the panel.
+//! and the remarks on lines are in the panel. An earlier turn has only the size of its changes.
 
 use super::ThreadView;
 use crate::{
@@ -14,10 +14,10 @@ const CHIPS: usize = 5;
 
 impl ThreadView {
     pub(super) fn changes(&mut self, at: u32, cx: &mut Context<Self>) -> AnyElement {
-        let Some(turn) = self.turn(at, cx) else { return div().into_any_element() };
-        let Some(first) = turn.changed.first() else { return div().into_any_element() };
+        let turn = self.turn(at, cx).and_then(|turn| Some((turn, turn.changed.first()?)));
+        let Some((turn, first)) = turn else { return div().into_any_element() };
         let review = Target::Changes { repo: first.repo.clone(), path: None, turn: true };
-        let (added, removed) = turn.changed.iter().fold((0, 0), |sum, file| (sum.0 + file.added, sum.1 + file.removed));
+        let (added, removed) = lines(&turn.changed);
         let named = largest(&turn.changed);
         let more = turn.changed.len() - named.len();
         let chips = named.into_iter().enumerate().map(|(index, file)| {
@@ -32,6 +32,27 @@ impl ThreadView {
             .on_review(go::go(review))
             .into_any_element()
     }
+
+    pub(super) fn past_changes(&mut self, at: u32, cx: &mut Context<Self>) -> AnyElement {
+        let turn = self.turn(at, cx).and_then(|turn| Some((turn, turn.changed.first()?)));
+        let Some((turn, first)) = turn else { return div().into_any_element() };
+        let faint = cx.colors().text_faint;
+        let (added, removed) = lines(&turn.changed);
+        let target = Target::Changes { repo: first.repo.clone(), path: Some(first.path.clone()), turn: false };
+        Row::new(("past-changes", at as usize))
+            .px(px(0.))
+            .text_color(faint)
+            .start(icon(Icon::Changes).size(px(size::ICON_SMALL)))
+            .child(format!("Changed {}", words::size_of(turn.changed.len(), added, removed)))
+            .end(icon(Icon::ChevronRight).size(px(size::ICON_SMALL)))
+            .on_click(go::go(target))
+            .into_any_element()
+    }
+}
+
+/// The lines that the files add and remove.
+fn lines(files: &[FileStat]) -> (u32, u32) {
+    files.iter().fold((0, 0), |sum, file| (sum.0 + file.added, sum.1 + file.removed))
 }
 
 /// The files that the line names, the largest first.

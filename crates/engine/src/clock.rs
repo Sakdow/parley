@@ -1,7 +1,7 @@
 //! What happens with the time and after a change of the state: old data leaves, the folders to follow change, an engine
 //! without work stops, and the engine stops after the user closes the last window.
 
-use crate::{Shared, Stop, blocking, checkpoints, config, days, repos, rules, sessions, setup};
+use crate::{Shared, Stop, blocking, checkpoints, config, days, previews, repos, rules, sessions, setup};
 use core_logic::Fact;
 use protocol::*;
 use std::{
@@ -42,6 +42,10 @@ pub async fn run(engine: Shared) {
             let age = days(engine.state().settings.keep.outputs_days);
             if let Err(error) = blocking(move || blobs.purge(Timestamp::now(), age)).await {
                 tracing::warn!(%error, "the old outputs were not deleted");
+            }
+            let copies = previews::folder(&engine.options.folder);
+            if let Err(error) = blocking(move || previews::sweep(&copies)).await {
+                tracing::warn!(%error, "the old copies of images were not deleted");
             }
         }
         if now >= rules {

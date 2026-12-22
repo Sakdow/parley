@@ -24,6 +24,13 @@ const SCOPES: [(Since, &str); 3] = [(Since::Turn, "Turn"), (Since::Commit, "Unco
 const CHANGES: usize = 9;
 const INDENT: f32 = 12.;
 const GLYPH: f32 = 13.;
+/// Between the parts of a row of the tree.
+const GAP: f32 = 5.;
+
+/// Where a row of the tree starts.
+fn start(depth: usize) -> f32 {
+    5. + INDENT * depth as f32
+}
 
 /// A changed file, without its lines.
 struct Changed {
@@ -179,7 +186,7 @@ impl Explorer {
         let line = div()
             .row()
             .h(px(size::TREE_ROW))
-            .pl(px(5. + INDENT * node.depth as f32 + GLYPH + 5.))
+            .pl(px(start(node.depth) + GLYPH + GAP + size::ICON + GAP))
             .type_small()
             .text_color(cx.colors().text_faint)
             .child(text);
@@ -225,11 +232,10 @@ impl Explorer {
             Kind::Folder { open } => Some(open),
             _ => None,
         };
-        let glyph = match folder {
-            Some(true) => Icon::ChevronDown,
-            Some(false) => Icon::ChevronRight,
-            None => Icon::File,
-        };
+        let chevron = folder.map(|open| if open { Icon::ChevronDown } else { Icon::ChevronRight });
+        let chevron = chevron.map(|glyph| icon(glyph).size(px(GLYPH)).text_color(c.text_faint));
+        // A file keeps the place of the chevron, so its icon is under the one of its folder.
+        let place = if folder.is_some() { 0. } else { GLYPH + GAP };
         let changed = node.changed && folder.is_none();
         let color = match () {
             () if node.ignored => c.text_faint,
@@ -250,10 +256,11 @@ impl Explorer {
             .aria_label(if root { node.name.clone() } else { path.clone() })
             .aria_level(node.depth + 1)
             .when_some(folder, |el, open| el.aria_expanded(open))
-            .gap(px(5.))
-            .pl(px(5. + INDENT * node.depth as f32))
+            .gap(px(GAP))
+            .pl(px(start(node.depth) + place))
             .pr(px(3.))
-            .child(icon(glyph).size(px(GLYPH)).text_color(c.text_faint))
+            .children(chevron)
+            .child(file_icon(node.icon, node.ignored))
             .child(div().fill().truncate().text_color(color).child(node.name.clone()))
             .children(mark)
             .children(rule)
@@ -261,7 +268,13 @@ impl Explorer {
             .into_any_element()
     }
 
-    fn found(&self, index: usize, file: &FoundFile, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn found(
+        &self,
+        index: usize,
+        (file, glyph): &(FoundFile, FileIcon),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = *cx.colors();
         let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
         let start = file.path.len() - name.len();
@@ -276,9 +289,9 @@ impl Explorer {
         self.frame(("found", index).into(), stop, size::TREE_ROW, window, cx)
             .aria_label(file.path.clone())
             .tooltip(tip(file.path.clone()))
-            .gap(px(5.))
+            .gap(px(GAP))
             .px(px(5.))
-            .child(icon(Icon::File).size(px(GLYPH)).text_color(c.text_faint))
+            .child(file_icon(*glyph, false))
             .child(div().flex_none().max_w(px(150.)).truncate().text_color(c.text_soft).child(name))
             .child(div().fill().truncate().type_small().text_color(c.text_faint).child(folder.to_string()))
             .test_support()

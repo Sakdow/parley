@@ -19,6 +19,7 @@ pub enum Entry {
     Row(Box<Row>),
     /// A file of a search in the text, above its lines.
     File {
+        icon: FileIcon,
         name: SharedString,
         folder: SharedString,
         count: usize,
@@ -31,13 +32,20 @@ pub enum Entry {
     },
 }
 
+/// What a row starts with.
+#[derive(Clone)]
+pub enum Start {
+    Icon(Icon),
+    File(FileIcon),
+    /// The sign of a workspace.
+    Sign(Sign),
+}
+
 #[derive(Clone)]
 pub struct Row {
     /// The same row keeps the selection when the results change.
     pub key: SharedString,
-    pub icon: Icon,
-    /// The sign of a workspace, in place of the icon.
-    pub sign: Option<Sign>,
+    pub start: Start,
     pub label: SharedString,
     pub marks: Vec<Range<usize>>,
     pub detail: SharedString,
@@ -61,8 +69,7 @@ impl Row {
     pub fn new(key: impl Into<SharedString>, icon: Icon, label: impl Into<SharedString>, act: Act) -> Self {
         Self {
             key: key.into(),
-            icon,
-            sign: None,
+            start: Start::Icon(icon),
             label: label.into(),
             marks: Vec::new(),
             detail: SharedString::default(),
@@ -173,7 +180,7 @@ pub fn actions(scope: &Scope, cx: &App) -> Vec<Row> {
     rows.push(row(Icon::Settings, &about, Act::Go(Target::Settings(Section::About))));
     let others = cx.replica().workspaces.values().filter(|workspace| Some(&workspace.id) != scope.workspace.as_ref());
     rows.extend(others.map(|workspace| Row {
-        sign: Some(crate::sign::of(workspace)),
+        start: Start::Sign(crate::sign::of(workspace)),
         ..row(
             Icon::Layers,
             &format!("Switch to workspace {}", workspace.name),
@@ -196,6 +203,7 @@ pub fn file(found: &protocol::FoundFile, repo: Option<&str>) -> Row {
     let marks = inside.map(|(from, to)| from - start..to - start).filter(|range| name.get(range.clone()).is_some());
     let target = Target::File { repo: found.repo.clone(), path: found.path.clone(), line: None };
     Row {
+        start: Start::File(FileIcon::of(name)),
         marks: marks.collect(),
         detail: folder.to_string().into(),
         note: repo.unwrap_or_default().to_string().into(),

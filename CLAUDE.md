@@ -67,6 +67,7 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
 | A search of files or of text | `search` |
 | A limit of memory for a program | `group` |
 | A language server, a test run, a debugger, a formatter | `editor` |
+| A drawing of a Mermaid text | `diagram` |
 | A color, a size, a component | `ui` |
 | A screen | `window` |
 

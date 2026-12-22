@@ -19,6 +19,9 @@ const ROOM: f32 = 120.;
 impl FileView {
     /// The lines that the user chose, from 1. A selection that ends at the start of a line does not take it.
     fn picked(&self, cx: &App) -> Option<(u32, u32)> {
+        if !self.shows_text() {
+            return None;
+        }
         let editor = self.editor.read(cx);
         let range = editor.selected_range();
         if range.is_empty() {
@@ -326,18 +329,23 @@ impl FileView {
         Some(div().absolute().size_0().type_body().type_small().child(note.size_0()).into_any_element())
     }
 
-    fn unread(&self, cx: &mut Context<Self>) -> AnyElement {
-        let name = words::file_name(&self.path).to_string();
+    pub(super) fn copy_path(&self, cx: &mut Context<Self>) -> Button {
         let copy = cx.listener(|this, _: &ClickEvent, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(this.path.clone()));
         });
-        let copy = Button::new("copy-path", "Copy path").on_click(copy);
-        match &self.state {
-            State::Ready => div().into_any_element(),
+        Button::new("copy-path", "Copy path").on_click(copy)
+    }
+
+    fn unread(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let name = words::file_name(&self.path).to_string();
+        let copy = self.copy_path(cx);
+        Some(match &self.state {
+            State::Ready => return None,
             State::Loading => {
                 let text = div().p(px(16.)).text_color(cx.colors().text_faint).child("Reading file…");
                 waiting("file-wait", text, cx)
             }
+            State::Image(info) => self.image(info, cx),
             State::Binary => Empty::new(Icon::File, name, "Not a text file.").child(copy).into_any_element(),
             State::TooLarge => Empty::new(Icon::File, name, "Too large for the editor.").child(copy).into_any_element(),
             State::Missing => {
@@ -356,7 +364,7 @@ impl FileView {
                     .child(Button::new("again", "Retry").on_click(again))
                     .into_any_element()
             }
-        }
+        })
     }
 }
 
@@ -364,8 +372,12 @@ impl Render for FileView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.file").entered();
         let root = div().id("file").relative().col().size_full();
-        if !matches!(self.state, State::Ready) {
-            return root.track_focus(&self.focus).child(self.unread(cx));
+        if let Some(unread) = self.unread(cx) {
+            return root.track_focus(&self.focus).child(unread);
+        }
+        if !self.shows_text() {
+            let page = div().flex_1().min_h_0().child(self.preview(cx));
+            return root.track_focus(&self.focus).children(self.banner(cx)).child(page);
         }
         let name = format!("Text of {}", words::file_name(&self.path));
         let editor = div()

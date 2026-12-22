@@ -247,7 +247,7 @@ impl CodePanel {
     fn here(&self, cx: &App) -> Spot {
         match &self.spot {
             Spot::Diff(_) => Spot::Diff(self.diff.read(cx).current()),
-            Spot::File(key, _) => Spot::File(key.clone(), self.file().map(|file| file.read(cx).place(cx))),
+            Spot::File(key, _) => Spot::File(key.clone(), self.file().and_then(|file| file.read(cx).spot(cx))),
             Spot::Folder(key) => Spot::Folder(key.clone()),
         }
     }
@@ -259,16 +259,22 @@ impl CodePanel {
 
     fn present(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         self.recent = false;
+        let stays = matches!((&self.spot, &spot), (Spot::File(from, _), Spot::File(to, _)) if from == to);
+        if let Some(left) = self.file().filter(|_| !stays) {
+            left.update(cx, |file, cx| file.rest(cx));
+        }
         let shown = match &spot {
             Spot::Diff(key) => {
                 self.diff.update(cx, |diff, cx| diff.show(key.clone(), cx));
                 None
             }
             Spot::File(key, at) => {
-                let view = self.open(key, window, cx);
-                if let Some(at) = at {
-                    view.update(cx, |view, cx| view.go_to(*at, window, cx));
-                }
+                self.open(key, window, cx).update(cx, |view, cx| {
+                    view.wake(window, cx);
+                    if let Some(at) = at {
+                        view.go_to(*at, window, cx);
+                    }
+                });
                 Some(key.clone())
             }
             Spot::Folder(key) => {
@@ -282,7 +288,7 @@ impl CodePanel {
             }
         };
         let file = match &spot {
-            Spot::File(key, _) => Some(key.1.as_str()),
+            Spot::File(key, _) => Some(key.1.as_str()).filter(|path| file::has_text(path)),
             _ => None,
         };
         let repo = shown.as_ref().map(|(repo, _)| repo.clone());
@@ -415,6 +421,20 @@ impl CodePanel {
             Some(file) => file.update(cx, |file, cx| act(file, window, cx)),
             None => cx.propagate(),
         }
+    }
+
+    /// The same for an action on a word or on a line. An image has none.
+    fn on_text(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut FileView, &mut Window, &mut Context<FileView>),
+    ) {
+        self.on_file(
+            window,
+            cx,
+            |file, window, cx| if file.shows_text() { act(file, window, cx) } else { cx.propagate() },
+        );
     }
 
     fn debug(&mut self, action: DebugAction, cx: &mut Context<Self>) {

@@ -159,10 +159,6 @@ pub struct ReportInput {
     pub title: String,
     #[serde(default)]
     pub detail: String,
-    #[serde(default)]
-    pub ask: Option<String>,
-    #[serde(default)]
-    pub files: Vec<String>,
 }
 
 impl AppTool {
@@ -474,18 +470,10 @@ impl Draft<'_> {
                     .items
                     .into_iter()
                     .take(3)
-                    .map(|item| ReportItem {
-                        kind: item.kind,
-                        title: item.title,
-                        detail: item.detail,
-                        ask: item.ask,
-                        files: item.files,
-                        found: false,
-                        settled: false,
-                    })
+                    .map(|item| ReportItem::new(item.kind, item.title, item.detail))
                     .collect();
                 self.put(Change::Turn(Turn { report, ..turn }));
-                done("The user sees the report.")
+                done("Saved for Ship. The user does not see it here: your answer says what is not done.")
             }
         }
     }

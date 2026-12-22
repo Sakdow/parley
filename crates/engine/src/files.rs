@@ -1,7 +1,8 @@
 //! The files of the repositories: read, write and the conflicts between the user and Claude.
 
-use crate::{Engine, Shared, blocking, failed, not_found};
+use crate::{Engine, Shared, blocking, failed, not_found, previews};
 use core_logic::Fact;
+use git::limits::SHOW_BYTES;
 use protocol::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -142,14 +143,17 @@ impl Content {
     }
 }
 
-fn read_limited(file: &Path) -> Result<Vec<u8>, Refusal> {
+fn too_large(limit: u64) -> Refusal {
+    Refusal::new(RefusalCode::TooLarge, format!("this file has more than {} MB", limit >> 20))
+}
+
+fn read_limited(file: &Path, limit: u64) -> Result<Vec<u8>, Refusal> {
     let meta = std::fs::metadata(file).map_err(|_| not_found("this file does not exist any more"))?;
     if meta.is_dir() {
         return Err(Refusal::new(RefusalCode::Invalid, "this path is a folder"));
     }
-    if meta.len() > git::limits::SHOW_BYTES {
-        let megabytes = git::limits::SHOW_BYTES / 1024 / 1024;
-        return Err(Refusal::new(RefusalCode::TooLarge, format!("this file has more than {megabytes} MB")));
+    if meta.len() > limit {
+        return Err(too_large(limit));
     }
     std::fs::read(file).map_err(failed)
 }
@@ -160,27 +164,37 @@ pub async fn read(engine: &Shared, id: &RepoId, path: String, rev: Option<String
     blocking(move || {
         let git = engine.git.repo(&repo.path);
         let outside = engine.files.inner().outside.contains(&path);
-        let bytes = match &rev {
-            Some(rev) => git.show(rev, &path).map_err(failed)?,
-            None if outside => read_limited(Path::new(&path))?,
-            None => read_limited(&inside(&repo.path, &path)?)?,
+        let place = match (&rev, outside) {
+            (Some(_), _) => None,
+            (None, true) => Some(PathBuf::from(&path)),
+            (None, false) => Some(inside(&repo.path, &path)?),
         };
-        let content = Content::of(&bytes);
-        let mut file = FileText {
-            repo: repo.id.clone(),
-            path: path.clone(),
-            text: content.text,
-            hash: content.hash,
-            changed: Vec::new(),
-            binary: git::is_binary(&bytes),
+        let bytes = match (&rev, &place) {
+            (Some(rev), _) => git.show(rev, &path).map_err(failed)?,
+            (None, Some(place)) => read_limited(place, previews::largest(&path))?,
+            (None, None) => Vec::new(),
         };
-        if file.binary {
-            file.text.clear();
-        } else if rev.is_none() && !outside {
+        let hash = context::rule::hash(&bytes);
+        let copies = previews::folder(&engine.options.folder);
+        let image = place.map(|place| previews::describe(&place, &bytes, &hash, &copies)).transpose()?.flatten();
+        let is_picture = image.as_ref().is_some_and(|image| image.kind != ImageKind::Svg);
+        if !is_picture && rev.is_none() && bytes.len() as u64 > SHOW_BYTES {
+            return Err(too_large(SHOW_BYTES));
+        }
+        let binary = is_picture || git::is_binary(&bytes);
+        let text = if binary { String::new() } else { Content::of(&bytes).text };
+        let (repo_id, changed) = (repo.id.clone(), Vec::new());
+        let mut file = FileText { repo: repo_id, path: path.clone(), text, hash, changed, binary, image };
+        if rev.is_some() || outside {
+            return Ok(file);
+        }
+        if !file.binary {
             file.changed = git.changed_lines(&path).unwrap_or_default();
             engine.files.keep(&file.hash, &file.text);
-            engine.files.opened(&repo.id, &path);
             engine.code.opened(&engine, &repo, &path, &file.text);
+        }
+        if !file.binary || is_picture {
+            engine.files.opened(&repo.id, &path);
         }
         Ok(file)
     })
@@ -226,7 +240,7 @@ pub async fn write(engine: &Shared, id: &RepoId, path: String, text: String, bas
 fn save(engine: &Engine, repo: &Repo, path: &str, text: &str, base: &str) -> Result<Written, Refusal> {
     let file = inside(&repo.path, path)?;
     let _gate = engine.files.gate.lock().unwrap_or_else(PoisonError::into_inner);
-    let current = if file.exists() { Content::of(&read_limited(&file)?) } else { Content::of(b"") };
+    let current = if file.exists() { Content::of(&read_limited(&file, SHOW_BYTES)?) } else { Content::of(b"") };
     let text = text.replace("\r\n", "\n");
     let mut merged = false;
     let saved = if current.hash == base || current.text.is_empty() || current.text == text {
@@ -320,7 +334,7 @@ pub async fn apply(engine: &Shared, id: &RepoId, edits: Vec<TextEdit>) -> Result
         let mut ready = Vec::new();
         for (path, edits) in by_file {
             let file = inside(&repo.path, &path)?;
-            let content = Content::of(&read_limited(&file)?);
+            let content = Content::of(&read_limited(&file, SHOW_BYTES)?);
             let text = editor::edits::apply(&content.text, &edits).map_err(failed)?;
             ready.push((path, file, content.bytes(&text), text));
         }

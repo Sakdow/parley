@@ -325,11 +325,7 @@ fn the_tools_of_the_app_reach_the_window() {
                         json!({ "folder": folder.join("src"), "name": "values", "text": "Keep the values small.",
                                 "reason": "You asked it." }),
                     )
-                    .mcp(
-                        "app",
-                        "report_turn",
-                        json!({ "items": [{ "kind": "not_done", "title": "Les tests", "ask": "Lance les tests" }] }),
-                    ),
+                    .mcp("app", "report_turn", json!({ "items": [{ "kind": "not_done", "title": "Les tests" }] })),
             ),
     );
     let mut window = app.window();
@@ -357,7 +353,7 @@ fn the_tools_of_the_app_reach_the_window() {
         })
     });
     assert_eq!(shown, (repo, "src/a.ts".into(), 1));
-    assert_eq!((ended.report[0].kind, ended.report[0].ask.as_deref()), (ReportKind::NotDone, Some("Lance les tests")));
+    assert_eq!(ended.report, [ReportItem::new(ReportKind::NotDone, "Les tests", "")]);
     let rule = window.question(&thread);
     let DecisionKind::Rule(proposed) = &rule.kind else { panic!("{rule:?}") };
     assert_eq!((proposed.folder.as_str(), proposed.covers), ("src", 1));

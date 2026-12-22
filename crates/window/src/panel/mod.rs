@@ -2,6 +2,7 @@
 //! subagents. It stays hidden until the user opens a subject, and it keeps a history, as in a browser.
 
 pub mod code;
+mod diagram;
 pub mod diff;
 mod head;
 pub mod pull;
@@ -37,6 +38,7 @@ enum Key {
     Team,
     /// One subagent, by the call that starts it. The chip of the team stands for it.
     Agent(String),
+    Diagram(SharedString),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -69,6 +71,7 @@ pub struct Panel {
     code: Option<Entity<CodePanel>>,
     pulls: HashMap<PullId, Entity<PullPanel>>,
     team: Option<Entity<TeamPanel>>,
+    diagram: Option<diagram::Opened>,
     adding: Option<Adding>,
     focus: FocusHandle,
     _news: Subscription,
@@ -89,6 +92,7 @@ impl Panel {
                 code: None,
                 pulls: HashMap::new(),
                 team: None,
+                diagram: None,
                 adding: None,
                 focus: cx.focus_handle(),
                 _news: cx.subscribe(&client, |_, _, news, cx| {
@@ -184,6 +188,7 @@ impl Panel {
                     self.pulls.insert(pull.clone(), view);
                 }
             }
+            Key::Diagram(text) => self.make_diagram(text, cx),
             Key::Team | Key::Agent(_) => {
                 if self.team.is_none()
                     && let Some(thread) = self.thread()
@@ -273,6 +278,7 @@ impl Panel {
             Target::File { repo, path, line } => CodeTarget::File { repo, path, line },
             Target::Changes { repo, path, turn } => CodeTarget::Changes { repo, path, turn },
             Target::Folder { repo, folder } => CodeTarget::Folder { repo, folder },
+            Target::Diagram(text) => return self.show_diagram(text, shown, window, cx),
             Target::Team => return self.select(Key::Team, window, cx),
             Target::Agent(call) => return self.select(Key::Agent(call), window, cx),
             Target::Answer(question) => {
@@ -359,6 +365,7 @@ impl Panel {
             Some(Key::Code) => of(self.code.as_ref(), window, cx),
             Some(Key::Pull(pull)) => of(self.pulls.get(pull), window, cx),
             Some(Key::Team | Key::Agent(_)) => of(self.team.as_ref(), window, cx),
+            Some(Key::Diagram(_)) => self.diagram_actions(cx),
             None => Vec::new(),
         }
     }
@@ -368,11 +375,15 @@ impl Panel {
             Key::Code => self.code.clone().map(AnyView::from),
             Key::Pull(pull) => self.pulls.get(pull).cloned().map(AnyView::from),
             Key::Team | Key::Agent(_) => self.team.clone().map(AnyView::from),
+            Key::Diagram(_) => self.diagram_view().map(AnyView::from),
         }
     }
 
-    /// Escape hides the panel. The files of the workspace are a page of their own: Escape goes on.
+    /// Escape hides the panel, or leaves the diagram that fills it. The files of the workspace are a page of their own: Escape goes on.
     fn close(&mut self, _: &go::Close, window: &mut Window, cx: &mut Context<Self>) {
+        if self.leave_diagram(window, cx) {
+            return;
+        }
         if matches!(self.owner, Owner::Workspace(_)) {
             return cx.propagate();
         }
@@ -392,6 +403,7 @@ impl Focusable for Panel {
             Some(Key::Code) => self.code.as_ref().map(|view| view.focus_handle(cx)),
             Some(Key::Pull(pull)) => self.pulls.get(pull).map(|view| view.focus_handle(cx)),
             Some(Key::Team | Key::Agent(_)) => self.team.as_ref().map(|view| view.focus_handle(cx)),
+            Some(Key::Diagram(_)) => self.diagram_view().map(|view| view.focus_handle(cx)),
             None => None,
         }
         .unwrap_or_else(|| self.focus.clone())

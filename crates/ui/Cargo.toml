@@ -11,14 +11,19 @@ test-support = ["gpui-kit/test-support"]
 workspace = true
 
 [dependencies]
+diagram.workspace = true
 gpui-kit.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 async-channel = "2"
+gif.workspace = true
+image.workspace = true
+resvg.workspace = true
 ropey = "2.0.0-beta.1"
 tree-sitter = "0.27.3"
 regex = "1.13"
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

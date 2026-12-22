@@ -9,7 +9,7 @@ use std::collections::HashMap;
 pub enum Piece {
     /// The line at the top of a thread that continues the conversation of another one.
     Branched,
-    /// What the user asks. `settled` counts what changes the height.
+    /// What the user asks.
     You {
         turn: u32,
         queued: bool,
@@ -55,10 +55,9 @@ pub enum Piece {
     Ended {
         turn: u32,
     },
-    Report {
+    /// The size of the changes of an earlier turn.
+    PastChanges {
         turn: u32,
-        settled: usize,
-        items: usize,
     },
     /// The files of the last turn that changed files, on one line. Their diff is in the panel.
     Changes {
@@ -160,13 +159,10 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
         if matches!(turn.state, TurnState::Stopped | TurnState::Interrupted | TurnState::Failed { .. }) {
             pieces.push(Piece::Ended { turn: index });
         }
-        let has_card = card == Some(index);
-        if !turn.state.is_open() && (!turn.report.is_empty() || (!turn.changed.is_empty() && !has_card)) {
-            let settled = turn.report.iter().filter(|item| item.settled).count();
-            pieces.push(Piece::Report { turn: index, settled, items: turn.report.len() });
-        }
-        if has_card {
+        if card == Some(index) {
             pieces.push(Piece::Changes { turn: index });
+        } else if !turn.state.is_open() && !turn.changed.is_empty() {
+            pieces.push(Piece::PastChanges { turn: index });
         }
     }
     for delivery in deliveries.into_iter().rev() {
@@ -627,7 +623,7 @@ mod tests {
             build(&thread, open, Show { detail: Detail::Normal, group_tools: true }, &Around::default()),
             [
                 Piece::You { turn: 0, queued: false },
-                Piece::Report { turn: 0, settled: 0, items: 0 },
+                Piece::PastChanges { turn: 0 },
                 Piece::You { turn: 1, queued: false },
                 Piece::Changes { turn: 1 },
                 Piece::Event { turn: 2 },

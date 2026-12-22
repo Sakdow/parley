@@ -126,7 +126,8 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | `search` | Search of files by name and of lines by text | `protocol` |
 | `trace` | Logs, spans, flight recorder, faults | `protocol` |
 | `engine` | Assembles the crates above. Also the `bridge` mode | all of the above |
-| `ui` | Design system: tokens, fonts, icons, components | GPUI |
+| `diagram` | Draws a Mermaid text with the colors and the fonts that it gets. Opens no file and no address | nothing |
+| `ui` | Design system: tokens, fonts, icons, components, Markdown | GPUI, `diagram` |
 | `stage` | Windows without a display, for images, tests and benches | `ui` |
 | `gallery` | Shows all the components of `ui` | `ui`, `stage` |
 | `demo` | An engine in memory with neutral data | `protocol`, `core-logic`, `prompts` |
@@ -263,6 +264,7 @@ in the settings.
 | Journal of changes | SQLite | 10 000 rows | 1 day |
 | Checkpoints | Hidden Git references | No file of more than 10 MB * | 14 days, 50 for each thread * |
 | Graph of a commit | A file | 20 MB | 30 days |
+| Smaller copy of a large image | A file named by a hash | 256 MB in all, the oldest go first | 7 days without use |
 | Live text | Memory | 1 turn | The time of the turn |
 
 The journal lets a window catch up after a lost connection. It does not rebuild the state. If a window is too late, it

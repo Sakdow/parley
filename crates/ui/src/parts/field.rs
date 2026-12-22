@@ -1,16 +1,14 @@
-use super::{CopyButton, icon, key_hint};
-use crate::{Design, Icon, Layout as _, Tokens as _, Type as _, size, style};
+use super::{icon, key_hint};
+use crate::{Icon, Layout as _, Tokens as _, Type as _, size, style};
 use gpui_kit::{
-    App, Div, ElementId, Entity, Focusable as _, HighlightStyle, Pixels, SharedString, StyleRefinement, Window,
-    base::text::CodeBlock,
+    App, Div, Entity, Focusable as _, SharedString, Window,
     component::{
         Sizable as _, Size as ComponentSize,
         input::{Input, InputState, Textarea, TextareaState},
-        text::{TextView, TextViewState, TextViewStyle},
     },
     div,
     prelude::*,
-    px, rems,
+    px,
 };
 
 /// One line of text to write.
@@ -102,52 +100,4 @@ fn area(state: &Entity<TextareaState>, name: impl Into<SharedString>, text: f32,
         .text_size(style::text(text))
         .line_height(px(line));
     div().mx(-size.input_px()).my(-size.input_py()).child(area)
-}
-
-/// A text that Claude writes. The state stays in the view, so a scroll does not parse the text again.
-pub fn prose(state: &Entity<TextViewState>, cx: &App) -> TextView {
-    TextView::new(state).style(text_style(cx)).selectable(true).code_block_actions(code_actions)
-}
-
-/// A short text in Markdown.
-pub fn markdown(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> TextView {
-    TextView::markdown(id, text).style(text_style(cx)).selectable(true).code_block_actions(code_actions)
-}
-
-/// The language of a code block and the button that copies its code, above the first line.
-fn code_actions(block: &CodeBlock, _: &mut Window, cx: &mut App) -> Div {
-    let c = *cx.colors();
-    let lang = block.lang().filter(|lang| !lang.is_empty());
-    div()
-        .row()
-        .gap(px(4.))
-        .pl(px(8.))
-        .bg(c.window)
-        .children(lang.map(|lang| div().type_small().text_color(c.text_faint).child(lang)))
-        .child(CopyButton::new("copy-code", block.code(), "Copy code"))
-}
-
-/// The language and the copy button of a code block sit above its first line, 8 px from its top.
-const CODE_TOP: f32 = size::BUTTON_SMALL + 14.;
-
-fn text_style(cx: &App) -> TextViewStyle {
-    let c = *cx.colors();
-    let design = Design::global(cx);
-    let mut style = TextViewStyle::default()
-        .paragraph_gap(rems(0.7))
-        .heading_font_size(|level, _: Pixels| px(if level == 1 { 16. } else { 14. }))
-        .code_block(
-            StyleRefinement::default()
-                .bg(c.window)
-                .rounded(px(8.))
-                .p(px(10.))
-                .pt(px(CODE_TOP))
-                .font_family(style::mono())
-                .text_size(style::text(12.5))
-                .line_height(px(size::CODE_LINE)),
-        )
-        .inline_code(HighlightStyle { background_color: Some(c.raised), ..Default::default() });
-    style.highlight_theme = design.syntax.clone();
-    style.is_dark = design.look.dark;
-    style
 }

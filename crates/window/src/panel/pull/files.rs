@@ -14,11 +14,14 @@ use std::{
 use ui::prelude::*;
 
 const INDENT: f32 = 12.;
+/// The width of the letter of a file, so the icons of the files and of the folders are in line.
+const CHEVRON: f32 = 12.;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub path: SharedString,
     pub name: SharedString,
+    pub icon: FileIcon,
     pub status: FileStatus,
     pub added: u32,
     pub removed: u32,
@@ -30,6 +33,7 @@ enum Row {
     Folder {
         path: SharedString,
         name: SharedString,
+        icon: FileIcon,
         depth: usize,
     },
     File {
@@ -58,6 +62,7 @@ pub fn entries(files: &[Arc<File>]) -> Vec<Entry> {
     let entry = |file: &Arc<File>| Entry {
         path: file.path.clone(),
         name: file.path.rsplit('/').next().unwrap_or_default().to_string().into(),
+        icon: FileIcon::of(&file.path),
         status: file.status,
         added: file.added,
         removed: file.removed,
@@ -121,8 +126,11 @@ fn walk(folder: &Folder, path: &str, depth: usize, closed: &HashSet<SharedString
         }
         let full = if path.is_empty() { name.clone() } else { format!("{path}/{name}") };
         let full = SharedString::from(full);
-        rows.push(Row::Folder { path: full.clone(), name: name.into(), depth });
-        if !closed.contains(&full) {
+        let is_open = !closed.contains(&full);
+        // The line can hold several folders. Its icon is the one of the folder with the files.
+        let icon = FileIcon::folder(name.rsplit('/').next().unwrap_or(&name), is_open);
+        rows.push(Row::Folder { path: full.clone(), name: name.into(), icon, depth });
+        if is_open {
             walk(inner, &full, depth + 1, closed, rows);
         }
     }
@@ -225,7 +233,7 @@ impl FilesView {
     fn row(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(index).cloned() else { return gpui_kit::Empty.into_any_element() };
         let content = match row {
-            Row::Folder { path, name, depth } => self.folder(index, path, name, depth, cx),
+            Row::Folder { path, name, icon, depth } => self.folder(index, path, name, icon, depth, cx),
             Row::File { entry, depth } => self.file(index, entry, depth, cx),
         };
         div().w_full().px(px(6.)).child(content).into_any_element()
@@ -251,6 +259,7 @@ impl FilesView {
         index: usize,
         path: SharedString,
         name: SharedString,
+        glyph: FileIcon,
         depth: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -260,7 +269,8 @@ impl FilesView {
         self.line(index, depth, cx)
             .aria_label(format!("{name}, {}", if open { "open" } else { "closed" }))
             .text_color(c.text_soft)
-            .child(icon(chevron).size(px(size::ICON_SMALL)).text_color(c.text_faint))
+            .child(icon(chevron).size(px(CHEVRON)).text_color(c.text_faint))
+            .child(file_icon(glyph, false))
             .child(div().fill().truncate().child(name))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle(path.clone(), cx)))
             .test_support()
@@ -285,6 +295,7 @@ impl FilesView {
             .when(on, |el| el.bg(c.active))
             .text_color(color)
             .child(ChangeLetter::new(change_of(entry.status)))
+            .child(file_icon(entry.icon, false))
             .child(
                 div()
                     .fill()
@@ -359,7 +370,14 @@ mod tests {
 
     fn entry(path: &str) -> Entry {
         let name = path.rsplit('/').next().unwrap_or_default().to_string();
-        Entry { path: path.to_string().into(), name: name.into(), status: FileStatus::Modified, added: 1, removed: 0 }
+        Entry {
+            icon: FileIcon::of(path),
+            path: path.to_string().into(),
+            name: name.into(),
+            status: FileStatus::Modified,
+            added: 1,
+            removed: 0,
+        }
     }
 
     fn shown(rows: &[Row], entries: &[Entry]) -> Vec<String> {

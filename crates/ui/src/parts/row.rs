@@ -105,7 +105,7 @@ impl RenderOnce for Row {
     }
 }
 
-/// Rows one under the other, without a card, such as the report of a turn.
+/// Rows one under the other, without a card, such as the files of a pull request.
 pub fn plain_rows<E: IntoElement>(rows: impl IntoIterator<Item = E>) -> Div {
     div().col().gap(px(2.)).children(rows)
 }

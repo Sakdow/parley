@@ -819,34 +819,16 @@ fn the_end_of_the_work_is_told_once_its_files_are_counted() {
 }
 
 #[test]
-fn the_report_gets_the_files_that_claude_did_not_mention() {
+fn the_files_of_a_turn_make_the_thread_ready_to_ship() {
     let mut play = Play::new();
     play.open_thread("a");
     play.say("a", "t1", "Fix it", SendWhen::Now);
-    let items = json!({ "items": [{ "kind": "done", "title": "Fixed", "files": ["src/db.ts"] }] });
-    play.tool("a", "report_turn", items);
+    play.tool("a", "report_turn", json!({ "items": [{ "kind": "done", "title": "Fixed" }] }));
     play.end("a");
     let stat = |path: &str| FileStat { repo: "repo".into(), path: path.into(), added: 1, removed: 0 };
     play.fact(Fact::Measured { turn: "t1".into(), changed: vec![stat("src/db.ts"), stat("src/other.ts")] });
-    let turn = &play.state.turns[&"t1".into()];
-    assert_eq!(turn.report.len(), 2);
-    assert!(turn.report[1].found);
-    assert_eq!(turn.report[1].files, ["src/other.ts"]);
+    assert_eq!(play.state.turns[&"t1".into()].report, [ReportItem::new(ReportKind::Done, "Fixed", "")]);
     assert_eq!(play.thread("a").activity, Activity::ReadyToShip { files: 2 });
-}
-
-#[test]
-fn a_file_that_the_words_of_the_report_name_is_not_found_again() {
-    let mut play = Play::new();
-    play.open_thread("a");
-    play.say("a", "t1", "Fix it", SendWhen::Now);
-    let detail = "A test is in src/db.test.ts.";
-    let items = json!({ "items": [{ "kind": "done", "title": "Fixed", "detail": detail, "files": ["src/db.ts"] }] });
-    play.tool("a", "report_turn", items);
-    play.end("a");
-    let stat = |path: &str| FileStat { repo: "repo".into(), path: path.into(), added: 1, removed: 0 };
-    play.fact(Fact::Measured { turn: "t1".into(), changed: vec![stat("src/db.ts"), stat("src/db.test.ts")] });
-    assert_eq!(play.state.turns[&"t1".into()].report.len(), 1);
 }
 
 #[test]

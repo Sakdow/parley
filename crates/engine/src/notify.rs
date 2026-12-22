@@ -194,15 +194,7 @@ mod tests {
         let thread = fixtures::thread("t");
         let turn = Turn { state: TurnState::Done, ..fixtures::turn("u", &thread, 0) };
         let file = |path: &str| FileStat { repo: "r".into(), path: path.into(), added: 1, removed: 0 };
-        let item = |kind| ReportItem {
-            kind,
-            title: String::new(),
-            detail: String::new(),
-            ask: None,
-            files: Vec::new(),
-            found: false,
-            settled: false,
-        };
+        let item = |kind| ReportItem::new(kind, "", "");
         let worked = Turn {
             changed: vec![file("a.rs"), file("b.rs"), file("c.rs")],
             report: vec![item(ReportKind::Done), item(ReportKind::NotDone)],

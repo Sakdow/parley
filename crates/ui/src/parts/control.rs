@@ -106,6 +106,16 @@ impl Tone {
     }
 }
 
+/// The height of a line of `type_small`.
+const SMALL_LINE: f32 = 17.;
+
+/// A small text that shows whole or not at all. Without the room, it goes to a second line that the height cuts.
+pub fn whole_label(text: impl Into<SharedString>) -> Div {
+    let first_line = div().h(px(SMALL_LINE));
+    let label = div().flex_none().child(text.into());
+    div().type_small().flex().flex_wrap().min_w_0().h(px(SMALL_LINE)).overflow_hidden().child(first_line).child(label)
+}
+
 #[derive(IntoElement)]
 pub struct Dot {
     tone: Tone,

@@ -1,7 +1,7 @@
 //! What a turn changed, in one line of the chat. The diff itself is in the panel.
 
-use super::{Button, OnClick, Row, icon};
-use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
+use super::{Button, OnClick, Row, file_icon, icon};
+use crate::{FileIcon, Icon, Layout as _, Tokens as _, Type as _, size};
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, SharedString, TestSupportExt as _, Window, accesskit::Role, div,
     prelude::*, px,
@@ -140,7 +140,7 @@ impl RenderOnce for TurnFiles {
     }
 }
 
-/// A changed file in a list: whether the user read it, its name, its folder, its comments and its size. A click
+/// A changed file in a list: whether the user read it, its icon, its name, its folder, its comments and its size. A click
 /// shows its diff.
 #[derive(IntoElement)]
 pub struct FileLine {
@@ -194,6 +194,7 @@ impl RenderOnce for FileLine {
         let row = Row::new(self.id)
             .name(said)
             .start(mark)
+            .child(file_icon(FileIcon::of(&self.path), false))
             .child(div().flex_none().type_code().text_color(if self.read { c.text_soft } else { c.text }).child(name))
             .child(div().min_w_0().truncate().type_small().text_color(c.text_faint).child(folder))
             .end(div().row().gap(px(10.)).children(comments).child(line_counts(self.added, self.removed, cx)));

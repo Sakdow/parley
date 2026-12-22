@@ -111,11 +111,17 @@ impl ThreadView {
         }
     }
 
-    /// A choice of the question that waits. With one answer it goes at once, with many it is checked.
-    pub(super) fn pick(&mut self, index: u32, cx: &mut Context<Self>) {
+    /// A choice of the question that waits. With one answer it goes at once, with many it is checked. The choice
+    /// after the last one is the answer of the user in their own words.
+    pub(super) fn pick(&mut self, index: u32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(decision) = self.decision(cx).cloned() else { return };
         let DecisionKind::Question { choices, many, .. } = &decision.kind else { return };
-        if index as usize >= choices.len() {
+        if index as usize == choices.len() {
+            self.own_answer = !self.own_answer;
+            self.composer.focus_handle(cx).focus(window, cx);
+            return cx.notify();
+        }
+        if index as usize > choices.len() {
             return;
         }
         if !many {
@@ -139,9 +145,13 @@ impl ThreadView {
     ) -> AnyElement {
         let c = *cx.colors();
         let id = decision.id.clone();
-        let rows = choices.iter().enumerate().map(|(index, choice)| {
-            let on = self.picked.contains(&(index as u32));
-            let pick = cx.listener(move |this, _: &ClickEvent, _, cx| this.pick(index as u32, cx));
+        let written = !self.composer.read(cx).is_empty(cx);
+        let own = self.own_answer || written;
+        let other = Choice { label: "Other".into(), detail: "Type your own answer".into() };
+        let listed = choices.iter().chain((!choices.is_empty()).then_some(&other));
+        let rows = listed.enumerate().map(|(index, choice)| {
+            let on = if index == choices.len() { own } else { self.picked.contains(&(index as u32)) };
+            let pick = cx.listener(move |this, _: &ClickEvent, window, cx| this.pick(index as u32, window, cx));
             let content = if choice.detail.is_empty() {
                 div().child(choice.label.clone())
             } else {
@@ -174,7 +184,10 @@ impl ThreadView {
         let rows: Vec<_> = rows.collect();
         let send = {
             let id = id.clone();
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if !this.composer.read(cx).is_empty(cx) {
+                    return this.composer.update(cx, |composer, cx| composer.submit(SendWhen::Now, window, cx));
+                }
                 let answer = Answer::Choose { picked: std::mem::take(&mut this.picked), text: None };
                 cx.command(Command::Decide { decision: id.clone(), answer });
             })
@@ -184,10 +197,9 @@ impl ThreadView {
         });
         let help = match (choices.len(), many) {
             (0, _) => "Type your answer below.".to_string(),
-            (count, false) => {
-                format!("Pick an answer or press 1–{}. Or type your own below.", count.min(9))
-            }
-            (_, true) => "Check one or more, then Reply. Or type your own below.".to_string(),
+            _ if own => "Type your answer below, then Enter.".to_string(),
+            (count, false) => format!("Pick an answer or press 1–{}.", (count + 1).min(9)),
+            (_, true) => "Check one or more, then Reply.".to_string(),
         };
         div()
             .id("question")
@@ -229,7 +241,7 @@ impl ThreadView {
                         Button::new("answer", "Reply")
                             .small()
                             .primary()
-                            .disabled(self.picked.is_empty())
+                            .disabled(self.picked.is_empty() && !written)
                             .on_click(send),
                     )
                 },

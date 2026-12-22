@@ -2,6 +2,7 @@
 
 use protocol::{RepoId, RuleMark, TreeEntry};
 use std::collections::{HashMap, HashSet};
+use ui::FileIcon;
 
 /// A folder of a repository. The root has an empty path.
 pub type Key = (RepoId, String);
@@ -25,6 +26,7 @@ pub struct Node {
     pub name: String,
     pub depth: usize,
     pub kind: Kind,
+    pub icon: FileIcon,
     pub changed: bool,
     pub ignored: bool,
     pub rule: Option<RuleMark>,
@@ -123,8 +125,18 @@ impl Tree {
         let mut nodes = Vec::new();
         for (repo, name, rule) in roots {
             let key = (repo, String::new());
-            let kind = Kind::Folder { open: self.open.contains(&key) };
-            nodes.push(Node { key: key.clone(), name, depth: 0, kind, changed: false, ignored: false, rule });
+            let open = self.open.contains(&key);
+            nodes.push(Node {
+                key: key.clone(),
+                name,
+                depth: 0,
+                kind: Kind::Folder { open },
+                // A repository can have the name of a folder, such as `docs`.
+                icon: FileIcon::folder("", open),
+                changed: false,
+                ignored: false,
+                rule,
+            });
             self.add(&key, 1, &mut nodes);
         }
         nodes
@@ -139,6 +151,7 @@ impl Tree {
             name: String::new(),
             depth,
             kind,
+            icon: FileIcon::File,
             changed: false,
             ignored: false,
             rule: None,
@@ -150,12 +163,17 @@ impl Tree {
             Some(Folder::Ready(entries)) => {
                 for entry in entries {
                     let inside = (key.0.clone(), entry.path.clone());
-                    let kind = if entry.dir { Kind::Folder { open: self.open.contains(&inside) } } else { Kind::File };
+                    let open = self.open.contains(&inside);
+                    let (kind, icon) = match entry.dir {
+                        true => (Kind::Folder { open }, FileIcon::folder(&entry.name, open)),
+                        false => (Kind::File, FileIcon::of(&entry.name)),
+                    };
                     nodes.push(Node {
                         key: inside.clone(),
                         name: entry.name.clone(),
                         depth,
                         kind,
+                        icon,
                         changed: entry.changed,
                         ignored: entry.ignored,
                         rule: entry.rule,
@@ -199,6 +217,24 @@ mod tests {
         tree.close(&key("src"));
         assert_eq!(rows(&tree).len(), 3);
         assert!(!tree.open(&key("src")), "a folder that the app already knows opens without a question");
+    }
+
+    #[test]
+    fn a_row_has_the_icon_of_its_name() {
+        let mut tree = Tree::default();
+        tree.open(&key(""));
+        tree.set(key(""), Folder::Ready(vec![entry("docs", true), entry("src", true), entry("db.test.ts", false)]));
+        tree.open(&key("src"));
+        let roots = [("r".into(), "docs".to_string(), None)];
+        let icons: Vec<FileIcon> = tree.nodes(roots).iter().map(|node| node.icon).collect();
+        let expected = [
+            FileIcon::FolderOpen,
+            FileIcon::FolderDocs,
+            FileIcon::FolderSrcOpen,
+            FileIcon::File,
+            FileIcon::TypescriptTest,
+        ];
+        assert_eq!(icons, expected, "the root is a plain folder, and a folder that waits has a row without a file");
     }
 
     #[test]

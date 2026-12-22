@@ -7,7 +7,7 @@ use ui::Look;
 use window::screens;
 
 /// One screen for each mockup of the design. The other states have their own tests.
-const MAIN: [&str; 20] = [
+const MAIN: [&str; 23] = [
     "thread",
     "working",
     "reviews",
@@ -26,6 +26,9 @@ const MAIN: [&str; 20] = [
     "rule",
     "file",
     "folder",
+    "page",
+    "diagram",
+    "image",
     "settings-memory",
     "setup",
 ];

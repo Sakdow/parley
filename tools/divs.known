@@ -66,7 +66,7 @@
 1 crates/window/src/thread/composer/draft.rs
 12 crates/window/src/thread/composer/mod.rs
 14 crates/window/src/thread/decision.rs
-30 crates/window/src/thread/draw.rs
+27 crates/window/src/thread/draw.rs
 4 crates/window/src/thread/find.rs
 1 crates/window/src/thread/progress.rs
 15 crates/window/src/thread/mod.rs

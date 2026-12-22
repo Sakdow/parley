@@ -25,6 +25,7 @@ mod live;
 mod monkey;
 mod moved;
 mod narrow;
+mod page;
 mod palette;
 mod plan;
 mod pull;

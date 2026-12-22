@@ -2,20 +2,31 @@
 
 use crate::diff;
 use protocol::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 const TREE: &str = include_str!("../assets/tree.txt");
 const CHANGES: &str = include_str!("../assets/changes.diff");
-const TEXTS: [(&str, &str); 8] = [
+/// The real folder of the images: a window loads an image from its path.
+const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
+const TEXTS: [(&str, &str); 11] = [
     ("search/db.ts", include_str!("../assets/db.ts")),
     ("search/db.test.ts", include_str!("../assets/db.test.ts")),
     ("search/operations.ts", include_str!("../assets/operations.ts")),
     ("search/ingest.ts", include_str!("../assets/ingest.ts")),
+    ("search/flow.svg", include_str!("../assets/flow.svg")),
+    ("search/flow.mmd", include_str!("../assets/flow.mmd")),
+    ("search/README.md", include_str!("../assets/search.md")),
     ("README.md", include_str!("../assets/readme.md")),
     ("CLAUDE.md", include_str!("../assets/rules.md")),
     (".claude/rules/songs.md", "A song plays in the page, never in a new tab.\n"),
     ("package.json", "{\n  \"name\": \"nodes\",\n  \"scripts\": {\n    \"test\": \"vitest run\"\n  }\n}\n"),
 ];
+const IMAGE: &str = "search/pipeline.png";
+const IMAGE_SIZE: (u32, u32) = (2400, 1400);
+const BROKEN: &str = "search/broken.png";
 /// The number of lines of the long file.
 const LONG: usize = 20_000;
 
@@ -83,7 +94,8 @@ impl Disk {
         if path.ends_with(".sql") {
             return Err(Refusal::new(RefusalCode::TooLarge, "14 Mo"));
         }
-        let binary = path.ends_with(".png");
+        let image = image(&path);
+        let binary = path.ends_with(".png") || path.ends_with(".bin");
         let text = match self.texts.get(&path) {
             Some(text) => text.clone(),
             None if binary => String::new(),
@@ -91,7 +103,8 @@ impl Disk {
             None => return Err(Refusal::new(RefusalCode::NotFound, format!("{path} does not exist"))),
         };
         let first = diff::parse(CHANGES).into_iter().find(|file| file.path == path);
-        Ok(FileText { repo, hash: hash(&text), changed: changed(&text, first.as_ref()), text, binary, path })
+        let changed = changed(&text, first.as_ref());
+        Ok(FileText { repo, hash: hash(&text), changed, text, binary, image, path })
     }
 
     pub fn write(&mut self, path: &str, text: &str, base: &str) -> Result<(), Refusal> {
@@ -373,6 +386,18 @@ impl Disk {
             })
             .collect()
     }
+}
+
+fn image(path: &str) -> Option<ImageInfo> {
+    let asset = |name: &str| Path::new(ASSETS).join(name);
+    let (kind, shown, size) = match path {
+        IMAGE => (ImageKind::Png, asset("pipeline.png"), Some(IMAGE_SIZE)),
+        BROKEN => (ImageKind::Png, asset("rules.md"), None),
+        _ if path.ends_with(".svg") => (ImageKind::Svg, asset("flow.svg"), None),
+        _ => return None,
+    };
+    let bytes = shown.metadata().map(|meta| meta.len()).unwrap_or_default();
+    Some(ImageInfo { kind, shown, size, bytes })
 }
 
 fn known_name(word: &str) -> &'static str {

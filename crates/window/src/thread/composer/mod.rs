@@ -26,6 +26,8 @@ pub enum ComposerEvent {
     },
     /// A number key on an empty message while a question waits: the choice at this index.
     Pick(u32),
+    /// Escape on an empty message: the user goes back to the choices of the question.
+    Choices,
     /// Enter on an empty message while a permission or a plan waits.
     Accept,
     Stop,
@@ -40,6 +42,8 @@ pub enum Waiting {
     /// The plan of Claude waits. A text goes back to Claude as what to change in it.
     Plan,
     Question,
+    /// The user answers a question in their own words, so a number key writes a number.
+    OwnAnswer,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -65,7 +69,8 @@ pub const TEXT: &str = "Composer > Input";
 struct Suggestion {
     label: String,
     detail: String,
-    icon: Icon,
+    /// `None` for a skill.
+    icon: Option<FileIcon>,
     attachment: Attachment,
 }
 
@@ -135,6 +140,10 @@ impl Composer {
         }
     }
 
+    pub fn is_empty(&self, cx: &App) -> bool {
+        self.input.read(cx).value().trim().is_empty()
+    }
+
     /// Adds a block after what the message box has, and puts the cursor after it.
     pub fn quote(&mut self, block: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| {
@@ -179,7 +188,7 @@ impl Composer {
         }
     }
 
-    fn submit(&mut self, when: SendWhen, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn submit(&mut self, when: SendWhen, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_string();
         if text.is_empty() && self.attachments.is_empty() {
             if matches!(self.waiting, Waiting::Permission | Waiting::Plan) {
@@ -238,7 +247,7 @@ impl Composer {
             .map(|skill| Suggestion {
                 label: skill.name.clone(),
                 detail: skill.text.clone(),
-                icon: Icon::Skill,
+                icon: None,
                 attachment: Attachment::Skill { name: skill.name.clone() },
             })
             .collect();
@@ -258,9 +267,9 @@ impl Composer {
                 }
                 let repos = &cx.replica().repos;
                 let item = |FoundFile { repo, path, .. }: FoundFile| Suggestion {
+                    icon: Some(FileIcon::of(&path)),
                     label: words::file_name(&path).into(),
                     detail: format!("{} {path}", repos.get(&repo).map_or("", |repo| repo.name.as_str())),
-                    icon: Icon::File,
                     attachment: Attachment::File { repo, path },
                 };
                 let items = files.into_iter().take(SUGGESTIONS).map(item).collect();
@@ -318,6 +327,10 @@ impl Composer {
                 let index = key.parse::<u32>().unwrap_or(1) - 1;
                 cx.emit(ComposerEvent::Pick(index));
                 window.prevent_default();
+                cx.stop_propagation();
+            }
+            "escape" if self.waiting == Waiting::OwnAnswer && self.input.read(cx).value().is_empty() => {
+                cx.emit(ComposerEvent::Choices);
                 cx.stop_propagation();
             }
             "backspace" if self.input.read(cx).value().is_empty() && self.attachments.pop().is_some() => cx.notify(),
@@ -449,7 +462,10 @@ impl Composer {
             Row::new(("suggestion", index))
                 .name(item.label.clone())
                 .selected(index == suggest.selected)
-                .start(icon(item.icon).text_color(c.text_faint))
+                .start(match item.icon {
+                    Some(glyph) => file_icon(glyph, false).into_any_element(),
+                    None => icon(Icon::Skill).text_color(c.text_faint).into_any_element(),
+                })
                 .child(div().flex_none().max_w(px(220.)).truncate().child(item.label.clone()))
                 .child(div().fill().truncate().type_small().text_color(c.text_faint).child(item.detail.clone()))
                 .on_click(pick)
@@ -465,7 +481,7 @@ fn placeholder(exists: bool, waiting: Waiting) -> &'static str {
         (true, Waiting::Nothing) => "Ask, / for a skill, @ for a file",
         (true, Waiting::Permission) => "Enter allows, or tell Claude what to do",
         (true, Waiting::Plan) => "Enter runs the plan, or type changes",
-        (true, Waiting::Question) => "Your answer",
+        (true, Waiting::Question | Waiting::OwnAnswer) => "Your answer",
     }
 }
 
@@ -600,21 +616,22 @@ type Remove = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// What goes with a message: a file, some lines, a skill.
 pub fn chip(id: impl Into<ElementId>, attachment: &Attachment, remove: Option<Remove>, cx: &App) -> impl IntoElement {
     let c = *cx.colors();
-    let (glyph, text) = match attachment {
-        Attachment::File { path, .. } => (Icon::File, words::file_name(path).to_string()),
-        Attachment::Lines { path, from, to, .. } if from == to => {
-            (Icon::File, format!("{}, line {from}", words::file_name(path)))
-        }
+    let (file, text) = match attachment {
+        Attachment::File { path, .. } => (Some(FileIcon::of(path)), words::file_name(path).to_string()),
         Attachment::Lines { path, from, to, .. } => {
-            (Icon::File, format!("{}, lines {from}–{to}", words::file_name(path)))
+            let name = words::file_name(path);
+            let lines = if from == to { format!("line {from}") } else { format!("lines {from}–{to}") };
+            (Some(FileIcon::of(name)), format!("{name}, {lines}"))
         }
-        Attachment::Skill { name } => (Icon::Skill, name.clone()),
-        Attachment::Image { path } => {
-            (Icon::Attach, path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default())
+        Attachment::Skill { name } => (None, name.clone()),
+        Attachment::Image { path } | Attachment::Path { path } => {
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            (Some(FileIcon::of(&name)), name)
         }
-        Attachment::Path { path } => {
-            (Icon::File, path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default())
-        }
+    };
+    let glyph = match file {
+        Some(glyph) => file_icon(glyph, false).into_any_element(),
+        None => icon(Icon::Skill).size(px(13.)).text_color(c.text_soft).into_any_element(),
     };
     div()
         .id(id)
@@ -626,7 +643,7 @@ pub fn chip(id: impl Into<ElementId>, attachment: &Attachment, remove: Option<Re
         .px(px(8.))
         .rounded(px(size::RADIUS))
         .bg(c.active)
-        .child(icon(glyph).size(px(13.)).text_color(c.text_soft))
+        .child(glyph)
         .child(div().min_w_0().truncate().child(text.clone()))
         .when_some(remove, |el, remove| {
             el.pr(px(4.)).child(

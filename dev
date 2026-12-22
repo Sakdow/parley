@@ -179,10 +179,13 @@ cmd_package() {
     name=$(platform)
     out="target/package/$name"
     rm -rf "$out" "target/package/$name.tar.gz"*
-    mkdir -p "$out/icons"
+    mkdir -p "$out/icons" "$out/licences"
     for program in window engine; do strip -o "$out/$program" "target/release/$program"; done
     cp packaging/linux/install "packaging/linux/$id.desktop" "$out/"
     cp "packaging/linux/$id.svg" "packaging/linux/$id-small.svg" "$out/icons/"
+    # The licences of what the programs hold ask for their text in each copy.
+    cp crates/ui/assets/fonts/LICENSE.txt "$out/licences/geist.txt"
+    cp crates/ui/assets/files/LICENSE.txt "$out/licences/catppuccin-icons.txt"
     printf '%s\n' "$APP_BUILD" >"$out/VERSION"
     printf '%s\n' "$id" >"$out/ID"
     tar -C "$out" -czf "target/package/$name.tar.gz" .

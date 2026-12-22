@@ -14,7 +14,7 @@ const FILE: (&str, &str) = ("src/total.ts", "export const total = 1;\n");
 
 fn work() -> Scenario {
     let report = json!({ "items": [
-        { "kind": "done", "title": "Le total vaut 2" }, { "kind": "not_done", "title": "Les tests", "ask": "Lance les tests" }] });
+        { "kind": "done", "title": "Le total vaut 2" }, { "kind": "not_done", "title": "Les tests" }] });
     Scenario::new().turn(
         Plays::new().edit_file("src/total.ts", "= 1", "= 2").mcp("app", "report_turn", report).say("The total is 2."),
     )

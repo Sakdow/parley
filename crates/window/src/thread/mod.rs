@@ -73,6 +73,8 @@ pub struct ThreadView {
     pub composer: Entity<Composer>,
     health: Entity<Health>,
     picked: Vec<u32>,
+    /// The user answers the question in their own words.
+    own_answer: bool,
     asked: Option<protocol::DecisionId>,
     knows: Option<Knows>,
     loading: bool,
@@ -127,6 +129,7 @@ impl ThreadView {
                 moved: HashMap::new(),
                 health: Health::new(cx),
                 picked: Vec::new(),
+                own_answer: false,
                 asked: None,
                 knows: None,
                 loading: false,
@@ -290,7 +293,7 @@ impl ThreadView {
         cx.replica().next_decision(&self.id)
     }
 
-    fn send(&mut self, event: &ComposerEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn send(&mut self, event: &ComposerEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             ComposerEvent::Send { text, attachments, when } => {
                 let answer = match self.decision(cx).map(|decision| &decision.kind) {
@@ -311,7 +314,11 @@ impl ThreadView {
                 }
                 self.say(text.clone(), attachments.clone(), *when, cx);
             }
-            ComposerEvent::Pick(index) => self.pick(*index, cx),
+            ComposerEvent::Pick(index) => self.pick(*index, window, cx),
+            ComposerEvent::Choices => {
+                self.own_answer = false;
+                cx.notify();
+            }
             ComposerEvent::Accept => self.accept_permission(cx),
             ComposerEvent::Stop => cx.command(Command::Stop { thread: self.id.clone() }),
         }
@@ -441,10 +448,12 @@ impl ThreadView {
         if self.asked != decision.as_ref().map(|d| d.id.clone()) {
             self.asked = decision.as_ref().map(|d| d.id.clone());
             self.picked.clear();
+            self.own_answer = false;
         }
         let waiting = match decision.as_ref().map(|d| &d.kind) {
             Some(DecisionKind::Permission { tool, .. }) if tool == protocol::PLAN_DONE => composer::Waiting::Plan,
             Some(DecisionKind::Permission { .. }) => composer::Waiting::Permission,
+            Some(DecisionKind::Question { .. }) if self.own_answer => composer::Waiting::OwnAnswer,
             Some(DecisionKind::Question { .. } | DecisionKind::Withdraw { .. } | DecisionKind::Rewrite { .. }) => {
                 composer::Waiting::Question
             }
@@ -525,7 +534,10 @@ impl ThreadView {
                     .aria_label("Claude’s context")
                     .min_w_0()
                     .child(icon(Icon::Layers).size(px(size::ICON_SMALL)))
-                    .child(div().flex_none().child("Claude’s context"))
+                    .child(match agents {
+                        Some(_) => whole_label("Claude’s context"),
+                        None => div().flex_none().child("Claude’s context"),
+                    })
                     // The chip of the subagents takes the room of the detail.
                     .when(agents.is_none(), |el| {
                         el.child(div().min_w_0().truncate().text_color(c.text_faint).child(text))
