@@ -207,8 +207,8 @@ impl World {
         }
     }
 
-    /// Runs the hooks of an event. The fields that all the events have are added.
-    pub fn hook(&self, event: &str, mut fields: Value) {
+    /// Runs the hooks of an event and gives their answers. The fields that all the events have are added.
+    pub fn hook(&self, event: &str, mut fields: Value) -> Vec<Value> {
         let subject = ["tool_name", "load_reason", "source"].iter().find_map(|key| fields[*key].as_str());
         let subject = subject.unwrap_or_default().to_owned();
         fields["session_id"] = self.session.as_str().into();
@@ -216,7 +216,7 @@ impl World {
         fields["cwd"] = self.cwd.to_string_lossy().into();
         fields["hook_event_name"] = event.into();
         fields["permission_mode"] = self.state().mode.as_str().into();
-        hooks::run(&self.options.hooks, event, &subject, &fields);
+        hooks::run(&self.options.hooks, event, &subject, &fields)
     }
 
     pub fn init(&self, messages: &[String]) {

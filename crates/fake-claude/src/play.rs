@@ -140,12 +140,29 @@ fn turn(world: &Arc<World>, scenario: &mut Scenario, next: Next, stops: u64) -> 
         played = speaker.play(later);
     }
     if played.is_ok() {
-        world.hook("Stop", json!({"stop_hook_active": false, "last_assistant_message": speaker.said}));
+        played = speaker.stop();
     }
     speaker.finish(played, alone, start)
 }
 
 impl Speaker<'_> {
+    /// A hook at the end of the turn can block it with a reason, and Claude goes on. The scenario answers with its turn
+    /// for the reason. Without one, the turn ends.
+    fn stop(&mut self) -> Result<(), End> {
+        let mut asked = false;
+        loop {
+            let fields = json!({"stop_hook_active": asked, "last_assistant_message": self.said});
+            let answers = self.world.hook("Stop", fields);
+            let block = |answer: &Value| answer.get("decision").and_then(Value::as_str) == Some("block");
+            let reason = answers.iter().find(|answer| block(answer)).and_then(|answer| answer.get("reason"));
+            let reason = reason.and_then(Value::as_str).unwrap_or_default().to_owned();
+            let actions = self.scenario.as_mut().filter(|_| !reason.is_empty()).and_then(|s| s.pick_named(&reason));
+            let Some(actions) = actions else { return Ok(()) };
+            asked = true;
+            self.play(actions)?;
+        }
+    }
+
     fn play(&mut self, actions: Vec<Action>) -> Result<(), End> {
         for action in actions {
             if self.agent.as_ref().is_some_and(|agent| self.world.state().stopped_tasks.contains(&agent.task)) {

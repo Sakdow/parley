@@ -27,9 +27,10 @@ const FILTERS: [(Filter, &str); 4] =
     [(Filter::All, "All"), (Filter::Questions, "Questions"), (Filter::Facts, "Facts"), (Filter::Tasks, "Tasks")];
 
 impl Filter {
+    /// Progress shows on the row of its agent, so the list keeps only what the team says to each other.
     fn keeps(self, post: &Post) -> bool {
         match self {
-            Self::All => true,
+            Self::All => post.kind != PostKind::Report,
             Self::Questions => matches!(post.kind, PostKind::Question | PostKind::Answer),
             Self::Facts => post.kind == PostKind::Fact,
             Self::Tasks => matches!(post.kind, PostKind::Task | PostKind::Done),
@@ -63,7 +64,7 @@ fn kind_hue(kind: PostKind, cx: &App) -> Option<Hsla> {
 impl TeamPanel {
     pub(super) fn posts(&self, card: SwarmCard, open: &OpenThread, team: &[Agent], cx: &Context<Self>) -> SwarmCard {
         let all = team::posts(open);
-        if all.is_empty() {
+        if !all.iter().any(|post| Filter::All.keeps(post)) {
             let empty = Empty::new(Icon::Team, "No posts yet", "Facts, questions and tasks of the agents show here.");
             return card.item(empty);
         }

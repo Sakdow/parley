@@ -1,6 +1,6 @@
 //! What a line does not say alone: the call behind a subagent, and whether the equipment changed.
 
-use crate::{Event, Ready, wire::Wire};
+use crate::{Event, Ready, ToolStart, wire::Wire};
 use protocol::ContextFill;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -30,6 +30,8 @@ pub enum Step {
 #[derive(Debug, Default)]
 pub struct Tracker {
     calls: HashMap<String, String>,
+    /// The name of each subagent, by its call.
+    names: HashMap<String, String>,
     ready: Option<Box<Ready>>,
     size: u32,
     /// The last message of Claude in this turn.
@@ -44,6 +46,10 @@ impl Tracker {
                     task.call = self.calls.get(&task.id).cloned();
                 }
                 vec![Step::Show(Event::Background { tasks })]
+            }
+            Wire::Event(Event::ToolStart(mut start)) => {
+                self.name(&mut start);
+                vec![Step::Show(Event::ToolStart(start))]
             }
             Wire::Event(Event::TurnEnd(mut end)) => {
                 end.reply = self.said.take();
@@ -81,6 +87,25 @@ impl Tracker {
             }
             Wire::Refused { cause, text } => vec![Step::Refused { cause, text }],
         }
+    }
+
+    /// A message to a subagent runs it again under the call of the message. It keeps the name of the subagent, so that
+    /// its posts and its row say who writes.
+    fn name(&mut self, start: &mut ToolStart) {
+        match start.name.as_str() {
+            "Agent" | "Task" => {}
+            "SendMessage" => {
+                let to = start.input.get("to").and_then(Value::as_str).unwrap_or_default();
+                let known = self.calls.get(to).and_then(|call| self.names.get(call));
+                match known {
+                    Some(name) => start.target = name.clone(),
+                    None if self.names.values().any(|name| name == to) => start.target = to.to_owned(),
+                    None => {}
+                }
+            }
+            _ => return,
+        }
+        self.names.insert(start.call.clone(), start.target.clone());
     }
 
     /// The answer to `get_context_usage`. The size it gives also serves the next calls of the turn.
@@ -160,5 +185,25 @@ mod tests {
         let shown = feed(&mut tracker, call);
         assert_eq!(shown, [Step::Show(Event::ContextFill(ContextFill { used: 100, size: 1000 }))]);
         assert_eq!(tracker.fill(&json!({})), None);
+    }
+
+    #[test]
+    fn a_message_to_a_subagent_keeps_its_name() {
+        let mut tracker = Tracker::default();
+        let start = |id: &str, name: &str, input: Value| json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}});
+        feed(&mut tracker, start("call_1", "Agent", json!({"description": "Code the icons", "prompt": "Go"})));
+        feed(
+            &mut tracker,
+            json!({"type": "system", "subtype": "task_started", "task_id": "a1", "tool_use_id": "call_1"}),
+        );
+        let send =
+            |id: &str, to: &str| start(id, "SendMessage", json!({"to": to, "summary": "Go on", "message": "Now"}));
+        let target = |steps: Vec<Step>| match &steps[..] {
+            [Step::Show(Event::ToolStart(start))] => start.target.clone(),
+            _ => panic!("{steps:?}"),
+        };
+        assert_eq!(target(feed(&mut tracker, send("call_2", "a1"))), "Code the icons");
+        assert_eq!(target(feed(&mut tracker, send("call_3", "Code the icons"))), "Code the icons");
+        assert_eq!(target(feed(&mut tracker, send("call_4", "a9"))), "Go on", "an unknown agent keeps the summary");
     }
 }

@@ -41,6 +41,10 @@ day ship in the first release after them. The newest day comes first.
 - **Markdown has one style** in the whole app: tables without frames, a line with the language above each code, and
   titles in clear steps. An image of the web shows as its text and a link, so that no text loads from the network.
 - The task tools of Claude show in the thread only in the full detail. The Tasks view of the swarm shows the list.
+- **Posts of the swarm** keep only the facts, the questions and the tasks, so All is the sum of the other filters. The
+  progress of an agent shows on its row.
+- **Clearer team tools.** `read_team` is for an answer that you wait for, since each team tool brings the new posts.
+  `finish` is for subagents. An agent asks only what stops it and works on the rest.
 
 ### Fixed
 
@@ -55,6 +59,9 @@ day ship in the first release after them. The newest day comes first.
 - The times in an open agent of the swarm stay on one line.
 - The archive of a release holds the licenses of the fonts and of the icons.
 - Under the message box, "Claude’s context" no longer runs under the count of agents in a narrow thread.
+- **Ship has its texts.** If Claude ends a turn that changed files without `report_turn`, the app asks for it one time
+  with the text `turn_report`. It waits while subagents work in the background.
+- **A subagent keeps its name** when Claude writes to it again. Its posts and its row show its name, not "an agent".
 
 ### Removed
 

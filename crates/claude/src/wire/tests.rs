@@ -203,6 +203,9 @@ fn a_call_in_the_background_ends_with_its_task_notification() {
     assert_eq!(launch(json!({"stdout": "", "backgroundTaskId": "b1"})), backgrounded);
     assert_eq!(launch(json!({"isAsync": true, "status": "async_launched", "agentId": "a1"})), backgrounded);
     assert!(matches!(launch(json!({"status": "completed", "agentId": "a1"})), Event::ToolEnd(_)));
+    let resumed = json!({"success": true, "message": "Resuming agent a1", "resumedAgentId": "a1"});
+    assert_eq!(launch(resumed), backgrounded, "a message to a subagent that stopped runs it again");
+    assert!(matches!(launch(json!({"success": true, "message": "Queued"})), Event::ToolEnd(_)));
 
     let notification = |status: &str| {
         event(json!({"type": "system", "subtype": "task_notification", "task_id": "b1", "tool_use_id": "c",

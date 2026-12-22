@@ -87,6 +87,27 @@ fn the_work_becomes_a_pull_request() {
 }
 
 #[test]
+fn a_turn_that_changes_files_without_a_report_asks_claude_for_it() {
+    let report = |title: &str| json!({ "items": [{ "kind": "done", "title": title }] });
+    let scenario = Scenario::new()
+        .turn(Plays::on("Corrige").edit_file("src/total.ts", "= 1", "= 2").say("The total is 2."))
+        .turn(Plays::on("report_turn").mcp("app", "report_turn", report("Le total vaut 2")))
+        .turn(Plays::on("Explique").say("It adds the lines."))
+        .turn(Plays::on("report_turn").mcp("app", "report_turn", report("Rien")));
+    let app = App::new(scenario);
+    let folder = app.repo("app", &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&folder]);
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: window.repo("app") }]);
+    let turn = window.send(&thread, "Corrige le total");
+    let ended = window.end(&thread, &turn);
+    assert_eq!(ended.report.first().map(|item| item.title.as_str()), Some("Le total vaut 2"));
+    let turn = window.send(&thread, "Explique");
+    let ended = window.end(&thread, &turn);
+    assert!(ended.report.is_empty(), "a turn that changes no file needs no report: {:?}", ended.report);
+}
+
+#[test]
 fn claude_receives_the_checks_that_failed() {
     let app = App::new(Scenario::new().turn(Plays::new().say("The tests pass now.")));
     let remote = Remote::new(&app, &[FILE]);
