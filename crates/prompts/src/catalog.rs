@@ -82,6 +82,11 @@ originals! {
     "Sent before your message when Claude Code lost the conversation, for example after the repo moved."
     [needed("turns", "Last turns of the thread")]
 
+    TURN_REPORT "turn_report" Threads
+    "Ask for the turn report"
+    "Sent when Claude ends a turn that changed files and did not call `report_turn`."
+    []
+
     SUMMARIZE "summarize" Threads
     "Summarize a long thread"
     "Sent when you start fresh."

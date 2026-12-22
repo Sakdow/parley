@@ -181,8 +181,13 @@ fn results(message: &Value, parent: Option<String>) -> Vec<Wire> {
 
 /// The result of a command or a subagent that Claude Code runs in the background. It comes at once, and
 /// a task notification ends the call later.
+/// A subagent that runs in the background. A message to a subagent that stopped runs it again in the background.
 fn launched(result: &Value) -> bool {
-    result["backgroundTaskId"].is_string() || result["status"] == "async_launched" || result["isAsync"] == true
+    let resumed = result.get("resumedAgentId").is_some_and(Value::is_string);
+    result["backgroundTaskId"].is_string()
+        || result["status"] == "async_launched"
+        || result["isAsync"] == true
+        || resumed
 }
 
 fn output(content: &Value) -> String {

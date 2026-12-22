@@ -147,6 +147,8 @@ agent, and an answer 3 s later was accepted.
 - `background_tasks_changed` gives the full list each time.
 - When the task ends, Claude starts a turn alone. Its `init` has no `user_message_uuids`. Its result has
   `"origin":{"kind":"task-notification"}`.
+- `SendMessage` to the `task_id` of an agent that ended runs the agent again. The result of the call has
+  `resumedAgentId`. The `task_notification` of this run has the `tool_use_id` of the `SendMessage` call.
 
 ## Results of tools
 
@@ -267,6 +269,9 @@ The hooks of `--settings` run for this session only. All the inputs have `sessio
 | `InstructionsLoaded` | `file_path`, `memory_type`, `load_reason`, `trigger_file_path`. From the types only |
 
 A `PreToolUse` hook that refuses gives the text `PreToolUse:Bash hook error: <reason>` to Claude.
+
+A `Stop` hook that prints `{"decision":"block","reason":"..."}` gives the reason to Claude, and the turn goes on. The
+next `Stop` of the turn has `stop_hook_active` set to `true`.
 
 ## Conversations on the disk
 

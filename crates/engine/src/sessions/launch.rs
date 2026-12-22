@@ -131,7 +131,8 @@ fn settings(engine: &Engine, thread: &Thread) -> Value {
         return json!({ "disableAllHooks": true });
     }
     let command = format!("{} bridge hook", quoted(&engine.options.bridge));
-    json!({ "hooks": { "InstructionsLoaded": [{ "hooks": [{ "type": "command", "command": command, "timeout": 10 }] }] } })
+    let hook = json!([{ "hooks": [{ "type": "command", "command": command, "timeout": 10 }] }]);
+    json!({ "hooks": { "InstructionsLoaded": hook, "Stop": hook } })
 }
 
 /// One word for a POSIX shell.

@@ -24,6 +24,10 @@ day ship in the first release after them. The newest day comes first.
   page and "Write to" for the box. The agents of the last turn come first. The posts show the questions that wait
   first, then the newest, and each kind has its own hue.
 - The task tools of Claude show in the thread only in the full detail. The Tasks view of the swarm shows the list.
+- **Posts of the swarm** keep only the facts, the questions and the tasks, so All is the sum of the other filters. The
+  progress of an agent shows on its row.
+- **Clearer team tools.** `read_team` is for an answer that you wait for, since each team tool brings the new posts.
+  `finish` is for subagents. An agent asks only what stops it and works on the rest.
 
 ### Fixed
 
@@ -31,6 +35,9 @@ day ship in the first release after them. The newest day comes first.
   Before, a post to agents that had ended stayed unread.
 - **A skill that you pick with `/` runs.** The first skill starts the message as its command, as in Claude Code.
   Before, Claude got the name of the skill and called it itself, and a skill such as `doctor` refuses that call.
+- **The report of a turn comes.** If Claude ends a turn that changed files without `report_turn`, the app asks for
+  it one time with the text `turn_report`. It waits while subagents work in the background.
+- **A subagent keeps its name** when Claude writes to it again. Its posts and its row show its name, not "an agent".
 
 ## 2026-12-21
 

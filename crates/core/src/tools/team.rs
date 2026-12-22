@@ -47,7 +47,7 @@ pub(super) fn list() -> Vec<Value> {
         ),
         say(
             "ask",
-            "Asks a question and goes on. The answer comes in a later reply. Ask the user only what you cannot decide.",
+            "Asks a question and goes on. Ask only what stops you. Work on the rest, then call `read_team` for the answer.",
             "you",
         ),
         tool(
@@ -62,10 +62,15 @@ pub(super) fn list() -> Vec<Value> {
             &["to", "text"],
             json!({ "to": text("claude or the name of an agent."), "text": text("The task, with what it needs.") }),
         ),
-        tool("read_team", "Gives the posts for you that you did not get yet.", &[], json!({})),
+        tool(
+            "read_team",
+            "Gives the posts for you that you did not get yet. Each team tool gives them too: call it only to wait for an answer.",
+            &[],
+            json!({}),
+        ),
         tool(
             "finish",
-            "Says what you found, at the end of your work. Claude and the user read it.",
+            "Says what you found, at the end of the work of a subagent. Claude and the user read it. Claude calls `report_turn`.",
             &["text"],
             json!({ "text": text("What you found or did, in two lines at most.") }),
         ),

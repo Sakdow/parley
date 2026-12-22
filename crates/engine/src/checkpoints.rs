@@ -89,6 +89,12 @@ pub async fn measure(engine: &Shared, turn: &TurnId) -> Result<(), Refusal> {
     engine.brain.told(Fact::Measured { turn: turn.id, changed }).await
 }
 
+/// Whether a file changed since the checkpoint of the turn.
+pub async fn turn_changed(engine: &Shared, turn: &Turn) -> bool {
+    let Some(checkpoint) = turn.checkpoint.as_ref().and_then(|id| find(engine, id).ok()) else { return false };
+    diffs(engine, &checkpoint).await.is_ok_and(|diffs| diffs.iter().any(|(_, files)| !files.is_empty()))
+}
+
 async fn diffs(engine: &Shared, checkpoint: &Checkpoint) -> Result<Vec<(Repo, Vec<FileDiff>)>, Refusal> {
     let (git, id, places) = (engine.git.clone(), checkpoint.id.to_string(), places(engine, checkpoint)?);
     blocking(move || {

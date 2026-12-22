@@ -131,6 +131,13 @@ fn an_agent_opens_in_place_and_its_button_writes_to_it() {
 }
 
 #[test]
+fn the_progress_of_an_agent_stays_on_its_row_and_out_of_the_posts() {
+    let mut stage = posts_of_the_swarm();
+    assert!(is_there(&mut stage, "post-post_th_team_0"), "a fact");
+    assert!(!is_there(&mut stage, "post-post_th_team_3"), "the progress of Bench");
+}
+
+#[test]
 fn the_tasks_show_the_list_of_claude_and_of_each_agent() {
     let mut stage = open("chat-team");
     stage.click(("swarm-view", 1usize));

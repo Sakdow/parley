@@ -37,6 +37,7 @@ file. The settings page shows the original text and the difference.
 | `note` | Something changed in the thread between two messages |
 | `post` | You post in the swarm and no agent at work reads the post |
 | `recap` | Claude Code lost the conversation of the thread, for example after its repository moved |
+| `turn_report` | Claude ends a turn that changed files and did not call `report_turn` |
 | `summarize` | You start again from a summary |
 | `fresh` | The new thread starts from the summary |
 | `review` | A pass of a review starts |

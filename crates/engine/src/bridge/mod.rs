@@ -5,7 +5,7 @@ mod client;
 
 pub use client::{hook, mcp};
 
-use crate::{Engine, Shared, blocking, config, failed, hub::ClientId, prompt};
+use crate::{Engine, Shared, blocking, checkpoints, config, failed, hub::ClientId, prompt};
 use core_logic::{
     Fact, ToolReply,
     tools::{self, AppTool},
@@ -62,7 +62,7 @@ impl Calls {
 pub async fn call(engine: Shared, client: ClientId, id: RequestId, thread: ThreadId, call: BridgeCall) {
     let result = match call {
         BridgeCall::Tools => engine.thread(&thread).map(|thread| json!(tools_of(&engine, &thread))),
-        BridgeCall::Hook { event, payload } => run_hook(&engine, &thread, &event, payload),
+        BridgeCall::Hook { event, payload } => run_hook(&engine, &thread, &event, payload).await,
         BridgeCall::Tool { name, input, caller } => {
             engine.calls.open().insert(id.clone(), client);
             // Claude reads the text of an error and corrects its call.
@@ -117,7 +117,7 @@ pub fn folders_as_repos(engine: &Engine, thread: &Thread) -> Vec<Repo> {
     engine.folders(thread).into_iter().map(|(repo, path)| Repo { path, ..repo }).collect()
 }
 
-fn run_hook(engine: &Shared, thread: &ThreadId, event: &str, payload: Value) -> Result<Value, Refusal> {
+async fn run_hook(engine: &Shared, thread: &ThreadId, event: &str, payload: Value) -> Result<Value, Refusal> {
     match event {
         "InstructionsLoaded" => {
             let hook: context::InstructionsLoaded = serde_json::from_value(payload).map_err(failed)?;
@@ -126,8 +126,31 @@ fn run_hook(engine: &Shared, thread: &ThreadId, event: &str, payload: Value) -> 
             engine.sessions.loaded(engine, thread, &hook);
             Ok(json!({}))
         }
+        "Stop" => stop(engine, thread, &payload).await,
         _ => Ok(json!({})),
     }
+}
+
+/// Claude ends a turn that changed files and gave no report. The hook asks for it one time. While subagents work in the
+/// background, the work is not over yet.
+async fn stop(engine: &Shared, thread: &ThreadId, payload: &Value) -> Result<Value, Refusal> {
+    let asked = payload.get("stop_hook_active").and_then(Value::as_bool).unwrap_or_default();
+    let known = engine.thread(thread)?;
+    let offered =
+        tools::list(&known).iter().any(|tool| tool.get("name").and_then(Value::as_str) == Some("report_turn"));
+    let turn = engine.running_turn(thread).filter(|turn| !asked && offered && turn.report.is_empty());
+    let Some(turn) = turn.filter(|_| !agents_work(engine, thread)) else { return Ok(json!({})) };
+    if !checkpoints::turn_changed(engine, &turn).await {
+        return Ok(json!({}));
+    }
+    let reason = engine.write(&prompts::TURN_REPORT, engine.scope(&known).as_deref(), &Values::default())?;
+    Ok(json!({ "decision": "block", "reason": reason }))
+}
+
+fn agents_work(engine: &Engine, thread: &ThreadId) -> bool {
+    let state = engine.state();
+    let agent = |body: &StepBody| matches!(body, StepBody::Tool(tool) if tool.verb == ToolVerb::Agent && !tool.stopped);
+    state.calls.values().any(|step| step.thread == *thread && agent(&step.body))
 }
 
 /// The review as Claude reads it.
