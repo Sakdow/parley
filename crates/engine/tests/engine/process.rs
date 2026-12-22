@@ -41,6 +41,8 @@ fn a_window_can_stop_the_engine_when_it_has_no_work() {
 fn the_windows_hear_which_build_takes_the_data() {
     let mut app = App::new(Scenario::new());
     let mut window = app.window();
+    // The first live message says that the window receives the broadcasts. The shutdown does not wait for it.
+    window.until("the first live message", |window| (!window.live.is_empty()).then_some(()));
     let mut other = app.window();
     other.tell(ToEngine::Shutdown { when_idle: true, by: Some("2026.12.18.9".into()) });
     window.until("the build that takes the data", |window| {
