@@ -53,7 +53,7 @@ originals! {
     "What Claude gets when you send a message."
     [
         needed("text", "Your message"),
-        value("skills", "Skills you picked"),
+        value("skills", "Skills you picked after the first. The first one starts the message as its command"),
         value("attached", "Attached files and lines"),
     ]
 

@@ -29,6 +29,8 @@ day ship in the first release after them. The newest day comes first.
 
 - **A post reaches someone.** If no agent at work reads a post, Claude gets it as a message, with the text `post`.
   Before, a post to agents that had ended stayed unread.
+- **A skill that you pick with `/` runs.** The first skill starts the message as its command, as in Claude Code.
+  Before, Claude got the name of the skill and called it itself, and a skill such as `doctor` refuses that call.
 
 ## 2026-12-21
 

@@ -110,6 +110,29 @@ fn claude_reads_the_descriptions_of_the_user() {
 }
 
 #[test]
+fn the_first_skill_starts_the_message_as_a_command_of_the_user() {
+    let app = App::new(Scenario::new());
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let (turn, skill) = (TurnId::new(), |name: &str| Attachment::Skill { name: name.into() });
+    let attachments = vec![skill("doctor"), skill("review")];
+    let outgoing = Outgoing {
+        thread: thread.clone(),
+        turn: turn.clone(),
+        text: "Check it".into(),
+        attachments,
+        when: SendWhen::Now,
+    };
+    window.command(Command::Send(outgoing)).unwrap();
+    window.end(&thread, &turn);
+    let asked = app.asked();
+    let text = asked.last().unwrap();
+    assert!(text.starts_with("/doctor Use these skills: `review`."), "{text}");
+    assert!(text.contains("Check it"), "{text}");
+}
+
+#[test]
 fn the_file_and_the_settings_stay_equal() {
     let app = App::with_settings(Scenario::new(), None);
     let mut window = app.window();

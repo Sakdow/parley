@@ -202,11 +202,16 @@ fn fresh(summary: &str) -> Values {
 }
 
 async fn you(engine: &Engine, turn: &Turn, images: &mut Vec<Image>) -> Result<String, Refusal> {
-    let mut skills = Vec::new();
+    let mut skills = turn.attachments.iter().filter_map(|attachment| match attachment {
+        Attachment::Skill { name } => Some(name),
+        _ => None,
+    });
+    let command = skills.next();
+    let skills: Vec<String> = skills.map(|name| format!("`{name}`")).collect();
     let mut attached = String::new();
     for attachment in &turn.attachments {
         match attachment {
-            Attachment::Skill { name } => skills.push(format!("`{name}`")),
+            Attachment::Skill { .. } => {}
             Attachment::File { repo, path } => {
                 let _ = writeln!(attached, "- The file `{}`", place(engine, &turn.thread, repo, path)?);
             }
@@ -226,7 +231,13 @@ async fn you(engine: &Engine, turn: &Turn, images: &mut Vec<Image>) -> Result<St
         .with("skills", skills.join(", "))
         .with("attached", attached.trim_end());
     let scope = engine.scope(&engine.thread(&turn.thread)?);
-    engine.write(&prompts::MESSAGE, scope.as_deref(), &values)
+    let message = engine.write(&prompts::MESSAGE, scope.as_deref(), &values)?;
+    // Claude Code runs a skill as a call of the user only when the message starts with its command. Some skills, such as
+    // `doctor`, refuse a call from Claude.
+    Ok(match command {
+        Some(name) => format!("/{name} {message}").trim_end().to_owned(),
+        None => message,
+    })
 }
 
 /// The path where Claude finds the file. In a worktree, it is not the path of the repository.
