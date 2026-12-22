@@ -103,6 +103,11 @@ pub enum Command {
         thread: ThreadId,
         mode: Mode,
     },
+    /// Turns Remote Control on or off. On starts Claude Code if it does not run.
+    SetRemote {
+        thread: ThreadId,
+        on: bool,
+    },
     SetModel {
         thread: ThreadId,
         model: Option<String>,

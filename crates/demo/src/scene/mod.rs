@@ -12,7 +12,7 @@ mod threads;
 use crate::{Demo, NOW};
 use protocol::*;
 
-pub use chat::{drafted, failed_command, live, moved, proposed_plan, queued, team};
+pub use chat::{drafted, failed_command, live, moved, proposed_plan, queued, remote, team};
 pub use context::{equipment, folder, limits, models};
 pub use reviews::{found, map, ran};
 pub use setup::{first_start, setup, unset};

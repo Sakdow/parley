@@ -2,7 +2,7 @@ use super::{Piece, ThreadView, ci};
 use crate::{
     client::Ask as _,
     go::{self, Target},
-    words,
+    team, words,
 };
 use gpui_kit::component::text::TextViewState;
 use protocol::*;
@@ -49,6 +49,16 @@ impl ThreadView {
         open.steps.get(&open.turns.get(&turn)?.id)?.get(&step)
     }
 
+    /// `Post to Bench`, or `Post to all agents`.
+    fn post_caption(&self, post: &PostId, cx: &App) -> String {
+        let open = cx.replica().open.get(&self.id);
+        let to = open.and_then(|open| Some((open, open.posts.get(post)?.to.as_ref()?)));
+        match to {
+            Some((open, member)) => format!("Post to {}", team::name_of(member, &team::of(open))),
+            None => "Post to all agents".into(),
+        }
+    }
+
     fn you(&mut self, index: usize, at: u32, cx: &mut Context<Self>) -> AnyElement {
         let Some(turn) = self.turn(at, cx).cloned() else { return div().into_any_element() };
         if let Some(editor) = self.edit_box(at, cx) {
@@ -59,8 +69,10 @@ impl ThreadView {
             Origin::Review { .. } => Some((Icon::Goal, String::from("Review started"))),
             Origin::Fix { .. } => Some((Icon::Edit, "Review message fix".into())),
             Origin::Fresh { .. } => Some((Icon::Refresh, "Fresh start with a summary".into())),
+            Origin::Post { post } => Some((Icon::Team, self.post_caption(post, cx))),
             Origin::Fault { .. } => Some((Icon::Bug, "App error to investigate".into())),
             Origin::Cure { .. } => Some((Icon::Bug, "App error fix".into())),
+            Origin::Remote => Some((Icon::Phone, "From the Claude app".into())),
             _ if turn.state == TurnState::Queued && turn.sent => {
                 Some((Icon::Clock, "Claude reads it at the next step".into()))
             }

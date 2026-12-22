@@ -3,6 +3,33 @@
 A release starts by hand and takes the number `vYYYY.MM.DD.HHMM` from the UTC time of its build. The entries of a
 day ship in the first release after them. The newest day comes first.
 
+## 2026-12-22
+
+### Added
+
+- **Tasks in the swarm.** The Tasks view shows the task list of Claude, then the list of each agent, with the task at
+  work and the count done. The row of an agent shows its tasks done on a bar. The setting `claude.tasks` gives Claude
+  its task tools on each model. It is on by default. A thread that runs now gets them when Claude starts again.
+- **A cross closes a subject** in the top bar, such as Code, a PR or Swarm. The thread keeps the subject. A link, the
+  line of the swarm or the button + shows it again.
+- **Pick who gets a post.** The button of the box at the bottom of the swarm picks all the agents, Claude or one
+  agent. `@` in the box opens the same list, which the next letters filter. Enter takes the first name.
+- **Remote Control.** "Remote" under the message box shows the thread in claude.ai and in the Claude app. A message
+  that you write on your phone starts a turn in the thread. "Remote on" opens the link, copies it or turns it off.
+
+### Changed
+
+- **Team is now Swarm**, in the subjects, the head of the panel and the texts.
+- **The swarm is one card** with Agents, Tasks and Posts. An agent opens in place, with its last posts, "Open" for its
+  page and "Write to" for the box. The agents of the last turn come first. The posts show the questions that wait
+  first, then the newest, and each kind has its own hue.
+- The task tools of Claude show in the thread only in the full detail. The Tasks view of the swarm shows the list.
+
+### Fixed
+
+- **A post reaches someone.** If no agent at work reads a post, Claude gets it as a message, with the text `post`.
+  Before, a post to agents that had ended stayed unread.
+
 ## 2026-12-21
 
 ### Added

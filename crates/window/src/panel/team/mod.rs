@@ -1,7 +1,10 @@
-//! The subagents of the thread. The team lists them, the newest turn first, then their posts. One agent shows its
-//! task, its steps, what it found and its posts.
+//! The swarm of a thread: the subagents that Claude starts. One card shows the agents, their tasks or their posts,
+//! and an agent opens in place. The page of one agent shows its task, its steps, what it found and its posts.
 
+mod agents;
 mod posts;
+mod send;
+mod tasks;
 
 use super::PanelView;
 use crate::{
@@ -13,7 +16,7 @@ use crate::{
 };
 use gpui_kit::component::input::InputState;
 use protocol::{
-    Command, PostId, StepBody, ThreadId,
+    Command, Member, PostId, StepBody, ThreadId,
     replica::{OpenThread, Touch},
 };
 use ui::prelude::*;
@@ -23,21 +26,37 @@ const LAST_STEPS: usize = 40;
 /// The height of a line of the task, which is a message of Claude.
 const TASK_LINE: f32 = 22.;
 
+/// What the card of the swarm shows.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum View {
+    #[default]
+    Agents,
+    Tasks,
+    Posts,
+}
+
+const VIEWS: [View; 3] = [View::Agents, View::Tasks, View::Posts];
+
 pub struct TeamPanel {
     thread: ThreadId,
-    /// The agent on the screen, by the call that starts it. `None` shows the team.
+    /// The agent on the screen, by the call that starts it. `None` shows the swarm.
     agent: Option<String>,
     whole_task: bool,
     all_steps: bool,
+    view: View,
+    /// The agent open in the card, by its call.
+    opened: Option<String>,
     filter: posts::Filter,
     /// The question of an agent that the box answers.
     answering: Option<PostId>,
+    /// The member that the box writes to. `None` writes to all.
+    to: Option<Member>,
+    /// The list of the members is open above the box.
+    choosing: bool,
     field: Option<Entity<InputState>>,
     field_events: Option<Subscription>,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    /// The number of posts when the user posts. The page goes down once the post arrives.
-    follow: Option<usize>,
     _news: Subscription,
 }
 
@@ -56,19 +75,22 @@ impl TeamPanel {
                 agent: None,
                 whole_task: false,
                 all_steps: false,
+                view: View::default(),
+                opened: None,
                 filter: posts::Filter::default(),
                 answering: None,
+                to: None,
+                choosing: false,
                 field: None,
                 field_events: None,
                 focus: cx.focus_handle(),
                 scroll: ScrollHandle::new(),
-                follow: None,
                 _news: news,
             }
         })
     }
 
-    /// Shows one agent, or the team with `None`.
+    /// Shows one agent, or the swarm with `None`.
     pub fn show(&mut self, agent: Option<String>, cx: &mut Context<Self>) {
         if self.agent != agent {
             self.agent = agent;
@@ -78,19 +100,39 @@ impl TeamPanel {
         }
     }
 
-    fn roster(&self, open: &OpenThread, agents: Vec<Agent>, cx: &Context<Self>) -> AnyElement {
-        let Some(last) = agents.last().map(|agent| agent.turn) else {
+    fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
+        self.view = view;
+        cx.notify();
+    }
+
+    /// The card of the swarm, on the view that the user picked.
+    fn card(&self, open: &OpenThread, agents: &[Agent], cx: &Context<Self>) -> AnyElement {
+        if agents.is_empty() {
             return Empty::new(Icon::Team, "No agents yet", "When Claude starts subagents, they show here.")
                 .into_any_element();
+        }
+        let tasks = open.tasks();
+        let posts = team::posts(open).len();
+        let picked = VIEWS.iter().position(|view| *view == self.view).unwrap_or_default();
+        let this = cx.entity().downgrade();
+        let pick = move |index: usize, _: &mut Window, cx: &mut App| {
+            let view = VIEWS.get(index).copied().unwrap_or_default();
+            let _ = this.update(cx, |this, cx| this.set_view(view, cx));
         };
-        let posts = self.posts(open, &agents, cx);
-        let (agents, earlier): (Vec<Agent>, Vec<Agent>) = agents.into_iter().partition(|agent| agent.turn == last);
-        let now = lens_section(format!("This turn, {}", team::tally(&agents)), cx).child(rows(&agents));
-        let before = (!earlier.is_empty()).then(|| {
-            let head = format!("Earlier, {}", words::count(earlier.len(), "agent"));
-            lens_section(head, cx).child(rows(&earlier))
-        });
-        lens_sections().child(now).children(before).children(posts).into_any_element()
+        let switch = Segmented::new("swarm-view", picked)
+            .option("Agents")
+            .counted("Tasks", tasks.len())
+            .counted("Posts", posts)
+            .on_pick(pick);
+        let working = agents.iter().any(|agent| agent.state() == AgentState::Working);
+        let card = SwarmCard::new(words::count(agents.len(), "agent"), team::tally(agents)).working(working);
+        let card = card.switch(switch);
+        match self.view {
+            View::Agents => self.agent_rows(card, open, agents, &tasks, cx),
+            View::Tasks => tasks::groups(card, &tasks, agents),
+            View::Posts => self.posts(card, open, agents, cx),
+        }
+        .into_any_element()
     }
 
     fn agent_page(&self, agent: &Agent, open: &OpenThread, team: &[Agent], cx: &Context<Self>) -> AnyElement {
@@ -155,17 +197,6 @@ impl TeamPanel {
     }
 }
 
-fn rows(agents: &[Agent]) -> Div {
-    let rows = agents.iter().map(|agent| {
-        AgentRow::new(SharedString::from(format!("agent-{}", agent.call())), agent.name(), agent.state())
-            .kind(agent.kind().map(str::to_string))
-            .headline(agent.headline())
-            .meta(agent.meta())
-            .on_click(go::go(Target::Agent(agent.call().to_string())))
-    });
-    plain_rows(rows)
-}
-
 impl PanelView for TeamPanel {
     /// "Stop all" while an agent works. Claude goes on with its turn.
     fn actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -203,16 +234,12 @@ impl Render for TeamPanel {
         let agents = team::of(open);
         match &self.agent {
             None if agents.is_empty() => {
-                lens_page("team", &self.focus, self.roster(open, agents, cx)).into_any_element()
+                lens_page("team", &self.focus, self.card(open, &agents, cx)).into_any_element()
             }
             None => {
-                if self.follow.is_some_and(|count| open.posts.len() > count) {
-                    self.follow = None;
-                    self.scroll.scroll_to_bottom();
-                }
                 let post_box = self.post_box(&field, open, &agents, cx);
-                let roster = self.roster(open, team::of(open), cx);
-                lens_page_with("team", (&self.focus, &self.scroll), roster, post_box, cx).into_any_element()
+                let card = self.card(open, &agents, cx);
+                lens_page_with("team", (&self.focus, &self.scroll), card, post_box, cx).into_any_element()
             }
             Some(call) => {
                 let content = match agents.iter().find(|agent| agent.call() == call) {

@@ -1,6 +1,6 @@
 //! What Claude launches in a thread: its subagents, its commands in the background and its plan.
 
-use crate::{Step, StepBody, Timestamp, ToolState, ToolStep, ToolVerb, TurnId, replica::OpenThread};
+use crate::{PlanItem, Step, StepBody, Timestamp, ToolState, ToolStep, ToolVerb, TurnId, replica::OpenThread, tasks};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -40,19 +40,6 @@ pub struct TurnLaunches {
     /// The message of the user that started the turn.
     pub text: String,
     pub launches: Vec<Launch>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlanItem {
-    pub text: String,
-    pub state: PlanState,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlanState {
-    Todo,
-    Doing,
-    Done,
 }
 
 impl Launches {
@@ -197,77 +184,13 @@ impl OpenThread {
             ended.push(TurnLaunches { turn: turn.id.clone(), index: turn.index, text: turn.text.clone(), launches });
         }
 
-        Launches { plan: plan(steps.iter().map(|(_, step)| *step)), running, ended }
-    }
-
-    /// The plan alone, without the walk through the launches.
-    pub fn plan(&self) -> Vec<PlanItem> {
-        plan(self.turns.values().flat_map(|turn| self.steps_of(&turn.id)))
+        let plan = tasks::tasks(steps.iter().map(|(_, step)| *step)).into_iter().filter(|task| task.by.is_none());
+        Launches { plan: plan.collect(), running, ended }
     }
 }
 
 fn text(input: &Value, key: &str) -> String {
     input.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
-}
-
-/// The plan of the main conversation. `TodoWrite` gives the whole list, the task tools change it one item at a time.
-fn plan<'a>(steps: impl Iterator<Item = &'a Step>) -> Vec<PlanItem> {
-    let state = |status: &str| match status {
-        "in_progress" => PlanState::Doing,
-        "completed" => PlanState::Done,
-        _ => PlanState::Todo,
-    };
-    let mut items: Vec<(String, PlanItem)> = Vec::new();
-    for step in steps {
-        let StepBody::Tool(tool) = &step.body else { continue };
-        if tool.parent.is_some() {
-            continue;
-        }
-        let input = &tool.input;
-        match tool.name.as_str() {
-            "TodoWrite" => {
-                let todos = input["todos"].as_array().into_iter().flatten().enumerate();
-                items = todos
-                    .map(|(at, todo)| {
-                        let item = PlanItem {
-                            text: text(todo, "content"),
-                            state: state(todo["status"].as_str().unwrap_or("")),
-                        };
-                        (at.to_string(), item)
-                    })
-                    .collect();
-            }
-            "TaskCreate" => {
-                let said = tool.output.as_ref().map(|output| output.head.as_str()).unwrap_or_default();
-                let id = number_after_hash(said).unwrap_or_else(|| (items.len() + 1).to_string());
-                items.push((id, PlanItem { text: text(input, "subject"), state: PlanState::Todo }));
-            }
-            "TaskUpdate" => {
-                let id = input["taskId"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .or_else(|| input["taskId"].as_u64().map(|n| n.to_string()));
-                let Some(at) = id.and_then(|id| items.iter().position(|(key, _)| *key == id)) else { continue };
-                match input["status"].as_str() {
-                    Some("deleted") => drop(items.remove(at)),
-                    Some(status) => items[at].1.state = state(status),
-                    None => {}
-                }
-                if let Some(subject) = input["subject"].as_str() {
-                    items[at].1.text = subject.to_owned();
-                }
-            }
-            _ => {}
-        }
-    }
-    items.into_iter().map(|(_, item)| item).filter(|item| !item.text.is_empty()).collect()
-}
-
-/// `7` in `Task #7 created successfully`.
-fn number_after_hash(text: &str) -> Option<String> {
-    let rest = &text[text.find('#')? + 1..];
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    (!digits.is_empty()).then_some(digits)
 }
 
 #[cfg(test)]
@@ -372,36 +295,5 @@ mod tests {
         assert_eq!(names(&launches.ended[0].launches), [("top".into(), 0), ("ci".into(), 1)]);
         assert_eq!(launches.ended[0].launches[0].steps, 1);
         assert_eq!(launches.ended[0].launches[1].failure.as_deref(), Some("The MCP gitea does not answer"));
-    }
-
-    #[test]
-    fn the_plan_is_the_last_list_or_the_tasks_one_by_one() {
-        let mut build = Build::new(&["Plan"]);
-        let todo =
-            |todos: Value| ToolStep { input: json!({"todos": todos}), ..tool("w", "TodoWrite", None, ToolState::Done) };
-        build.add(0, todo(json!([{"content": "Old", "status": "pending"}])));
-        build.add(
-            0,
-            todo(json!([{"content": "Read", "status": "completed"}, {"content": "Fix", "status": "in_progress"}])),
-        );
-        let states: Vec<_> = build.open.launches().plan.into_iter().map(|item| (item.text, item.state)).collect();
-        assert_eq!(states, [("Read".into(), PlanState::Done), ("Fix".into(), PlanState::Doing)]);
-
-        let mut build = Build::new(&["Plan"]);
-        let create = |subject: &str, said: &str| ToolStep {
-            input: json!({"subject": subject}),
-            output: Some(Blob::inline(said)),
-            ..tool("c", "TaskCreate", None, ToolState::Done)
-        };
-        let update = |input: Value| ToolStep { input, ..tool("u", "TaskUpdate", None, ToolState::Done) };
-        build
-            .add(0, create("Read", "Task #1 created successfully: Read"))
-            .add(0, create("Fix", "Task #2 created successfully: Fix"))
-            .add(0, create("Drop", "Task #3 created successfully: Drop"))
-            .add(0, update(json!({"taskId": "1", "status": "completed"})))
-            .add(0, update(json!({"taskId": "2", "status": "in_progress", "subject": "Fix the page"})))
-            .add(0, update(json!({"taskId": "3", "status": "deleted"})));
-        let states: Vec<_> = build.open.launches().plan.into_iter().map(|item| (item.text, item.state)).collect();
-        assert_eq!(states, [("Read".into(), PlanState::Done), ("Fix the page".into(), PlanState::Doing)]);
     }
 }

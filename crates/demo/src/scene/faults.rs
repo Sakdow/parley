@@ -246,6 +246,7 @@ fn maintain(demo: &mut Demo) {
         draft: None,
         resume_at: None,
         delivered: None,
+        remote: Remote::Off,
     };
     demo.put(Change::Thread(thread));
 }

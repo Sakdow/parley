@@ -17,6 +17,17 @@ pub enum Event {
     TurnStart {
         messages: Vec<String>,
     },
+    /// A message of the user that came from claude.ai or the Claude app, through Remote Control.
+    Prompted {
+        id: String,
+        text: String,
+    },
+    /// The link of Remote Control changed. `state` is `connected`, `failed` or `policy_disabled`, in the words of
+    /// Claude Code.
+    Bridge {
+        state: String,
+        detail: Option<String>,
+    },
     /// The progress of a message that `send` gave.
     Message {
         id: String,

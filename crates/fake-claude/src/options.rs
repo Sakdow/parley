@@ -16,6 +16,8 @@ pub(crate) struct Options {
     pub allowed: Vec<String>,
     pub denied: Vec<String>,
     pub partial: bool,
+    /// `--replay-user-messages`: each message of the user comes back on the output.
+    pub replay: bool,
     pub args: Vec<String>,
 }
 
@@ -59,6 +61,7 @@ impl Options {
             allowed: list(["allowedTools", "allowed-tools"]),
             denied: list(["disallowedTools", "disallowed-tools"]),
             partial: flags.contains_key("include-partial-messages"),
+            replay: flags.contains_key("replay-user-messages"),
             args: args.to_vec(),
         }
     }

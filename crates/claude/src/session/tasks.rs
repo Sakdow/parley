@@ -58,6 +58,7 @@ pub(super) async fn read(stdout: ChildStdout, cwd: PathBuf, link: Arc<Link>) -> 
         let found = wire::decode(&String::from_utf8_lossy(&line), &cwd);
         for step in found.into_iter().flat_map(|wire| tracker.apply(wire)).collect::<Vec<_>>() {
             match step {
+                Step::Show(Event::Prompted { id, .. }) if link.is_mine(&id) => {}
                 Step::Show(event) => {
                     let measure = matches!(event, Event::Ready(_) | Event::TurnEnd(_));
                     link.show(event);

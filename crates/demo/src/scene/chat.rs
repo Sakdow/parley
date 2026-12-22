@@ -98,6 +98,21 @@ pub fn live(demo: &mut Demo) {
         .call("Bash", ToolVerb::Run, "cargo test -p window --test copy", None, None);
 }
 
+/// The user follows the thread in the Claude app, and its second message comes from there.
+pub fn remote(demo: &mut Demo) {
+    let thread = Thread {
+        remote: Remote::On { url: "https://claude.ai/code/session_demo".into() },
+        ..thread("th_remote", "Flaky sync test", vec![repo("repo_nodes")], 9 * MINUTE)
+    };
+    Script::new(demo, thread)
+        .ask(Origin::You, "The sync test fails one time in ten. Find out why.", 30 * MINUTE, Some(24 * MINUTE))
+        .tool("Read", ToolVerb::Read, "crates/sync/tests/sync.rs", "212 lines")
+        .say("The test reads the clock two times. When a second passes between the two reads, the dates differ.")
+        .ask(Origin::Remote, "Use a fixed clock in the test and run it 50 times.", 12 * MINUTE, Some(9 * MINUTE))
+        .tool("Edit", ToolVerb::Edit, "crates/sync/tests/sync.rs", "+6 −3")
+        .say("The test uses a fixed clock now. It passed 50 times out of 50.");
+}
+
 /// Two messages wait for the end of the turn of `live`.
 pub fn queued(demo: &mut Demo) {
     live(demo);
@@ -222,6 +237,11 @@ pub fn team(demo: &mut Demo) {
         .ask(Origin::You, "Opening a 40k-line file takes 2 s. Find why and fix it. Split the work.", 6 * MINUTE, None)
         .tool("Read", ToolVerb::Read, "crates/editor/src/buffer.rs", "412 lines")
         .tool("Read", ToolVerb::Read, "crates/editor/src/open.rs", "96 lines")
+        .task(None, "TaskCreate", json!({ "subject": "Find why a big file opens slowly" }), "Task #1 created successfully")
+        .task(None, "TaskCreate", json!({ "subject": "Fix the first frame", "activeForm": "Fixing the first frame" }), "Task #2 created successfully")
+        .task(None, "TaskCreate", json!({ "subject": "Run the tests of the editor" }), "Task #3 created successfully")
+        .task(None, "TaskUpdate", json!({ "taskId": "1", "status": "completed" }), "Updated task #1 status")
+        .task(None, "TaskUpdate", json!({ "taskId": "2", "status": "in_progress" }), "Updated task #2 status")
         .say("I start four agents. One maps the code path, one measures, one writes a test that fails, one fixes.")
         .agent(map, "Map the open path", "Explore", &task("Find the code path from a click on a file to its first frame."),
             Some("Found it: `load_text` reads all 40,000 lines before the first frame.\n\nThe call is in `crates/editor/src/buffer.rs`, line 88."))
@@ -237,6 +257,11 @@ pub fn team(demo: &mut Demo) {
         .by(tests, ToolVerb::Write, "crates/editor/tests/big_file.rs", Some("64 lines"))
         .says(tests, "`a_big_file_opens_fast` is written. It fails at 1.9 s, as expected.")
         .by(tests, ToolVerb::Run, "cargo test -p editor --test big_file", None)
+        .task(Some(fix), "TaskCreate", json!({ "subject": "Read load_text" }), "Task #1 created successfully")
+        .task(Some(fix), "TaskCreate", json!({ "subject": "Load the file in parts", "activeForm": "Loading the file in parts" }), "Task #2 created successfully")
+        .task(Some(fix), "TaskCreate", json!({ "subject": "Make a_big_file_opens_fast pass" }), "Task #3 created successfully")
+        .task(Some(fix), "TaskUpdate", json!({ "taskId": "1", "status": "completed" }), "Updated task #1 status")
+        .task(Some(fix), "TaskUpdate", json!({ "taskId": "2", "status": "in_progress" }), "Updated task #2 status")
         .by(fix, ToolVerb::Read, "crates/editor/src/buffer.rs", Some("412 lines"))
         .says(fix, "I read the file in parts of 4,000 lines. The first part comes before the first frame.")
         .by(fix, ToolVerb::Edit, "crates/editor/src/buffer.rs", None)

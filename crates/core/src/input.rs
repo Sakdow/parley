@@ -162,6 +162,12 @@ pub enum AgentFact {
     },
     /// The process starts to work without a message, because a task in the background ended.
     Woke,
+    /// The user wrote this message in claude.ai or the Claude app. Claude Code has it, so its turn waits for `Took`.
+    Prompted {
+        text: String,
+    },
+    /// The state of Remote Control.
+    Remote(Remote),
     /// `parent` is the call of the subagent that wrote it.
     Text {
         text: String,
@@ -275,6 +281,11 @@ pub enum Effect {
     SetModel {
         thread: ThreadId,
         model: Option<String>,
+    },
+    /// Turns Remote Control on or off. `AgentFact::Remote` tells how it went.
+    Remote {
+        thread: ThreadId,
+        on: bool,
     },
     /// The process starts again before the next message, with another list of servers or folders.
     Reconfigure {

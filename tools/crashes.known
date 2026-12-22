@@ -47,7 +47,6 @@
 2 crates/graph/src/syntax.rs
 4 crates/graph/src/words.rs
 2 crates/group/src/systemd.rs
-2 crates/protocol/src/launches.rs
 1 crates/protocol/src/wire.rs
 4 crates/review/src/anchor.rs
 1 crates/review/src/gitea/http.rs

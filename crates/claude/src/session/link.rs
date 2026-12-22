@@ -28,6 +28,8 @@ struct Outgoing {
     urgent: VecDeque<String>,
     messages: VecDeque<(String, String)>,
     closed: bool,
+    /// Each message of the app. Claude Code writes them back, as the messages of claude.ai and the Claude app.
+    sent: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -99,9 +101,14 @@ impl Link {
         if out.closed {
             return Err(Error::Gone);
         }
+        out.sent.insert(id.clone());
         out.messages.push_back((id, format!("{line}\n")));
         self.wake.notify_one();
         Ok(())
+    }
+
+    pub fn is_mine(&self, id: &str) -> bool {
+        lock(&self.out).sent.contains(id)
     }
 
     /// Removes the messages that are not written.

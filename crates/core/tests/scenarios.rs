@@ -436,6 +436,40 @@ fn a_task_in_the_background_starts_a_turn_without_a_message() {
 }
 
 #[test]
+fn remote_control_follows_the_thread_and_a_message_from_the_claude_app_is_a_turn() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.command(Command::SetRemote { thread: "a".into(), on: true });
+    assert_eq!(play.thread("a").remote, Remote::Connecting);
+    assert!(play.effects.iter().any(|e| matches!(e, Effect::Remote { on: true, .. })));
+    let url = "https://claude.ai/code/session_a".to_owned();
+    play.agent("a", AgentFact::Remote(Remote::On { url: url.clone() }));
+    assert_eq!(play.thread("a").remote, Remote::On { url });
+
+    play.agent("a", AgentFact::Prompted { text: "From the phone".into() });
+    let turn = play.state.turns.values().find(|t| t.origin == Origin::Remote).expect("a turn").clone();
+    assert_eq!((turn.text.as_str(), turn.state.clone(), turn.sent), ("From the phone", TurnState::Queued, true));
+    play.agent("a", AgentFact::Took { turn: turn.id.clone() });
+    assert_eq!(
+        (play.turn(turn.id.as_str()).state.clone(), play.thread("a").status.clone()),
+        (TurnState::Running, ThreadStatus::Working)
+    );
+    play.end("a");
+
+    play.command(Command::SetRemote { thread: "a".into(), on: false });
+    assert!(play.effects.iter().any(|e| matches!(e, Effect::Remote { on: false, .. })));
+    play.agent("a", AgentFact::Remote(Remote::On { url: "late".into() }));
+    assert_eq!(play.thread("a").remote, Remote::Off, "a late answer does not turn it back on");
+
+    play.command(Command::SetRemote { thread: "a".into(), on: true });
+    play.agent("a", AgentFact::Exited { code: Some(0), detail: String::new(), memory: None });
+    assert!(matches!(play.thread("a").remote, Remote::Failed { .. }), "the link ends with Claude Code");
+    play.command(Command::SetRemote { thread: "a".into(), on: true });
+    play.fact(Fact::EngineStarted);
+    assert_eq!(play.thread("a").remote, Remote::Off, "a new engine has no link");
+}
+
+#[test]
 fn a_call_in_the_background_works_after_its_turn_until_its_task_ends() {
     let mut play = Play::new();
     play.open_thread("a");
@@ -1802,4 +1836,40 @@ fn the_agents_of_a_thread_post_to_each_other_and_each_reply_gives_the_new_posts(
 
     let lost = play.team("a", Some("fix"), "share", json!({ "text": "Done.", "to": "Nobody" }));
     assert!(lost.contains("no agent named Nobody"), "{lost}");
+}
+
+#[test]
+fn a_post_of_the_user_waits_for_a_working_agent_and_goes_to_claude_otherwise() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "Find why big files are slow", SendWhen::Now);
+    let start = AgentFact::ToolStart {
+        call: "bench".into(),
+        name: "Agent".into(),
+        verb: ToolVerb::Agent,
+        target: "Bench big files".into(),
+        input: json!({}),
+        parent: None,
+    };
+    play.agent("a", start);
+    let post =
+        |to: Option<Member>, text: &str| Command::Post { thread: "a".into(), to, text: text.into(), answers: None };
+    let turns =
+        |play: &Play| play.state.turns.values().filter(|turn| matches!(turn.origin, Origin::Post { .. })).count();
+
+    play.command(post(Some(Member::Agent("bench".into())), "Measure 100k lines too."));
+    assert_eq!(turns(&play), 0, "the agent reads it in its next team tool");
+    let read = play.team("a", Some("bench"), "read_team", json!({}));
+    assert!(read.contains("fact from the user: Measure 100k lines too."), "{read}");
+
+    play.command(post(None, "Keep the old reader."));
+    let to_all = play.state.posts.values().find(|post| post.text == "Keep the old reader.").unwrap().clone();
+    let turn = play.state.turns.values().find(|turn| turn.origin == Origin::Post { post: to_all.id.clone() });
+    assert_eq!(turn.map(|turn| (turn.text.as_str(), turn.sent)), Some(("Keep the old reader.", true)));
+    assert_eq!(to_all.read_by, [None], "Claude has it as a message, not in its next team tool");
+    assert!(play.team("a", Some("bench"), "read_team", json!({})).contains("Keep the old reader."));
+
+    play.agent("a", AgentFact::ToolEnd { call: "bench".into(), output: Blob::inline("1.9 s"), state: ToolState::Done });
+    play.command(post(Some(Member::Agent("bench".into())), "Measure it again."));
+    assert_eq!(turns(&play), 2, "an agent that ended reads nothing, so Claude gets the post");
 }

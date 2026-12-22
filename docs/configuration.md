@@ -35,6 +35,7 @@ file. The settings page shows the original text and the difference.
 | `system` | Claude Code starts in a thread |
 | `message` | You send a message |
 | `note` | Something changed in the thread between two messages |
+| `post` | You post in the swarm and no agent at work reads the post |
 | `recap` | Claude Code lost the conversation of the thread, for example after its repository moved |
 | `summarize` | You start again from a summary |
 | `fresh` | The new thread starts from the summary |
@@ -135,6 +136,7 @@ that started it continues. The app shows what stopped. The limits need systemd, 
 | `claude.effort` | `null` | The effort of a new thread: `low`, `medium`, `high`, `xhigh` or `max`. `null` uses the one of Claude Code |
 | `claude.args` | `[]` | Arguments to add to the command |
 | `claude.env` | `{}` | Variables to add to the environment |
+| `claude.tasks` | `true` | Claude keeps a task list, which the swarm shows. Claude Code gives its task tools only to some models by itself |
 | `claude.memory` | `50%` | The memory of one Claude Code process, with the commands that it starts |
 | `claude.idle_mins` | 10 | Minutes without work before the process stops. The next message starts it again |
 | `claude.limits_mins` | 5 | Minutes between two reads of the gauges of the plan while a window is open. Zero reads them only after a turn |

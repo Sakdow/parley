@@ -42,6 +42,7 @@ impl Draft<'_> {
             draft: None,
             resume_at: None,
             delivered: None,
+            remote: Remote::Off,
         }
     }
 
@@ -418,6 +419,10 @@ impl Draft<'_> {
         let threads: Vec<ThreadId> = self.state.threads.keys().cloned().collect();
         for thread in threads {
             self.expire_permissions(&thread);
+        }
+        let linked: Vec<Thread> = self.state.threads.values().filter(|t| !t.remote.is_off()).cloned().collect();
+        for thread in linked {
+            self.put(Change::Thread(Thread { remote: Remote::Off, ..thread }));
         }
         self.release_messages();
         self.fail_deliveries();

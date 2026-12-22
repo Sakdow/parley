@@ -44,6 +44,36 @@ pub struct Thread {
     /// The pull request that the last delivery of the thread opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered: Option<PullId>,
+    /// The link of the thread to claude.ai and the Claude app. It ends with the process of Claude Code.
+    #[serde(default, skip_serializing_if = "Remote::is_off")]
+    pub remote: Remote,
+}
+
+/// Remote Control: the user follows and drives the thread from claude.ai or the Claude app.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "state")]
+pub enum Remote {
+    #[default]
+    Off,
+    Connecting,
+    /// `url` opens the session in claude.ai. The Claude app lists it too.
+    On {
+        url: String,
+    },
+    Failed {
+        error: String,
+    },
+}
+
+impl Remote {
+    pub fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+
+    /// The user wants the link, so a new process of Claude Code connects again.
+    pub fn is_wanted(&self) -> bool {
+        matches!(self, Self::Connecting | Self::On { .. })
+    }
 }
 
 /// A message that waits in the message box of a thread.
@@ -332,6 +362,12 @@ pub enum Origin {
     },
     /// Claude starts again by itself, because a task in the background ended.
     Background,
+    /// A post of the user in the swarm that no working agent reads, so Claude gets it.
+    Post {
+        post: PostId,
+    },
+    /// A message that the user wrote in claude.ai or the Claude app, through Remote Control.
+    Remote,
     /// An error of the app to study.
     Fault {
         fault: FaultId,

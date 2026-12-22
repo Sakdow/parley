@@ -221,6 +221,8 @@ pub struct ClaudeSettings {
     pub args: Vec<String>,
     /// Variables to add to the environment of `claude`.
     pub env: BTreeMap<String, String>,
+    /// Claude keeps a task list, which the swarm shows. Claude Code gives the task tools only to some models by itself.
+    pub tasks: bool,
     /// A process without work stops after this time. The next message starts it again.
     pub idle_mins: u32,
     /// The memory of each thread: Claude Code and the commands that it runs.
@@ -239,6 +241,7 @@ impl Default for ClaudeSettings {
             mode: Mode::default(),
             args: Vec::new(),
             env: BTreeMap::new(),
+            tasks: true,
             idle_mins: 10,
             memory: MemoryLimit::Percent(50),
             limits_mins: 5,

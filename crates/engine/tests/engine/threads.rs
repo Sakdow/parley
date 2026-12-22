@@ -158,6 +158,45 @@ fn the_second_message_continues_the_same_session() {
 }
 
 #[test]
+fn remote_control_starts_claude_code_and_a_message_from_the_claude_app_is_a_turn() {
+    let app = App::new(Scenario::new().phone("From the phone"));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    window.command(Command::SetRemote { thread: thread.clone(), on: true }).unwrap();
+    let url = window.until("the link of Remote Control", |window| match &window.replica.threads.get(&thread)?.remote {
+        Remote::On { url } => Some(url.clone()),
+        _ => None,
+    });
+    assert!(url.starts_with("https://claude.ai/code/"), "{url}");
+    let from_phone = |window: &crate::app::Window| -> Vec<Turn> {
+        let open = window.replica.open.get(&thread);
+        open.into_iter().flat_map(|open| open.turns.values()).filter(|t| t.origin == Origin::Remote).cloned().collect()
+    };
+    let phone = window.until("the message of the Claude app", |window| {
+        from_phone(window).into_iter().find(|turn| !turn.state.is_open())
+    });
+    assert_eq!((phone.text.as_str(), &phone.state), ("From the phone", &TurnState::Done));
+    assert_eq!(window.story(&thread, &phone.id), ["say From the phone"]);
+
+    let mine = window.send(&thread, "From the window");
+    assert_eq!(window.end(&thread, &mine).origin, Origin::You);
+    assert_eq!(from_phone(&window).len(), 1, "Claude Code replays the message of the window, which stays one turn");
+    assert_eq!(app.claude.starts().len(), 1);
+
+    window.command(Command::SetRemote { thread: thread.clone(), on: false }).unwrap();
+    window.until("the end of the link", |window| window.replica.threads.get(&thread)?.remote.is_off().then_some(()));
+    let asked = |on: bool| {
+        app.claude
+            .received()
+            .iter()
+            .any(|line| line["request"]["subtype"] == "remote_control" && line["request"]["enabled"] == on)
+    };
+    crate::app::until("the request that ends the link", || asked(false).then_some(()));
+    assert!(asked(true));
+}
+
+#[test]
 fn a_subagent_keeps_its_text_under_its_call() {
     let plays = Plays::new().agent("Read the logs", |agent| agent.say("The logs are empty.").run("ls")).say("Done.");
     let app = App::new(Scenario::new().turn(plays));

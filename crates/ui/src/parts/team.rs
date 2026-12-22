@@ -1,10 +1,10 @@
 //! The agents that Claude starts: the line of the thread that sums them up, and the line of each one in the panel.
 
-use super::{Avatar, Button, Field, OnClick, Waves, icon};
+use super::{Avatar, OnClick, Tag, Tone, Waves, icon};
 use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, SharedString, TestSupportExt as _, Window, accesskit::Role,
-    component::input::InputState, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, SharedString, TestSupportExt as _, Window, accesskit::Role, div,
+    prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -12,8 +12,6 @@ const TEAM_LINE: f32 = 32.;
 const FACE: f32 = 18.;
 /// More faces than this say nothing more than the count.
 const FACES: usize = 5;
-const AGENT_FACE: f32 = 26.;
-const AGENT_LINE: f32 = 52.;
 const POST_FACE: f32 = 22.;
 
 /// Where an agent is.
@@ -108,111 +106,6 @@ impl RenderOnce for TeamRow {
     }
 }
 
-/// One agent of the team: its face, its name and kind, what it says now, then where it is. A click opens it.
-#[derive(IntoElement)]
-pub struct AgentRow {
-    id: ElementId,
-    name: SharedString,
-    kind: Option<SharedString>,
-    headline: SharedString,
-    state: AgentState,
-    meta: SharedString,
-    on_click: Option<OnClick>,
-}
-
-impl AgentRow {
-    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, state: AgentState) -> Self {
-        Self {
-            id: id.into(),
-            name: name.into(),
-            kind: None,
-            headline: SharedString::default(),
-            state,
-            meta: SharedString::default(),
-            on_click: None,
-        }
-    }
-
-    /// The kind of agent, such as Explore.
-    pub fn kind(mut self, kind: Option<impl Into<SharedString>>) -> Self {
-        self.kind = kind.map(Into::into);
-        self
-    }
-
-    /// What the agent does now, or what it found.
-    pub fn headline(mut self, headline: impl Into<SharedString>) -> Self {
-        self.headline = headline.into();
-        self
-    }
-
-    /// Under the state: its steps and its time.
-    pub fn meta(mut self, meta: impl Into<SharedString>) -> Self {
-        self.meta = meta.into();
-        self
-    }
-
-    pub fn on_click(mut self, action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.on_click = Some(Rc::new(action));
-        self
-    }
-}
-
-impl RenderOnce for AgentRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = *cx.colors();
-        let (mark, tone) = match self.state {
-            AgentState::Working => (Waves::new().into_any_element(), c.text_soft),
-            AgentState::Done => (icon(Icon::Check).size(px(size::ICON_SMALL)).into_any_element(), c.text_faint),
-            AgentState::Failed => (icon(Icon::Warning).size(px(size::ICON_SMALL)).into_any_element(), c.removed),
-            AgentState::Stopped => (icon(Icon::Stop).size(px(size::ICON_SMALL)).into_any_element(), c.text_faint),
-        };
-        let name = div()
-            .row()
-            .gap(px(8.))
-            .child(div().min_w_0().truncate().strong().text_color(c.text).child(self.name.clone()));
-        let name =
-            name.children(self.kind.map(|kind| div().flex_none().type_small().text_color(c.text_faint).child(kind)));
-        let state = div().row().gap(px(6.)).text_color(tone).child(mark).child(self.state.word());
-        div()
-            .id(self.id)
-            .test_support()
-            .role(Role::Button)
-            .aria_label(format!("{}, {}", self.name, self.state.word()))
-            .tab_index(0)
-            .row()
-            .gap(px(12.))
-            .min_h(px(AGENT_LINE))
-            .px(px(8.))
-            .rounded(px(size::RADIUS))
-            .child(Avatar::new(self.name).size(AGENT_FACE))
-            .child(
-                div()
-                    .col()
-                    .fill()
-                    .gap(px(2.))
-                    .child(name)
-                    .child(div().min_w_0().truncate().type_small().text_color(c.text_soft).child(self.headline)),
-            )
-            .child(
-                div()
-                    .col()
-                    .flex_none()
-                    .items_end()
-                    .gap(px(2.))
-                    .type_small()
-                    .child(state)
-                    .child(div().text_color(c.text_faint).child(self.meta)),
-            )
-            .child(icon(Icon::ChevronRight).size(px(size::ICON_SMALL)).text_color(c.text_faint))
-            .when_some(self.on_click, |el, action| {
-                el.cursor_pointer()
-                    .hover(move |s| s.bg(c.raised))
-                    .focus_visible(move |s| s.bg(c.raised))
-                    .on_click(move |event, window, cx| action(event, window, cx))
-            })
-    }
-}
-
 /// The top of the page of one agent: its face, what it found or does now, then its state, steps and time.
 #[derive(IntoElement)]
 pub struct AgentTitle {
@@ -270,6 +163,7 @@ pub struct PostRow {
     claude: bool,
     to: Option<SharedString>,
     kind: SharedString,
+    hue: Option<Hsla>,
     at: SharedString,
     text: AnyElement,
     asks: bool,
@@ -290,6 +184,7 @@ impl PostRow {
             claude: false,
             to: None,
             kind: kind.into(),
+            hue: None,
             at: SharedString::default(),
             text: text.into_any_element(),
             asks: false,
@@ -301,6 +196,12 @@ impl PostRow {
     /// The main conversation writes it, so its face is the mark of Claude.
     pub fn claude(mut self, claude: bool) -> Self {
         self.claude = claude;
+        self
+    }
+
+    /// The hue of the dot of its kind. A question to the user has the signal in its place.
+    pub fn hue(mut self, hue: Option<Hsla>) -> Self {
+        self.hue = hue;
         self
     }
 
@@ -339,10 +240,10 @@ impl RenderOnce for PostRow {
         let to = self.to.clone().map(|to| {
             div().row().gap(px(6.)).child(div().text_color(c.text_faint).child("to")).child(div().strong().child(to))
         });
-        let kind = div()
-            .type_small()
-            .text_color(if self.asks { c.signal_text } else { c.text_faint })
-            .child(self.kind.clone());
+        let kind = match self.asks {
+            true => Tag::new(self.kind.clone()).tone(Tone::Signal),
+            false => Tag::new(self.kind.clone()).hue(self.hue),
+        };
         let head = div()
             .row()
             .gap(px(6.))
@@ -375,53 +276,4 @@ impl RenderOnce for PostRow {
 /// The posts of the team, one under the other.
 pub fn post_feed(posts: impl IntoIterator<Item = PostRow>) -> Div {
     div().col().gap(px(16.)).children(posts)
-}
-
-/// The box where the user writes to the team. While the user answers a question, the question shows above it.
-#[derive(IntoElement)]
-pub struct PostBox {
-    field: Entity<InputState>,
-    answering: Option<SharedString>,
-    on_cancel: Option<OnClick>,
-}
-
-impl PostBox {
-    pub fn new(field: &Entity<InputState>) -> Self {
-        Self { field: field.clone(), answering: None, on_cancel: None }
-    }
-
-    /// `Answer to Fix: Stream or map the file?`, with a button that writes a post again.
-    pub fn answering(
-        mut self,
-        question: impl Into<SharedString>,
-        on_cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.answering = Some(question.into());
-        self.on_cancel = Some(Rc::new(on_cancel));
-        self
-    }
-}
-
-impl RenderOnce for PostBox {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = *cx.colors();
-        let answering = self.answering.map(|question| {
-            let cancel = self.on_cancel.map(|action| {
-                Button::new("post-cancel", "Cancel")
-                    .small()
-                    .quiet()
-                    .on_click(move |event, window, cx| action(event, window, cx))
-            });
-            div()
-                .row()
-                .gap(px(8.))
-                .type_small()
-                .text_color(c.text_soft)
-                .child(div().fill().truncate().child(question))
-                .children(cancel)
-        });
-        let field =
-            div().id("post-field").test_support().child(Field::new(&self.field, "Post to the team").icon(Icon::Team));
-        div().col().gap(px(6.)).children(answering).child(field)
-    }
 }

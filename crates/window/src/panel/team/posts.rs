@@ -1,4 +1,5 @@
-//! The posts of the team, and the box where the user writes to it.
+//! The posts in the card of the swarm: the questions to the user first, then the newest posts. The answers come under
+//! their question.
 
 use super::TeamPanel;
 use crate::{
@@ -6,8 +7,8 @@ use crate::{
     team::{self, Agent},
     words,
 };
-use gpui_kit::component::input::{InputEvent, InputState};
-use protocol::{Command, Member, Post, PostId, PostKind, replica::OpenThread};
+use protocol::{Member, Post, PostKind, replica::OpenThread};
+use std::cmp::Reverse;
 use ui::prelude::*;
 
 /// The newest posts say the most.
@@ -47,12 +48,24 @@ fn kind_word(kind: PostKind) -> &'static str {
     }
 }
 
+/// Each kind has its hue, so the eye finds the questions and the tasks. Progress stays plain.
+fn kind_hue(kind: PostKind, cx: &App) -> Option<Hsla> {
+    let hues = cx.colors().hues;
+    match kind {
+        PostKind::Report => None,
+        PostKind::Fact => Some(hues.blue),
+        PostKind::Question => Some(hues.amber),
+        PostKind::Answer | PostKind::Done => Some(hues.sage),
+        PostKind::Task => Some(hues.violet),
+    }
+}
+
 impl TeamPanel {
-    /// The posts of the team. The answers come under their question.
-    pub(super) fn posts(&self, open: &OpenThread, team: &[Agent], cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn posts(&self, card: SwarmCard, open: &OpenThread, team: &[Agent], cx: &Context<Self>) -> SwarmCard {
         let all = team::posts(open);
         if all.is_empty() {
-            return None;
+            let empty = Empty::new(Icon::Team, "No posts yet", "Facts, questions and tasks of the agents show here.");
+            return card.item(empty);
         }
         let count = |filter: Filter| all.iter().filter(|post| filter.keeps(post)).count();
         let picked = FILTERS.iter().position(|(filter, _)| *filter == self.filter).unwrap_or_default();
@@ -69,13 +82,14 @@ impl TeamPanel {
         };
         let shown: Vec<&Post> = all.iter().copied().filter(|post| self.filter.keeps(post)).collect();
         let under = |post: &Post| post.answers.as_ref().is_some_and(|question| shown.iter().any(|p| p.id == *question));
-        let tops: Vec<&Post> = shown.iter().copied().filter(|post| !under(post)).collect();
-        let rows = tops.iter().skip(tops.len().saturating_sub(LAST_POSTS)).map(|post| {
+        let mut tops: Vec<&Post> = shown.iter().copied().filter(|post| !under(post)).collect();
+        tops.sort_by_key(|post| (!team::waits(post, &all, team), Reverse(post.at)));
+        let card = card.item(filters.on_pick(pick));
+        tops.into_iter().take(LAST_POSTS).fold(card, |card, post| {
             let answers = shown.iter().filter(|answer| answer.answers.as_ref() == Some(&post.id));
             let answers = answers.map(|answer| self.post_row(answer, team, &all, cx)).collect();
-            self.post_row(post, team, &all, cx).answers(answers)
-        });
-        Some(lens_section_with("Posts", filters.on_pick(pick), cx).child(post_feed(rows)))
+            card.item(self.post_row(post, team, &all, cx).answers(answers))
+        })
     }
 
     /// The posts of one agent.
@@ -95,6 +109,7 @@ impl TeamPanel {
             text,
         )
         .claude(post.from == Member::Claude)
+        .hue(kind_hue(post.kind, cx))
         .to(post.to.as_ref().map(|to| team::name_of(to, team)))
         .at(words::time(post.at, cx.zone()))
         .asks(asks);
@@ -104,75 +119,5 @@ impl TeamPanel {
         let question = post.id.clone();
         let reply = cx.listener(move |this, _: &ClickEvent, window, cx| this.answer(question.clone(), window, cx));
         row.child(Button::new(SharedString::from(format!("answer-{}", post.id)), "Reply").small().on_click(reply))
-    }
-
-    /// The box at the bottom of the team.
-    pub(super) fn post_box(
-        &self,
-        field: &Entity<InputState>,
-        open: &OpenThread,
-        team: &[Agent],
-        cx: &Context<Self>,
-    ) -> PostBox {
-        let post_box = PostBox::new(field);
-        let Some(question) = self.answering.as_ref().and_then(|id| open.posts.get(id)) else { return post_box };
-        let name = team::name_of(&question.from, team);
-        let text = question.text.lines().next().unwrap_or_default();
-        let cancel = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.answering = None;
-            cx.notify();
-        });
-        post_box.answering(format!("Answer to {name}: {text}"), cancel)
-    }
-
-    /// Answers a question of an agent in the box of the team.
-    pub fn answer(&mut self, question: PostId, window: &mut Window, cx: &mut Context<Self>) {
-        self.show(None, cx);
-        self.answering = Some(question);
-        let field = self.field(window, cx);
-        field.update(cx, |field, cx| field.focus(window, cx));
-        cx.notify();
-    }
-
-    pub(super) fn field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        if let Some(field) = &self.field {
-            return field.clone();
-        }
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder("Post to the team, or @ one agent"));
-        let events = cx.subscribe_in(&field, window, |this, _, event, window, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.send_post(window, cx);
-            }
-        });
-        self.field = Some(field.clone());
-        self.field_events = Some(events);
-        field
-    }
-
-    fn send_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(field) = self.field.clone() else { return };
-        let text = field.read(cx).value().trim().to_string();
-        let post = {
-            let replica = cx.replica();
-            let Some(open) = replica.open.get(&self.thread) else { return };
-            match &self.answering {
-                Some(question) => (None, text, Some(question.clone()), open.posts.len()),
-                None => {
-                    let (to, text) = team::addressee(&text, &team::of(open));
-                    (to, text, None, open.posts.len())
-                }
-            }
-        };
-        let (to, text, answers, count) = post;
-        if text.is_empty() {
-            return;
-        }
-        if answers.is_none() {
-            self.follow = Some(count);
-        }
-        cx.command(Command::Post { thread: self.thread.clone(), to, text, answers });
-        field.update(cx, |field, cx| field.set_value("", window, cx));
-        self.answering = None;
-        cx.notify();
     }
 }

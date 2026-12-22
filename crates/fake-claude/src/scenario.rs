@@ -11,6 +11,8 @@ pub struct Scenario {
     pub lost_session: bool,
     /// The program ignores the stop, the end of its input, `SIGINT` and `SIGTERM`.
     pub stubborn: bool,
+    /// What the user types in the Claude app once Remote Control is on.
+    pub phone: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -154,6 +156,11 @@ impl Scenario {
 
     pub fn stubborn(mut self) -> Self {
         self.stubborn = true;
+        self
+    }
+
+    pub fn phone(mut self, text: &str) -> Self {
+        self.phone = Some(text.to_owned());
         self
     }
 

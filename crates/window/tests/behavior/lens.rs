@@ -38,6 +38,21 @@ fn escape_and_the_close_button_hide_the_panel() {
 }
 
 #[test]
+fn the_cross_of_the_last_subject_hides_it_with_the_panel_and_a_link_brings_it_back() {
+    let mut stage = open("thread");
+    stage.click(("subject", 0usize));
+    stage.wait(ANSWER);
+    stage.click(("close-subject", 0usize));
+    stage.wait(ANSWER);
+    assert!(!is_there(&mut stage, ("subject", 0usize)));
+    assert!(!is_there(&mut stage, "lens-title"), "no subject is left, so the panel hides");
+    let file = Target::File { repo: "repo_nodes".into(), path: "search/db.ts".into(), line: Some(12) };
+    dispatch(&mut stage, Go(file));
+    assert!(shows_code(&mut stage));
+    assert_eq!(label(&mut stage, ("subject", 0usize)), "Code");
+}
+
+#[test]
 fn a_link_opens_the_panel_on_its_file() {
     let mut stage = open("thread");
     let file = Target::File { repo: "repo_nodes".into(), path: "search/db.ts".into(), line: Some(12) };

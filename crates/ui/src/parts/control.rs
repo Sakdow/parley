@@ -145,15 +145,22 @@ impl RenderOnce for Dot {
 pub struct Tag {
     text: SharedString,
     tone: Tone,
+    /// A hue of the palette for the dot, in place of the tone.
+    hue: Option<Hsla>,
 }
 
 impl Tag {
     pub fn new(text: impl Into<SharedString>) -> Self {
-        Self { text: text.into(), tone: Tone::Plain }
+        Self { text: text.into(), tone: Tone::Plain, hue: None }
     }
 
     pub fn tone(mut self, tone: Tone) -> Self {
         self.tone = tone;
+        self
+    }
+
+    pub fn hue(mut self, hue: Option<Hsla>) -> Self {
+        self.hue = hue;
         self
     }
 }
@@ -172,7 +179,10 @@ impl RenderOnce for Tag {
             .border_color(c.line_strong)
             .type_small()
             .text_color(c.text_soft)
-            .when(!matches!(self.tone, Tone::Plain | Tone::Faint), |el| el.child(Dot::new(self.tone)))
+            .when_some(self.hue, |el, hue| el.child(Dot::hue(hue)))
+            .when(self.hue.is_none() && !matches!(self.tone, Tone::Plain | Tone::Faint), |el| {
+                el.child(Dot::new(self.tone))
+            })
             .child(div().whitespace_nowrap().child(self.text))
     }
 }

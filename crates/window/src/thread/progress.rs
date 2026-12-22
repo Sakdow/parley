@@ -24,7 +24,7 @@ impl ThreadView {
             return None;
         }
         let c = *cx.colors();
-        let items = progress.items.iter().map(|item| (SharedString::from(item.text.clone()), mark(item.state)));
+        let items = progress.items.iter().map(|item| (SharedString::from(item.now().to_string()), mark(item.state)));
         Some(div().card(cx).bg(c.pane).mb(px(8.)).px(px(12.)).py(px(6.)).child(PlanList::new("plan", items)))
     }
 
@@ -50,7 +50,7 @@ impl ThreadView {
     }
 }
 
-fn mark(state: PlanState) -> PlanMark {
+pub(crate) fn mark(state: PlanState) -> PlanMark {
     match state {
         PlanState::Todo => PlanMark::Todo,
         PlanState::Doing => PlanMark::Doing,

@@ -23,6 +23,7 @@ impl Lane {
             | Effect::AnswerPermission { thread, .. }
             | Effect::SetMode { thread, .. }
             | Effect::SetModel { thread, .. }
+            | Effect::Remote { thread, .. }
             | Effect::Reconfigure { thread }
             | Effect::CloseSession { thread }
             | Effect::Worktree { thread, .. }

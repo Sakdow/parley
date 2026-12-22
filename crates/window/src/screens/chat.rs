@@ -9,12 +9,74 @@ const PAUSE: Duration = Duration::from_millis(60);
 const EFFECT: Duration = Duration::from_millis(400);
 
 pub fn all() -> Vec<Screen> {
-    let screen =
-        |name, scene: fn() -> Demo, page: fn() -> Page| Screen { scene, ..Screen::new(name, page, Vec::new()) };
+    let mut all = talk();
+    all.extend(swarm());
+    all
+}
+
+fn screen(name: &'static str, scene: fn() -> Demo, page: fn() -> Page) -> Screen {
+    Screen { scene, ..Screen::new(name, page, Vec::new()) }
+}
+
+fn swarm() -> Vec<Screen> {
+    vec![
+        Screen {
+            steps: |stage| {
+                stage.click(("team", 0usize));
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-team", Demo::team, || Page::Thread("th_team".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.click(("team", 0usize));
+                stage.wait(EFFECT);
+                stage.click("agent-call_bench");
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-team-open", Demo::team, || Page::Thread("th_team".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.click(("team", 0usize));
+                stage.wait(EFFECT);
+                stage.click(("swarm-view", 1usize));
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-team-tasks", Demo::team, || Page::Thread("th_team".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.click(("team", 0usize));
+                stage.wait(EFFECT);
+                stage.click(("swarm-view", 2usize));
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-team-posts", Demo::team, || Page::Thread("th_team".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.click(("team", 0usize));
+                stage.wait(EFFECT);
+                stage.click("agent-call_bench");
+                stage.wait(EFFECT);
+                stage.click("agent-open-call_bench");
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-agent", Demo::team, || Page::Thread("th_team".into()))
+        },
+    ]
+}
+
+fn talk() -> Vec<Screen> {
     vec![
         screen("chat-moved", Demo::moved, || Page::Thread("th_moved".into())),
         screen("chat-live", Demo::live, || Page::Thread("th_live".into())),
         screen("chat-queued", Demo::queued, || Page::Thread("th_live".into())),
+        Screen {
+            steps: |stage| stage.click("remote"),
+            ..screen("chat-remote", Demo::remote, || Page::Thread("th_remote".into()))
+        },
         Screen {
             steps: |stage| stage.click(("queued-edit", 0usize)),
             ..screen("chat-queued-edit", Demo::queued, || Page::Thread("th_live".into()))
@@ -43,22 +105,6 @@ pub fn all() -> Vec<Screen> {
                 stage.wait(EFFECT);
             },
             ..screen("chat-turn-diff", Demo::new, || Page::Thread("th_bug".into()))
-        },
-        Screen {
-            steps: |stage| {
-                stage.click(("team", 0usize));
-                stage.wait(EFFECT);
-            },
-            ..screen("chat-team", Demo::team, || Page::Thread("th_team".into()))
-        },
-        Screen {
-            steps: |stage| {
-                stage.click(("team", 0usize));
-                stage.wait(EFFECT);
-                stage.click("agent-call_bench");
-                stage.wait(EFFECT);
-            },
-            ..screen("chat-agent", Demo::team, || Page::Thread("th_team".into()))
         },
         Screen {
             steps: |stage| {

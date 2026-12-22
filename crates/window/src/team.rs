@@ -202,13 +202,20 @@ impl Agent<'_> {
         words::join([words::count(self.tools(), "step"), spent.unwrap_or_default()])
     }
 
+    /// Since it started: up to its last step while it works, its whole time once it ends.
+    pub fn time(&self) -> String {
+        let ended = self.tool.ended_at.filter(|_| self.state() != AgentState::Working);
+        let end = ended.or_else(|| self.steps.last().map(|step| step.at));
+        end.map(|end| words::elapsed(end.since(self.head.at))).unwrap_or_default()
+    }
+
     fn text(&self, key: &str) -> Option<&str> {
         self.tool.input.get(key).and_then(Value::as_str)
     }
 }
 
 /// The first line of a text, without the signs of Markdown that a line of plain text would show.
-fn first_line(text: &str) -> String {
+pub fn first_line(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
     line.trim_start_matches('#').trim().replace('`', "")
 }

@@ -216,3 +216,25 @@ fn a_call_in_the_background_ends_with_its_task_notification() {
     let alone = json!({"type": "system", "subtype": "task_notification", "task_id": "b1", "status": "completed"});
     assert!(read(alone).is_empty());
 }
+
+#[test]
+fn a_message_typed_in_the_claude_app_comes_back_and_the_notes_of_claude_code_do_not() {
+    let typed = json!({"type": "user", "isReplay": true, "uuid": "u1", "parent_tool_use_id": null,
+        "origin": {"kind": "human"}, "message": {"role": "user", "content": [{"type": "text", "text": "Run the tests"}]}});
+    assert_eq!(event(typed), Event::Prompted { id: "u1".into(), text: "Run the tests".into() });
+    let plain = json!({"type": "user", "isReplay": true, "uuid": "u2", "message": {"role": "user", "content": "Go"}});
+    assert_eq!(event(plain), Event::Prompted { id: "u2".into(), text: "Go".into() });
+    let synthetic = json!({"type": "user", "isReplay": true, "isSynthetic": true, "uuid": "u3",
+        "message": {"role": "user", "content": "A task ended"}});
+    assert!(read(synthetic).is_empty());
+    let peer = json!({"type": "user", "isReplay": true, "uuid": "u4", "origin": {"kind": "peer", "from": "x"},
+        "message": {"role": "user", "content": "Hello"}});
+    assert!(read(peer).is_empty());
+}
+
+#[test]
+fn the_state_of_the_link_of_remote_control_is_shown() {
+    let failed =
+        json!({"type": "system", "subtype": "bridge_state", "state": "failed", "failure_kind": "ended_elsewhere"});
+    assert_eq!(event(failed), Event::Bridge { state: "failed".into(), detail: Some("ended_elsewhere".into()) });
+}

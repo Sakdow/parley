@@ -16,6 +16,7 @@ mod output;
 mod page;
 mod row;
 mod sign;
+mod swarm;
 mod team;
 mod work;
 
@@ -45,7 +46,8 @@ pub use row::{Row, card_rows, plain_rows, two_lines};
 pub use sign::{
     Band, Drawing, Emblem, Framed, HuePicker, Sign, crumb, drawing, look_editor, look_panel, tinted, top_line,
 };
-pub use team::{AgentRow, AgentState, AgentTitle, PostBox, PostRow, TeamRow, agent_text, post_feed, quote};
+pub use swarm::{AgentRow, PostBox, SwarmCard, TaskGroup, agent_timeline};
+pub use team::{AgentState, AgentTitle, PostRow, TeamRow, agent_text, post_feed, quote};
 pub use work::{LineState, ToolLine, WorkHead};
 
 use gpui_kit::{App, ClickEvent, Window};

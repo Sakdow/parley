@@ -55,6 +55,13 @@ impl Draft<'_> {
                     self.settle_status(id)?;
                 }
             }
+            AgentFact::Prompted { text } => {
+                let turn = self.new_turn(id, Origin::Remote);
+                self.put(Change::Turn(Turn { text, state: TurnState::Queued, sent: true, ended_at: None, ..turn }));
+            }
+            // A late answer does not turn on what the user turned off.
+            AgentFact::Remote(remote) if thread.remote.is_off() && remote != Remote::Off => {}
+            AgentFact::Remote(remote) => self.put(Change::Thread(Thread { remote, ..thread })),
             AgentFact::Text { text, parent } => {
                 if let Some(turn) = turn.or_else(|| self.last_turn(id).filter(|_| parent.is_some())) {
                     self.add_step(&turn, StepBody::Say { text, parent });
@@ -170,6 +177,15 @@ impl Draft<'_> {
                 }
             }
             AgentFact::Exited { code, detail, memory } => {
+                let thread = match thread.remote {
+                    Remote::Off => thread,
+                    _ => {
+                        let error = "Claude Code stopped, so the link ended".to_owned();
+                        let thread = Thread { remote: Remote::Failed { error }, ..thread };
+                        self.put(Change::Thread(thread.clone()));
+                        thread
+                    }
+                };
                 for turn in self.open_turns(id).into_iter().filter(|t| t.sent && t.state == TurnState::Queued) {
                     self.put(Change::Turn(Turn { sent: false, ..turn }));
                 }

@@ -19,16 +19,27 @@ impl Panel {
         };
         let keys: Vec<Key> = self.keys(cx).into_iter().filter(|key| Some(key) != page_pull.as_ref()).collect();
         let current = shown.then(|| self.open.clone()).flatten();
+        let closable = matches!(self.owner, Owner::Thread(_));
         let chips = keys.into_iter().enumerate().map(|(index, key)| {
             let (glyph, label) = self.name(&key, cx);
             let count = match (&key, &self.code) {
                 (Key::Code, Some(code)) => code.read(cx).changed(cx),
-                (Key::Team, _) => self.team_size(cx),
+                (Key::Team, _) => self.agent_count(cx),
                 _ => 0,
             };
             let on = current.as_ref() == Some(&key) || key == Key::Team && matches!(current, Some(Key::Agent(_)));
+            let shut = key.clone();
             let pick = cx.listener(move |this, _: &ClickEvent, window, cx| this.pick(key.clone(), shown, window, cx));
-            Chip::new(("subject", index), glyph, label, pick).count(count).selected(on)
+            let chip = Chip::new(("subject", index), glyph, label, pick).count(count).selected(on);
+            match closable {
+                true => chip.on_close(
+                    ("close-subject", index),
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.close_subject(shut.clone(), shown, window, cx)
+                    }),
+                ),
+                false => chip,
+            }
         });
         let chips: Vec<_> = chips.collect();
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -63,7 +74,7 @@ impl Panel {
                 let number = cx.replica().pulls.get(pull).map_or(0, |pull| pull.number);
                 (Icon::Pull, format!("PR #{number}"))
             }
-            Key::Team => (Icon::Team, "Team".into()),
+            Key::Team => (Icon::Team, "Swarm".into()),
             Key::Agent(call) => {
                 let name = self.with_agent(call, cx, |agent| agent.name());
                 (Icon::Team, name.unwrap_or_else(|| "Agent".into()))
@@ -71,9 +82,17 @@ impl Panel {
         }
     }
 
-    fn team_size(&self, cx: &App) -> usize {
+    fn agent_count(&self, cx: &App) -> usize {
         let open = self.thread().and_then(|thread| cx.replica().open.get(&thread));
         open.map_or(0, |open| crate::team::of(open).len())
+    }
+
+    /// `4 agents, 9 posts`.
+    fn swarm_size(&self, cx: &App) -> String {
+        let open = self.thread().and_then(|thread| cx.replica().open.get(&thread));
+        let posts = open.map_or(0, |open| open.posts.len());
+        let posts = (posts > 0).then(|| crate::words::count(posts, "post"));
+        crate::words::join([crate::words::count(self.agent_count(cx), "agent"), posts.unwrap_or_default()])
     }
 
     fn with_agent<T>(&self, call: &str, cx: &App, read: impl FnOnce(&crate::team::Agent) -> T) -> Option<T> {
@@ -129,12 +148,12 @@ impl Panel {
             }
             Some(key @ Key::Team) => {
                 let (glyph, label) = self.name(key, cx);
-                (glyph, label, Some(crate::words::count(self.team_size(cx), "agent")))
+                (glyph, label, Some(self.swarm_size(cx)))
             }
             Some(key @ Key::Agent(call)) => {
                 let (glyph, label) = self.name(key, cx);
                 let kind = self.with_agent(call, cx, |agent| agent.kind().map(str::to_string)).flatten();
-                (glyph, label, Some(kind.map_or_else(|| "Team".into(), |kind| format!("Team, {kind}"))))
+                (glyph, label, Some(kind.map_or_else(|| "Swarm".into(), |kind| format!("Swarm, {kind}"))))
             }
             Some(key) => {
                 let (glyph, label) = self.name(key, cx);

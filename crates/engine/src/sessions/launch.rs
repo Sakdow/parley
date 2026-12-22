@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 /// The bridge reads this variable to say which thread calls it.
 pub const THREAD_VARIABLE: &str = "APP_THREAD";
+/// Gives the task tools of Claude Code to every model.
+const TASKS_VARIABLE: &str = "CLAUDE_CODE_ENABLE_TODO_TOOLS";
 /// A question to the user is a tool call that can wait for hours.
 const TOOL_TIMEOUT_MS: u64 = 7 * 24 * 3600 * 1000;
 
@@ -96,7 +98,11 @@ fn scratch(engine: &Engine, name: &str) -> Result<PathBuf, Refusal> {
 
 fn env(engine: &Engine, thread: &ThreadId) -> Vec<(String, String)> {
     let mut env = engine.options.env.clone();
-    env.extend(engine.state().settings.claude.env.clone());
+    let claude = engine.state().settings.claude.clone();
+    if claude.tasks {
+        env.push((TASKS_VARIABLE.to_string(), "1".to_string()));
+    }
+    env.extend(claude.env);
     env.extend([
         (link::FOLDER_VARIABLE.to_string(), engine.options.folder.display().to_string()),
         (THREAD_VARIABLE.to_string(), thread.to_string()),

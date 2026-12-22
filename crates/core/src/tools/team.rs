@@ -102,7 +102,8 @@ impl Draft<'_> {
         Ok(format!("{said}\n\n{}", self.inbox(thread, &from)).trim().to_string())
     }
 
-    /// A post of the user.
+    /// A post of the user. An agent that works reads it in the reply of its next team tool. Claude gets the others
+    /// at once as a message, because it reads no team tool while it waits for its agents or after its turn.
     pub(crate) fn post(
         &mut self,
         thread: &ThreadId,
@@ -121,9 +122,22 @@ impl Draft<'_> {
             None => to,
         };
         let kind = if answers.is_some() { PostKind::Answer } else { PostKind::Fact };
-        let (id, at, from, author, read_by) = (self.id(), self.now, Member::You, String::new(), Vec::new());
-        self.put(Change::Post(Post { id, thread, from, author, to, kind, text, answers, at, read_by }));
-        Ok(())
+        let agent_reads = matches!(&to, Some(Member::Agent(call)) if self.works(call));
+        let read_by = if agent_reads { Vec::new() } else { vec![None] };
+        let (id, at, from, author): (PostId, _, _, _) = (self.id(), self.now, Member::You, String::new());
+        let post = Post { id: id.clone(), thread, from, author, to, kind, text: text.clone(), answers, at, read_by };
+        let thread = post.thread.clone();
+        self.put(Change::Post(post));
+        if agent_reads {
+            return Ok(());
+        }
+        let (thread, turn) = (self.thread(&thread)?, self.id());
+        self.start_turn(thread, turn, Origin::Post { post: id }, text, Vec::new(), SendWhen::Now)
+    }
+
+    /// Whether the subagent of this call works and reads its posts.
+    fn works(&self, call: &str) -> bool {
+        self.call_of(|_, tool| tool.call == call && tool.verb == ToolVerb::Agent && !tool.stopped).is_some()
     }
 
     fn written(&self, thread: &Thread, tool: AppTool) -> Result<Option<Written>, Refusal> {

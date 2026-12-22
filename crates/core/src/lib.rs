@@ -281,6 +281,12 @@ impl Draft<'_> {
                 self.run(Effect::SetModel { thread: thread.id.clone(), model: model.clone() });
                 self.put(Change::Thread(Thread { model, ..thread }));
             }
+            SetRemote { thread, on } => {
+                let thread = self.thread(&thread)?;
+                let remote = if on { Remote::Connecting } else { Remote::Off };
+                self.run(Effect::Remote { thread: thread.id.clone(), on });
+                self.put(Change::Thread(Thread { remote, ..thread }));
+            }
             SetEffort { thread, effort } => {
                 let thread = self.thread(&thread)?;
                 if thread.effort != effort {

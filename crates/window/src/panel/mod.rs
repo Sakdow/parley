@@ -49,6 +49,11 @@ enum Adding {
 /// More steps than a user goes back.
 const TRAIL: usize = 50;
 
+/// A subject covers itself, and the swarm covers its agents.
+fn covers(subject: &Key, key: &Key) -> bool {
+    subject == key || *subject == Key::Team && matches!(key, Key::Agent(_))
+}
+
 pub struct Panel {
     owner: Owner,
     open: Option<Key>,
@@ -57,6 +62,8 @@ pub struct Panel {
     at: usize,
     /// The user opened a file from a page that has no repository of its own.
     has_code: bool,
+    /// The subjects that the user closed. The thread keeps them, and they come back when something opens them.
+    closed: Vec<Key>,
     /// The panel takes the width of the thread.
     folded: bool,
     code: Option<Entity<CodePanel>>,
@@ -74,6 +81,7 @@ impl Panel {
             let mut this = Self {
                 has_code: matches!(owner, Owner::Workspace(_)),
                 owner,
+                closed: Vec::new(),
                 open: None,
                 trail: Vec::new(),
                 at: 0,
@@ -139,6 +147,7 @@ impl Panel {
         if self.has_code {
             add(Key::Code);
         }
+        keys.retain(|key| !self.closed.contains(key));
         keys
     }
 
@@ -194,6 +203,7 @@ impl Panel {
 
     /// Shows a subject, and writes it in the history.
     fn select(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        self.closed.retain(|closed| !covers(closed, &key));
         self.make(&key, window, cx);
         if self.open.as_ref() != Some(&key) {
             self.trail.truncate(self.at + 1);
@@ -306,6 +316,32 @@ impl Panel {
         }
     }
 
+    /// The cross of a subject hides it from the band. If the panel shows it, the next subject takes its place, and
+    /// the panel hides when none is left.
+    fn close_subject(&mut self, key: Key, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.closed.push(key.clone());
+        self.trail.retain(|seen| !covers(&key, seen));
+        let open = self.open.clone();
+        self.at = self
+            .trail
+            .iter()
+            .rposition(|seen| Some(seen) == open.as_ref())
+            .unwrap_or(self.trail.len().saturating_sub(1));
+        if self.open.as_ref().is_some_and(|open| covers(&key, open)) {
+            self.open = None;
+            match self.keys(cx).first().cloned() {
+                Some(next) => self.select(next, window, cx),
+                None if shown => {
+                    // The cross had the keyboard and leaves the screen, so the action starts from the panel.
+                    self.focus.focus(window, cx);
+                    window.dispatch_action(Box::new(TogglePanel), cx);
+                }
+                None => {}
+            }
+        }
+        cx.notify();
+    }
+
     /// A click on a subject shows it. A second click on the subject on the screen hides the panel.
     fn pick(&mut self, key: Key, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let here = self.open.as_ref() == Some(&key);
@@ -373,6 +409,18 @@ impl Render for Panel {
         let head = self.head(window, cx);
         let content = match self.view() {
             Some(view) => view.cached(StyleRefinement::default().size_full()).into_any_element(),
+            None if !self.closed.is_empty() => {
+                Empty::new(Icon::Layers, "No subject open", "The thread keeps the ones you closed.")
+                    .child(Button::new("open-subjects", "Show subjects").on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
+                            this.closed.clear();
+                            if let Some(key) = this.keys(cx).first().cloned() {
+                                this.select(key, window, cx);
+                            }
+                        },
+                    )))
+                    .into_any_element()
+            }
             None => Empty::new(Icon::Layers, "No subject yet", "Add a repo or a PR to the thread. It shows here.")
                 .child(Button::new("first-subject", "Add subject").before(Icon::Plus).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {

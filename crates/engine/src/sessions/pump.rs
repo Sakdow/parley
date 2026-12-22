@@ -2,9 +2,9 @@
 
 use super::{Slot, alone};
 use crate::{Shared, blocking};
-use claude::{Answer, Event, MessageState};
+use claude::{Answer, Event, MessageState, Ready};
 use context::{Session as Started, SessionServer};
-use core_logic::{AgentFact, SessionFacts};
+use core_logic::{AgentFact, Fact, SessionFacts};
 use protocol::*;
 use std::{
     pin::Pin,
@@ -82,21 +82,7 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
     let tell = |fact| slot.tell(engine, fact);
     match event {
         Event::Started { version, models, .. } => started(engine, &version, models),
-        Event::Ready(ready) => {
-            let servers = ready
-                .servers
-                .iter()
-                .map(|server| SessionServer { name: server.name.clone(), status: status_word(&server.status).into() });
-            let session =
-                Started { mcp_servers: servers.collect(), tools: ready.tools.clone(), skills: ready.skills.clone() };
-            {
-                let mut inner = slot.inner();
-                inner.tracker.session(session);
-                inner.lost = false;
-            }
-            let model = Some(ready.model).filter(|model| !model.is_empty());
-            tell(AgentFact::Ready(SessionFacts { session: ready.session, model }));
-        }
+        Event::Ready(ready) => self::ready(engine, slot, *ready),
         Event::TurnStart { messages } => {
             slot.inner().working = true;
             if messages.is_empty() {
@@ -106,6 +92,8 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
                 slot.take(engine, &id);
             }
         }
+        Event::Prompted { id, text } => prompted(engine, slot, id, text).await,
+        Event::Bridge { state, detail } => bridge(engine, slot, &state, detail),
         Event::Message { id, state: MessageState::Taken } => slot.take(engine, &id),
         Event::Message { id, state: MessageState::Cancelled } => slot.cancel(engine, &id),
         Event::Message { .. } | Event::ToolDraft { .. } | Event::ThinkingStart { .. } => {}
@@ -198,6 +186,60 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
         Event::Unknown { kind, json } => tell(AgentFact::Unknown { kind, json }),
         Event::Exited(exited) => ended(engine, slot, exited),
     }
+}
+
+fn ready(engine: &Shared, slot: &Arc<Slot>, ready: Ready) {
+    let servers = ready
+        .servers
+        .iter()
+        .map(|server| SessionServer { name: server.name.clone(), status: status_word(&server.status).into() });
+    let session = Started { mcp_servers: servers.collect(), tools: ready.tools, skills: ready.skills };
+    {
+        let mut inner = slot.inner();
+        inner.tracker.session(session);
+        inner.lost = false;
+    }
+    let model = Some(ready.model).filter(|model| !model.is_empty());
+    slot.tell(engine, AgentFact::Ready(SessionFacts { session: ready.session, model }));
+}
+
+/// A message of the Claude app gets its turn, which then goes as a message of the app.
+async fn prompted(engine: &Shared, slot: &Slot, id: String, text: String) {
+    let thread = slot.thread.clone();
+    let fact = Fact::Agent { thread: thread.clone(), fact: AgentFact::Prompted { text } };
+    if let Err(refusal) = engine.brain.told(fact).await {
+        tracing::warn!(%refusal, "a message of the Claude app has no turn");
+        return;
+    }
+    let waiting = |turn: &&Turn| {
+        turn.thread == thread && turn.origin == Origin::Remote && turn.sent && turn.state == TurnState::Queued
+    };
+    let Some(turn) =
+        engine.state().turns.values().filter(waiting).max_by_key(|turn| turn.index).map(|turn| turn.id.clone())
+    else {
+        return;
+    };
+    let read = {
+        let mut inner = slot.inner();
+        inner.sent.push(super::Sent { id: id.clone(), turn, taken: false });
+        inner.last_used = Instant::now();
+        inner.unclaimed.remove(&id)
+    };
+    if read {
+        slot.take(engine, &id);
+    }
+}
+
+fn bridge(engine: &Shared, slot: &Slot, state: &str, detail: Option<String>) {
+    let remote = match state {
+        "failed" => {
+            Remote::Failed { error: detail.map_or_else(|| "The link failed".into(), |kind| kind.replace('_', " ")) }
+        }
+        "policy_disabled" => Remote::Failed { error: "Your organization turned Remote Control off".into() },
+        _ => return,
+    };
+    slot.inner().remote = false;
+    slot.tell(engine, AgentFact::Remote(remote));
 }
 
 fn turn_now(engine: &Shared, slot: &Slot) -> Option<TurnId> {

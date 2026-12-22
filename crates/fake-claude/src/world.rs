@@ -20,6 +20,7 @@ const TOOLS: [&str; 8] = ["Agent", "AskUserQuestion", "Bash", "Edit", "Read", "S
 pub(crate) struct World {
     pub options: Options,
     pub stubborn: bool,
+    pub phone: Option<String>,
     pub session: String,
     pub cwd: PathBuf,
     pub servers: Mutex<Vec<Server>>,
@@ -93,6 +94,7 @@ impl World {
             last: AtomicU64::new(0),
             options,
             stubborn,
+            phone: None,
             log,
         };
         if world.session.is_empty() || world.options.fork {

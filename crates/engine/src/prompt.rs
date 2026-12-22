@@ -12,6 +12,8 @@ const NOTES: u32 = 12;
 const RECAP_TURNS: u32 = 8;
 /// The characters of one text in these exchanges. The end of a long answer says what it did.
 const RECAP_TEXT: usize = 2_000;
+/// The turns where the call of a subagent that a post names can be.
+const AGENT_TURNS: u32 = 40;
 
 #[derive(Default)]
 pub struct Message {
@@ -27,9 +29,12 @@ pub async fn compose(engine: &Shared, thread: &Thread, turn: &Turn, recap: bool)
     let mut message = Message { text, images: Vec::new() };
     let text = match &turn.origin {
         Origin::You => you(engine, turn, &mut message.images).await?,
+        // A new process did not get the message of the Claude app, so the app gives it.
+        Origin::Remote => turn.text.clone(),
         Origin::Review { pull } => review_text(engine, pull).await?,
         Origin::Fix { message } => fix_text(engine, message)?,
         Origin::Fresh { .. } => engine.write(&prompts::FRESH, scope.as_deref(), &fresh(&turn.text))?,
+        Origin::Post { post } => post_text(engine, thread, post)?,
         Origin::Fault { fault } => engine.write(&prompts::STUDY, None, &study(&engine.fault(fault)?))?,
         Origin::Cure { fault } => match cure(&engine.fault(fault)?) {
             Some(values) => engine.write(&prompts::CURE, None, &values)?,
@@ -152,6 +157,39 @@ fn exchanges(engine: &Shared, thread: &Thread, turn: &Turn) -> Result<String, Re
     }
     let values = Values::default().with("turns", turns.trim_end());
     Ok(engine.write(&prompts::RECAP, engine.scope(thread).as_deref(), &values)? + "\n\n")
+}
+
+/// A post of the user in the swarm that no working agent reads.
+fn post_text(engine: &Shared, thread: &Thread, id: &PostId) -> Result<String, Refusal> {
+    let (post, question) = {
+        let state = engine.state();
+        let post = state.posts.get(id).cloned().ok_or_else(|| not_found("this post does not exist"))?;
+        let question = post.answers.as_ref().and_then(|question| state.posts.get(question));
+        (post.clone(), question.map(|question| question.text.clone()).unwrap_or_default())
+    };
+    let to = match &post.to {
+        Some(Member::Agent(call)) => agent_name(engine, thread, call)?,
+        _ => String::new(),
+    };
+    let values = Values::default()
+        .with("text", &post.text)
+        .with("to", to)
+        .with("all", if post.to.is_none() { "yes" } else { "" })
+        .with("question", question);
+    engine.write(&prompts::POST, engine.scope(thread).as_deref(), &values)
+}
+
+/// The name of a subagent: the first line of the description of its call.
+fn agent_name(engine: &Shared, thread: &Thread, call: &str) -> Result<String, Refusal> {
+    let page = {
+        let thread = thread.clone();
+        engine.readers.with(move |reader| reader.thread_page(thread, None, AGENT_TURNS))?
+    };
+    let name = page.steps.iter().find_map(|step| match &step.body {
+        StepBody::Tool(tool) if tool.call == call => tool.target.lines().next().map(|line| line.trim().to_string()),
+        _ => None,
+    });
+    Ok(name.filter(|name| !name.is_empty()).unwrap_or_else(|| "agent".into()))
 }
 
 fn last_chars(text: &str, limit: usize) -> &str {

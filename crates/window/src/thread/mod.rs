@@ -11,8 +11,9 @@ pub(crate) mod find;
 mod moved;
 mod pieces;
 mod plan;
-mod progress;
+pub(crate) mod progress;
 mod queue;
+mod remote;
 mod review;
 pub(crate) mod rewind;
 mod texts;
@@ -62,6 +63,7 @@ pub struct ThreadView {
     /// The message whose menu is open, and the point of the right click that opened it.
     menu: Option<(u32, Option<Point<Pixels>>)>,
     menu_focus: FocusHandle,
+    remote_menu: bool,
     back: Option<rewind::Back>,
     back_focus: FocusHandle,
     /// The thread that the engine makes from a message of this one. It opens once it exists.
@@ -118,6 +120,7 @@ impl ThreadView {
                 joined_open: true,
                 menu: None,
                 menu_focus: cx.focus_handle(),
+                remote_menu: false,
                 back: None,
                 back_focus: cx.focus_handle(),
                 branch: None,
@@ -533,17 +536,19 @@ impl ThreadView {
             .children(agents.map(|text| {
                 line("agents")
                     .role(gpui_kit::accesskit::Role::Button)
-                    .aria_label(format!("{text} working, show the team"))
+                    .aria_label(format!("{text} working, show the swarm"))
                     .flex_none()
                     .child(Waves::new())
                     .child(text)
                     .on_click(go::go(Target::Team))
             }))
+            // Remote Control, the plan and the context sit on the right, wherever the chip of the subagents is.
+            .children(
+                self.remote_item(line("remote").ml_auto().role(gpui_kit::accesskit::Role::Button).flex_none(), cx),
+            )
             .children(plan.map(|(done, all)| {
                 let verb = if plan_open { "Hide" } else { "View" };
-                // The plan sits with the context on the right, wherever the chip of the subagents is.
                 line("plan-toggle")
-                    .ml_auto()
                     .role(gpui_kit::accesskit::Role::Button)
                     .aria_label(format!("Plan, {done} of {all} steps done"))
                     .aria_expanded(plan_open)

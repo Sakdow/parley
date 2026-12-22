@@ -329,7 +329,7 @@ fn own_tool(name: &str) -> Option<(&'static str, &'static str)> {
         "ask" => ("Asking a question", "Asked a question"),
         "answer" => ("Answering", "Answered"),
         "hand_off" => ("Handing off a task", "Handed off a task"),
-        "read_team" => ("Reading the team", "Read the team"),
+        "read_team" => ("Reading the swarm", "Read the swarm"),
         "finish" => ("Ending its work", "Ended its work"),
         _ => return None,
     })

@@ -83,7 +83,7 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `CopyButton`, `command_line` | Copies a text and says it for two seconds, a command to run in a terminal |
 | `Row` | A line of a list that you can click |
 | `two_lines`, `card_rows`, `plain_rows` | A title with its detail, rows in one card, rows without a card |
-| `Chip` | A subject of a thread. A click shows it in the panel. `selected` marks the subject on the screen, `count` adds a number |
+| `Chip` | A subject of a thread. A click shows it in the panel. `selected` marks the subject on the screen, `count` adds a number. `on_close` adds a cross, shown on the selected chip and on the others under the pointer |
 | `ChipBand` | The chips of a thread in the top bar, then the button that adds a subject and its menu |
 | `LensHead` | The header of the panel: Back, Forward, the name of the subject and its detail, its actions, then the buttons of the panel |
 | `Segmented` | A choice between two to four values. `counted` adds a number to a value |
@@ -115,20 +115,22 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `ToolLine` | One tool in the thread: its mark, what Claude did, the file or the command, its folder in grey, and how it ended at the end. Red when it failed, orange when declined, waves while it runs |
 | `WorkHead` | The line that folds a run of tools. For a finished turn, "Worked for" and its time come first and a rule ends the line |
 | `TeamRow` | The subagents of a turn on one line: their count, what they do, their faces, a chevron. Waves while one works |
-| `AgentRow` | One subagent in the panel: its face, its name and kind, what it says now, then its state over its steps and time |
+| `SwarmCard` | The card of the swarm: its head with its count and a switch, then its rows, each under a rule |
+| `AgentRow`, `agent_timeline` | One subagent in the swarm: its face, its name and kind, what it says now, its tasks done or its steps, its state, its time and a chevron. Open, it shows its last posts with their time and its buttons |
+| `TaskGroup` | The task list of Claude or of one agent: its face, its name, the count of tasks done, then its tasks |
 | `AgentTitle`, `agent_text` | The top of the page of one agent: its face, what it found, its state. A text of the agent among its tools |
 | `quote` | A text that someone gave, with a rule on its left, such as the task of an agent. It folds to a height |
 | `lens_page`, `lens_sections`, `lens_section` | A page of the panel that scrolls in the width of reading, its sections, and one section with its small title |
 | `lens_page_with`, `lens_section_with` | A page of the panel with a part that stays at the bottom, such as a box. A section with something at the end of its title, such as filters |
 | `lens_title`, `lens_scroll`, `faint_line` | The title of a subject with its lines of facts, sections that scroll without the keyboard, a line that says why a section is empty or waits |
 | `FileLine` | A file of a pull request: a check when the user read it, its name and its folder, its comments, its added and removed lines |
-| `PostRow`, `post_feed` | A post of the team: who writes to whom, its kind, its time, its text, and the answers under a question. A question to the user has the signal. The posts one under the other |
-| `PostBox` | The box at the bottom of the team. While the user answers a question, the question shows above it with "Cancel" |
+| `PostRow`, `post_feed` | A post of the swarm: who writes to whom, its kind as a tag with its own hue, its time, its text, and the answers under a question. A question to the user has the signal. The posts one under the other |
+| `PostBox` | The box at the bottom of the swarm: a button that picks who gets the post, then the field. The list of names opens above it. While the user answers a question, the question shows above it with "Cancel" |
 | `TurnFiles`, `FileChip`, `line_counts` | The files of a turn on one line: their count and size, "Review", then a chip for each of the largest files, with its added and removed lines |
 | `PlanList`, `PlanMark` | The numbered steps of a plan, with the one that runs |
 | `QueuedMessage` | A message that waits for the end of the turn. A dashed edge at rest, a solid edge in its editor |
 | `OutputBlock`, `shown_lines` | What a command printed. A long text opens in place, a failed command shows its end |
-| `Tag` | A short label with an optional dot of its tone |
+| `Tag` | A short label with an optional dot of its tone, or of a hue of its own |
 
 A page that the user reads uses one model: an error, a pull request. The head has the title, a line under it and
 the marks of the state. The actions are on the right of the title. The text is on the left, and the facts are in a

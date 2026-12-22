@@ -26,6 +26,7 @@ pub fn thread(id: &str) -> Thread {
         draft: None,
         resume_at: None,
         delivered: None,
+        remote: Remote::Off,
     }
 }
 

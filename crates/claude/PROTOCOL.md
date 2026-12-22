@@ -14,13 +14,14 @@ Each message is one line of JSON. The examples below leave out the fields that t
 
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose
-  --include-partial-messages --forward-subagent-text
+  --include-partial-messages --forward-subagent-text --replay-user-messages
   --permission-prompt-tool stdio --thinking-display summarized
   --permission-mode auto --session-id <uuid>
 ```
 
 - `--resume <uuid>` replaces `--session-id` for a conversation that exists. The identifier stays the same.
 - Without `--thinking-display summarized`, the text of the thinking blocks is empty.
+- `--replay-user-messages` sends each message of the user back, with `"isReplay":true`. See Remote Control.
 - The program writes nothing before the first message of the user, unless it receives `initialize`.
 - `--append-system-prompt` applies to the first request of a conversation. A resumed conversation ignores a new text.
 
@@ -211,6 +212,32 @@ The two sources of limits use different units.
 ```
 
 The event has fractions and seconds. The answer to `get_usage` has percents and ISO dates.
+
+## Remote Control
+
+Remote Control shows the session in claude.ai and in the Claude app. The user follows it there and sends messages to
+it. The official SDK uses this request for its option `enableRemoteControl`, and so does the extension for VS Code.
+The documentation of the SDK does not list it.
+
+```json
+{"type":"control_request","request_id":"app_7","request":{"subtype":"remote_control","enabled":true}}
+{"type":"control_response","response":{"subtype":"success","request_id":"app_7",
+  "response":{"session_url":"https://claude.ai/code/session_..","bridge_session_id":"..","bridge_epoch":1}}}
+{"type":"system","subtype":"bridge_state","state":"connected","bridge_epoch":1}
+{"type":"user","isReplay":true,"uuid":"<a new uuid>","origin":{"kind":"human"},
+  "message":{"role":"user","content":[{"type":"text","text":".."}]}}
+```
+
+- `"enabled":false` ends the link. The answer has no content.
+- `bridge_state` gives `connected`, `failed` or `policy_disabled`. A failure can have `failure_kind`, for example
+  `ended_elsewhere`.
+- A message from the Claude app comes as a replay with a `uuid` that the app never sent. It starts a turn, as a
+  message of the app does.
+- The replay of a message of the app has its own `uuid`. The app ignores it.
+- There is one link for each process. The link ends with the process.
+- The link needs a login to claude.ai, not an API key. On a Team or Enterprise plan, an owner turns it on.
+- Not tested against the real program: the order of the replay and of the `init` of its turn, and where the
+  permissions of that turn go. The app accepts the two orders.
 
 ## Read-only mode
 

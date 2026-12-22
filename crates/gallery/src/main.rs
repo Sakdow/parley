@@ -110,7 +110,7 @@ impl Gallery {
                     .child(Self::part("Check rows", Self::checks_rows(cx), cx))
                     .child(Self::part("Work of a turn", Self::changes(), cx))
                     .child(Self::part("Files of a PR", pull::files(), cx))
-                    .child(Self::part("Team", team::team(cx), cx))
+                    .child(Self::part("Swarm", team::team(cx), cx))
                     .child(Self::part("PR checks", Self::checks(cx), cx))
                     .child(Self::part("Tags", tags, cx)),
             )
@@ -553,8 +553,8 @@ impl Render for Gallery {
                     .child(
                         div().row().h(px(size::TAB_BAR)).px(px(4.)).border_b_1().border_color(c.line).child(
                             ChipBand::new(vec![
-                                Chip::new("chip-pr", Icon::Pull, "PR #7", cx.listener(|this, _, _, cx| { this.tab = 0; cx.notify() })).selected(self.tab == 0),
-                                Chip::new("chip-code", Icon::Folder, "Code", cx.listener(|this, _, _, cx| { this.tab = 1; cx.notify() })).count(3).selected(self.tab == 1),
+                                Chip::new("chip-pr", Icon::Pull, "PR #7", cx.listener(|this, _, _, cx| { this.tab = 0; cx.notify() })).selected(self.tab == 0).on_close("chip-pr-close", |_, _, _| {}),
+                                Chip::new("chip-code", Icon::Folder, "Code", cx.listener(|this, _, _, cx| { this.tab = 1; cx.notify() })).count(3).selected(self.tab == 1).on_close("chip-code-close", |_, _, _| {}),
                             ])
                             .add(Button::icon("add", Icon::Plus, "Add to thread").small(), None),
                         ),

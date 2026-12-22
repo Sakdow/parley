@@ -93,6 +93,7 @@ impl Launch {
             "--verbose",
             "--include-partial-messages",
             "--forward-subagent-text",
+            "--replay-user-messages",
             "--permission-prompt-tool",
             "stdio",
             "--thinking-display",

@@ -57,6 +57,16 @@ originals! {
         value("attached", "Attached files and lines"),
     ]
 
+    POST "post" Threads
+    "Swarm post"
+    "Sent when you post in the swarm and no working agent reads it."
+    [
+        needed("text", "Your post"),
+        value("to", "Agent that ended, which the post goes to"),
+        value("all", "Present if the post goes to all the agents"),
+        value("question", "Question that the post answers"),
+    ]
+
     NOTE "note" Threads
     "Changes between messages"
     "Sent before your message when a review joins or leaves the thread, or when you restore files or blocks."

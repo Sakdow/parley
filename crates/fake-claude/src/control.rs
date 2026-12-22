@@ -24,6 +24,7 @@ pub(crate) fn read(world: &World) {
             "user" => {
                 let id = message["uuid"].as_str().map(str::to_owned);
                 world.lifecycle(&id, "queued");
+                replay(world, &message["message"], id.as_deref(), None);
                 let text = text(&message["message"]["content"]);
                 world.change(|state| state.messages.push_back(Message { id, text }));
             }
@@ -35,6 +36,26 @@ pub(crate) fn read(world: &World) {
         std::process::exit(1);
     }
     world.change(|state| state.closed = true);
+}
+
+fn replay(world: &World, message: &Value, id: Option<&str>, origin: Option<Value>) {
+    if world.options.replay {
+        let mut line = json!({"type": "user", "message": message, "uuid": id, "session_id": world.session,
+            "parent_tool_use_id": null, "isReplay": true});
+        if let Some(origin) = origin {
+            line["origin"] = origin;
+        }
+        world.send(&line);
+    }
+}
+
+/// The user writes in the Claude app. The message comes as a replay with an id that the app never sent.
+fn phone(world: &World) {
+    let Some(text) = world.phone.clone() else { return };
+    let id = world.uuid();
+    let message = json!({"role": "user", "content": [{"type": "text", "text": text}]});
+    replay(world, &message, Some(&id), Some(json!({"kind": "human"})));
+    world.change(|state| state.messages.push_back(Message { id: Some(id), text }));
 }
 
 fn text(content: &Value) -> String {
@@ -64,6 +85,10 @@ fn request(world: &World, message: &Value) {
         }
     }
     world.send(&json!({"type": "control_response", "response": response}));
+    if kind == "remote_control" && body["enabled"] == true {
+        world.emit(json!({"type": "system", "subtype": "bridge_state", "state": "connected", "bridge_epoch": 1}));
+        phone(world);
+    }
 }
 
 fn interrupt(world: &World, id: &Value, cancel: bool) {
@@ -121,6 +146,11 @@ fn answer(world: &World, kind: &str, body: &Value) -> Option<Value> {
             world.show_tasks();
             Value::Null
         }
+        "remote_control" if body["enabled"] == true => json!({
+            "session_url": format!("https://claude.ai/code/{}", world.session),
+            "bridge_session_id": world.session, "bridge_epoch": 1,
+        }),
+        "remote_control" => Value::Null,
         "set_model" => {
             let model = body["model"].as_str().unwrap_or(&world.options.model).to_owned();
             world.change(|state| state.model = model.clone());

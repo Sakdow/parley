@@ -32,7 +32,7 @@ icons! {
     ChevronDown "chevron_down", ChevronLeft "chevron_left", ChevronRight "chevron_right", ChevronUp "chevron_up", Clock "clock", Close "close",
     Cloud "cloud", Copy "copy", Edit "edit", External "external", Expand "expand", Eye "eye", File "file", Folder "folder",
     Gauge "gauge", Goal "goal", Hide "hide", Layers "layers", Link "link", Lock "lock", Maximize "maximize", Message "message",
-    Minimize "minimize", Minus "minus", More "more", Panel "panel", Pause "pause", Play "play", Plus "plus", Pull "pull", Pulse "pulse",
+    Minimize "minimize", Minus "minus", More "more", Panel "panel", Pause "pause", Phone "phone", Play "play", Plus "plus", Pull "pull", Pulse "pulse",
     Refresh "refresh", Repo "repo", Restore "restore", Rule "rule", Search "search", Settings "settings", Setup "setup", Shrink "shrink", Shuffle "shuffle",
     Sidebar "sidebar", Skill "skill", Spinner "spinner", StepIn "step_in", StepOut "step_out", StepOver "step_over", Stop "stop",
     Team "team", Terminal "terminal", Test "test", Trash "trash", Unmaximize "unmaximize", Warning "warning", Window "window",

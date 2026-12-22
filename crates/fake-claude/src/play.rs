@@ -51,7 +51,9 @@ struct Agent {
 
 pub(crate) fn play(options: Options, mut scenario: Scenario) -> i32 {
     let resumed = options.resumed;
-    let world = Arc::new(World::new(options, scenario.stubborn));
+    let mut world = World::new(options, scenario.stubborn);
+    world.phone = scenario.phone.take();
+    let world = Arc::new(world);
     world.log(&json!({"args": world.options.args, "cwd": world.cwd, "pid": getpid().as_raw_nonzero().get()}));
     if resumed && scenario.lost_session {
         let error = format!("No conversation found with session ID: {}", world.session);

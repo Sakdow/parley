@@ -1,7 +1,7 @@
 use super::{DAY, HOUR, MINUTE, ago};
 use crate::{Demo, NOW};
 use protocol::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// Writes the turns of a thread in order.
 pub(super) struct Script<'a> {
@@ -171,6 +171,26 @@ impl<'a> Script<'a> {
         self
     }
 
+    /// A call of a task tool of Claude Code, such as `TaskCreate`, by the main conversation or by a subagent.
+    pub(super) fn task(&mut self, by: Option<&str>, name: &str, input: Value, output: &str) -> &mut Self {
+        let call = format!("call_{}_{}", self.turns, self.step);
+        let target = input.get("subject").and_then(Value::as_str).unwrap_or_default().to_string();
+        self.step(StepBody::Tool(ToolStep {
+            call,
+            name: name.into(),
+            verb: ToolVerb::Plan,
+            target,
+            input,
+            output: Some(Blob::inline(output)),
+            state: ToolState::Done,
+            ended_at: Some(NOW),
+            parent: by.map(String::from),
+            cause: None,
+            background: false,
+            stopped: false,
+        }))
+    }
+
     /// A text of a subagent.
     pub(super) fn says(&mut self, agent: &str, text: &str) -> &mut Self {
         self.step(StepBody::Say { text: text.into(), parent: Some(agent.into()) })
@@ -248,6 +268,7 @@ pub(super) fn thread(id: &str, title: &str, subjects: Vec<Subject>, updated: i64
         draft: None,
         resume_at: None,
         delivered: None,
+        remote: Remote::Off,
     }
 }
 

@@ -61,6 +61,10 @@ struct Inner {
     /// Claude Code does not have the conversation any more.
     lost: bool,
     last_used: Instant,
+    /// Remote Control is on for this process, or on its way.
+    remote: bool,
+    /// The messages that a turn read before the app knew them. A message of the Claude app can come after its turn.
+    unclaimed: HashSet<String>,
     /// The last count of Claude Code.
     weights: Option<ContextUsage>,
     /// The count is not older than the last turn, or it is on its way.
@@ -109,7 +113,12 @@ impl Slot {
     fn take(&self, engine: &Shared, id: &str) {
         let turn = {
             let mut inner = self.inner();
-            let Some(sent) = inner.sent.iter_mut().find(|sent| sent.id == id && !sent.taken) else { return };
+            let Some(sent) = inner.sent.iter_mut().find(|sent| sent.id == id && !sent.taken) else {
+                if !inner.sent.iter().any(|sent| sent.id == id) {
+                    inner.unclaimed.insert(id.to_owned());
+                }
+                return;
+            };
             sent.taken = true;
             let turn = sent.turn.clone();
             inner.current = Some(turn.clone());
@@ -181,6 +190,8 @@ impl Sessions {
                     stopping: false,
                     lost: false,
                     last_used: Instant::now(),
+                    remote: false,
+                    unclaimed: HashSet::new(),
                     weights: None,
                     weighed: false,
                 }),
@@ -315,6 +326,32 @@ impl Sessions {
         }
     }
 
+    /// Turns Remote Control on or off. On starts the process of the thread if it does not run. The result comes as
+    /// `AgentFact::Remote`.
+    pub async fn remote(&self, engine: &Shared, thread: &ThreadId, on: bool) -> Result<(), Refusal> {
+        let slot = self.slot(engine, thread);
+        if !on {
+            let session = {
+                let mut inner = slot.inner();
+                inner.remote = false;
+                inner.running.as_ref().map(|running| running.session.clone())
+            };
+            if let Some(session) = session
+                && let Err(error) = session.remote_control(false).await
+            {
+                tracing::warn!(%error, "Remote Control did not turn off");
+            }
+            return Ok(());
+        }
+        let _gate = slot.gate.lock().await;
+        let thread = engine.thread(thread)?;
+        match start(engine, &slot, &thread).await {
+            Ok(session) => connect(engine, &slot, session),
+            Err(refusal) => slot.tell(engine, AgentFact::Remote(Remote::Failed { error: refusal.to_string() })),
+        }
+        Ok(())
+    }
+
     pub fn reconfigure(&self, thread: &ThreadId) {
         if let Some(slot) = self.known(thread) {
             slot.inner().stale = true;
@@ -373,7 +410,8 @@ impl Sessions {
             let Ok(_gate) = slot.gate.try_lock() else { continue };
             let idle = {
                 let inner = slot.inner();
-                let busy = inner.working || inner.background || !inner.sent.is_empty();
+                // The Claude app drives the thread through this process.
+                let busy = inner.working || inner.background || !inner.sent.is_empty() || inner.remote;
                 inner.running.is_some() && !busy && inner.last_used.elapsed() > after
             };
             if idle {
@@ -459,8 +497,9 @@ async fn close(slot: &Slot) {
         let mut inner = slot.inner();
         inner.sent.clear();
         inner.asks.clear();
-        (inner.working, inner.background, inner.stopping) = (false, false, false);
+        (inner.working, inner.background, inner.stopping, inner.remote) = (false, false, false, false);
         inner.agents.clear();
+        inner.unclaimed.clear();
         inner.running.take()
     };
     if let Some(running) = running {
@@ -503,5 +542,28 @@ async fn start(engine: &Shared, slot: &Arc<Slot>, thread: &Thread) -> Result<Arc
         inner.running = Some(Running { session: session.clone(), quiet: quiet.clone() });
     }
     tokio::spawn(pump::run(engine.clone(), slot.clone(), quiet, events));
+    // A new process does not have the link of the one before it.
+    if thread.remote.is_wanted() {
+        connect(engine, slot, session.clone());
+    }
     Ok(session)
+}
+
+/// Asks the process for Remote Control, once. It answers in some seconds, so nothing waits for it.
+fn connect(engine: &Shared, slot: &Arc<Slot>, session: Arc<Session>) {
+    if std::mem::replace(&mut slot.inner().remote, true) {
+        return;
+    }
+    let (engine, slot) = (engine.clone(), slot.clone());
+    tokio::spawn(async move {
+        let remote = match session.remote_control(true).await {
+            Ok(Some(url)) => Remote::On { url },
+            Ok(None) => Remote::Failed { error: "Claude Code gave no link".into() },
+            Err(error) => Remote::Failed { error: error.to_string() },
+        };
+        if !matches!(remote, Remote::On { .. }) {
+            slot.inner().remote = false;
+        }
+        slot.tell(&engine, AgentFact::Remote(remote));
+    });
 }

@@ -19,6 +19,8 @@ const CLOSE_WAIT: Duration = Duration::from_secs(5);
 const REQUEST_WAIT: Duration = Duration::from_secs(10);
 /// The usage needs a call to the service and a reading of the conversations of the week.
 const USAGE_WAIT: Duration = Duration::from_secs(30);
+/// Remote Control registers the session with the service.
+const REMOTE_WAIT: Duration = Duration::from_secs(30);
 const EVENTS: usize = 256;
 
 /// Why a request failed.
@@ -268,6 +270,14 @@ impl Session {
             Some(actual) if actual != wanted => Err(Error::Refused(format!("the mode is {actual}"))),
             _ => Ok(()),
         }
+    }
+
+    /// Remote Control: claude.ai and the Claude app show the session and send messages to it, as the VS Code extension
+    /// does. On gives the link of the session.
+    pub async fn remote_control(&self, on: bool) -> Result<Option<String>, Error> {
+        let reply = self.link.request(json!({"subtype": "remote_control", "enabled": on}), REMOTE_WAIT).await?;
+        let url = reply.get("session_url").and_then(Value::as_str);
+        Ok(url.filter(|url| !url.is_empty()).map(str::to_owned))
     }
 
     /// Connects or cuts an MCP server for this session.

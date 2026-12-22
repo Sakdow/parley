@@ -47,6 +47,7 @@ pub fn decode(line: &str, cwd: &Path) -> Vec<Wire> {
             found.extend(said);
             found
         }
+        "user" if message.get("isReplay").and_then(Value::as_bool) == Some(true) => replay(&message, parent.as_deref()),
         "user" => results(&message, parent),
         "result" => vec![result(&message)],
         "system" => system(message),
@@ -127,6 +128,27 @@ fn blocks(message: &Value, parent: Option<String>, cwd: &Path) -> Vec<Wire> {
 }
 
 /// A message of the user in the output is the result of a tool, or a copy of what the app already has.
+/// A message of the user that Claude Code writes back. Only a message that a person typed elsewhere counts: the app knows
+/// its own, and Claude Code marks its own notes as synthetic or gives them another origin.
+fn replay(message: &Value, parent: Option<&str>) -> Vec<Wire> {
+    let typed = message.pointer("/origin/kind").and_then(Value::as_str).is_none_or(|kind| kind == "human");
+    let id = string(message, "uuid").filter(|_| typed && parent.is_none() && message["isSynthetic"] != true);
+    let Some(id) = id else { return Vec::new() };
+    let content = message.pointer("/message/content").unwrap_or(&Value::Null);
+    let text = match content.as_array() {
+        Some(blocks) => {
+            let texts =
+                blocks.iter().filter(|block| block["type"] == "text").filter_map(|block| block["text"].as_str());
+            texts.collect::<Vec<_>>().join("\n")
+        }
+        None => content.as_str().unwrap_or_default().to_owned(),
+    };
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    vec![Wire::Event(Event::Prompted { id, text })]
+}
+
 fn results(message: &Value, parent: Option<String>) -> Vec<Wire> {
     let blocks: Vec<&Value> =
         message["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result").collect();
@@ -211,6 +233,9 @@ fn system(message: Value) -> Vec<Wire> {
     match kind.as_str() {
         "init" => {
             vec![Wire::Turn { ready: Box::new(ready(&message)), messages: strings(&message, "user_message_uuids") }]
+        }
+        "bridge_state" => {
+            one(Event::Bridge { state: text(&message, "state"), detail: string(&message, "failure_kind") })
         }
         "task_started" => match (string(&message, "task_id"), string(&message, "tool_use_id")) {
             (Some(task), Some(call)) => vec![Wire::Task { task, call }],

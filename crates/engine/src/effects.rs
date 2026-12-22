@@ -42,6 +42,7 @@ async fn execute(engine: &Shared, effect: Effect, again: bool) -> Result<(), Ref
         }
         Effect::SetMode { thread, mode } => engine.sessions.set_mode(&thread, mode).await,
         Effect::SetModel { thread, model } => engine.sessions.set_model(&thread, model.as_deref()).await,
+        Effect::Remote { thread, on } => engine.sessions.remote(engine, &thread, on).await,
         Effect::Reconfigure { thread } => {
             engine.sessions.reconfigure(&thread);
             Ok(())
@@ -169,6 +170,7 @@ fn thread_of(effect: &Effect) -> Option<ThreadId> {
         | Effect::AnswerPermission { thread, .. }
         | Effect::SetMode { thread, .. }
         | Effect::SetModel { thread, .. }
+        | Effect::Remote { thread, .. }
         | Effect::Worktree { thread, .. }
         | Effect::Checkpoint { thread, .. }
         | Effect::RevertBlock { thread, .. }
@@ -188,6 +190,7 @@ fn kind(effect: &Effect) -> &'static str {
         Effect::AnswerTool { .. } => "answer_tool",
         Effect::SetMode { .. } => "set_mode",
         Effect::SetModel { .. } => "set_model",
+        Effect::Remote { .. } => "remote",
         Effect::Reconfigure { .. } => "reconfigure",
         Effect::CloseSession { .. } => "close_session",
         Effect::Worktree { .. } => "worktree",

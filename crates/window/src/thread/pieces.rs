@@ -185,7 +185,7 @@ fn delivered(pieces: &mut Vec<Piece>, delivery: &Delivery, around: &Around) {
 /// The steps of the main conversation. Those of a subagent show in its own view.
 fn steps(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail) {
     let running = turn.state == TurnState::Running;
-    let steps: Vec<&Step> = open.steps_of(&turn.id).filter(|step| step.parent().is_none()).collect();
+    let steps: Vec<&Step> = open.steps_of(&turn.id).filter(|step| shown(step, detail)).collect();
     let is_text = |step: &&&Step| matches!(step.body, StepBody::Say { .. } | StepBody::Raw { .. });
     // In the normal mode, all that comes before the last action folds in one line with it.
     let answer = match detail {
@@ -242,12 +242,21 @@ fn steps(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail
 
 /// Each text and each tool on its own line, in the order of the turn.
 fn each_step(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail) {
-    let main = open.steps_of(&turn.id).filter(|step| step.parent().is_none());
+    let main = open.steps_of(&turn.id).filter(|step| shown(step, detail));
     let last = lines(pieces, turn.index, main, detail);
     if turn.state == TurnState::Running && open.live.is_empty() {
         working(pieces, turn.index, last);
     }
 }
+
+/// A step of the main conversation. A change of the task list shows only in the full mode: the list itself is under
+/// the message box and in the swarm.
+fn shown(step: &Step, detail: Detail) -> bool {
+    let task = matches!(&step.body, StepBody::Tool(tool) if TASK_TOOLS.contains(&tool.name.as_str()));
+    step.parent().is_none() && (!task || detail == Detail::Full)
+}
+
+const TASK_TOOLS: [&str; 5] = ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"];
 
 /// In the normal mode, the subagents of a turn share one line. In the other modes, each one has its line.
 fn agent_line(pieces: &[Piece], (turn, step): (u32, u32), detail: Detail) -> Option<Piece> {

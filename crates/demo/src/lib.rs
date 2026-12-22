@@ -13,7 +13,7 @@ mod outside;
 mod scene;
 mod texts;
 
-use core_logic::{Context, Effect, Fact, Input, State, decide};
+use core_logic::{AgentFact, Context, Effect, Fact, Input, State, decide};
 use protocol::{wire::*, *};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -163,6 +163,13 @@ impl Demo {
     pub fn team() -> Self {
         let mut demo = Self::new();
         scene::team(&mut demo);
+        demo
+    }
+
+    /// The thread is open in the Claude app, and a message comes from there.
+    pub fn remote() -> Self {
+        let mut demo = Self::new();
+        scene::remote(&mut demo);
         demo
     }
 
@@ -453,6 +460,10 @@ impl Demo {
                 Fact::Branched { at: format!("said_{thread}"), id, thread, turn: index }
             }
             Effect::StoreToken { token } => Fact::TokenStored { present: !token.is_empty() },
+            Effect::Remote { thread, on: true } => {
+                let url = format!("https://claude.ai/code/session_{thread}");
+                Fact::Agent { thread, fact: AgentFact::Remote(Remote::On { url }) }
+            }
             Effect::OpenRepo { workspace, path } => {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let repo =
