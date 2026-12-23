@@ -7,6 +7,7 @@ use crate::{
     overlays::{self, Scope},
     thread::work,
 };
+use std::path::{Path, PathBuf};
 use ui::{OpenPath, prelude::*};
 
 impl Shell {
@@ -63,12 +64,21 @@ impl Shell {
         cx.notify();
     }
 
-    /// A link of a text names a file, or a folder with a `/` at its end.
+    /// A link of a text names a file, or a folder with a `/` at its end. A file that the system opens can be outside the
+    /// repositories, such as a page that Claude wrote in a temporary folder.
     pub(super) fn open_path(&mut self, link: &OpenPath, window: &mut Window, cx: &mut Context<Self>) {
         let place = match self.thread(cx) {
             Some(thread) => work::place_of(&thread, &link.path, cx),
             None => work::repo_of(&link.path, cx),
         };
+        if opens_with_system(&link.path, &cx.replica().settings.code.open_with_system) {
+            let file = place.and_then(|(repo, path)| Some(work::folder_of(&repo, cx)?.join(path)));
+            let file = file.or_else(|| Path::new(&*link.path).is_absolute().then(|| PathBuf::from(&*link.path)));
+            if let Some(file) = file {
+                cx.open_with_system(&file);
+            }
+            return;
+        }
         let Some((repo, path)) = place else { return };
         let target = match path.strip_suffix('/') {
             Some(folder) => Target::Folder { repo, folder: folder.into() },
@@ -236,5 +246,30 @@ impl Shell {
         let wanted = f32::from(event.position.x) - left;
         self.split = wanted.clamp(THREAD_MIN, (width - PANEL_MIN).max(THREAD_MIN)) / width;
         cx.notify();
+    }
+}
+
+/// A file, not a folder, with one of `extensions`, with or without its dot, in any case.
+fn opens_with_system(path: &str, extensions: &[String]) -> bool {
+    let extension = Path::new(path).extension().and_then(|extension| extension.to_str());
+    let known =
+        |extension: &str| extensions.iter().any(|known| known.trim_start_matches('.').eq_ignore_ascii_case(extension));
+    !path.ends_with('/') && extension.is_some_and(known)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_opens_with_the_system() {
+        let extensions = ["html".to_string(), ".PDF".to_string()];
+        for path in ["target/mockups/atelier.html", "/tmp/a.HTML", "docs/guide.pdf"] {
+            assert!(opens_with_system(path, &extensions), "{path}");
+        }
+        for path in ["src/main.rs", "html", "site.html/", "notes.htm"] {
+            assert!(!opens_with_system(path, &extensions), "{path}");
+        }
+        assert!(!opens_with_system("a.html", &[]), "an empty list opens all in the panel");
     }
 }
