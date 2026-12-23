@@ -94,6 +94,7 @@ impl Launch {
             "--include-partial-messages",
             "--forward-subagent-text",
             "--replay-user-messages",
+            "--include-hook-events",
             "--permission-prompt-tool",
             "stdio",
             "--thinking-display",
@@ -199,6 +200,7 @@ mod tests {
         assert_eq!(after(&args, "--permission-mode"), Some("dontAsk"));
         assert_eq!(after(&args, "--effort"), Some("high"));
         assert_eq!(after(&args, "--settings"), Some(r#"{"hooks":{}}"#));
+        assert!(args.iter().any(|arg| arg == "--include-hook-events"), "the thread shows the hook that it waits for");
         let text = args.join("|");
         assert!(text.contains("--add-dir|/a|/b c|--allowedTools|mcp__app|Bash(git diff *)|--disallowedTools|WebFetch"));
     }

@@ -44,6 +44,14 @@ fn a_link_of_a_text_opens_the_file_in_the_panel() {
 }
 
 #[test]
+fn a_link_to_a_page_leaves_the_panel_for_the_browser() {
+    let mut stage = open("page");
+    dispatch(&mut stage, OpenPath { path: "search/mockup.html".into(), line: None });
+    stage.wait(LOAD);
+    assert_eq!(path(&mut stage), "search/README.md", "the app of the system opens a page");
+}
+
+#[test]
 fn a_mermaid_file_opens_as_a_diagram() {
     let mut stage = open("mermaid");
     assert!(is_there(&mut stage, "diagram-page") && !is_there(&mut stage, "editor"));
