@@ -743,6 +743,25 @@ fn a_question_answered_in_time_goes_to_the_tool_call() {
 }
 
 #[test]
+fn a_hook_that_the_turn_waits_for_shows_in_the_activity() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "Go", SendWhen::Now);
+    play.agent("a", AgentFact::Ready(SessionFacts { session: "s-1".into(), model: None }));
+    play.agent("a", AgentFact::Hook { event: Some("Stop".into()) });
+    assert_eq!(play.thread("a").activity, Activity::Hook { event: "Stop".into() });
+    play.agent("a", AgentFact::Hook { event: None });
+    assert_eq!(
+        play.thread("a").activity,
+        Activity::Thinking,
+        "a hook that blocks the end gives the turn back to Claude"
+    );
+    play.end("a");
+    play.agent("a", AgentFact::Hook { event: Some("Stop".into()) });
+    assert_eq!(play.thread("a").activity, Activity::Quiet, "a hook after the turn changes nothing");
+}
+
+#[test]
 fn tools_become_steps_with_an_end() {
     let mut play = Play::new();
     play.open_thread("a");

@@ -215,6 +215,10 @@ pub enum AgentFact {
     PermissionWithdrawn {
         call: String,
     },
+    /// Claude Code waits for the hooks of `event` with no tool at work. `None`: the last one ended.
+    Hook {
+        event: Option<String>,
+    },
     TurnEnd {
         usage: Usage,
         stopped: bool,

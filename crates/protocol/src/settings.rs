@@ -303,6 +303,9 @@ pub struct CodeSettings {
     /// The command that formats the files with this extension. It reads the text and writes the result. `$FILE` is the
     /// path.
     pub formatters: BTreeMap<String, String>,
+    /// The extensions of the files that a link of a text opens in the app of the system, such as a page in the
+    /// browser. The other files open in the panel.
+    pub open_with_system: Vec<String>,
     pub test_limit_mins: u32,
     /// The memory of each test and of each program in the debugger.
     pub program_memory: MemoryLimit,
@@ -315,6 +318,7 @@ impl Default for CodeSettings {
         Self {
             programs: BTreeMap::new(),
             formatters: BTreeMap::new(),
+            open_with_system: ["html", "htm", "pdf"].map(String::from).to_vec(),
             test_limit_mins: 10,
             program_memory: MemoryLimit::Percent(50),
             language_memory: MemoryLimit::Percent(30),

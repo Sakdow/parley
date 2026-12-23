@@ -5,6 +5,9 @@ use protocol::ContextFill;
 use serde_json::Value;
 use std::collections::HashMap;
 
+/// The events of the hooks that the turn waits for with no tool at work. A hook of a tool shows as its tool.
+const WAITS: [&str; 2] = ["Stop", "UserPromptSubmit"];
+
 /// What the session does with a line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
@@ -36,6 +39,8 @@ pub struct Tracker {
     size: u32,
     /// The last message of Claude in this turn.
     said: Option<String>,
+    /// The event of each hook at work, by its id.
+    hooks: HashMap<String, String>,
 }
 
 impl Tracker {
@@ -52,6 +57,8 @@ impl Tracker {
                 vec![Step::Show(Event::ToolStart(start))]
             }
             Wire::Event(Event::TurnEnd(mut end)) => {
+                // A hook that the user stops does not always say that it ended.
+                self.hooks.clear();
                 end.reply = self.said.take();
                 vec![Step::Show(Event::TurnEnd(end))]
             }
@@ -75,6 +82,16 @@ impl Tracker {
             Wire::Task { task, call } => {
                 self.calls.insert(task, call);
                 Vec::new()
+            }
+            Wire::Hook { id, event, open } => {
+                let before = self.waiting();
+                if !open {
+                    self.hooks.remove(&id);
+                } else if WAITS.contains(&event.as_str()) {
+                    self.hooks.insert(id, event);
+                }
+                let event = self.waiting();
+                if event == before { Vec::new() } else { vec![Step::Show(Event::Hook { event })] }
             }
             Wire::Context { tokens } => match self.size {
                 0 => Vec::new(),
@@ -106,6 +123,10 @@ impl Tracker {
             _ => return,
         }
         self.names.insert(start.call.clone(), start.target.clone());
+    }
+
+    fn waiting(&self) -> Option<String> {
+        self.hooks.values().min().cloned()
     }
 
     /// The answer to `get_context_usage`. The size it gives also serves the next calls of the turn.
@@ -141,6 +162,28 @@ mod tests {
             {"task_id": "a1", "task_type": "local_agent", "description": "Look"}]});
         let [Step::Show(Event::Background { tasks })] = &feed(&mut tracker, tasks)[..] else { panic!() };
         assert_eq!(tasks[0].call.as_deref(), Some("call_1"));
+    }
+
+    #[test]
+    fn a_hook_of_the_end_shows_until_the_last_one_ends() {
+        let mut tracker = Tracker::default();
+        let mut hook = |subtype: &str, id: &str, event: &str| {
+            let line =
+                json!({"type": "system", "subtype": subtype, "hook_id": id, "hook_name": event, "hook_event": event});
+            match &feed(&mut tracker, line)[..] {
+                [] => None,
+                [Step::Show(Event::Hook { event })] => Some(event.clone()),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(hook("hook_started", "h0", "PostToolUse"), None, "a hook of a tool shows as its tool");
+        assert_eq!(hook("hook_started", "h1", "Stop"), Some(Some("Stop".into())));
+        assert_eq!(hook("hook_started", "h2", "Stop"), None);
+        assert_eq!(hook("hook_response", "h1", "Stop"), None, "another hook still runs");
+        assert_eq!(hook("hook_response", "h2", "Stop"), Some(None));
+        hook("hook_started", "h3", "Stop");
+        feed(&mut tracker, json!({"type": "result", "subtype": "success", "usage": {}}));
+        assert!(tracker.hooks.is_empty(), "the end of the turn forgets a hook that does not say its end");
     }
 
     #[test]

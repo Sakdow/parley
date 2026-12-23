@@ -261,6 +261,9 @@ cmd_hook() {
             rules "${file#"$root"/}" >&2 || exit 2 ;;
         stop)
             printf '%s' "$input" | grep -q '"stop_hook_active": *true' && exit 0
+            # A turn without a change of the sources ends at once. A new worktree has no mark yet, and its first clippy
+            # builds the whole workspace while the thread waits.
+            [ -n "$(git status --porcelain -- crates Cargo.toml rules.toml)" ] || exit 0
             mkdir -p target
             [ -n "$(find crates Cargo.toml rules.toml -newer target/.checked -print -quit 2>/dev/null || echo new)" ] || exit 0
             local log

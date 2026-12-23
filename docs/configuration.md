@@ -177,6 +177,7 @@ The token is not in the file. It is in the keyring of the system.
 | `format_on_save` | `false` | Format a file before its save |
 | `code.programs` | `{}` | The path of a program, by its name, such as `gopls`. An empty path stops its use |
 | `code.formatters` | `{}` | The command that formats an extension. It reads the text and writes the result. `$FILE` is the path |
+| `code.open_with_system` | `["html", "htm", "pdf"]` | The extensions of the files that a link opens in the app of the system, such as the browser. The other files open in the panel |
 | `code.test_limit_mins` | 10 | Minutes before the app stops a test |
 | `code.program_memory` | `50%` | The memory of one test or of one debugger, with all that it starts |
 | `code.language_memory` | `30%` | The memory of one language server |

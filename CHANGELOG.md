@@ -3,6 +3,22 @@
 A release starts by hand and takes the number `vYYYY.MM.DD.HHMM` from the UTC time of its build. The entries of a
 day ship in the first release after them. The newest day comes first.
 
+## 2026-12-23
+
+### Added
+
+- **A thread says which hook it waits for.** While a `Stop` or `UserPromptSubmit` hook runs, the thread and the list of
+  threads say "Running the Stop hook" in place of "Thinking".
+
+### Fixed
+
+- **A link to a page opens the browser.** In a message, a link to an `.html`, `.htm` or `.pdf` file opens it in the app
+  of the system, such as the browser. The other files open in the Code panel. The setting `code.open_with_system` lists
+  these extensions.
+- **A turn that changes no source ends at once.** The Stop hook of the repository runs clippy only when a file of
+  `crates`, `Cargo.toml` or `rules.toml` changed. In a new worktree, it built the whole workspace for minutes while the
+  thread showed "Thinking".
+
 ## 2026-12-22
 
 ### Added
