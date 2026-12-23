@@ -9,16 +9,17 @@ mod tasks;
 use super::PanelView;
 use crate::{
     client::{Ask as _, News},
-    go::{self, Target},
+    go,
     team::{self, Agent},
-    thread::work,
+    thread::{result::ResultView, work},
     words,
 };
 use gpui_kit::component::input::InputState;
 use protocol::{
-    Command, Member, PostId, StepBody, ThreadId,
+    Command, Member, PostId, StepBody, StepId, ThreadId,
     replica::{OpenThread, Touch},
 };
+use std::collections::HashMap;
 use ui::prelude::*;
 
 /// The last steps of an agent say the most. The others wait behind a button.
@@ -43,6 +44,8 @@ pub struct TeamPanel {
     agent: Option<String>,
     whole_task: bool,
     all_steps: bool,
+    /// What the tools of this agent gave back, for the lines that the user opened.
+    results: HashMap<StepId, Entity<ResultView>>,
     view: View,
     /// The agent open in the card, by its call.
     opened: Option<String>,
@@ -75,6 +78,7 @@ impl TeamPanel {
                 agent: None,
                 whole_task: false,
                 all_steps: false,
+                results: HashMap::new(),
                 view: View::default(),
                 opened: None,
                 filter: posts::Filter::default(),
@@ -96,6 +100,7 @@ impl TeamPanel {
             self.agent = agent;
             self.whole_task = false;
             self.all_steps = false;
+            self.results.clear();
             cx.notify();
         }
     }
@@ -166,18 +171,41 @@ impl TeamPanel {
         lens_section("Task", cx).child(quote(markdown("agent-task", task, cx), fold, cx)).children(toggle)
     }
 
-    /// Its texts and its tools, in order. A tool on a file opens the file.
+    /// Opens what a tool gave back, or closes it.
+    fn toggle_result(&mut self, id: &StepId, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.results.remove(id).is_some() {
+            return;
+        }
+        let open = cx.replica().open.get(&self.thread);
+        let step =
+            open.and_then(|open| open.steps.values().flat_map(|steps| steps.values()).find(|step| step.id == *id));
+        let Some(StepBody::Tool(tool)) = step.map(|step| &step.body) else { return };
+        let Some(result) = tool.output.as_ref().map(|output| ResultView::new(id.clone(), output)) else { return };
+        let view = cx.new(|cx| {
+            let mut result = result;
+            result.open(cx);
+            result
+        });
+        self.results.insert(id.clone(), view);
+    }
+
+    /// Its texts and its tools, in order. A tool on a file opens the file, and another one shows what it gave back.
     fn steps(&self, agent: &Agent, cx: &Context<Self>) -> Option<Div> {
         let hidden = if self.all_steps { 0 } else { agent.steps.len().saturating_sub(LAST_STEPS) };
         let lines = agent.steps.iter().skip(hidden).filter_map(|step| match &step.body {
             StepBody::Tool(tool) => {
                 let place = work::place_of(&self.thread, &tool.target, cx).filter(|_| work::is_file(tool));
                 let row = work::tool_row(step, tool, place.as_ref(), cx);
+                let id = step.id.clone();
+                let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_result(&id, cx));
                 let row = match place {
-                    Some((repo, path)) => row.on_click(go::go(Target::File { repo, path, line: None })),
+                    Some(place) => row.on_click(go::go(work::target_of(tool, place))),
+                    None if tool.output.as_ref().is_some_and(|output| !output.is_empty()) => row.on_click(toggle),
                     None => row,
                 };
-                Some(row.into_any_element())
+                let result = self.results.get(&step.id).map(|view| view.clone().into_any_element());
+                Some(plain_rows([Some(row.into_any_element()), result].into_iter().flatten()).into_any_element())
             }
             StepBody::Say { text, .. } => {
                 let text = markdown(("agent-said", step.index as usize), text.clone(), cx);

@@ -140,9 +140,8 @@ impl FileView {
     }
 
     pub(super) fn image(&self, info: &ImageInfo, cx: &mut Context<Self>) -> AnyElement {
-        let Some((width, height)) = info.size else { return self.broken(cx) };
-        let size = format!("{width} × {height}");
-        self.picture_page([info.kind.name().into(), size, words::bytes(info.bytes)], cx)
+        let Some(facts) = words::image(info) else { return self.broken(cx) };
+        self.picture_page(facts, cx)
     }
 
     fn picture_page<const N: usize>(&self, facts: [String; N], cx: &mut Context<Self>) -> AnyElement {

@@ -1,4 +1,5 @@
-//! An image that fits its place, the same one at its real size, and a clear drawing on its board.
+//! An image that fits its place, the same one at its real size, a clear drawing on its board, and an image among the
+//! lines of a thread.
 
 use std::path::Path;
 use ui::prelude::*;
@@ -17,6 +18,19 @@ pub fn load(cx: &mut App) -> Vec<Entity<Picture>> {
         })
     };
     vec![picture("pipeline.png", false, cx), picture("pipeline.png", true, cx), picture("flow.svg", false, cx)]
+}
+
+pub fn load_block(cx: &mut App) -> Entity<Picture> {
+    cx.new(|cx| {
+        let mut picture = Picture::new("pipeline.png", cx).without_margin();
+        let path = Path::new(ASSETS).join("pipeline.png").into();
+        picture.show(PictureSource::File { path, version: "".into() }, Some((2400, 1400)), cx);
+        picture
+    })
+}
+
+pub fn block(picture: &Entity<Picture>, cx: &App) -> impl IntoElement + use<> {
+    picture_block(picture, FACTS[0].iter().copied(), cx)
 }
 
 pub fn page(pictures: &[Entity<Picture>], cx: &App) -> impl IntoElement + use<> {

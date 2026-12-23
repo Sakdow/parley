@@ -28,6 +28,7 @@ struct Gallery {
     area: Entity<TextareaState>,
     queued: Entity<TextareaState>,
     pictures: Vec<Entity<Picture>>,
+    picture_block: Entity<Picture>,
 }
 
 impl Gallery {
@@ -44,6 +45,7 @@ impl Gallery {
                 TextareaState::new(window, cx).default_value("Do the same for Claude’s answers, in Markdown.")
             }),
             pictures: picture::load(cx),
+            picture_block: picture::load_block(cx),
         })
     }
 
@@ -119,11 +121,12 @@ impl Gallery {
                     .child(Self::part("PR checks", Self::checks(cx), cx))
                     .child(Self::part("Tags", tags, cx)),
             )
-            .child(column().child(Self::part("Queued messages", queued, cx)).child(Self::part(
-                "Failed command output",
-                output,
-                cx,
-            )))
+            .child(
+                column()
+                    .child(Self::part("Queued messages", queued, cx))
+                    .child(Self::part("Failed command output", output, cx))
+                    .child(Self::part("Image in a thread", picture::block(&self.picture_block, cx), cx)),
+            )
     }
 
     fn checks_rows(cx: &App) -> impl IntoElement {

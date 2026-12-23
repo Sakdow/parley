@@ -152,6 +152,9 @@ agent, and an answer 3 s later was accepted.
 
 ## Results of tools
 
+The content of a result is a text, or a list of blocks. A block `image` has the bytes in base64, in `source.data`. Claude
+Code reduces a large image before it sends it. `tool_use_result` repeats the same bytes.
+
 `tool_result_meta` tells a refusal from a failure.
 
 | Case | Fields |

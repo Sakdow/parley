@@ -227,6 +227,21 @@ fn a_long_output_goes_to_a_file() {
 }
 
 #[test]
+fn an_image_goes_to_a_file_with_all_its_bytes_or_not_at_all() {
+    let folder = tempfile::tempdir().unwrap();
+    let blobs = Blobs::new(folder.path());
+    let hash = blobs.keep_image(b"\x89PNG\xff").unwrap().unwrap();
+    let (path, bytes) = blobs.read_image(&hash).unwrap();
+    assert_eq!(bytes, b"\x89PNG\xff");
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert!(blobs.read_image("../../etc/passwd").is_err());
+    assert_eq!(blobs.keep_image(&vec![0; limits::IMAGE_BYTES + 1]).unwrap(), None);
+    let later = Timestamp::now() + Duration::from_secs(65);
+    assert_eq!(blobs.purge(later, Duration::from_secs(60)).unwrap(), 1);
+    assert!(blobs.read_image(&hash).is_err());
+}
+
+#[test]
 fn an_output_above_the_limit_says_that_it_is_cut() {
     let folder = tempfile::tempdir().unwrap();
     let blob = Blobs::new(folder.path()).keep(&"x".repeat(limits::BLOB_BYTES + 10)).unwrap();

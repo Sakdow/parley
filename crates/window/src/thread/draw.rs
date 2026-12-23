@@ -1,4 +1,4 @@
-use super::{Piece, ThreadView, ci};
+use super::{Piece, ThreadView, ci, result::ResultView};
 use crate::{client::Ask as _, team, words};
 use gpui_kit::component::text::TextViewState;
 use protocol::*;
@@ -266,7 +266,8 @@ impl ThreadView {
         let c = *cx.colors();
         let opened = self.opened.contains(&(at, step));
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle((at, step), index, cx));
-        let text = opened.then(|| serde_json::to_string_pretty(&json).unwrap_or_default());
+        let text = || Blob::inline(serde_json::to_string_pretty(&json).unwrap_or_default());
+        let shown = opened.then(|| self.result(index, &id, || ResultView::new(id.clone(), &text()), cx));
         div()
             .col()
             .gap(px(4.))
@@ -276,7 +277,7 @@ impl ThreadView {
                     .child(div().text_color(c.text_soft).child(format!("Unknown Claude Code message: {kind}")))
                     .on_click(toggle),
             )
-            .children(text.map(|text| self.output(index, id, text, cx)))
+            .children(shown)
             .into_any_element()
     }
 

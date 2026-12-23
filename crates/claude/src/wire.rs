@@ -3,7 +3,8 @@
 use crate::{
     BackgroundTask, Command, Event, MessageState, Permission, Ready, ToolEnd, ToolStart, TurnEnd, describe_tool, limits,
 };
-use protocol::{ClaudeModel, Effort, Server, ServerStatus, Timestamp, ToolState, Usage};
+use base64::prelude::{BASE64_STANDARD, Engine as _};
+use protocol::{Blob, ClaudeModel, Effort, Server, ServerStatus, Timestamp, ToolState, Usage};
 use serde_json::Value;
 use std::{path::Path, time::Duration};
 
@@ -111,12 +112,16 @@ fn blocks(message: &Value, parent: Option<String>, cwd: &Path) -> Vec<Wire> {
                 let (call, input) = (text(block, "id"), block["input"].clone());
                 Event::ToolStart(Box::new(ToolStart { call, name, verb, target, input, parent }))
             }
-            kind if kind.ends_with("_tool_result") => Event::ToolEnd(ToolEnd {
-                call: text(block, "tool_use_id"),
-                output: output(&block["content"]),
-                state: if block["is_error"] == true { ToolState::Failed } else { ToolState::Done },
-                parent,
-            }),
+            kind if kind.ends_with("_tool_result") => {
+                let (output, images) = output(&block["content"]);
+                Event::ToolEnd(ToolEnd {
+                    call: text(block, "tool_use_id"),
+                    output,
+                    images,
+                    state: if block["is_error"] == true { ToolState::Failed } else { ToolState::Done },
+                    parent,
+                })
+            }
             kind => Event::Unknown { kind: format!("assistant.{kind}"), json: block.clone() },
         };
         let empty = matches!(&event, Event::Text { text, .. } | Event::Thinking { text, .. } if text.is_empty());
@@ -169,12 +174,8 @@ fn results(message: &Value, parent: Option<String>) -> Vec<Wire> {
                 true => ToolState::Failed,
                 false => ToolState::Done,
             };
-            Wire::Event(Event::ToolEnd(ToolEnd {
-                call,
-                output: output(&block["content"]),
-                state,
-                parent: parent.clone(),
-            }))
+            let (output, images) = output(&block["content"]);
+            Wire::Event(Event::ToolEnd(ToolEnd { call, output, images, state, parent: parent.clone() }))
         })
         .collect()
 }
@@ -190,16 +191,29 @@ fn launched(result: &Value) -> bool {
         || resumed
 }
 
-fn output(content: &Value) -> String {
+/// The text and the images. A block that is neither leaves its kind in the text.
+fn output(content: &Value) -> (String, Vec<Vec<u8>>) {
     let Some(blocks) = content.as_array() else {
-        return content.as_str().map(str::to_owned).unwrap_or_default();
+        return (content.as_str().map(str::to_owned).unwrap_or_default(), Vec::new());
     };
-    let text = |block: &Value| match block["type"].as_str().unwrap_or_default() {
-        "text" => text(block, "text"),
-        "tool_reference" => text(block, "tool_name"),
-        kind => format!("[{kind}]"),
-    };
-    blocks.iter().map(text).collect::<Vec<_>>().join("\n")
+    let (mut texts, mut images) = (Vec::new(), Vec::new());
+    for block in blocks {
+        match block["type"].as_str().unwrap_or_default() {
+            "text" => texts.push(text(block, "text")),
+            "tool_reference" => texts.push(text(block, "tool_name")),
+            "image" => match image(&block["source"]) {
+                Some(image) => images.push(image),
+                None => texts.push(Blob::LOST_IMAGE.to_owned()),
+            },
+            kind => texts.push(format!("[{kind}]")),
+        }
+    }
+    (texts.join("\n"), images)
+}
+
+/// `None` for an image that has only an address: the app loads nothing from the network.
+fn image(source: &Value) -> Option<Vec<u8>> {
+    BASE64_STANDARD.decode(source["data"].as_str()?).ok().filter(|bytes| !bytes.is_empty())
 }
 
 fn result(message: &Value) -> Wire {

@@ -63,8 +63,8 @@ pub mod prelude {
         file_icon, floating, floating_at, form_part, icon, key_hint, label_line, lens_page, lens_page_with,
         lens_scroll, lens_section, lens_section_with, lens_sections, lens_title, line_counts, look_editor, look_panel,
         markdown, motion, page_body, page_column, page_line, page_link, page_marks, page_section, page_title,
-        picture_page, plain_rows, post_feed, prose, quote, section_title, shown_lines, size, sub_line, text_area, tip,
-        top_line, two_lines, whole_label, with_menu,
+        picture_block, picture_page, plain_rows, post_feed, prose, quote, section_title, shown_lines, size, sub_line,
+        text_area, tip, top_line, two_lines, whole_label, with_menu,
     };
     pub use gpui_kit::prelude::FluentBuilder;
     // The toolkit has a `test` attribute too, and it hides the usual one.

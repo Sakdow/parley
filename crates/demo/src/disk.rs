@@ -26,6 +26,8 @@ const TEXTS: [(&str, &str); 11] = [
 ];
 const IMAGE: &str = "search/pipeline.png";
 const IMAGE_SIZE: (u32, u32) = (2400, 1400);
+/// The hash of the only image that the engine keeps for a tool.
+pub const OUTPUT_IMAGE: &str = "blob_pipeline";
 const BROKEN: &str = "search/broken.png";
 /// The number of lines of the long file.
 const LONG: usize = 20_000;
@@ -386,6 +388,10 @@ impl Disk {
             })
             .collect()
     }
+}
+
+pub fn output_image(hash: &str) -> Option<ImageInfo> {
+    image(IMAGE).filter(|_| hash == OUTPUT_IMAGE)
 }
 
 fn image(path: &str) -> Option<ImageInfo> {

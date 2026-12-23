@@ -82,6 +82,26 @@ fn talk() -> Vec<Screen> {
             ..screen("chat-queued-edit", Demo::queued, || Page::Thread("th_live".into()))
         },
         screen("chat-failed", Demo::failed_command, || Page::Thread("th_failed".into())),
+        Screen {
+            steps: |stage| {
+                stage.click(("work", 1usize));
+                stage.wait(PAUSE);
+                (0..3usize).for_each(|step| stage.click(("step", step)));
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-read", Demo::read_files, || Page::Thread("th_read".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.click(("work", 1usize));
+                stage.wait(PAUSE);
+                stage.click(("step", 2usize));
+                stage.wait(EFFECT);
+                stage.click("whole");
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-read-long", Demo::read_files, || Page::Thread("th_read".into()))
+        },
         screen("chat-draft-waits", Demo::drafted, || Page::Thread("th_bug".into())),
         screen("chat-draft", Demo::drafted, || Page::Thread("th_readme".into())),
         screen("chat-plan", Demo::proposed_plan, || Page::Thread("th_plan".into())),

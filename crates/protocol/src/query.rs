@@ -22,6 +22,10 @@ pub enum Query {
     Blob {
         hash: String,
     },
+    /// An image that a tool gave back, by its hash in `Blob::images`.
+    OutputImage {
+        hash: String,
+    },
     Discover {
         roots: Vec<PathBuf>,
     },
@@ -173,6 +177,7 @@ pub enum Reply {
     Moved(MovedRepo),
     Tree(Vec<TreeEntry>),
     File(FileText),
+    Image(ImageInfo),
     Changes(Vec<RepoChanges>),
     Files(Vec<FoundFile>),
     Places(Vec<Place>),

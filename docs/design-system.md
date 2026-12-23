@@ -103,7 +103,7 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `Meter`, `Dot`, `Waves` | A gauge, a state, a wait |
 | `Avatar`, `RepoMark`, `ChangeLetter` | A person or Claude in a disc, a repository in a square, the letter of a changed file. The first two take the hue of the name |
 | `Sign`, `Band`, `Emblem` | The signs of a workspace, the band at the top of the sidebar, the emblem in a square of four cells |
-| `Picture`, `picture_page` | An image of the disk or a drawing in memory, over a line of facts. It fits its place or has its real size. It gives back its memory when it rests |
+| `Picture`, `picture_page`, `picture_block` | An image of the disk or a drawing in memory, over a line of facts. It fits its place or has its real size. It gives back its memory when it rests. The page fills its place, the block sits among the lines of a thread |
 | `SafeSvg` | The only way to draw an SVG that is not an asset of the app. It opens no file and no address |
 | `Framed` | A picture of the user in the band or the emblem, with its zoom and its move. It fills its frame and keeps its corners |
 | `crumb`, `top_line` | The emblem and the name of the workspace in the top bar, the line of its hue along the top of the window |
@@ -136,7 +136,7 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `TurnFiles`, `FileChip`, `line_counts` | The files of a turn on one line: their count and size, "Review", then a chip for each of the largest files, with its added and removed lines |
 | `PlanList`, `PlanMark` | The numbered steps of a plan, with the one that runs |
 | `QueuedMessage` | A message that waits for the end of the turn. A dashed edge at rest, a solid edge in its editor |
-| `OutputBlock`, `shown_lines` | What a command printed. A long text opens in place, a failed command shows its end |
+| `OutputBlock`, `shown_lines` | What a tool gave back as a text. A long text opens in place, a failed command shows its end. `start` says that the text is only the start of the whole one |
 | `Tag` | A short label with an optional dot of its tone, or of a hue of its own |
 
 A page that the user reads uses one model: an error, a pull request. The head has the title, a line under it and

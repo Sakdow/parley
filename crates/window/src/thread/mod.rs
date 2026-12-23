@@ -14,6 +14,7 @@ mod plan;
 pub(crate) mod progress;
 mod queue;
 mod remote;
+pub(crate) mod result;
 mod review;
 pub(crate) mod rewind;
 mod texts;
@@ -35,12 +36,16 @@ use protocol::{
     Answer, Command, Decision, DecisionKind, Detail, Live, Outgoing, Query, Reply, StepId, Thread, ThreadId,
     ThreadStatus, TurnId,
 };
+use result::ResultView;
 use std::collections::{HashMap, HashSet};
 use texts::Texts;
 use ui::prelude::*;
 
 /// The pixels that the list draws above and below the visible part.
 const OVERDRAW: f32 = 600.;
+/// The results that a thread keeps before it drops those of the far pieces, and how near the others are.
+const KEPT_RESULTS: usize = 200;
+const NEAR_PIECES: usize = 40;
 
 pub struct ThreadView {
     id: ThreadId,
@@ -55,10 +60,7 @@ pub struct ThreadView {
     /// The groups of steps and the cards that the user opened.
     opened: HashSet<(u32, u32)>,
     steps: HashSet<StepId>,
-    /// The outputs that show all their lines.
-    whole: HashSet<StepId>,
-    /// The whole outputs of the commands that failed. `None` while the engine reads one.
-    outputs: HashMap<StepId, Option<String>>,
+    results: HashMap<StepId, Shown>,
     joined_open: bool,
     /// The message whose menu is open, and the point of the right click that opened it.
     menu: Option<(u32, Option<Point<Pixels>>)>,
@@ -82,6 +84,13 @@ pub struct ThreadView {
     _news: Subscription,
     _composer: Subscription,
     _shown: Subscription,
+}
+
+/// A result under the line of its tool.
+struct Shown {
+    view: Entity<ResultView>,
+    /// The piece that the log drew it in.
+    index: usize,
 }
 
 /// The line under the message: what Claude reads with each message.
@@ -117,8 +126,7 @@ impl ThreadView {
                 editing: None,
                 opened: HashSet::new(),
                 steps: HashSet::new(),
-                whole: HashSet::new(),
-                outputs: HashMap::new(),
+                results: HashMap::new(),
                 joined_open: true,
                 menu: None,
                 menu_focus: cx.focus_handle(),
@@ -351,21 +359,35 @@ impl ThreadView {
         self.resize(index, cx);
     }
 
-    /// A piece changes its height after a click. The list stops to follow its end, so the clicked line does not move.
-    /// An output that opens in place, so the list measures its piece again.
-    fn output(&self, index: usize, step: StepId, text: impl Into<SharedString>, cx: &mut Context<Self>) -> OutputBlock {
-        let whole = self.whole.contains(&step);
-        let lines = cx.replica().settings.output_lines as usize;
-        let id = SharedString::from(format!("output-{step}"));
-        let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
-            if !this.whole.remove(&step) {
-                this.whole.insert(step.clone());
-            }
-            this.resize(index, cx);
-        });
-        OutputBlock::new(id, text, lines).whole(whole, toggle)
+    /// The view of what a step gave back. `make` gives it when the thread does not have it.
+    fn result(
+        &mut self,
+        index: usize,
+        step: &StepId,
+        make: impl FnOnce() -> ResultView,
+        cx: &mut Context<Self>,
+    ) -> Entity<ResultView> {
+        if let Some(shown) = self.results.get_mut(step) {
+            shown.index = index;
+            return shown.view.clone();
+        }
+        if self.results.len() >= KEPT_RESULTS {
+            self.results.retain(|_, shown| shown.index.abs_diff(index) <= NEAR_PIECES);
+        }
+        let (this, id) = (cx.weak_entity(), step.clone());
+        let resized = move |cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                if let Some(index) = this.results.get(&id).map(|shown| shown.index) {
+                    this.resize(index, cx);
+                }
+            });
+        };
+        let view = cx.new(|_| make().on_resize(resized));
+        self.results.insert(step.clone(), Shown { view: view.clone(), index });
+        view
     }
 
+    /// A piece changes its height after a click. The list stops to follow its end, so the clicked line does not move.
     fn resize(&mut self, index: usize, cx: &mut Context<Self>) {
         self.list.pause_following_tail();
         self.list.remeasure_items(index..index + 1);

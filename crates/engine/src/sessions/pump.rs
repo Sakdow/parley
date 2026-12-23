@@ -133,7 +133,7 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
             }
         }
         Event::ToolEnd(end) => {
-            let output = keep(engine, end.output).await;
+            let output = keep(engine, end.output, end.images).await;
             tell(AgentFact::ToolEnd { call: end.call, output, state: end.state });
         }
         Event::Backgrounded { call } => tell(AgentFact::Backgrounded { call }),
@@ -247,7 +247,25 @@ fn turn_now(engine: &Shared, slot: &Slot) -> Option<TurnId> {
     current.or_else(|| engine.running_turn(&slot.thread).map(|turn| turn.id))
 }
 
-async fn keep(engine: &Shared, output: String) -> Blob {
+/// An image that the app does not keep leaves a mark in the text.
+async fn keep(engine: &Shared, mut output: String, images: Vec<Vec<u8>>) -> Blob {
+    let mut kept = Vec::new();
+    for image in images {
+        let blobs = engine.blobs.clone();
+        let hash = blocking(move || blobs.keep_image(&image)).await.unwrap_or_else(|error| {
+            tracing::error!(code = "session.image", %error, "An image of a tool was not written");
+            None
+        });
+        match hash {
+            Some(hash) => kept.push(hash),
+            None if output.is_empty() => output.push_str(Blob::LOST_IMAGE),
+            None => output.extend(["\n", Blob::LOST_IMAGE]),
+        }
+    }
+    Blob { images: kept.into(), ..keep_text(engine, output).await }
+}
+
+async fn keep_text(engine: &Shared, output: String) -> Blob {
     if output.len() <= BLOB_HEAD_BYTES {
         return Blob::inline(output);
     }
@@ -257,7 +275,7 @@ async fn keep(engine: &Shared, output: String) -> Blob {
         Ok(blob) => blob,
         Err(error) => {
             tracing::error!(code = "session.output", %error, "A long output was not written");
-            Blob { head: String::new(), bytes, hash: None, cut: true }
+            Blob { bytes, cut: true, ..Blob::inline("") }
         }
     }
 }

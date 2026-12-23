@@ -41,6 +41,7 @@ fn with_an_agent(running: bool) -> Stage {
         StepBody::Tool(tool("call_agent", ToolVerb::Agent, "Find the key", None, task)),
         StepBody::Say { text: "I look in the node.".into(), parent: Some("call_agent".into()) },
         StepBody::Tool(tool("call_read", ToolVerb::Read, "search.ts", Some("call_agent"), serde_json::Value::Null)),
+        StepBody::Tool(tool("call_run", ToolVerb::Run, "rg key", Some("call_agent"), serde_json::Value::Null)),
     ];
     demo.put(Change::Thread(thread.clone()));
     demo.put(Change::Turn(turn.clone()));
@@ -76,6 +77,24 @@ fn the_line_of_the_swarm_opens_the_swarm_then_an_agent_in_place_then_its_page_an
     stage.wait(EFFECT);
     assert!(is_there(&mut stage, "agent-call_agent"));
     assert!(!is_there(&mut stage, "agent-task-whole"));
+}
+
+#[test]
+fn a_tool_of_an_agent_shows_what_it_gave_back() {
+    let mut stage = with_an_agent(false);
+    stage.click(("team", 0usize));
+    stage.wait(EFFECT);
+    for id in ["agent-call_agent", "agent-open-call_agent"] {
+        stage.click(id);
+        stage.wait(EFFECT);
+    }
+    assert!(!is_there(&mut stage, text("output-st_agent_4")));
+    stage.click(("step", 4usize));
+    stage.wait(EFFECT);
+    assert!(is_there(&mut stage, text("output-st_agent_4")));
+    stage.click(("step", 4usize));
+    stage.wait(EFFECT);
+    assert!(!is_there(&mut stage, text("output-st_agent_4")));
 }
 
 #[test]

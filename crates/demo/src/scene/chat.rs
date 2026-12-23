@@ -168,7 +168,7 @@ error: could not compile `window` (lib) due to 2 previous errors";
             verb: ToolVerb::Run,
             target: "cargo clippy -p window -- -D warnings".into(),
             input: json!({ "command": "cargo clippy -p window -- -D warnings" }),
-            output: Some(Blob { head, bytes: whole.len() as u64, hash: Some("blob_clippy".into()), cut: false }),
+            output: Some(Blob { bytes: whole.len() as u64, hash: Some("blob_clippy".into()), ..Blob::inline(head) }),
             state: ToolState::Failed,
             ended_at: Some(ago(MINUTE)),
             parent: None,
@@ -178,6 +178,27 @@ error: could not compile `window` (lib) due to 2 previous errors";
         }))
         .say("Clippy rejects an unwrap in draw.rs. I replace it with a let else.")
         .call("Edit", ToolVerb::Edit, "crates/window/src/thread/draw.rs", None, None);
+}
+
+/// Claude reads files outside the repositories: an image, a long text, and an image that the app did not keep.
+pub fn read_files(demo: &mut Demo) {
+    let line = |n| format!("{n:>6}\t12:{:02}:{:02} search: page {n} in {} ms\n", n / 60, n % 60, 20 + n * 7 % 90);
+    let log: String = (1..=2_000).map(line).collect();
+    demo.twist.blobs.insert("blob_log".into(), log.clone());
+    let head = log.lines().take(90).collect::<Vec<_>>().join("\n");
+    let log = Blob { bytes: log.len() as u64, hash: Some("blob_log".into()), ..Blob::inline(head) };
+    let image = Blob { images: [crate::disk::OUTPUT_IMAGE.into()].into(), ..Blob::inline("") };
+    Script::new(demo, thread("th_read", "Check the pipeline", vec![repo("repo_nodes")], 4 * MINUTE))
+        .ask(
+            Origin::You,
+            "Compare /tmp/before.png and /tmp/after.png, then read the log.",
+            6 * MINUTE,
+            Some(4 * MINUTE),
+        )
+        .read("/tmp/before.png", Blob::inline(Blob::LOST_IMAGE))
+        .read("/tmp/after.png", image)
+        .read("/tmp/search.log", log)
+        .say("The new drawing has one more step, and the log has no slow page.");
 }
 
 /// The folder of `pages` is gone. The message of the thread did not leave, and `pages-v2` has the same history.

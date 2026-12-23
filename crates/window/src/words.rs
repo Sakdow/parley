@@ -44,6 +44,12 @@ pub fn thousands(number: u64) -> String {
     text
 }
 
+/// The kind of an image, its size in pixels and its weight. `None` if the engine cannot read it.
+pub fn image(info: &ImageInfo) -> Option<[String; 3]> {
+    let (width, height) = info.size?;
+    Some([info.kind.name().into(), format!("{width} × {height}"), bytes(info.bytes)])
+}
+
 /// A size in units of 1 024, like the settings and the system.
 pub fn bytes(bytes: u64) -> String {
     const KILO: u64 = 1 << 10;

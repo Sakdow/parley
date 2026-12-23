@@ -26,7 +26,7 @@ pub(crate) struct Call {
 }
 
 pub(crate) enum Effect {
-    Fixed { output: String, fails: bool, delay_ms: u64 },
+    Fixed { content: Value, fails: bool, delay_ms: u64 },
     Write,
     Edit,
     Bash,
@@ -59,7 +59,12 @@ impl Call {
         };
         match action {
             Action::Tool { name, input, output, fails, delay_ms } => {
-                call(&name, input, Effect::Fixed { output, fails, delay_ms })
+                call(&name, input, Effect::Fixed { content: output.into(), fails, delay_ms })
+            }
+            Action::ReadImage { path, data } => {
+                let source = json!({"type": "base64", "media_type": "image/png", "data": data});
+                let content = json!([{"type": "image", "source": source}]);
+                call("Read", json!({"file_path": full(&path)}), Effect::Fixed { content, fails: false, delay_ms: 0 })
             }
             Action::WriteFile { path, text } => {
                 call("Write", json!({"file_path": full(&path), "content": text}), Effect::Write)
@@ -125,9 +130,9 @@ impl Call {
 
     pub fn run(&self, world: &World, stops: u64) -> Result<Output, Stopped> {
         Ok(match &self.effect {
-            Effect::Fixed { output, fails, delay_ms } => {
+            Effect::Fixed { content, fails, delay_ms } => {
                 world.sleep(stops, *delay_ms)?;
-                Output { content: output.as_str().into(), fails: *fails }
+                Output { content: content.clone(), fails: *fails }
             }
             Effect::Write => self.write(),
             Effect::Edit => self.edit(),

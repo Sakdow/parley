@@ -15,18 +15,25 @@ pub struct OutputBlock {
     text: SharedString,
     lines: usize,
     tail: bool,
+    is_start: bool,
     whole: Option<(bool, Toggle)>,
     actions: Vec<AnyElement>,
 }
 
 impl OutputBlock {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>, lines: usize) -> Self {
-        Self { id: id.into(), text: text.into(), lines, tail: false, whole: None, actions: Vec::new() }
+        Self { id: id.into(), text: text.into(), lines, tail: false, is_start: false, whole: None, actions: Vec::new() }
     }
 
     /// Shows the last lines in place of the first ones.
     pub fn tail(mut self) -> Self {
         self.tail = true;
+        self
+    }
+
+    /// `text` is only the start of the whole one.
+    pub fn start(mut self, is_start: bool) -> Self {
+        self.is_start = is_start;
         self
     }
 
@@ -46,15 +53,16 @@ impl OutputBlock {
 impl RenderOnce for OutputBlock {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = *cx.colors();
-        let long = shown_lines(&self.text) > self.lines;
+        let long = self.is_start || shown_lines(&self.text) > self.lines;
         let whole = self.whole.as_ref().is_some_and(|(whole, _)| *whole);
         let cut = long && !whole;
-        let text = match cut && self.tail {
-            true => {
+        let text = match (cut, self.tail) {
+            (false, _) => self.text.clone(),
+            (true, false) => self.text.lines().take(self.lines).collect::<Vec<_>>().join("\n").into(),
+            (true, true) => {
                 let lines: Vec<&str> = self.text.lines().collect();
-                SharedString::from(lines[lines.len().saturating_sub(self.lines)..].join("\n"))
+                lines[lines.len().saturating_sub(self.lines)..].join("\n").into()
             }
-            false => self.text.clone(),
         };
         let height = px(self.lines as f32 * size::CODE_LINE);
         // A line that wraps makes the text taller than its count: the end of a cut tail stays at the bottom.
@@ -67,15 +75,16 @@ impl RenderOnce for OutputBlock {
             .child(text);
         let count = self.text.lines().count();
         let opener = self.whole.filter(|_| long).map(|(whole, toggle)| {
-            let label = match (whole, count) {
+            let label = SharedString::from(match (whole, count) {
                 (true, _) => "Collapse".to_string(),
-                (false, 0 | 1) => "Show all".to_string(),
-                (false, count) => format!("Show {count} lines"),
-            };
+                (false, 2..) if !self.is_start => format!("Show {count} lines"),
+                (false, _) => "Show all".to_string(),
+            });
             div()
                 .id("whole")
                 .test_support()
                 .role(gpui_kit::accesskit::Role::Button)
+                .aria_label(label.clone())
                 .aria_expanded(whole)
                 .tab_index(0)
                 .type_small()

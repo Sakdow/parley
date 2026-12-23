@@ -9,9 +9,9 @@ pub use svg::SafeSvg;
 
 use crate::{Layout as _, Tokens as _, Type as _, motion};
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Corners, CursorStyle, Entity, EventEmitter, HitboxBehavior, Pixels,
-    Point, RenderImage, ScrollHandle, SharedString, Size, Task, TestSupportExt as _, Window, accesskit::Role, canvas,
-    checkerboard, component::scroll::Scrollbar, div, fill, point, prelude::*, px, size,
+    AnyElement, App, Bounds, ClickEvent, Context, Corners, CursorStyle, Div, Entity, EventEmitter, HitboxBehavior,
+    Pixels, Point, RenderImage, ScrollHandle, SharedString, Size, Task, TestSupportExt as _, Window, accesskit::Role,
+    canvas, checkerboard, component::scroll::Scrollbar, div, fill, point, prelude::*, px, size,
 };
 use load::{Film, Loaded};
 use std::{
@@ -30,6 +30,9 @@ const SQUARE: f32 = 8.;
 const BOARD: f32 = 0.6;
 /// The line under a picture.
 const LINE: f32 = 32.;
+/// The tallest that a picture gets among the lines of a page, and the least room for a wide one at its real size.
+const TALLEST: f32 = 420.;
+const LEAST: f32 = 240.;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PictureSource {
@@ -47,6 +50,7 @@ pub struct Picture {
     source: Option<PictureSource>,
     /// The size that the user knows, if the source is a smaller copy.
     real: Option<Size<Pixels>>,
+    margin: f32,
     shown: Option<Shown>,
     is_broken: bool,
     is_full: bool,
@@ -82,6 +86,7 @@ impl Picture {
             name: name.into(),
             source: None,
             real: None,
+            margin: MARGIN,
             shown: None,
             is_broken: false,
             is_full: false,
@@ -93,6 +98,12 @@ impl Picture {
             reading: Task::ready(()),
             turning: None,
         }
+    }
+
+    /// The place around the picture makes the margin.
+    pub fn without_margin(mut self) -> Self {
+        self.margin = 0.;
+        self
     }
 
     /// The last image stays until the new one is ready. `real` is the size to show, if the source is a smaller copy.
@@ -150,7 +161,7 @@ impl Picture {
     fn zoom(&mut self, is_full: bool, to: Point<Pixels>, of: Point<f32>, cx: &mut Context<Self>) {
         let room = self.scroll.bounds();
         let offset = self.shown.as_ref().filter(|_| is_full).map(|shown| {
-            let page = page(room.size, shown.size);
+            let page = page(room.size, shown.size, self.margin);
             let at = to - room.origin - centered(page, shown.size);
             let at = point(at.x - shown.size.width * of.x, at.y - shown.size.height * of.y);
             let least = room.size - page;
@@ -231,8 +242,8 @@ impl Picture {
 }
 
 /// The room that the image and its margin take when they scroll.
-fn page(room: Size<Pixels>, image: Size<Pixels>) -> Size<Pixels> {
-    let margin = px(MARGIN * 2.);
+fn page(room: Size<Pixels>, image: Size<Pixels>, margin: f32) -> Size<Pixels> {
+    let margin = px(margin * 2.);
     size(room.width.max(image.width + margin), room.height.max(image.height + margin))
 }
 
@@ -241,8 +252,8 @@ fn centered(page: Size<Pixels>, image: Size<Pixels>) -> Point<Pixels> {
 }
 
 /// How much of its size an image keeps in this room. Never more than all of it.
-fn fit(room: Size<Pixels>, image: Size<Pixels>) -> f32 {
-    let margin = px(MARGIN * 2.);
+fn fit(room: Size<Pixels>, image: Size<Pixels>, margin: f32) -> f32 {
+    let margin = px(margin * 2.);
     let by = |room: Pixels, image: Pixels| (room - margin).max(px(1.)) / image.max(px(1.));
     by(room.width, image.width).min(by(room.height, image.height)).min(1.)
 }
@@ -271,9 +282,10 @@ impl Render for Picture {
             });
         };
         let (image, own, is_clear, is_full) = (shown.image.clone(), shown.size, shown.is_clear, self.is_full);
+        let margin = self.margin;
         let (this, scroll, last, was_larger) = (cx.weak_entity(), self.scroll.clone(), self.at.clone(), self.is_larger);
         let place = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-            let part = fit(scroll.bounds().size, own);
+            let part = fit(scroll.bounds().size, own, margin);
             let is_larger = part < 1.;
             if is_larger != was_larger {
                 cx.defer(move |cx| {
@@ -305,7 +317,7 @@ impl Render for Picture {
             }
         };
         let page = canvas(place, paint).flex_none().size_full();
-        let page = page.when(is_full, |el| el.min_w(own.width + px(MARGIN * 2.)).min_h(own.height + px(MARGIN * 2.)));
+        let page = page.when(is_full, |el| el.min_w(own.width + px(margin * 2.)).min_h(own.height + px(margin * 2.)));
         area.on_click(cx.listener(Self::click)).child(page)
     }
 }
@@ -316,10 +328,47 @@ pub fn picture_page(
     facts: impl IntoIterator<Item = impl Into<SharedString>>,
     cx: &App,
 ) -> AnyElement {
+    let area = div().relative().flex_1().min_h_0().child(picture.clone()).children(bars(picture.read(cx)));
+    div().col().size_full().child(area).child(line_of(facts, cx)).into_any_element()
+}
+
+/// A picture among the lines of a page. It takes the width of the page, and its height follows its size, so nothing
+/// moves when its pixels come. Make it with [`Picture::without_margin`].
+pub fn picture_block(
+    picture: &Entity<Picture>,
+    facts: impl IntoIterator<Item = impl Into<SharedString>>,
+    cx: &App,
+) -> AnyElement {
     let (c, view) = (*cx.colors(), picture.read(cx));
-    let bars = view.is_full && view.is_larger;
-    let bars = bars.then(|| div().absolute().top_0().left_0().size_full().child(Scrollbar::new(&view.scroll)));
-    let line = div()
+    let own = view.real.or_else(|| view.shown.as_ref().map(|shown| shown.size));
+    let area = div().relative().w_full().child(picture.clone()).children(bars(view));
+    let area = match own {
+        Some(own) => {
+            let tallest = own.height.min(px(TALLEST));
+            let shape = own.width.max(px(1.)) / own.height.max(px(1.));
+            area.aspect_ratio(shape).max_h(tallest).when(view.is_full, |el| el.min_h(tallest.min(px(LEAST))))
+        }
+        None => area.h(px(LINE)),
+    };
+    div()
+        .col()
+        .w_full()
+        .bg(c.window)
+        .rounded(px(8.))
+        .overflow_hidden()
+        .child(div().p(px(10.)).child(area))
+        .child(line_of(facts, cx))
+        .into_any_element()
+}
+
+fn bars(view: &Picture) -> Option<Div> {
+    let is_scrolling = view.is_full && view.is_larger;
+    is_scrolling.then(|| div().absolute().top_0().left_0().size_full().child(Scrollbar::new(&view.scroll)))
+}
+
+fn line_of(facts: impl IntoIterator<Item = impl Into<SharedString>>, cx: &App) -> impl IntoElement {
+    let c = *cx.colors();
+    div()
         .id("picture-facts")
         .test_support()
         .row()
@@ -331,9 +380,7 @@ pub fn picture_page(
         .border_color(c.line)
         .type_small()
         .text_color(c.text_faint)
-        .children(facts.into_iter().map(Into::into));
-    let area = div().relative().flex_1().min_h_0().child(picture.clone()).children(bars);
-    div().col().size_full().child(area).child(line).into_any_element()
+        .children(facts.into_iter().map(Into::into))
 }
 
 #[cfg(test)]
@@ -468,12 +515,13 @@ mod tests {
     #[test]
     fn an_image_is_never_larger_than_its_real_size() {
         let side = |width: f32, height: f32| size(px(width), px(height));
-        assert_eq!(fit(side(540., 440.), side(1000., 400.)), 0.5);
-        assert_eq!(fit(side(540., 440.), side(500., 800.)), 0.5);
-        assert_eq!(fit(side(540., 440.), side(500., 400.)), 1.);
-        assert_eq!(fit(side(540., 440.), side(16., 16.)), 1.);
-        assert!(fit(side(10., 10.), side(500., 400.)) > 0.);
-        let page = page(side(540., 440.), side(1000., 100.));
+        assert_eq!(fit(side(540., 440.), side(1000., 400.), 20.), 0.5);
+        assert_eq!(fit(side(540., 440.), side(500., 800.), 20.), 0.5);
+        assert_eq!(fit(side(540., 440.), side(500., 400.), 20.), 1.);
+        assert_eq!(fit(side(540., 440.), side(16., 16.), 20.), 1.);
+        assert!(fit(side(10., 10.), side(500., 400.), 20.) > 0.);
+        assert_eq!(fit(side(500., 440.), side(1000., 400.), 0.), 0.5);
+        let page = page(side(540., 440.), side(1000., 100.), 20.);
         assert_eq!((page, centered(page, side(1000., 100.))), (side(1040., 440.), point(px(20.), px(170.))));
     }
 }

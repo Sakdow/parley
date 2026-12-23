@@ -221,6 +221,34 @@ fn a_subagent_keeps_its_text_under_its_call() {
     assert!(main.iter().any(|step| matches!(&step.body, StepBody::Say { text, .. } if text == "Done.")));
 }
 
+/// A PNG of 3 × 2 pixels.
+const IMAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAAAAAC4HznGAAAAC0lEQVR42mNggAAAAAgAAST8BHIAAAAASUVORK5CYII=";
+
+#[test]
+fn an_image_that_claude_read_shows_without_its_file() {
+    let path = "/tmp/no-such-folder/shot.png";
+    let app = App::new(Scenario::new().turn(Plays::new().read_image(path, IMAGE).read_image(path, "?")));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Look at the screenshot");
+    window.end(&thread, &turn);
+    let outputs: Vec<Blob> = window.replica.open[&thread]
+        .steps_of(&turn)
+        .filter_map(|step| if let StepBody::Tool(tool) = &step.body { tool.output.clone() } else { None })
+        .collect();
+    assert_eq!(outputs[1], Blob::inline(Blob::LOST_IMAGE), "these bytes are not an image");
+    let [hash] = &outputs[0].images[..] else { panic!("{outputs:?}") };
+    assert_eq!(outputs[0].head, "");
+    let Reply::Image(image) = window.ask(Query::OutputImage { hash: hash.clone() }).unwrap() else { panic!() };
+    assert_eq!((image.kind, image.size), (ImageKind::Png, Some((3, 2))));
+    assert_eq!(fs::metadata(&image.shown).unwrap().len(), image.bytes);
+
+    fs::remove_file(&image.shown).unwrap();
+    let gone = window.ask(Query::OutputImage { hash: hash.clone() }).unwrap_err();
+    assert_eq!(gone.code, RefusalCode::NotFound);
+}
+
 #[test]
 fn a_post_of_a_subagent_is_its_own_and_claude_reads_it() {
     let share = json!({ "text": "The logs are empty." });

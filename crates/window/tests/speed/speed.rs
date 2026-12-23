@@ -39,6 +39,14 @@ fn many_errors() {
     check("244 errors, scroll", &stage.frames(FRAMES, |_, window, cx| scroll("fault-list", window, cx)));
 }
 
+/// Claude Code reads 2,000 lines of a file at most.
+#[test]
+fn a_whole_file_that_claude_read() {
+    let mut stage = open("chat-read-long");
+    check("2,000 lines in a thread, at rest", &stage.frames(FRAMES / 4, |_, _, _| {}));
+    check("2,000 lines in a thread, scroll", &stage.frames(FRAMES, |_, window, cx| scroll("log", window, cx)));
+}
+
 #[test]
 fn the_pages_without_a_long_list() {
     for name in ["settings", "tray", "faults-detail", "deliver-texts"] {

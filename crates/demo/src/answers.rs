@@ -1,4 +1,8 @@
-use crate::{CONFIG, Demo, NOW, diff, disk::Disk, scene};
+use crate::{
+    CONFIG, Demo, NOW, diff,
+    disk::{self, Disk},
+    scene,
+};
 use protocol::*;
 
 const CHANGES: &str = include_str!("../assets/changes.diff");
@@ -181,6 +185,10 @@ impl Demo {
             }),
             Query::Blob { hash } => {
                 Reply::Text(self.twist.blobs.get(&hash).cloned().unwrap_or_else(|| "The whole output.\n".repeat(40)))
+            }
+            Query::OutputImage { hash } => {
+                let image = disk::output_image(&hash);
+                Reply::Image(image.ok_or_else(|| Refusal::new(RefusalCode::NotFound, "this image is too old"))?)
             }
             Query::EngineStats => Reply::Stats(EngineStats {
                 pid: 4_182,

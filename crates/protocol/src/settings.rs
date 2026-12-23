@@ -344,7 +344,7 @@ impl Default for RulesSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Keep {
-    /// The long outputs of the tools. The thread keeps their first lines.
+    /// The long outputs of the tools and their images. The thread keeps the first lines.
     pub outputs_days: u32,
     pub checkpoints_days: u32,
     pub checkpoints_per_thread: u32,

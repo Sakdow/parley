@@ -580,7 +580,8 @@ pub enum ToolState {
     Refused,
 }
 
-/// A long output. The text stays in the database up to 64 KB, then in a file named by its hash.
+/// What a tool gave back. A short text is in `head`. A long one has only its start there, and all of it is in a file
+/// named by its hash. An image is always in such a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Blob {
     pub head: String,
@@ -588,12 +589,22 @@ pub struct Blob {
     pub hash: Option<String>,
     /// The engine cut the output at the size limit.
     pub cut: bool,
+    /// The hashes of the images, in their order.
+    #[serde(default, skip_serializing_if = "<[String]>::is_empty")]
+    pub images: Box<[String]>,
 }
 
 impl Blob {
+    /// Stands in the text for an image that the app did not keep.
+    pub const LOST_IMAGE: &str = "[image]";
+
     pub fn inline(text: impl Into<String>) -> Self {
         let head = text.into();
-        Self { bytes: head.len() as u64, head, hash: None, cut: false }
+        Self { bytes: head.len() as u64, head, hash: None, cut: false, images: Box::default() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.images.is_empty() && self.head.trim().is_empty()
     }
 }
 
@@ -610,6 +621,16 @@ pub struct Checkpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_output_without_an_image_keeps_its_form() {
+        let text = r#"{"head":"a","bytes":1,"hash":null,"cut":false}"#;
+        let blob: Blob = serde_json::from_str(text).unwrap();
+        assert_eq!(blob, Blob::inline("a"));
+        assert_eq!(serde_json::to_string(&blob).unwrap(), text);
+        assert!(Blob::inline(" \n").is_empty());
+        assert!(!Blob { images: ["hash".into()].into(), ..Blob::inline("") }.is_empty());
+    }
 
     #[test]
     fn a_path_becomes_a_file_of_its_repository_an_image_or_a_path() {

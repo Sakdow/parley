@@ -152,6 +152,13 @@ impl Demo {
         demo
     }
 
+    /// Claude reads files outside the repositories.
+    pub fn read_files() -> Self {
+        let mut demo = Self::new();
+        scene::read_files(&mut demo);
+        demo
+    }
+
     /// A thread follows a plan and runs a command.
     pub fn live() -> Self {
         let mut demo = Self::new();

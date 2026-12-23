@@ -1,7 +1,8 @@
 //! The answers to the windows. A query changes nothing.
 
 use crate::{
-    Engine, Shared, blocking, checkpoints, code, config, delivery, failed, files, forge, not_found, repos, sessions,
+    Engine, Shared, blocking, checkpoints, code, config, delivery, failed, files, forge, not_found, previews, repos,
+    sessions,
 };
 use protocol::*;
 use search::Cancel;
@@ -21,6 +22,7 @@ pub async fn answer(engine: &Shared, query: Query) -> Result<Reply, Refusal> {
             return Err(Refusal::new(RefusalCode::Invalid, "this query reads the state"));
         }
         Query::Blob { hash } => Reply::Text(blob(engine, hash).await?),
+        Query::OutputImage { hash } => Reply::Image(output_image(engine, hash).await?),
         Query::Discover { roots } => Reply::Repos(discover(engine, roots).await),
         Query::Sessions { workspace } => Reply::Sessions(past_sessions(engine, &workspace).await?),
         Query::RepoStatus { repo } => Reply::RepoStatus(repos::status(engine, &repo).await?),
@@ -75,6 +77,16 @@ async fn blob(engine: &Engine, hash: String) -> Result<String, Refusal> {
     let text = text.map_err(|_| not_found("this output is too old. The app deleted it"))?;
     debug_assert!(text.len() <= BLOB_BYTES);
     Ok(text)
+}
+
+async fn output_image(engine: &Engine, hash: String) -> Result<ImageInfo, Refusal> {
+    let (blobs, copies) = (engine.blobs.clone(), previews::folder(&engine.options.folder));
+    let image = blocking(move || {
+        let kept = blobs.read_image(&hash);
+        let (path, bytes) = kept.map_err(|_| not_found("this image is too old. The app deleted it"))?;
+        previews::describe(&path, &bytes, &hash, &copies)
+    });
+    image.await?.ok_or_else(|| Refusal::new(RefusalCode::Invalid, "the app cannot read this image"))
 }
 
 async fn discover(engine: &Engine, roots: Vec<PathBuf>) -> Vec<FoundRepo> {
@@ -237,6 +249,7 @@ pub fn kind(query: &Query) -> &'static str {
         Query::Thread { .. } => "thread",
         Query::Opening { .. } => "opening",
         Query::Blob { .. } => "blob",
+        Query::OutputImage { .. } => "output_image",
         Query::Discover { .. } => "discover",
         Query::Sessions { .. } => "sessions",
         Query::RepoStatus { .. } => "repo_status",

@@ -45,6 +45,11 @@ pub enum Action {
         fails: bool,
         delay_ms: u64,
     },
+    /// Reads an image, with the tool `Read`. `data` is its bytes in base64.
+    ReadImage {
+        path: String,
+        data: String,
+    },
     /// Writes the file, with the tool `Write`.
     WriteFile {
         path: String,
@@ -214,6 +219,10 @@ impl Turn {
 
     pub fn tool(self, name: &str, input: Value, output: &str) -> Self {
         self.then(tool(name, input, output))
+    }
+
+    pub fn read_image(self, path: &str, data: &str) -> Self {
+        self.then(Action::ReadImage { path: path.into(), data: data.into() })
     }
 
     pub fn write_file(self, path: &str, text: &str) -> Self {

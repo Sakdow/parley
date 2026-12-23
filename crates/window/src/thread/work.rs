@@ -1,4 +1,8 @@
-use super::{ThreadView, pieces::Tally};
+use super::{
+    ThreadView,
+    pieces::Tally,
+    result::{Failure, ResultView},
+};
 use crate::{
     client::Ask as _,
     go::{self, Target},
@@ -122,7 +126,8 @@ impl ThreadView {
             return self.agent_line(step, tool, cx);
         }
         let full = cx.replica().settings.detail == Detail::Full;
-        let opened = full || self.steps.contains(&step.id) != super::command::opens_alone(tool);
+        let (is_clicked, opens_alone) = (self.steps.contains(&step.id), super::command::opens_alone(tool));
+        let opened = full || is_clicked != opens_alone;
         let place = place_of(&self.id, &tool.target, cx).filter(|_| is_file(tool));
         let toggle = {
             let id = step.id.clone();
@@ -130,21 +135,37 @@ impl ThreadView {
                 if !this.steps.remove(&id) {
                     this.steps.insert(id.clone());
                 }
+                this.results.remove(&id);
                 this.resize(index, cx);
             })
         };
         let row = tool_row(step, tool, place.as_ref(), cx).nested(tool.parent.is_some());
         let row = match place {
-            Some((repo, path)) => row.on_click(go::go(Target::File { repo, path, line: None })),
+            Some(place) => row.on_click(go::go(target_of(tool, place))),
             None => row.on_click(toggle),
         };
-        let output = tool.output.as_ref().filter(|output| opened && !output.head.trim().is_empty());
-        let output = output.map(|blob| match super::command::opens_alone(tool) {
-            true => self.failed_output(index, step, tool, blob, cx),
-            false => self.output(index, step.id.clone(), blob.head.clone(), cx),
+        let result = tool.output.as_ref().filter(|output| opened && !output.is_empty()).map(|output| {
+            let failure = opens_alone.then(|| Failure {
+                command: tool.target.clone(),
+                composer: self.composer.clone(),
+                index: step.index,
+            });
+            let make = || ResultView::new(step.id.clone(), output).failed(failure);
+            let view = self.result(index, &step.id, make, cx);
+            // The full detail opens each line by itself, and all the images of a thread are too much for the memory.
+            if is_clicked || opens_alone {
+                view.update(cx, |view, cx| view.open(cx));
+            }
+            view
         });
-        div().col().child(row).children(output).into_any_element()
+        div().col().child(row).children(result).into_any_element()
     }
+}
+
+/// The file of a tool, at the first line that Claude read.
+pub(crate) fn target_of(tool: &ToolStep, (repo, path): (RepoId, String)) -> Target {
+    let line = tool.input.get("offset").and_then(serde_json::Value::as_u64);
+    Target::File { repo, path, line: line.and_then(|line| u32::try_from(line).ok()) }
 }
 
 pub(crate) fn is_file(tool: &ToolStep) -> bool {

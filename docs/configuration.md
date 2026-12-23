@@ -186,7 +186,7 @@ The token is not in the file. It is in the keyring of the system.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `keep.outputs_days` | 30 | Days that the app keeps the long results of the tools |
+| `keep.outputs_days` | 30 | Days that the app keeps the long results of the tools and their images |
 | `keep.checkpoints_days` | 14 | Days that the app keeps a checkpoint |
 | `keep.checkpoints_per_thread` | 50 | Checkpoints of one thread |
 | `keep.checkpoint_file_mb` | 10 | A larger file is not in a checkpoint |

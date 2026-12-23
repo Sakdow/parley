@@ -261,6 +261,7 @@ in the settings.
 |---|---|---|---|
 | Threads, turns, steps, decisions | SQLite | 64 KB for each step | Until the user deletes the thread |
 | Long output of a tool | A file named by its hash | 5 MB, then cut | 30 days * |
+| Image that a tool gave back | A file named by its hash | 32 MB, not kept above | 30 days * |
 | Journal of changes | SQLite | 10 000 rows | 1 day |
 | Checkpoints | Hidden Git references | No file of more than 10 MB * | 14 days, 50 for each thread * |
 | Graph of a commit | A file | 20 MB | 30 days |

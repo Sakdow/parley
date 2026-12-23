@@ -100,6 +100,24 @@ impl<'a> Script<'a> {
         }))
     }
 
+    pub(super) fn read(&mut self, path: &str, output: Blob) -> &mut Self {
+        let call = format!("call_{}_{}", self.turns, self.step);
+        self.step(StepBody::Tool(ToolStep {
+            call,
+            name: "Read".into(),
+            verb: ToolVerb::Read,
+            target: path.into(),
+            input: json!({ "file_path": path }),
+            output: Some(output),
+            state: ToolState::Done,
+            ended_at: Some(NOW),
+            parent: None,
+            cause: None,
+            background: false,
+            stopped: false,
+        }))
+    }
+
     /// A subagent that Claude starts. Without what it `found`, it still works.
     pub(super) fn agent(&mut self, call: &str, name: &str, kind: &str, task: &str, found: Option<&str>) -> &mut Self {
         let spent = 40_000 + 20_000 * i64::from(self.step);

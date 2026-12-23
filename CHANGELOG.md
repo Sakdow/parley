@@ -48,6 +48,10 @@ day ship in the first release after them. The newest day comes first.
 
 ### Fixed
 
+- **A click on "Read" shows what Claude read.** An image shows under its line, even after its file is gone, and a long
+  text shows to its end. Before, an image was only the word `[image]`, and a text stopped after 4 KB. A click on a tool
+  of an agent in the swarm shows its result too.
+- **A file opens at the lines that Claude read**, when Claude read only a part of it.
 - **A post reaches someone.** If no agent at work reads a post, Claude gets it as a message, with the text `post`.
   Before, a post to agents that had ended stayed unread.
 - **A skill that you pick with `/` runs.** The first skill starts the message as its command, as in Claude Code.

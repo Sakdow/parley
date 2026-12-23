@@ -141,6 +141,8 @@ pub struct ToolStart {
 pub struct ToolEnd {
     pub call: String,
     pub output: String,
+    /// The bytes of the images of the output.
+    pub images: Vec<Vec<u8>>,
     pub state: ToolState,
     pub parent: Option<String>,
 }

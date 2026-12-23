@@ -45,7 +45,7 @@ pub use page::{
     fact, fact_action, fact_group, fact_line, faint_line, form_part, label_line, page_body, page_column, page_line,
     page_link, page_marks, page_section, page_title, sub_line,
 };
-pub use picture::{Picture, PictureChanged, PictureSource, SafeSvg, picture_page};
+pub use picture::{Picture, PictureChanged, PictureSource, SafeSvg, picture_block, picture_page};
 pub(crate) use picture::{open_picture, picture_level};
 pub use row::{Row, card_rows, plain_rows, two_lines};
 pub use sign::{

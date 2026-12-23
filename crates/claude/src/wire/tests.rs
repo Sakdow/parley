@@ -78,10 +78,29 @@ fn the_result_of_a_tool_says_who_refused() {
 
 #[test]
 fn the_output_of_a_tool_is_text() {
-    assert_eq!(output(&json!("a")), "a");
-    assert_eq!(output(&json!([{"type": "text", "text": "a"}, {"type": "image", "source": {}}])), "a\n[image]");
-    assert_eq!(output(&json!([{"type": "tool_reference", "tool_name": "Read"}])), "Read");
-    assert_eq!(output(&Value::Null), "");
+    let text = |content: Value| {
+        let (text, images) = output(&content);
+        assert_eq!(images, Vec::<Vec<u8>>::new());
+        text
+    };
+    assert_eq!(text(json!("a")), "a");
+    assert_eq!(
+        text(json!([{"type": "tool_reference", "tool_name": "Read"}, {"type": "document"}])),
+        "Read\n[document]"
+    );
+    assert_eq!(text(Value::Null), "");
+}
+
+#[test]
+fn the_output_of_a_tool_has_its_images() {
+    let image = |source: Value| json!({"type": "image", "source": source});
+    let sent = json!({"type": "base64", "media_type": "image/png", "data": "iVBORw=="});
+    let (text, images) = output(&json!([{"type": "text", "text": "a"}, image(sent)]));
+    assert_eq!((text.as_str(), images), ("a", vec![b"\x89PNG".to_vec()]));
+    for lost in [json!({"type": "url", "url": "https://example.com/a.png"}), json!({"data": "?"}), json!({"data": ""})]
+    {
+        assert_eq!(output(&json!([image(lost)])), (Blob::LOST_IMAGE.to_string(), Vec::new()));
+    }
 }
 
 #[test]
