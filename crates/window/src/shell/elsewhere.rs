@@ -13,6 +13,10 @@ pub fn other_name(other: Edition, cx: &App) -> String {
 
 /// Covers the page while the engine of another build has the data.
 pub fn cover(cx: &App) -> Option<AnyElement> {
+    // This window goes once the new one is on the screen. Taking over would take the data back from the new one.
+    if crate::update::restarting(cx) {
+        return None;
+    }
     let (other, waits) = match cx.client().read(cx).connection {
         Connection::Handover(other) => (other, true),
         Connection::Elsewhere(other) => (other, false),

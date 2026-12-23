@@ -31,6 +31,8 @@ pub use reviews::bring;
 #[cfg(feature = "stage")]
 mod settings;
 #[cfg(feature = "stage")]
+pub use settings::restarting;
+#[cfg(feature = "stage")]
 mod setup;
 #[cfg(feature = "stage")]
 mod texts;

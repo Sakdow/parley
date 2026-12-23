@@ -57,7 +57,7 @@ fn run(demo: bool) -> Result<()> {
     })?;
     ::link::log_taken(taken);
     if !demo && ::link::window_starts() {
-        window::open_new();
+        window::open_new(None);
         return Ok(());
     }
     startup::mark(Step::Traces);

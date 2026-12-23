@@ -56,6 +56,15 @@ fn the_user_takes_the_data_back_and_the_window_opens_when_its_engine_answers() {
     assert!(!is_there(&mut stage, "elsewhere"));
 }
 
+#[test]
+fn a_window_that_restarts_does_not_offer_to_take_the_data_back() {
+    let (mut stage, engine) = window(Rc::default());
+    window::screens::restarting(&mut stage);
+    engine.try_send(Incoming::Elsewhere("2026.12.18.3".into())).unwrap();
+    stage.wait(ANSWER);
+    assert!(!is_there(&mut stage, "elsewhere"), "the new window has the data, and this one goes once it shows");
+}
+
 /// A window on the state of the demo, with a link that the test drives.
 fn window(claims: Rc<Cell<u32>>) -> (Stage, async_channel::Sender<Incoming>) {
     let mut stage = Stage::new(Look::default()).expect("a stage");
