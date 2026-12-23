@@ -12,6 +12,12 @@ use std::path::{Path, PathBuf};
 pub const THREAD_VARIABLE: &str = "APP_THREAD";
 /// Gives the task tools of Claude Code to every model.
 const TASKS_VARIABLE: &str = "CLAUDE_CODE_ENABLE_TODO_TOOLS";
+/// How long the first turn of a process waits for the MCP servers. Without it, a turn starts before the connectors of
+/// claude.ai answer, and Claude reads that their tools do not exist.
+const SERVERS_WAIT: (&str, &str) = ("CLAUDE_CODE_MCP_STARTUP_WAIT_MS", "10000");
+/// Gives the tools that make and publish artifacts. `claude -p` starts without them, and no page of its documentation
+/// names this variable.
+const ARTIFACTS: (&str, &str) = ("CLAUDE_CODE_ARTIFACT", "1");
 /// A question to the user is a tool call that can wait for hours.
 const TOOL_TIMEOUT_MS: u64 = 7 * 24 * 3600 * 1000;
 
@@ -98,17 +104,20 @@ fn scratch(engine: &Engine, name: &str) -> Result<PathBuf, Refusal> {
 
 fn env(engine: &Engine, thread: &ThreadId) -> Vec<(String, String)> {
     let mut env = engine.options.env.clone();
-    let claude = engine.state().settings.claude.clone();
-    if claude.tasks {
-        env.push((TASKS_VARIABLE.to_string(), "1".to_string()));
-    }
-    env.extend(claude.env);
+    env.extend(chosen(engine.state().settings.claude.clone()));
     env.extend([
         (link::FOLDER_VARIABLE.to_string(), engine.options.folder.display().to_string()),
         (THREAD_VARIABLE.to_string(), thread.to_string()),
         ("MCP_TOOL_TIMEOUT".to_string(), TOOL_TIMEOUT_MS.to_string()),
     ]);
     env
+}
+
+/// The last value of a name wins, so the variables of the user come after those of the app.
+fn chosen(claude: ClaudeSettings) -> Vec<(String, String)> {
+    let app = [Some(SERVERS_WAIT), Some(ARTIFACTS), claude.tasks.then_some((TASKS_VARIABLE, "1"))];
+    let app = app.into_iter().flatten().map(|(name, value)| (name.to_string(), value.to_string()));
+    app.chain(claude.env).collect()
 }
 
 fn mcp(engine: &Engine, thread: &Thread) -> Value {
@@ -148,5 +157,17 @@ mod tests {
     fn a_path_is_one_word_for_the_shell() {
         assert_eq!(quoted(Path::new("/opt/my app/engine")), "'/opt/my app/engine'");
         assert_eq!(quoted(Path::new("/it's")), r"'/it'\''s'");
+    }
+
+    #[test]
+    fn the_variables_of_the_app_hold_unless_the_user_says_otherwise() {
+        for (name, value) in [SERVERS_WAIT, ARTIFACTS] {
+            let last = |claude: ClaudeSettings| {
+                chosen(claude).into_iter().rev().find(|(key, _)| key == name).map(|(_, value)| value)
+            };
+            assert_eq!(last(ClaudeSettings::default()).as_deref(), Some(value));
+            let env = [(name.to_string(), "0".to_string())].into();
+            assert_eq!(last(ClaudeSettings { env, ..ClaudeSettings::default() }).as_deref(), Some("0"));
+        }
     }
 }

@@ -3,6 +3,18 @@
 A release starts by hand and takes the number `vYYYY.MM.DD.HHMM` from the UTC time of its build. The entries of a
 day ship in the first release after them. The newest day comes first.
 
+## 2026-12-23
+
+### Added
+
+- **Claude can make artifacts from a thread.** Ask for a page or for a design canvas, and Claude publishes it on
+  claude.ai and gives you the link. To turn this off, set `CLAUDE_CODE_ARTIFACT` to `0` in `claude.env`.
+
+### Fixed
+
+- **The connectors of claude.ai are there from the first message.** After a pause, Claude starts again and waits up to
+  10 seconds for the MCP servers. Before, a message could go first, and Claude answered that the tools did not exist.
+
 ## 2026-12-22
 
 ### Added
