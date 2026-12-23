@@ -167,6 +167,7 @@ pub fn doing(activity: &Activity) -> String {
         Activity::Searching => "searching".into(),
         Activity::Using { tool } => format!("using {tool}"),
         Activity::Asking => "asking a question".into(),
+        Activity::Hook { event } => format!("running the {event} hook"),
     }
 }
 

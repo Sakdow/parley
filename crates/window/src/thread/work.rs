@@ -44,7 +44,11 @@ impl ThreadView {
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle(toggle_key, index, cx));
 
         let (lead, text) = if running && steps.is_empty() {
-            (None, capital(&words::doing(&Activity::Thinking)))
+            let hook = self
+                .thread(cx)
+                .map(|thread| &thread.activity)
+                .filter(|activity| matches!(activity, Activity::Hook { .. }));
+            (None, capital(&words::doing(hook.unwrap_or(&Activity::Thinking))))
         } else if running {
             (None, self.thread(cx).map(|thread| capital(&words::doing(&thread.activity))).unwrap_or_default())
         } else {

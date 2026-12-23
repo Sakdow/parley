@@ -73,6 +73,10 @@ pub enum Event {
     PermissionGone {
         id: String,
     },
+    /// Claude Code waits for the hooks of this event, such as `Stop`, with no tool at work. `None`: the last one ended.
+    Hook {
+        event: Option<String>,
+    },
     TurnEnd(Box<TurnEnd>),
     /// The two windows of the plan. `Session::limits` gives the rest.
     Limits(Limits),

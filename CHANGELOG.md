@@ -5,6 +5,11 @@ day ship in the first release after them. The newest day comes first.
 
 ## 2026-12-23
 
+### Added
+
+- **A thread says which hook it waits for.** While a `Stop` or `UserPromptSubmit` hook runs, the thread and the list of
+  threads say "Running the Stop hook" in place of "Thinking".
+
 ### Fixed
 
 - **A link to a page opens the browser.** In a message, a link to an `.html`, `.htm` or `.pdf` file opens it in the app

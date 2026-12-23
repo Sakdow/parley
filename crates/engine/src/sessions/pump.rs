@@ -137,6 +137,7 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
             tell(AgentFact::ToolEnd { call: end.call, output, state: end.state });
         }
         Event::Backgrounded { call } => tell(AgentFact::Backgrounded { call }),
+        Event::Hook { event } => tell(AgentFact::Hook { event }),
         Event::TaskEnd { call, state, summary } => {
             tell(AgentFact::TaskEnd { call, state, summary: Blob::inline(summary) });
         }

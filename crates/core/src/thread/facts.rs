@@ -131,6 +131,16 @@ impl Draft<'_> {
                 let kind = DecisionKind::Permission { call, tool, verb, target, input, rule };
                 self.ask(thread.workspace.clone(), Some(id.clone()), turn.map(|t| t.id), kind);
             }
+            AgentFact::Hook { event } => {
+                let activity = match event {
+                    Some(event) => Activity::Hook { event },
+                    None if matches!(thread.activity, Activity::Hook { .. }) => Activity::Thinking,
+                    None => return Ok(()),
+                };
+                if turn.is_some_and(|turn| turn.state.is_open()) && thread.activity != activity {
+                    self.put(Change::Thread(Thread { activity, ..thread }));
+                }
+            }
             AgentFact::PermissionWithdrawn { call } => {
                 let open = self.open_decisions(id);
                 for decision in open {

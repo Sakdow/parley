@@ -249,6 +249,10 @@ pub enum Activity {
         tool: String,
     },
     Asking,
+    /// Claude Code waits for the hooks of `event`, such as `Stop`, with no tool at work.
+    Hook {
+        event: String,
+    },
     ReadyToShip {
         files: u32,
     },

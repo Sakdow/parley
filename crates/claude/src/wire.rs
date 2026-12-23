@@ -29,6 +29,8 @@ pub enum Wire {
     Refused { cause: String, text: String },
     /// A message of Claude in the main conversation. The conversation can start again from its `uuid`.
     Said { uuid: String },
+    /// A hook starts, or it ends. `event` is the event of the hook, such as `Stop`.
+    Hook { id: String, event: String, open: bool },
 }
 
 /// Never fails. A line that is not JSON, or a message that is not known, gives `Event::Unknown`.
@@ -305,15 +307,15 @@ fn system(message: Value) -> Vec<Wire> {
         "model_refusal_fallback" | "model_refusal_no_fallback" => {
             vec![notice(&kind, text(&message, "content"))]
         }
+        "hook_started" => hook(&message, true),
         "hook_response" => {
             if message["outcome"] == "error" {
                 let (hook, code) = (text(&message, "hook_name"), message["exit_code"].as_i64());
                 tracing::warn!(hook, code, "a hook failed");
             }
-            Vec::new()
+            hook(&message, false)
         }
         "status"
-        | "hook_started"
         | "hook_progress"
         | "thinking_tokens"
         | "task_progress"
@@ -468,6 +470,11 @@ fn notice(kind: &str, text: String) -> Wire {
 
 fn unknown(kind: &str, json: Value) -> Wire {
     Wire::Event(Event::Unknown { kind: kind.to_owned(), json })
+}
+
+fn hook(message: &Value, open: bool) -> Vec<Wire> {
+    let event = text(message, "hook_event");
+    string(message, "hook_id").map(|id| Wire::Hook { id, event, open }).into_iter().collect()
 }
 
 fn string(value: &Value, key: &str) -> Option<String> {
