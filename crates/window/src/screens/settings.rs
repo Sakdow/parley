@@ -116,6 +116,12 @@ fn undone(stage: &mut Stage) {
     stage.wait(ANSWER);
 }
 
+/// A restart started the new window, and this one waits until the new one is on the screen.
+pub fn restarting(stage: &mut Stage) {
+    stage.update(|cx| crate::update::entity(cx).update(cx, |update, cx| update.pretend_restarting(cx)));
+    stage.wait(ANSWER);
+}
+
 /// The engine put a new version beside this one.
 fn ready(stage: &mut Stage) {
     stage.update(|cx| crate::update::entity(cx).update(cx, |update, cx| update.pretend("2026.12.20.8", cx)));

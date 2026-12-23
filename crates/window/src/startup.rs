@@ -84,7 +84,12 @@ pub fn drawn(window: &Window) {
     mark(Step::Window);
     window.on_next_frame(|_, cx| {
         mark(Step::Image);
-        cx.background_executor().spawn(async { ::link::window_drew() }).detach();
+        cx.background_executor()
+            .spawn(async {
+                ::link::window_drew();
+                ::link::tell_opener(&::link::state_folder());
+            })
+            .detach();
     });
 }
 

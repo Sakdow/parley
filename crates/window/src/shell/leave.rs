@@ -37,8 +37,8 @@ impl Shell {
     }
 
     pub(super) fn restart(&mut self, _: &Restart, window: &mut Window, cx: &mut Context<Self>) {
-        if self.may_quit(window, cx) && update::open_new() {
-            leave(cx);
+        if self.may_quit(window, cx) {
+            update::restart(cx);
         }
     }
 }

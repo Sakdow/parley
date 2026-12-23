@@ -6,11 +6,13 @@
 mod client;
 mod folder;
 mod install;
+mod opening;
 
 use client::answers;
 pub use client::{Event, Frames, connect, keep, window_drew, window_starts};
 pub use folder::{FOLDER, FOLDER_VARIABLE, app_id, config_folder, log_taken, socket_path, state_folder, take_folders};
 pub use install::{Install, PROGRAMS, Trial, dev_build, release_number};
+pub use opening::{Opening, tell_opener};
 
 use interprocess::local_socket::{GenericFilePath, Listener, ListenerOptions, Name, Stream, ToFsName as _};
 use std::{

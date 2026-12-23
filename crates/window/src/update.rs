@@ -7,13 +7,20 @@
 use crate::client::Ask as _;
 use gpui_kit::{Action, Global};
 use protocol::Command;
-use std::{process::Stdio, time::Duration};
+use std::{
+    process::Stdio,
+    time::{Duration, Instant},
+};
 use ui::prelude::*;
 
 /// The engine looks for a version every few hours. A look at the link of the installation costs almost nothing.
 const LOOK: Duration = Duration::from_secs(15);
+/// A new window that does not draw lets this one go after this time.
+const OPENING: Duration = Duration::from_secs(10);
+const OPENING_LOOK: Duration = Duration::from_millis(50);
 
-/// Opens the new version, then closes this one. The new window takes the data when the engine ends its work.
+/// Opens the new version, then closes this one once the new window is on the screen. The new window takes the data
+/// when the engine ends its work.
 #[derive(Clone, Debug, PartialEq, Default, Action)]
 #[action(namespace = update, no_json)]
 pub struct Restart;
@@ -31,6 +38,7 @@ pub struct Update {
     pub installed: bool,
     /// The answer of the last look that the user asked for.
     pub looked: Option<Looked>,
+    restarting: bool,
     asking: Option<Task<()>>,
     _look: Task<()>,
 }
@@ -137,6 +145,12 @@ impl Update {
     }
 
     #[cfg(feature = "stage")]
+    pub fn pretend_restarting(&mut self, cx: &mut Context<Self>) {
+        self.restarting = true;
+        cx.notify();
+    }
+
+    #[cfg(feature = "stage")]
     pub fn pretend_undone(&mut self, version: &str, cx: &mut Context<Self>) {
         self.installed = true;
         self.undone = Some(version.to_string());
@@ -166,6 +180,7 @@ pub fn entity(cx: &mut App) -> Entity<Update> {
         later: false,
         installed,
         looked: None,
+        restarting: false,
         asking: None,
         _look: cx.spawn(async move |this, cx| {
             // A copy out of an installation has no files to look at.
@@ -195,11 +210,49 @@ fn see() -> Seen {
     }
 }
 
-/// Starts the window of the version that the next launch opens. `false` if it did not start.
-pub fn open_new() -> bool {
+/// Opens the new version, then closes this app once the new window is on the screen, or after `OPENING`. With no
+/// window of the app in between, the dock of the desktop can lose the icon of the app.
+pub fn restart(cx: &mut App) {
+    let update = entity(cx);
+    if update.read(cx).restarting {
+        return;
+    }
+    update.update(cx, |this, _| this.restarting = true);
+    let executor = cx.background_executor().clone();
+    let started = cx.background_executor().spawn(async move {
+        let opening = ::link::Opening::new(&::link::state_folder())
+            .inspect_err(|error| tracing::warn!(%error, "this window goes before the new one is on the screen"))
+            .ok();
+        if !open_new(opening.as_ref()) {
+            return false;
+        }
+        let start = Instant::now();
+        while opening.as_ref().is_some_and(|opening| !opening.done()) && start.elapsed() < OPENING {
+            executor.timer(OPENING_LOOK).await;
+        }
+        true
+    });
+    cx.spawn(async move |cx| {
+        let started = started.await;
+        cx.update(|cx| match started {
+            true => crate::shell::leave(cx),
+            false => update.update(cx, |this, _| this.restarting = false),
+        });
+    })
+    .detach();
+}
+
+/// The new window starts, and this one waits for it.
+pub fn restarting(cx: &App) -> bool {
+    cx.try_global::<Handle>().is_some_and(|Handle(update)| update.read(cx).restarting)
+}
+
+/// Starts the window of the version that the next launch opens. It removes `opening` once it is on the screen.
+/// `false` if it did not start.
+pub fn open_new(opening: Option<&::link::Opening>) -> bool {
     let Some(install) = ::link::Install::here() else { return false };
     let Some(version) = install.current() else { return false };
-    // rules: allow(frame) a click on Restart starts the new window, then this window quits and draws no frame
+    // rules: allow(frame) it runs in the background, or before the first frame of a version that goes back
     let mut command = std::process::Command::new(install.version(&version).join("window"));
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // These name the launch of this window by the desktop, which is over. The new window is not that launch.
@@ -207,6 +260,9 @@ pub fn open_new() -> bool {
         ["DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", "GIO_LAUNCHED_DESKTOP_FILE", "GIO_LAUNCHED_DESKTOP_FILE_PID"]
     {
         command.env_remove(name);
+    }
+    if let Some(opening) = opening {
+        opening.tell(&mut command);
     }
     // The new window outlives this one.
     #[cfg(unix)]

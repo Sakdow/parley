@@ -381,6 +381,8 @@ fn start(state: &Path, engine: &Path) -> io::Result<Child> {
     if state != folder::state_folder() {
         command.env(folder::FOLDER_VARIABLE, state);
     }
+    // Only the next window reads it. The engine and its programs, Claude among them, do not get it.
+    command.env_remove(crate::opening::OPENER_VARIABLE);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     command.spawn()

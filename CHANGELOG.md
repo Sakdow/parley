@@ -62,6 +62,9 @@ day ship in the first release after them. The newest day comes first.
 - **Ship has its texts.** If Claude ends a turn that changed files without `report_turn`, the app asks for it one time
   with the text `turn_report`. It waits while subagents work in the background.
 - **A subagent keeps its name** when Claude writes to it again. Its posts and its row show its name, not "an agent".
+- **The app keeps its icon in the dock after a restart.** The old window stays until the new one is on the screen.
+  Before, the dock of Ubuntu could lose the icon until another app opened or closed. The first restart with the fix is
+  the one from this version.
 
 ### Removed
 

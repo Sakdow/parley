@@ -200,11 +200,7 @@ impl Client {
                 }
                 Incoming::WentBack(version) => {
                     tracing::warn!(version, "this version did not start, so the window of the version before it opens");
-                    cx.defer(|cx| {
-                        if crate::update::open_new() {
-                            crate::shell::leave(cx);
-                        }
-                    });
+                    cx.defer(crate::update::restart);
                 }
                 Incoming::Frame(frame) => self.frame(*frame, &mut touched, cx),
             }
