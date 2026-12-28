@@ -89,7 +89,18 @@ impl Draft<'_> {
     }
 
     pub fn put(&mut self, change: Change) {
+        let change = match change {
+            Change::Thread(thread) => Change::Thread(self.busy(thread)),
+            change => change,
+        };
         self.out.changes.push(change);
+    }
+
+    /// A thread keeps the time when it began to work while Claude, or what it launched, works.
+    fn busy(&self, thread: Thread) -> Thread {
+        let is_busy = thread.status == ThreadStatus::Working || thread.launched > 0;
+        let busy_since = if is_busy { thread.busy_since.or(Some(self.now)) } else { None };
+        Thread { busy_since, ..thread }
     }
 
     pub fn run(&mut self, effect: Effect) {
@@ -265,7 +276,7 @@ impl Draft<'_> {
             Post { thread, to, text, answers } => self.post(&thread, to, text, answers)?,
             Rename { thread, title } => {
                 let thread = self.thread(&thread)?;
-                self.put(Change::Thread(Thread { title, ..thread }));
+                self.put(Change::Thread(Thread { title, named: true, ..thread }));
             }
             Command::Draft { thread, text } => self.keep_draft(&thread, text)?,
             Archive { thread } => self.archive(&thread)?,

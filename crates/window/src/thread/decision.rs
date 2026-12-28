@@ -10,6 +10,25 @@ use protocol::*;
 use ui::prelude::*;
 
 impl ThreadView {
+    /// A question that Claude asked with `ask_decision`, its choices, and the answer of the user.
+    pub(super) fn asked(&mut self, turn: u32, step: u32, cx: &mut Context<Self>) -> AnyElement {
+        let Some(StepBody::Tool(tool)) = self.step(turn, step, cx).map(|step| &step.body) else {
+            return gpui_kit::Empty.into_any_element();
+        };
+        let text = |value: &serde_json::Value, key: &str| {
+            value.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_string()
+        };
+        let choices: Vec<Choice> = match tool.input.get("choices").and_then(serde_json::Value::as_array) {
+            Some(list) => list.iter().map(|c| Choice { label: text(c, "label"), detail: text(c, "detail") }).collect(),
+            None => Vec::new(),
+        };
+        let reply = tool.output.as_ref().map_or("", |output| output.head.as_str());
+        let (picked, own) = answer_of(reply, &choices);
+        let card = AskedQuestion::new(("asked", step as usize), text(&tool.input, "question"));
+        let card = choices.into_iter().fold(card, |card, choice| card.choice(choice.label, choice.detail));
+        card.picked(picked).own(own).into_any_element()
+    }
+
     pub(super) fn banner(&mut self, decision: &Decision, cx: &mut Context<Self>) -> AnyElement {
         let id = decision.id.clone();
         let answer = |answer: Answer| {
@@ -286,5 +305,52 @@ pub fn finding(finding: &Finding) -> String {
         Finding::MissingCommand { name } => format!("command {name} is missing"),
         Finding::NeverLoaded { days } => format!("unread for {days} days"),
         Finding::Contradicted { by } => format!("{by} says otherwise"),
+    }
+}
+
+/// The choices that the user picked in the reply to Claude, then their own words. The reply is the picked labels, then
+/// the own words, with ", " between them. The longest label that fits wins.
+fn answer_of(reply: &str, choices: &[Choice]) -> (Vec<usize>, String) {
+    let reply = reply.trim();
+    if reply == NO_ANSWER {
+        return (Vec::new(), String::new());
+    }
+    let mut picked = Vec::new();
+    let mut rest = reply;
+    while let Some((index, after)) = next_pick(rest, choices, &picked) {
+        picked.push(index);
+        rest = after.strip_prefix(", ").unwrap_or(after);
+    }
+    (picked, rest.to_string())
+}
+
+/// The choice at the start of `rest`, and the text after it.
+fn next_pick<'a>(rest: &'a str, choices: &[Choice], picked: &[usize]) -> Option<(usize, &'a str)> {
+    let found = choices.iter().enumerate().filter_map(|(index, choice)| {
+        let after = rest.strip_prefix(choice.label.as_str())?;
+        let ends = after.is_empty() || after.starts_with(", ");
+        (ends && !choice.label.is_empty() && !picked.contains(&index)).then_some((index, after))
+    });
+    found.min_by_key(|(_, after)| after.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn choices(labels: &[&str]) -> Vec<Choice> {
+        labels.iter().map(|label| Choice { label: (*label).into(), detail: String::new() }).collect()
+    }
+
+    #[test]
+    fn the_reply_gives_the_picked_choices_then_the_words_of_the_user() {
+        let list = choices(&["Tea", "Coffee", "Tea, cold"]);
+        assert_eq!(answer_of("Coffee", &list), (vec![1], String::new()));
+        assert_eq!(answer_of("Coffee, Tea", &list), (vec![1, 0], String::new()));
+        assert_eq!(answer_of("Tea, cold", &list), (vec![2], String::new()));
+        assert_eq!(answer_of("Tea, iced", &list), (vec![0], "iced".into()));
+        assert_eq!(answer_of("Coffee, but no sugar", &list), (vec![1], "but no sugar".into()));
+        assert_eq!(answer_of("Water", &list), (Vec::new(), "Water".into()));
+        assert_eq!(answer_of(NO_ANSWER, &list), (Vec::new(), String::new()));
     }
 }

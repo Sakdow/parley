@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 /// The sizes that more than one screen uses, in pixels.
 pub mod size {
-    pub const SIDEBAR: f32 = 236.;
+    /// The width of the sidebar when it opens. The user drags its edge to change it.
+    pub const SIDEBAR: f32 = 264.;
     pub const TOP_BAR: f32 = 40.;
     pub const TAB_BAR: f32 = 40.;
     pub const NAV_ROW: f32 = 30.;

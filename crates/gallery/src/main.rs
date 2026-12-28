@@ -5,6 +5,7 @@ extern crate gpui_kit as gpui;
 mod picture;
 mod pull;
 mod sign;
+mod talk;
 mod team;
 mod text;
 
@@ -29,6 +30,7 @@ struct Gallery {
     queued: Entity<TextareaState>,
     pictures: Vec<Entity<Picture>>,
     picture_block: Entity<Picture>,
+    viewers: Vec<Entity<PictureViewer>>,
 }
 
 impl Gallery {
@@ -46,6 +48,7 @@ impl Gallery {
             }),
             pictures: picture::load(cx),
             picture_block: picture::load_block(cx),
+            viewers: picture::load_viewers(cx),
         })
     }
 
@@ -451,11 +454,22 @@ impl Render for Gallery {
                     )
                     .child(
                         Row::new("r2")
+                            .boxed(true)
                             .start(icon(Icon::Plus))
                             .child("New thread")
-                            .end(key_hint("Ctrl N", cx))
+                            .hint("Ctrl N")
                             .on_click(|_, _, _| {}),
                     )
+                    .child(
+                        Row::new("r2-find")
+                            .boxed(false)
+                            .text_color(c.text_faint)
+                            .start(icon(Icon::Search))
+                            .child("Search")
+                            .hint("Ctrl K")
+                            .on_click(|_, _, _| {}),
+                    )
+                    .child(Row::new("r2-code").start(icon(Icon::Folder)).child("Code").end(key_hint("Ctrl E", cx)))
                     .child(Row::new("r3").selected(true).start(Dot::new(Tone::Signal)).py(px(5.)).child(two_lines(
                         "Support bot, truncated pages",
                         "custom-nodes, ready to ship",
@@ -463,6 +477,8 @@ impl Render for Gallery {
                     ))),
                 cx,
             ))
+            .child(Self::part("Threads in the sidebar", talk::threads(), cx))
+            .child(Self::part("Questions that Claude asked", talk::asked(), cx))
             .child(Self::part("Color marks", sign::hues(cx), cx))
             .child(Self::part("Workspace signs", sign::signs(cx), cx))
             .child(Self::part(
@@ -542,6 +558,7 @@ impl Render for Gallery {
             ))
             .child(Self::part("Page", Self::page(cx), cx))
             .child(Self::part("Images", picture::page(&self.pictures, cx), cx))
+            .child(Self::part("Image viewer", picture::viewers(&self.viewers, cx), cx))
             .child(Self::part("Markdown", text::page(cx), cx))
             .child(Self::part(
                 "Command to copy",

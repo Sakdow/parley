@@ -5,10 +5,36 @@ day ship in the first release after them. The newest day comes first.
 
 ## 2026-12-28
 
+### Added
+
+- **An image of a tool opens at the size of the window.** Click the image in the thread. The wheel zooms around the
+  pointer, the mouse moves the image, and a double click goes between "Fit" and "100 %". "Copy" puts the image on the
+  clipboard, "Open" opens it in the image app of the system, and Escape goes back to the thread.
+- **A new list of threads.** The sidebar groups the threads in "Your turn", "Working" and "Recent". A thread at work
+  shows the faces of its agents, what they do and for how long. A recent thread takes one line, with its pull request
+  and its age. Claude gives each new thread a short name in its first turn, and a name from you stays. "New thread"
+  and "Search" are on top, the errors, the setup and the settings share the bottom row, and you drag the right edge to
+  make the list wider.
+- **The questions of Claude stay in the thread with your answer.** After you answer, the thread shows the question, its
+  choices with a check on those you picked, and your own words.
+
 ### Fixed
+
+- **A thread stays in "Working" while its agents work.** After the turn, a thread whose subagents or background
+  commands still ran went to the recent threads as if it waited for you. It now stays with the threads at work and
+  counts its agents and its background commands.
 
 - **The notes of Claude Code stay out of the thread.** After an artifact or a push, the thread showed "Unknown Claude
   Code message" for `session_metadata` or `vcs_state_changed`. The app does not need these notes.
+- **A study of the maintainer waits for its work in the background.** The study ended with the turn, so the app refused
+  the correction that Claude found after a build in the background. A study now lasts until its session stops working.
+- **A wrong D-Bus message cannot cut the app off from the desktop.** zbus moves to 5.19.1 and 6.9.0, which skip an
+  unknown header field (RUSTSEC-2026-0724).
+
+### Development
+
+- **Screenshots go to a subagent.** `CLAUDE.md` asks an agent to read a screenshot through a subagent, which gives back
+  only the faults. An image in the main conversation fills its context sooner.
 
 ## 2026-12-23
 

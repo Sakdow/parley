@@ -74,7 +74,7 @@ impl Draft<'_> {
                 self.reply(&decision, words.join(", "))?;
             }
             (DecisionKind::Question { .. }, Answer::Dismiss) => {
-                self.reply(&decision, "The user does not answer this question. Use your judgment.".into())?;
+                self.reply(&decision, NO_ANSWER.into())?;
             }
             (DecisionKind::Rule(rule), Answer::SaveRule { text }) => {
                 self.run(Effect::WriteRule { rule: rule.clone(), text: text.clone() });

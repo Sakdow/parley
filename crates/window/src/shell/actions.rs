@@ -1,6 +1,6 @@
 //! What the shell does with the actions of the views.
 
-use super::{PANEL_MIN, Page, Pane, Shell, THREAD_MIN};
+use super::{Grip, PANEL_MIN, Page, Pane, SIDEBAR_MAX, SIDEBAR_MIN, Shell, THREAD_MIN};
 use crate::{
     client::Ask as _,
     go::*,
@@ -234,11 +234,13 @@ impl Shell {
     }
 
     pub(super) fn resize(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.resizing {
-            return;
-        }
+        let Some(grip) = self.resizing else { return };
         if !event.dragging() {
-            self.resizing = false;
+            self.resizing = None;
+            return cx.notify();
+        }
+        if grip == Grip::Sidebar {
+            self.sidebar_px = f32::from(event.position.x).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
             return cx.notify();
         }
         let left = self.sidebar_width();

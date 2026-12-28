@@ -56,9 +56,9 @@
 3 crates/window/src/settings/reviews.rs
 10 crates/window/src/settings/row.rs
 30 crates/window/src/setup.rs
-20 crates/window/src/shell/draw.rs
+19 crates/window/src/shell/draw.rs
 5 crates/window/src/shell/elsewhere.rs
-17 crates/window/src/sidebar.rs
+16 crates/window/src/sidebar.rs
 22 crates/window/src/texts/draw.rs
 10 crates/window/src/texts/editor.rs
 1 crates/window/src/texts/mod.rs

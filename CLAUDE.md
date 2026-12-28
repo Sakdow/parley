@@ -50,6 +50,8 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
    the failed step.
 10. Use one conversation for each lot of tasks. Before the end, write the state and the next steps in
     `target/notes/REPRISE.md`.
+11. Give a screenshot to a subagent, and ask it only for the faults that it sees. Each image that you read stays in
+    your context and fills it sooner.
 
 ## Where code goes
 

@@ -3,7 +3,11 @@
 //! Claude.
 
 use super::{command, composer::Composer, draw::quiet_line};
-use crate::{client::Ask as _, words};
+use crate::{
+    client::Ask as _,
+    go::{Open, Overlay},
+    words,
+};
 use protocol::{Blob, ImageInfo, Query, Refusal, RefusalCode, Reply, StepId};
 use std::sync::Arc;
 use ui::prelude::*;
@@ -125,8 +129,10 @@ impl ResultView {
             _ => return Image::Missing(NOT_READABLE),
         };
         let Some(facts) = words::image(&info) else { return Image::Missing(NOT_READABLE) };
+        let viewed = Overlay::Image(info.clone());
+        let open = move |window: &mut Window, cx: &mut App| window.dispatch_action(Box::new(Open(viewed.clone())), cx);
         let picture = cx.new(|cx| {
-            let mut picture = Picture::new("Image", cx).without_margin();
+            let mut picture = Picture::new("Image", cx).without_margin().on_open(open);
             let path = Arc::from(info.shown.as_path());
             picture.show(PictureSource::File { path, version: "".into() }, info.size, cx);
             picture
@@ -169,7 +175,7 @@ impl Render for ResultView {
         }
         for image in &self.images {
             match image {
-                Image::Shown(picture, _) if picture.read(cx).is_broken() => parts.push(missing(NOT_READABLE, cx)),
+                Image::Shown(picture, ..) if picture.read(cx).is_broken() => parts.push(missing(NOT_READABLE, cx)),
                 Image::Shown(picture, facts) => parts.push(picture_block(picture, facts.clone(), cx)),
                 Image::Missing(reason) => parts.push(missing(reason, cx)),
                 Image::Kept(_) | Image::Asked => {}

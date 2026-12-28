@@ -1,3 +1,4 @@
+mod asked;
 mod badge;
 mod button;
 mod changes;
@@ -20,8 +21,10 @@ mod row;
 mod sign;
 mod swarm;
 mod team;
+mod thread_row;
 mod work;
 
+pub use asked::AskedQuestion;
 pub use badge::{Avatar, ChangeLetter, FileChange, RepoMark};
 pub use button::Button;
 pub use changes::{FileChip, FileLine, TurnFiles, line_counts};
@@ -29,7 +32,7 @@ pub use chat::{PlanList, PlanMark, QueuedMessage, StatusLine, StepCard};
 pub use check::CheckRow;
 pub use chip::Chip;
 pub use command::{CopyButton, command_line};
-pub use control::{Dot, Meter, Segmented, Stepper, Switch, Tag, Tone, icon, key_hint, whole_label};
+pub use control::{Dot, Meter, Segmented, Stepper, Switch, Tag, Tone, edge_grip, icon, key_hint, whole_label};
 pub use editor::code_editor;
 pub use field::{Field, detail_area, text_area};
 pub use file_icon::file_icon;
@@ -45,7 +48,10 @@ pub use page::{
     fact, fact_action, fact_group, fact_line, faint_line, form_part, label_line, page_body, page_column, page_line,
     page_link, page_marks, page_section, page_title, sub_line,
 };
-pub use picture::{Picture, PictureChanged, PictureSource, SafeSvg, picture_block, picture_page};
+pub use picture::{
+    Picture, PictureChanged, PictureMouse, PictureSource, PictureViewer, SafeSvg, SystemClipboard, picture_block,
+    picture_page,
+};
 pub(crate) use picture::{open_picture, picture_level};
 pub use row::{Row, card_rows, plain_rows, two_lines};
 pub use sign::{
@@ -53,6 +59,7 @@ pub use sign::{
 };
 pub use swarm::{AgentRow, PostBox, SwarmCard, TaskGroup, agent_timeline};
 pub use team::{AgentState, AgentTitle, PostRow, TeamRow, agent_text, post_feed, quote};
+pub use thread_row::{ThreadMark, ThreadRow};
 pub use work::{LineState, ToolLine, WorkHead};
 
 use gpui_kit::{App, ClickEvent, Window};

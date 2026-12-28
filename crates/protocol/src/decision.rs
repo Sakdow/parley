@@ -78,6 +78,9 @@ pub enum DecisionKind {
     },
 }
 
+/// What Claude reads when the user skips its question.
+pub const NO_ANSWER: &str = "The user does not answer this question. Use your judgment.";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
     pub label: String,

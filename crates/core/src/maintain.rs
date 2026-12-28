@@ -167,8 +167,13 @@ impl Draft<'_> {
         self.start_turn(thread, turn, Origin::Fault { fault: id.clone() }, text, Vec::new(), SendWhen::AfterTurn)
     }
 
+    /// A study lasts as long as its session works on it, in a turn or in the background.
     pub fn study_ended(&mut self, thread: &ThreadId) -> Result<(), Refusal> {
         if self.thread(thread)?.kind != ThreadKind::Maintain || !self.open_turns(thread).is_empty() {
+            return Ok(());
+        }
+        self.settle_launched(thread)?;
+        if self.thread(thread)?.launched > 0 {
             return Ok(());
         }
         if let Some(fault) = self.faults().into_iter().find(|f| f.state == FaultState::Studying) {
@@ -181,6 +186,16 @@ impl Draft<'_> {
             }
         }
         self.study_next()
+    }
+
+    /// The error that the thread studies. Claude also goes on with a study in a turn that it starts alone.
+    pub fn studied_in(&self, thread: &ThreadId) -> Option<FaultId> {
+        if let Some(Origin::Fault { fault }) = self.running_turn(thread).map(|turn| turn.origin) {
+            return Some(fault);
+        }
+        let maintains = self.thread(thread).is_ok_and(|thread| thread.kind == ThreadKind::Maintain);
+        let studying = self.faults().into_iter().find(|fault| fault.state == FaultState::Studying);
+        studying.filter(|_| maintains).map(|fault| fault.id)
     }
 
     pub fn fix_fault(&mut self, id: &FaultId, thread: ThreadId) -> Result<(), Refusal> {

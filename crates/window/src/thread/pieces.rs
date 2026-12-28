@@ -81,6 +81,11 @@ pub enum Piece {
         turn: u32,
         step: u32,
     },
+    /// A question that Claude asked, with the answer of the user.
+    Asked {
+        turn: u32,
+        step: u32,
+    },
     /// The subagents that Claude starts in a turn, on one line. The panel shows them.
     Team {
         turn: u32,
@@ -224,6 +229,10 @@ fn steps(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail
                 close(&mut work, pieces, false);
                 pieces.push(Piece::Point { turn: at.0, step: at.1 });
             }
+            StepBody::Tool(tool) if is_answered(tool) => {
+                close(&mut work, pieces, false);
+                pieces.push(Piece::Asked { turn: at.0, step: at.1 });
+            }
             _ => work = Some((work.map_or(at.1, |(from, _)| from), at.1)),
         }
     }
@@ -281,6 +290,7 @@ fn lines<'a>(
             StepBody::Think { .. } => continue,
             StepBody::Tool(tool) if tool.name == PLAN_DONE => Piece::Plan { turn, step: step.index, state: tool.state },
             StepBody::Tool(tool) if is_point(tool) => Piece::Point { turn, step: step.index },
+            StepBody::Tool(tool) if is_answered(tool) => Piece::Asked { turn, step: step.index },
             StepBody::Tool(tool) if tool.verb == ToolVerb::Agent => {
                 match agent_line(pieces, (turn, step.index), detail) {
                     Some(line) => line,
@@ -296,6 +306,11 @@ fn lines<'a>(
 /// A call that wrote a point of a review. A refused call stays in the work, where Claude tries again.
 fn is_point(tool: &ToolStep) -> bool {
     tool.verb == ToolVerb::App && tool.name.rsplit("__").next() == Some("add_point") && tool.state != ToolState::Failed
+}
+
+/// A question of Claude that the user answered. While it waits, the question is above the message box.
+fn is_answered(tool: &ToolStep) -> bool {
+    tool.verb == ToolVerb::App && tool.name.rsplit("__").next() == Some("ask_decision") && tool.state == ToolState::Done
 }
 
 /// The line that says that Claude works. A running tool shows its own spinner, so the line comes only after a

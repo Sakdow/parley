@@ -25,6 +25,7 @@ pub enum AppTool {
     UpdatePoint(UpdatePoint),
     AskDecision(AskDecision),
     ReportTurn(ReportTurn),
+    NameThread(NameThread),
     ClassifyError(ClassifyError),
     ProposeFix(ProposeFix),
     Report(Say),
@@ -34,6 +35,11 @@ pub enum AppTool {
     HandOff(Say),
     ReadTeam(ReadTeam),
     Finish(Say),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct NameThread {
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -179,6 +185,9 @@ pub fn list(thread: &Thread) -> Vec<Value> {
         return tools;
     }
     tools.extend([propose_rule(), report_turn()]);
+    if !thread.named {
+        tools.push(name_thread());
+    }
     if thread.pulls().next().is_some() {
         tools.push(read_review());
     }
@@ -193,6 +202,7 @@ pub fn descriptions() -> Vec<(String, String)> {
         ask_decision(),
         propose_rule(),
         report_turn(),
+        name_thread(),
         add_point(),
         finish_review(),
         read_review(),
@@ -413,7 +423,7 @@ impl Draft<'_> {
                 Ok(None)
             }
             AppTool::ClassifyError(input) => {
-                let Some(Origin::Fault { fault }) = self.running_turn(&thread.id).map(|t| t.origin) else {
+                let Some(fault) = self.studied_in(&thread.id) else {
                     return Err(invalid("no error is under study"));
                 };
                 if input.label.trim().is_empty() || input.cause.trim().is_empty() {
@@ -436,7 +446,7 @@ impl Draft<'_> {
                 if app { done("Saved. Now find the correction.") } else { done("Saved. Do not call `propose_fix`.") }
             }
             AppTool::ProposeFix(input) => {
-                let Some(Origin::Fault { fault }) = self.running_turn(&thread.id).map(|t| t.origin) else {
+                let Some(fault) = self.studied_in(&thread.id) else {
                     return Err(invalid("no error is under study"));
                 };
                 if input.cause.trim().is_empty() || input.diff.trim().is_empty() {
@@ -463,6 +473,18 @@ impl Draft<'_> {
                 });
                 self.put(Change::Fault(Fault { cure: Some(cure), verdict, ..fault }));
                 done("Saved. The user decides. Do not change the files.")
+            }
+            AppTool::NameThread(input) => {
+                let thread = self.thread(&thread.id)?;
+                if thread.named {
+                    return Err(invalid("the user named this thread: keep its name"));
+                }
+                let title = crate::thread::title_from(&input.title);
+                if title.is_empty() {
+                    return Err(invalid("the name is empty"));
+                }
+                self.put(Change::Thread(Thread { title, ..thread }));
+                done("Named.")
             }
             AppTool::ReportTurn(input) => {
                 let turn = self.running_turn(&thread.id).ok_or_else(|| invalid("no turn runs"))?;

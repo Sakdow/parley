@@ -29,6 +29,15 @@ pub struct Thread {
     /// The subagents and the background commands that work now.
     #[serde(default)]
     pub launched: u32,
+    /// The names of the subagents that work now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<String>,
+    /// Since when Claude, or what it launched, works without a pause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy_since: Option<Timestamp>,
+    /// The user gave the title, so Claude does not name the thread.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub archived: bool,

@@ -105,6 +105,29 @@ pub fn ago(now: Timestamp, at: Timestamp, zone: &TimeZone) -> String {
     }
 }
 
+/// How long ago, in a few letters, for the end of a row.
+pub fn short_ago(now: Timestamp, at: Timestamp, zone: &TimeZone) -> String {
+    let minutes = now.since(at).as_secs() / 60;
+    match minutes {
+        0 => "now".into(),
+        1..=59 => format!("{minutes}m"),
+        60..=1439 if same_day(now, at, zone) => format!("{}h", minutes / 60),
+        _ => match days(now, at, zone) {
+            days @ 0..=13 => format!("{}d", days.max(1)),
+            _ => date(at, zone),
+        },
+    }
+}
+
+/// How long a piece of work lasts until `now`, in a few letters.
+pub fn lasted(since: Timestamp, now: Timestamp) -> String {
+    match now.since(since).as_secs() / 60 {
+        0 => "now".into(),
+        minutes @ 1..=59 => format!("{minutes}m"),
+        minutes => format!("{}h {:02}m", minutes / 60, minutes % 60),
+    }
+}
+
 fn zoned(at: Timestamp, zone: &TimeZone) -> ZonedDateTime {
     jiff::Timestamp::from_millisecond(at.0).unwrap_or_default().to_zoned_datetime(zone.clone())
 }
@@ -145,6 +168,7 @@ pub fn reset(now: Timestamp, at: Timestamp, zone: &TimeZone) -> String {
 
 pub fn activity(thread: &Thread) -> String {
     match (&thread.status, &thread.activity) {
+        (ThreadStatus::Idle, _) if thread.launched > 0 => working(thread),
         (ThreadStatus::Waiting, Activity::ReadyToShip { .. }) | (ThreadStatus::Idle, Activity::ReadyToShip { .. }) => {
             "ready to ship".into()
         }
@@ -155,6 +179,25 @@ pub fn activity(thread: &Thread) -> String {
         (ThreadStatus::Idle, _) => "waiting for you".into(),
         (ThreadStatus::Working, activity) => doing(activity),
     }
+}
+
+/// What a thread at work does: Claude itself, or what it launched and goes on after its turn.
+pub fn working(thread: &Thread) -> String {
+    if thread.status == ThreadStatus::Working {
+        return doing(&thread.activity);
+    }
+    let agents = thread.agents.len();
+    match (agents, (thread.launched as usize).saturating_sub(agents)) {
+        (0, commands) => count(commands, "background command"),
+        (agents, 0) => count(agents, "agent"),
+        (agents, commands) => format!("{}, {}", count(agents, "agent"), count(commands, "command")),
+    }
+}
+
+/// The first letter in capital, for a text that starts a line.
+pub fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 /// What Claude does at this moment.
@@ -224,8 +267,7 @@ pub fn model(id: Option<&str>) -> String {
     let mut parts = id.trim_start_matches("claude-").split('-');
     let name = parts.next().unwrap_or(id);
     let version: Vec<_> = parts.take_while(|part| part.len() < 4 && part.parse::<u8>().is_ok()).collect();
-    let mut letters = name.chars();
-    let name: String = letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default();
+    let name = capital(name);
     if version.is_empty() { name } else { format!("{name} {}", version.join(".")) }
 }
 

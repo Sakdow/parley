@@ -1,6 +1,6 @@
 //! What the shell draws: the top bar, the sidebar, the page and what is above it.
 
-use super::{Page, Shell, Side, THREAD_MIN, open_window};
+use super::{Grip, Page, Shell, Side, THREAD_MIN, open_window};
 use crate::{client::Ask as _, go::*, keys, startup, top_bar, words};
 use gpui_kit::TestSupportExt as _;
 use protocol::ThreadStatus;
@@ -11,7 +11,7 @@ const RAIL: f32 = 44.;
 
 impl Shell {
     pub(super) fn sidebar_width(&self) -> f32 {
-        if self.side() == Side::Beside { size::SIDEBAR + 8. } else { 0. }
+        if self.side() == Side::Beside { self.sidebar_px } else { 0. }
     }
 
     /// The list of threads above the page. A click beside it closes it.
@@ -22,7 +22,7 @@ impl Shell {
             cx.stop_propagation();
             cx.notify();
         });
-        let width = StyleRefinement::default().w(px(size::SIDEBAR + 8.)).h_full().flex_none();
+        let width = StyleRefinement::default().w(px(self.sidebar_px)).h_full().flex_none();
         div()
             .id("sidebar-over")
             .test_support()
@@ -37,7 +37,7 @@ impl Shell {
             .child(
                 div()
                     .h_full()
-                    .w(px(size::SIDEBAR + 8.))
+                    .w(px(self.sidebar_px))
                     .bg(c.window)
                     .border_r_1()
                     .border_color(c.line)
@@ -83,23 +83,14 @@ impl Shell {
             return div().flex().size_full().child(rail(status, cx)).child(panel).into_any_element();
         }
         let left = div().flex_1().min_h_0().child(left.cached(full()));
-        let grip = div()
-            .id("grip")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(px(-3.))
-            .w(px(6.))
-            .cursor_col_resize()
-            .hover(move |s| s.bg(c.line_strong))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    this.resizing = true;
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }),
-            );
+        let grip = edge_grip("grip", cx).left(px(-3.)).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                this.resizing = Some(Grip::Split);
+                window.prevent_default();
+                cx.stop_propagation();
+            }),
+        );
         div()
             .flex()
             .size_full()
@@ -140,13 +131,16 @@ impl Shell {
             Overlay::Palette(_) | Overlay::Rule(_) | Overlay::Unsaved => {
                 (place.left_0().right_0().top(px(120.)).flex().justify_center(), true)
             }
+            Overlay::Image(_) => (place.top_0().left_0().size_full(), false),
         };
+        let is_whole = matches!(opened.overlay, Overlay::Image(_));
         let close = cx.listener(|this, _: &MouseDownEvent, window, cx| {
             this.close_overlay(window, cx);
             cx.stop_propagation();
         });
         let view = div()
             .occlude()
+            .when(is_whole, |el| el.size_full())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(opened.view.clone());
         Some(
@@ -282,7 +276,7 @@ impl Render for Shell {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    if std::mem::take(&mut this.resizing) {
+                    if this.resizing.take().is_some() {
                         cx.notify();
                     }
                 }),
