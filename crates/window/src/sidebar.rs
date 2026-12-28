@@ -15,8 +15,8 @@ use protocol::{
 use std::rc::Rc;
 use ui::prelude::*;
 
-/// The older threads. The palette finds the others.
-const OLDER: usize = 12;
+/// The recent threads that show before a click on the others.
+const RECENT: usize = 8;
 /// A wait longer than this one changes the text of a row without any event.
 const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -25,6 +25,8 @@ const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
 pub enum Wish {
     Go(Target),
     Window(WorkspaceId),
+    /// The mouse takes the edge of the sidebar.
+    Resize,
 }
 
 /// What opens under the band of the workspace.
@@ -44,6 +46,8 @@ pub struct Sidebar {
     draft: sign::Draft,
     menu: Option<(ThreadId, Point<Pixels>)>,
     renaming: Option<(ThreadId, Entity<InputState>, Subscription)>,
+    /// The user opened all the recent threads.
+    all_recent: bool,
     _news: Subscription,
     _clock: Task<()>,
 }
@@ -59,6 +63,7 @@ impl Sidebar {
                 draft: sign::Draft::default(),
                 menu: None,
                 renaming: None,
+                all_recent: false,
                 _news: cx.subscribe(&client, |this: &mut Self, _, news: &News, cx| {
                     if let News::Refused(_) | News::Touch(Touch::Shell) = news {
                         this.draft.settle(matches!(news, News::Refused(_)), cx);
@@ -81,6 +86,7 @@ impl Sidebar {
 
     pub fn set_workspace(&mut self, workspace: Option<WorkspaceId>, cx: &mut Context<Self>) {
         self.workspace = workspace;
+        self.all_recent = false;
         cx.notify();
     }
 
@@ -99,15 +105,23 @@ impl Sidebar {
             .child(div().fill().child(label))
     }
 
-    fn group(&self, title: &'static str, waits: bool, threads: &[&Thread], cx: &mut Context<Self>) -> Option<Div> {
+    fn group(
+        &self,
+        title: &'static str,
+        waits: Option<bool>,
+        threads: &[Thread],
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         if threads.is_empty() {
             return None;
         }
         let c = *cx.colors();
-        let count = div().when(waits, |el| el.text_color(c.signal_text)).child(threads.len().to_string());
-        let threads: Vec<Thread> = threads.iter().map(|thread| (*thread).clone()).collect();
+        let count = waits.map(|waits| {
+            div().when(waits, |el| el.strong().text_color(c.signal_text)).child(threads.len().to_string())
+        });
         let rows: Vec<AnyElement> = threads.iter().map(|thread| self.thread(thread, cx)).collect();
-        Some(div().col().child(section_title(title, count, cx).px(px(8.)).pb(px(4.))).children(rows))
+        let title = section_title(title, div().children(count), cx).pl(px(10.)).pr(px(8.)).pb(px(4.));
+        Some(div().col().gap(px(1.)).child(title).children(rows))
     }
 
     fn thread(&self, thread: &Thread, cx: &mut Context<Self>) -> AnyElement {
@@ -116,58 +130,76 @@ impl Sidebar {
         {
             return div().px(px(4.)).py(px(4.)).child(Field::new(input, "Thread title")).into_any_element();
         }
-        let c = *cx.colors();
         let replica = cx.replica();
         let (on, target) = match &thread.kind {
             ThreadKind::Review { pull } => (self.page == Page::Review(pull.clone()), Target::Review(pull.clone())),
             _ => (self.page == Page::Thread(thread.id.clone()), Target::Thread(thread.id.clone())),
         };
-        let dot = |tone| div().pt(px(6.5)).child(Dot::new(tone)).into_any_element();
-        let mark = match replica.group_of(thread) {
-            _ if matches!(thread.status, ThreadStatus::Failed { .. }) => dot(Tone::Bad),
-            ThreadGroup::Yours => dot(Tone::Signal),
-            ThreadGroup::Working => div().pt(px(3.)).child(Waves::new().size(size::ICON_SMALL)).into_any_element(),
-            ThreadGroup::Recent => dot(Tone::Faint),
-        };
+        let repos = self.workspace.as_ref().and_then(|w| replica.workspaces.get(w)).map_or(0, |w| w.repos.len());
         let repo = thread.repos().find_map(|repo| replica.repos.get(repo)).map(|repo| repo.name.clone());
         let pull = thread.pulls().find_map(|pull| replica.pulls.get(pull)).map(|pull| format!("PR #{}", pull.number));
-        let subject = pull.or(repo).unwrap_or_default();
+        let subject = pull.or(repo.filter(|_| repos > 1));
         let failing = replica.failing_delivery(thread).filter(|_| thread.status == ThreadStatus::Idle);
-        let state = match (failing, replica.group_of(thread)) {
-            (Some(pull), _) => format!("PR #{}, CI failing", pull.number),
-            (None, ThreadGroup::Recent) => words::ago(cx.now(), thread.updated_at, cx.zone()),
-            (None, _) => words::activity(thread),
+        let (now, zone) = (cx.now(), cx.zone().clone());
+        let group = replica.group_of(thread);
+        let (mark, detail, end) = match group {
+            ThreadGroup::Yours => {
+                let failed = matches!(thread.status, ThreadStatus::Failed { .. });
+                let why = match failing {
+                    Some(pull) => format!("PR #{}, CI failing", pull.number),
+                    None => words::capital(&words::activity(thread)),
+                };
+                (if failed { ThreadMark::Failed } else { ThreadMark::Waits }, Some((why, true)), None)
+            }
+            ThreadGroup::Working => {
+                let since = thread.busy_since.map(|since| words::lasted(since, now));
+                (ThreadMark::Works, Some((words::capital(&words::working(thread)), false)), since)
+            }
+            ThreadGroup::Recent => {
+                let when = words::short_ago(now, thread.updated_at, &zone);
+                (
+                    ThreadMark::Quiet,
+                    None,
+                    Some(subject.map_or_else(|| when.clone(), |subject| format!("{subject} · {when}"))),
+                )
+            }
         };
         // The message that waits in a thread that is not open, so the user finds it again.
         let draft = thread.draft.as_ref().filter(|_| !on).map(|draft| {
             let first = draft.text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
             format!("Draft: {first}")
         });
-        let name = format!("{}, {}", words::thread_title(thread), draft.as_deref().unwrap_or(&state));
-        let second = draft.unwrap_or_else(|| words::join([subject, state]));
-        let menu = {
-            let id = thread.id.clone();
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                this.menu = Some((id.clone(), event.position));
-                cx.notify();
-            })
+        let said = draft.clone().or_else(|| detail.as_ref().map(|(text, _)| text.clone())).or_else(|| end.clone());
+        let name = format!("{}, {}", words::thread_title(thread), said.unwrap_or_default());
+        let menu = |id: ThreadId, cx: &mut Context<Self>| {
+            let this = cx.weak_entity();
+            move |at: Point<Pixels>, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| {
+                    this.menu = Some((id.clone(), at));
+                    cx.notify();
+                });
+            }
         };
+        let faces = if group == ThreadGroup::Working { thread.agents.clone() } else { Vec::new() };
+        let row = ThreadRow::new(SharedString::from(format!("thread-{}", thread.id)), words::thread_title(thread))
+            .name(name)
+            .mark(mark)
+            .faces(faces)
+            .selected(on)
+            .on_click(go::go(target))
+            .on_menu(menu(thread.id.clone(), cx));
+        let row = match draft.map(|draft| (draft, false)).or(detail) {
+            Some((text, urgent)) => row.detail(text, urgent),
+            None => row,
+        };
+        let row = row.when_some(end, ThreadRow::end);
+        let right = menu(thread.id.clone(), cx);
         div()
             .id(SharedString::from(format!("menu-{}", thread.id)))
-            .on_mouse_down(MouseButton::Right, menu)
-            .child(
-                Row::new(SharedString::from(format!("thread-{}", thread.id)))
-                    .name(name)
-                    .selected(on)
-                    .items_start()
-                    .py(px(5.))
-                    .start(div().w(px(size::ICON_SMALL)).flex().justify_center().child(mark))
-                    .child(
-                        two_lines(words::thread_title(thread), second, cx)
-                            .when(!on && thread.status == ThreadStatus::Idle, |el| el.text_color(c.text)),
-                    )
-                    .on_click(go::go(target)),
-            )
+            .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
+                right(event.position, window, cx)
+            })
+            .child(row)
             .into_any_element()
     }
 
@@ -337,6 +369,86 @@ impl Sidebar {
         let panel = look_panel(back, sign::controls(&workspace.id, &look, &now, &change, cx), settings, cx);
         floating(Place::Below, panel, Self::close_switcher(cx))
     }
+
+    /// The new thread, the search, the reviews and the code.
+    fn head(&self, pulls: usize, cx: &mut Context<Self>) -> Div {
+        let c = *cx.colors();
+        let reviews = matches!(self.page, Page::Reviews | Page::Review(_));
+        div()
+            .col()
+            .gap(px(2.))
+            .px(px(8.))
+            .pt(px(10.))
+            .child(
+                Row::new("new")
+                    .boxed(true)
+                    .mb(px(4.))
+                    .selected(self.page == Page::New)
+                    .strong()
+                    .start(icon(Icon::Plus))
+                    .child("New thread")
+                    .hint(keys::of::<NewThread>(cx))
+                    .on_click(go::run(NewThread)),
+            )
+            .child(
+                Row::new("find")
+                    .boxed(false)
+                    .mb(px(8.))
+                    .text_color(c.text_faint)
+                    .start(icon(Icon::Search))
+                    .child("Search")
+                    .hint(keys::of::<FindAll>(cx))
+                    .on_click(go::run(FindAll)),
+            )
+            .child(
+                self.nav("reviews", Icon::Pull, "Reviews", reviews, cx)
+                    .when(pulls > 0, |row| row.end(count(pulls, true, &c)))
+                    .on_click(go::run(OpenReviews)),
+            )
+            .child(
+                self.nav("code", Icon::Folder, "Code", self.page == Page::Files, cx)
+                    .hint(keys::of::<OpenCode>(cx))
+                    .on_click(go::run(OpenCode)),
+            )
+    }
+
+    /// The errors of the app, the setup and the settings, on one line.
+    fn foot(&self, cx: &mut Context<Self>) -> Div {
+        let c = *cx.colors();
+        let replica = cx.replica();
+        let (cures, watched) = (replica.cures_waiting(), replica.settings.maintainer.as_ref().is_some_and(|m| m.on));
+        let faults = replica.faults.values().filter(|fault| fault.state.is_open()).count();
+        let (unset, asked) = (setup::not_ready(replica), setup::to_ask(replica).len());
+        let settings = Button::icon("settings", Icon::Settings, "Settings")
+            .selected(matches!(self.page, Page::Settings(_)))
+            .key(keys::of::<OpenSettings>(cx))
+            .on_click(go::run(OpenSettings));
+        div()
+            .row()
+            .gap(px(4.))
+            .px(px(8.))
+            .py(px(8.))
+            .border_t_1()
+            .border_color(c.line)
+            .when(watched, |el| {
+                el.child(
+                    self.nav("faults", Icon::Bug, "App errors", self.page == Page::Faults, cx)
+                        .w_auto()
+                        .when(faults > 0, |row| row.end(count(if cures > 0 { cures } else { faults }, cures > 0, &c)))
+                        .on_click(go::go(Target::Faults(None))),
+                )
+            })
+            .when(unset > 0, |el| {
+                el.child(
+                    self.nav("setup", Icon::Setup, "Setup", self.page == Page::Setup, cx)
+                        .w_auto()
+                        .end(count(if asked > 0 { asked } else { unset }, asked > 0, &c))
+                        .on_click(go::go(Target::Setup)),
+                )
+            })
+            .child(div().fill())
+            .child(settings)
+    }
 }
 
 impl Render for Sidebar {
@@ -346,111 +458,60 @@ impl Render for Sidebar {
         let client = cx.client();
         let replica = &client.read(cx).replica;
         let pulls = replica.pulls_waiting();
-        let (cures, watched) = (replica.cures_waiting(), replica.settings.maintainer.as_ref().is_some_and(|m| m.on));
-        let faults = replica.faults.values().filter(|fault| fault.state.is_open()).count();
-        let (unset, asked) = (setup::not_ready(replica), setup::to_ask(replica).len());
         let list = |group| -> Vec<Thread> {
             let Some(workspace) = &self.workspace else { return Vec::new() };
             replica.threads_in(workspace, group).into_iter().cloned().collect()
         };
         let (yours, working, recent) =
             (list(ThreadGroup::Yours), list(ThreadGroup::Working), list(ThreadGroup::Recent));
-        let (now, zone) = (cx.now(), cx.zone().clone());
-        let (today, older): (Vec<_>, Vec<_>) =
-            recent.iter().partition(|thread| words::same_day(now, thread.updated_at, &zone));
-        let hidden = older.len().saturating_sub(OLDER);
+        let shown = if self.all_recent { recent.len() } else { recent.len().min(RECENT) };
+        let hidden = recent.len() - shown;
         let groups = [
-            self.group("Your turn", true, &yours.iter().collect::<Vec<_>>(), cx),
-            self.group("Claude working", false, &working.iter().collect::<Vec<_>>(), cx),
-            self.group("Today", false, &today, cx),
-            self.group("Older", false, &older[..older.len() - hidden], cx),
+            self.group("Your turn", Some(true), &yours, cx),
+            self.group("Working", Some(false), &working, cx),
+            self.group("Recent", None, &recent[..shown], cx),
         ];
-        let count = |count: usize, waits: bool| {
-            div().strong().text_color(if waits { c.signal_text } else { c.text_faint }).child(count.to_string())
-        };
+        let all = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.all_recent = true;
+            cx.notify();
+        });
+        let grab = cx.listener(|_, _: &MouseDownEvent, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+            cx.emit(Wish::Resize);
+        });
         div()
             .id("sidebar")
+            .relative()
             .col()
             .size_full()
             .child(self.band(cx))
-            .child(
-                div()
-                    .px(px(8.))
-                    .pt(px(8.))
-                    .pb(px(12.))
-                    .child(
-                        self.nav(
-                            "reviews",
-                            Icon::Pull,
-                            "Reviews",
-                            matches!(self.page, Page::Reviews | Page::Review(_)),
-                            cx,
-                        )
-                        .when(pulls > 0, |row| row.end(count(pulls, true)))
-                        .on_click(go::run(OpenReviews)),
-                    )
-                    .child(
-                        self.nav("code", Icon::Folder, "Code", self.page == Page::Files, cx)
-                            .end(key_hint(keys::of::<OpenCode>(cx), cx))
-                            .on_click(go::run(OpenCode)),
-                    )
-                    .child(
-                        self.nav("new", Icon::Plus, "New thread", self.page == Page::New, cx)
-                            .end(key_hint(keys::of::<NewThread>(cx), cx))
-                            .on_click(go::run(NewThread)),
-                    )
-                    .child(
-                        self.nav("find", Icon::Search, "Search", false, cx)
-                            .end(key_hint(keys::of::<FindAll>(cx), cx))
-                            .on_click(go::run(FindAll)),
-                    ),
-            )
+            .child(self.head(pulls, cx))
             .child(
                 div()
                     .id("threads")
                     .col()
                     .flex_1()
                     .min_h_0()
-                    .gap(px(16.))
+                    .gap(px(14.))
                     .px(px(8.))
+                    .pt(px(12.))
                     .pb(px(12.))
                     .overflow_y_scroll()
                     .children(groups.into_iter().flatten())
                     .when(hidden > 0, |el| {
-                        el.child(
-                            Row::new("older")
-                                .text_color(c.text_faint)
-                                .child(format!("Search {}", words::count(hidden, "older thread")))
-                                .on_click(go::run(FindAll)),
-                        )
+                        let words = words::count(hidden, "older thread");
+                        let older = Row::new("older").name(words.clone()).pl(px(size::ICON_SMALL + 16.));
+                        el.child(older.text_color(c.text_faint).child(words).on_click(all))
                     }),
             )
-            .child(
-                div()
-                    .px(px(8.))
-                    .pb(px(8.))
-                    .when(watched, |el| {
-                        el.child(
-                            self.nav("faults", Icon::Bug, "App errors", self.page == Page::Faults, cx)
-                                .when(faults > 0, |row| {
-                                    row.end(count(if cures > 0 { cures } else { faults }, cures > 0))
-                                })
-                                .on_click(go::go(Target::Faults(None))),
-                        )
-                    })
-                    .when(unset > 0, |el| {
-                        el.child(
-                            self.nav("setup", Icon::Setup, "Setup", self.page == Page::Setup, cx)
-                                .end(count(if asked > 0 { asked } else { unset }, asked > 0))
-                                .on_click(go::go(Target::Setup)),
-                        )
-                    })
-                    .child(
-                        self.nav("settings", Icon::Settings, "Settings", matches!(self.page, Page::Settings(_)), cx)
-                            .end(key_hint(keys::of::<OpenSettings>(cx), cx))
-                            .on_click(go::run(OpenSettings)),
-                    ),
-            )
+            .child(self.foot(cx))
+            .child(edge_grip("sidebar-grip", cx).right_0().w(px(4.)).on_mouse_down(MouseButton::Left, grab))
             .children(self.thread_menu(cx))
     }
+}
+
+/// A count after a name. One that waits for the user is in its color.
+fn count(count: usize, waits: bool, c: &ui::Palette) -> Div {
+    div().strong().text_color(if waits { c.signal_text } else { c.text_faint }).child(count.to_string())
 }

@@ -1,4 +1,5 @@
-//! A question of Claude above the message box: a number key picks a choice, a text answers in words.
+//! A question of Claude above the message box: a number key picks a choice, a text answers in words. Once answered,
+//! the question stays in the conversation with the answer.
 
 use crate::common::*;
 use demo::Demo;
@@ -101,4 +102,14 @@ fn with_many_choices_the_button_sends_the_checks_and_the_text() {
     stage.wait(EFFECT);
     let text = Some("The licence".to_string());
     assert_eq!(answer(&mut stage), Some(Answer::Choose { picked: vec![0], text }));
+}
+
+#[test]
+fn an_answered_question_stays_in_the_conversation_with_the_answer() {
+    let mut stage = open("working");
+    let said = label(&mut stage, ("asked", 0usize));
+    assert_eq!(
+        said,
+        "Which examples go in the README? Answer: A search by title, A search with filters, and one with a limit"
+    );
 }

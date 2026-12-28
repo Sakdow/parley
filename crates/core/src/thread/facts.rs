@@ -202,7 +202,8 @@ impl Draft<'_> {
                 let Some(mut turn) = turn else {
                     self.end_calls(id, |_| true);
                     self.expire_permissions(id);
-                    return self.start_next(id);
+                    self.start_next(id)?;
+                    return self.study_ended(id);
                 };
                 turn.failure = match (memory, code) {
                     (Some(stop), _) => Some(TurnFailure::Memory(stop)),
@@ -220,8 +221,8 @@ impl Draft<'_> {
         Ok(())
     }
 
-    /// Counts the subagents and the background commands of the thread that work now.
-    fn settle_launched(&mut self, id: &ThreadId) -> Result<(), Refusal> {
+    /// Counts the subagents and the background commands of the thread that work now, and names the subagents.
+    pub fn settle_launched(&mut self, id: &ThreadId) -> Result<(), Refusal> {
         let thread = self.thread(id)?;
         let mut open: std::collections::BTreeMap<&StepId, &Step> =
             self.state.calls.iter().filter(|(_, step)| &step.thread == id).collect();
@@ -235,10 +236,18 @@ impl Draft<'_> {
                 };
             }
         }
-        let launched = open.values().filter(|step| matches!(&step.body, StepBody::Tool(tool) if tool.launches()));
-        let launched = u32::try_from(launched.count()).unwrap_or(u32::MAX);
-        if thread.launched != launched {
-            self.put(Change::Thread(Thread { launched, ..thread }));
+        let launches: Vec<&ToolStep> = open
+            .values()
+            .filter_map(|step| match &step.body {
+                StepBody::Tool(tool) if tool.launches() => Some(tool),
+                _ => None,
+            })
+            .collect();
+        let launched = u32::try_from(launches.len()).unwrap_or(u32::MAX);
+        let agents: Vec<String> =
+            launches.iter().filter(|tool| tool.verb == ToolVerb::Agent).map(|tool| tool.target.clone()).collect();
+        if thread.launched != launched || thread.agents != agents {
+            self.put(Change::Thread(Thread { launched, agents, ..thread }));
         }
         Ok(())
     }

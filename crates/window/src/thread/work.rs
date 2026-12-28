@@ -364,6 +364,7 @@ fn own_tool(name: &str) -> Option<(&'static str, &'static str)> {
         "ask_decision" => ("Asking a question", "Asked a question"),
         "propose_rule" => ("Proposing a rule", "Proposed a rule"),
         "report_turn" => ("Writing the PR notes", "Wrote the PR notes"),
+        "name_thread" => ("Naming the thread", "Named the thread"),
         "add_point" => ("Writing a review point", "Wrote a review point"),
         "withdraw_point" => ("Asking to remove a point", "Asked to remove a point"),
         "update_point" => ("Changing a point", "Changed a point"),

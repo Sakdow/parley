@@ -82,7 +82,8 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 |---|---|
 | `Button` | An action. Variants: `primary`, `quiet`, `small`, `icon`, `round`. States: `disabled`, `busy`, `selected` |
 | `CopyButton`, `command_line` | Copies a text and says it for two seconds, a command to run in a terminal |
-| `Row` | A line of a list that you can click |
+| `Row` | A line of a list that you can click. `boxed` draws a frame around it, `hint` shows its keys on hover |
+| `ThreadRow` | A thread in the sidebar: its mark, its title, then what it waits for or what its agents do, with their faces. A recent thread takes one line |
 | `two_lines`, `card_rows`, `plain_rows` | A title with its detail, rows in one card, rows without a card |
 | `Chip` | A subject of a thread. A click shows it in the panel. `selected` marks the subject on the screen, `count` adds a number. `on_close` adds a cross, shown on the selected chip and on the others under the pointer |
 | `ChipBand` | The chips of a thread in the top bar, then the button that adds a subject and its menu |
@@ -103,13 +104,14 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `Meter`, `Dot`, `Waves` | A gauge, a state, a wait |
 | `Avatar`, `RepoMark`, `ChangeLetter` | A person or Claude in a disc, a repository in a square, the letter of a changed file. The first two take the hue of the name |
 | `Sign`, `Band`, `Emblem` | The signs of a workspace, the band at the top of the sidebar, the emblem in a square of four cells |
+| `PictureViewer` | An image at the size of the window: zoom, move, copy and open in the app of the system |
 | `Picture`, `picture_page`, `picture_block` | An image of the disk or a drawing in memory, over a line of facts. It fits its place or has its real size. It gives back its memory when it rests. The page fills its place, the block sits among the lines of a thread |
 | `SafeSvg` | The only way to draw an SVG that is not an asset of the app. It opens no file and no address |
 | `Framed` | A picture of the user in the band or the emblem, with its zoom and its move. It fills its frame and keeps its corners |
 | `crumb`, `top_line` | The emblem and the name of the workspace in the top bar, the line of its hue along the top of the window |
 | `HuePicker`, `look_editor`, `look_panel` | The choice of a hue (Auto, then the five hues), the band in a card over the controls of the look, the controls of the look in a panel under the band |
 | `Mark`, `Wordmark`, `dev_badge` | The mark of the app, the mark with the name, the badge of a build for development |
-| `icon`, `key_hint`, `section_title` | Small parts |
+| `icon`, `key_hint`, `section_title`, `edge_grip` | Small parts. `edge_grip` is the edge that the mouse drags to change a width |
 | `whole_label` | A small text that shows whole or not at all, on a line without much room |
 | `page_column`, `page_line` | The column of a page in the middle of the window, a line of a list in this column |
 | `page_title`, `page_marks`, `page_link` | The head of a page: the title and its actions, the marks under the title, a link that opens elsewhere |
@@ -118,6 +120,7 @@ Distances come from a base of 4. The space in a group is smaller than the space 
 | `fact`, `fact_line`, `fact_group` | A fact in words, a fact with a part as its value, a group of facts with a small title |
 | `label_line`, `sub_line` | A name in a column of fixed width, then its controls. The controls of a group line up. A sub line belongs to the line above it, and its name steps in |
 | `StepCard` | A card in the thread. Its buttons are right under what they act on. Its rows go from edge to edge |
+| `AskedQuestion` | A question that Claude asked, in the thread: its choices with a check on those picked, then the words of the user |
 | `ToolLine` | One tool in the thread: its mark, what Claude did, the file or the command, its folder in grey, and how it ended at the end. Red when it failed, orange when declined, waves while it runs |
 | `WorkHead` | The line that folds a run of tools. For a finished turn, "Worked for" and its time come first and a rule ends the line |
 | `TeamRow` | The subagents of a turn on one line: their count, what they do, their faces, a chevron. Waves while one works |

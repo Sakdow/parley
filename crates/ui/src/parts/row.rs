@@ -1,10 +1,13 @@
-use super::OnClick;
+use super::{OnClick, key_hint};
 use crate::{Layout as _, Tokens as _, Type as _, size};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, SharedString, StyleRefinement, Styled, TestSupportExt as _, Window,
     div, prelude::*, px,
 };
 use std::rc::Rc;
+
+/// The hover of a row shows its keys.
+const GROUP: &str = "row";
 
 /// One line of a list that the user can pick. All the lists of the app use it.
 #[derive(IntoElement)]
@@ -14,6 +17,8 @@ pub struct Row {
     start: Option<AnyElement>,
     children: Vec<AnyElement>,
     end: Option<AnyElement>,
+    hint: Option<SharedString>,
+    boxed: Option<bool>,
     selected: bool,
     style: StyleRefinement,
     on_click: Option<OnClick>,
@@ -27,6 +32,8 @@ impl Row {
             start: None,
             children: Vec::new(),
             end: None,
+            hint: None,
+            boxed: None,
             selected: false,
             style: StyleRefinement::default(),
             on_click: None,
@@ -46,6 +53,18 @@ impl Row {
 
     pub fn end(mut self, element: impl IntoElement) -> Self {
         self.end = Some(element.into_any_element());
+        self
+    }
+
+    /// The keys of the row, which show only while the mouse is on it.
+    pub fn hint(mut self, keys: impl Into<SharedString>) -> Self {
+        self.hint = Some(keys.into());
+        self
+    }
+
+    /// A row in a box, such as the main action of a list. A `filled` box stands out.
+    pub fn boxed(mut self, filled: bool) -> Self {
+        self.boxed = Some(filled);
         self
     }
 
@@ -75,9 +94,15 @@ impl ParentElement for Row {
 impl RenderOnce for Row {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = *cx.colors();
+        let hint = self.hint.map(|keys| key_hint(keys, cx).invisible().group_hover(GROUP, |s| s.visible()));
+        let (frame, filled) = match self.boxed {
+            Some(filled) => (c.line_strong, filled),
+            None => (c.line.opacity(0.), false),
+        };
         let mut row = div()
             .id(self.id)
             .test_support()
+            .group(GROUP)
             .role(gpui_kit::accesskit::Role::ListItem)
             .when_some(self.name, |el, name| el.aria_label(name))
             .aria_selected(self.selected)
@@ -88,10 +113,12 @@ impl RenderOnce for Row {
             .px(px(8.))
             .rounded(px(size::RADIUS))
             .border_1()
-            .border_color(c.line.opacity(0.))
+            .border_color(frame)
+            .when(filled, |el| el.bg(c.raised))
             .when(self.selected, |el| el.bg(c.active))
             .children(self.start)
             .child(div().row().fill().gap(px(8.)).children(self.children))
+            .children(hint)
             .children(self.end)
             .when_some(self.on_click, |el, action| {
                 el.cursor_pointer()

@@ -72,6 +72,15 @@ pub(super) fn report_turn() -> Value {
     )
 }
 
+pub(super) fn name_thread() -> Value {
+    tool(
+        "name_thread",
+        "Gives the conversation a short name for the list of threads. Call it one time, in your first turn, when you understand the request.",
+        &["title"],
+        json!({ "title": text("Three to six words in the language of the user, without a period at the end. For example « Image viewer »." ) }),
+    )
+}
+
 pub(super) fn classify_error() -> Value {
     tool(
         "classify_error",

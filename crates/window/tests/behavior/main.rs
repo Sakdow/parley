@@ -37,6 +37,7 @@ mod rewind;
 mod screens;
 mod settings;
 mod setup;
+mod sidebar;
 mod signs;
 mod talks;
 mod team;

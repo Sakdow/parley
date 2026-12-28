@@ -92,6 +92,8 @@ pub enum Overlay {
     Rule(DecisionId),
     /// The files that the user did not save, before the app quits.
     Unsaved,
+    /// An image that a tool gave back, at the size of the window.
+    Image(protocol::ImageInfo),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

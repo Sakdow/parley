@@ -2,7 +2,8 @@ use super::On;
 use crate::{Icon, Layout as _, Tokens as _, Type as _, size, style::text};
 use gpui_kit::{
     App, Bounds, Div, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Refineable as _,
-    SharedString, Style, StyleRefinement, TestSupportExt as _, TransformationMatrix, Window, div, prelude::*, px,
+    SharedString, Stateful, Style, StyleRefinement, TestSupportExt as _, TransformationMatrix, Window, div, prelude::*,
+    px,
 };
 use std::rc::Rc;
 
@@ -73,6 +74,12 @@ impl Element for Glyph {
             tracing::error!(code = "ui.icon", %error, "An icon did not draw");
         }
     }
+}
+
+/// The edge that the mouse drags to change the width of a column. The caller places it on its side.
+pub fn edge_grip(id: &'static str, cx: &App) -> Stateful<Div> {
+    let line = cx.colors().line_strong;
+    div().id(id).absolute().top_0().bottom_0().w(px(6.)).cursor_col_resize().hover(move |s| s.bg(line))
 }
 
 pub fn key_hint(keys: impl Into<SharedString>, cx: &App) -> Div {

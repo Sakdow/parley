@@ -295,6 +295,7 @@ impl Replica {
             }
             _ if self.next_decision(&thread.id).is_some() => ThreadGroup::Yours,
             ThreadStatus::Working => ThreadGroup::Working,
+            ThreadStatus::Idle if thread.launched > 0 => ThreadGroup::Working,
             ThreadStatus::Idle if matches!(thread.activity, Activity::ReadyToShip { .. }) => ThreadGroup::Yours,
             ThreadStatus::Idle if self.failing_delivery(thread).is_some() => ThreadGroup::Yours,
             ThreadStatus::Idle => ThreadGroup::Recent,
@@ -414,6 +415,17 @@ mod tests {
         decision.answer = Some(Answer::Allow { always: false });
         replica.apply(Change::Decision(decision));
         assert_eq!(replica.threads_in(&workspace, ThreadGroup::Working).len(), 1);
+    }
+
+    #[test]
+    fn a_thread_works_while_its_subagents_work_after_the_turn() {
+        let mut replica = Replica::default();
+        let thread = Thread { launched: 5, ..thread("a") };
+        replica.apply(Change::Thread(thread.clone()));
+        assert_eq!(replica.group_of(&thread), ThreadGroup::Working);
+        let done = Thread { launched: 0, ..thread };
+        replica.apply(Change::Thread(done.clone()));
+        assert_eq!(replica.group_of(&done), ThreadGroup::Recent);
     }
 
     #[test]

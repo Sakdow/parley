@@ -100,6 +100,27 @@ impl<'a> Script<'a> {
         }))
     }
 
+    /// A question that Claude asked with the tool of the app, and the reply of the user.
+    pub(super) fn asked(&mut self, question: &str, choices: &[(&str, &str)], reply: &str) -> &mut Self {
+        let call = format!("call_{}_{}", self.turns, self.step);
+        let choices: Vec<Value> =
+            choices.iter().map(|(label, detail)| json!({ "label": label, "detail": detail })).collect();
+        self.step(StepBody::Tool(ToolStep {
+            call,
+            name: "mcp__app__ask_decision".into(),
+            verb: ToolVerb::App,
+            target: String::new(),
+            input: json!({ "question": question, "choices": choices }),
+            output: Some(Blob::inline(reply)),
+            state: ToolState::Done,
+            ended_at: Some(NOW),
+            parent: None,
+            cause: None,
+            background: false,
+            stopped: false,
+        }))
+    }
+
     pub(super) fn read(&mut self, path: &str, output: Blob) -> &mut Self {
         let call = format!("call_{}_{}", self.turns, self.step);
         self.step(StepBody::Tool(ToolStep {
@@ -279,6 +300,9 @@ pub(super) fn thread(id: &str, title: &str, subjects: Vec<Subject>, updated: i64
         muted: Vec::new(),
         fill: Some(ContextFill { used: 44_000, size: 200_000 }),
         launched: 0,
+        agents: Vec::new(),
+        busy_since: None,
+        named: false,
         created_at: ago(updated + HOUR),
         updated_at: ago(updated),
         archived: false,
@@ -393,12 +417,18 @@ fn support(demo: &mut Demo) {
 fn readme(demo: &mut Demo) {
     let thread = Thread {
         status: ThreadStatus::Working,
+        busy_since: Some(ago(4 * MINUTE)),
         activity: Activity::Reading { files: 4 },
         cwd: Some("/home/you/dev/.worktrees/readme".into()),
         ..thread("th_readme", "README for the node", vec![repo("repo_nodes")], MINUTE)
     };
     Script::new(demo, thread)
         .ask(Origin::You, "Write the README of the search node. Two examples are enough.", MINUTE, None)
+        .asked(
+            "Which examples go in the README?",
+            &[("A search by title", "The simplest call"), ("A search with filters", "Shows the options")],
+            "A search by title, A search with filters, and one with a limit",
+        )
         .tool("Read", ToolVerb::Read, "search/Search.node.ts", "210 lines")
         .tool("Read", ToolVerb::Read, "search/description.ts", "180 lines")
         .tool("Read", ToolVerb::Read, "search/search.ts", "88 lines")

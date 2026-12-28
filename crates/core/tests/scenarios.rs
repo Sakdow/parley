@@ -211,6 +211,52 @@ fn a_message_starts_claude_and_names_the_thread() {
 }
 
 #[test]
+fn claude_names_the_thread_until_the_user_names_it() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "J'aimerai que tu fasses une visionneuse pour les images.", SendWhen::Now);
+    assert_eq!(
+        play.tool("a", "name_thread", json!({ "title": "Visionneuse d'images." })),
+        Some(ToolReply::Text("Named.".into()))
+    );
+    assert_eq!(play.thread("a").title, "Visionneuse d'images");
+    play.command(Command::Rename { thread: "a".into(), title: "Viewer".into() });
+    let refused = play.tool("a", "name_thread", json!({ "title": "Autre nom" }));
+    assert!(matches!(refused, Some(ToolReply::Error(_))));
+    assert_eq!(play.thread("a").title, "Viewer");
+}
+
+#[test]
+fn a_thread_names_its_agents_and_keeps_the_start_of_its_work() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "Critique the design", SendWhen::Now);
+    let started = play.thread("a").busy_since;
+    assert!(started.is_some());
+    let agent = |call: &str, target: &str| AgentFact::ToolStart {
+        call: call.into(),
+        name: "Agent".into(),
+        verb: ToolVerb::Agent,
+        target: target.into(),
+        input: json!({}),
+        parent: None,
+    };
+    play.agent("a", agent("c1", "Critique as the user"));
+    play.agent("a", agent("c2", "Critique of the information"));
+    for call in ["c1", "c2"] {
+        play.agent("a", AgentFact::Backgrounded { call: call.into() });
+    }
+    play.now = play.now + Duration::from_secs(60);
+    play.end("a");
+    assert_eq!(play.thread("a").agents, ["Critique as the user", "Critique of the information"]);
+    assert_eq!(play.thread("a").busy_since, started, "the agents go on with the work of the turn");
+    play.agent("a", AgentFact::TaskEnd { call: "c1".into(), state: ToolState::Done, summary: Blob::inline("Done") });
+    play.agent("a", AgentFact::TaskEnd { call: "c2".into(), state: ToolState::Done, summary: Blob::inline("Done") });
+    assert!(play.thread("a").agents.is_empty());
+    assert_eq!(play.thread("a").busy_since, None);
+}
+
+#[test]
 fn the_same_command_has_one_effect() {
     let mut play = Play::new();
     play.open_thread("a");
@@ -1376,6 +1422,39 @@ mod maintainer {
         let verdict = play.state.faults[&fault("a").id()].verdict.clone().expect("a verdict");
         assert!(verdict.app && !verdict.by_user);
         assert_eq!(verdict.cause, "A lock stays.");
+    }
+
+    #[test]
+    fn a_study_goes_on_after_a_command_in_the_background() {
+        let mut play = linked();
+        play.command(Command::ReportFault(fault("a")));
+        let watcher = watcher(&play);
+        play.agent(&watcher, tool_start("build", None));
+        play.agent(&watcher, AgentFact::Backgrounded { call: "build".into() });
+        play.end(&watcher);
+        assert_eq!(state_of(&play, "a"), FaultState::Studying, "the build still works");
+
+        let summary = Blob::inline("Background command completed");
+        play.agent(&watcher, AgentFact::TaskEnd { call: "build".into(), state: ToolState::Done, summary });
+        play.agent(&watcher, AgentFact::Woke);
+        let reply = play.tool(&watcher, "propose_fix", fix());
+        assert!(!matches!(reply, Some(ToolReply::Error(_))), "the turn that Claude starts alone goes on with it");
+        let end = AgentFact::TurnEnd { usage: Usage::default(), stopped: false, error: None, alone: true, reply: None };
+        play.agent(&watcher, end);
+        assert_eq!(state_of(&play, "a"), FaultState::Studied);
+        assert!(play.state.faults[&fault("a").id()].cure.is_some());
+    }
+
+    #[test]
+    fn a_study_ends_with_its_session() {
+        let mut play = linked();
+        play.command(Command::ReportFault(fault("a")));
+        let watcher = watcher(&play);
+        play.agent(&watcher, tool_start("build", None));
+        play.agent(&watcher, AgentFact::Backgrounded { call: "build".into() });
+        play.end(&watcher);
+        play.agent(&watcher, AgentFact::Exited { code: Some(0), detail: String::new(), memory: None });
+        assert_eq!(state_of(&play, "a"), FaultState::Studied);
     }
 
     #[test]

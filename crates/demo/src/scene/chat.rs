@@ -66,6 +66,7 @@ pub fn proposed_plan(demo: &mut Demo) {
 pub fn live(demo: &mut Demo) {
     let thread = Thread {
         status: ThreadStatus::Working,
+        busy_since: Some(ago(4 * MINUTE)),
         activity: Activity::Running { command: "cargo test".into() },
         ..thread("th_live", "Copy a message", vec![repo("repo_nodes")], MINUTE)
     };
@@ -143,6 +144,7 @@ pub fn queued(demo: &mut Demo) {
 pub fn failed_command(demo: &mut Demo) {
     let thread = Thread {
         status: ThreadStatus::Working,
+        busy_since: Some(ago(4 * MINUTE)),
         activity: Activity::Editing { files: 1 },
         ..thread("th_failed", "Copy the answers", vec![repo("repo_nodes")], MINUTE)
     };
@@ -244,6 +246,7 @@ pub fn drafted(demo: &mut Demo) {
 pub fn team(demo: &mut Demo) {
     let thread = Thread {
         status: ThreadStatus::Working,
+        busy_since: Some(ago(4 * MINUTE)),
         activity: Activity::Thinking,
         ..thread("th_team", "Big files", vec![repo("repo_nodes")], MINUTE)
     };

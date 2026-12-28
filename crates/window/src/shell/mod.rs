@@ -32,6 +32,16 @@ const PANES: usize = 8;
 const HISTORY: usize = 50;
 /// The share of the thread when the panel is open.
 const SPLIT: f32 = 0.351;
+/// The narrowest and the widest sidebar, with its edge.
+const SIDEBAR_MIN: f32 = 236.;
+const SIDEBAR_MAX: f32 = 420.;
+
+/// The edge that the mouse drags.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Grip {
+    Split,
+    Sidebar,
+}
 const THREAD_MIN: f32 = 340.;
 const PANEL_MIN: f32 = 420.;
 pub const MIN_SIZE: Size<Pixels> = Size { width: px(960.), height: px(600.) };
@@ -98,7 +108,9 @@ pub struct Shell {
     /// In a narrow window, the user opened the list above the page.
     sidebar_over: bool,
     split: f32,
-    resizing: bool,
+    /// The width of the sidebar with its edge.
+    sidebar_px: f32,
+    resizing: Option<Grip>,
     frames: bool,
     focus: FocusHandle,
     /// What gets the keyboard when the page opens.
@@ -163,7 +175,8 @@ impl Shell {
                 narrow: false,
                 sidebar_over: false,
                 split: SPLIT,
-                resizing: false,
+                sidebar_px: size::SIDEBAR + 8.,
+                resizing: None,
                 frames: false,
                 focus: cx.focus_handle(),
                 page_focus: cx.focus_handle(),
@@ -192,6 +205,7 @@ impl Shell {
             cx.subscribe_in(&sidebar, window, |this: &mut Self, _, wish: &Wish, window, cx| match wish {
                 Wish::Go(target) => this.go(&Go(target.clone()), window, cx),
                 Wish::Window(workspace) => open_window(Some(workspace.clone()), None, cx),
+                Wish::Resize => this.resizing = Some(Grip::Sidebar),
             })
             .detach();
             cx.observe_window_activation(window, |_, _, cx| {

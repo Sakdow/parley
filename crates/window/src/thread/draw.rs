@@ -32,6 +32,7 @@ impl ThreadView {
             Piece::Checks { pull } => self.checks_card(pull, cx),
             Piece::Joined { pull, .. } => self.joined(index, pull, cx),
             Piece::Point { turn, step } => self.point(*turn, *step, cx),
+            Piece::Asked { turn, step } => self.asked(*turn, *step, cx),
             Piece::Team { turn } => self.team_row(*turn, cx),
         }
     }

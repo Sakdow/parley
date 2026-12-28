@@ -9,7 +9,7 @@ mod rule;
 mod tray;
 mod unsaved;
 
-use crate::{go::Overlay, shell::Shell};
+use crate::{go::Overlay, shell::Shell, words};
 use protocol::{ThreadId, WorkspaceId};
 use ui::prelude::*;
 
@@ -38,6 +38,10 @@ pub fn open(overlay: Overlay, scope: Scope, window: &mut Window, cx: &mut Contex
         Overlay::Deliver => show(deliver::Deliver::new(scope.thread?, window, cx), window, cx),
         Overlay::Unsaved => show(unsaved::UnsavedView::new(window, cx), window, cx),
         Overlay::Rule(decision) => show(rule::RuleView::new(decision, window, cx), window, cx),
+        Overlay::Image(info) => {
+            let facts = words::image(&info).map(|facts| facts.join(" · ")).unwrap_or_default();
+            show(cx.new(|cx| PictureViewer::new(info.shown.into(), info.size, facts, cx)), window, cx)
+        }
     };
     Some(Opened { overlay, view, previous, _closed: closed })
 }

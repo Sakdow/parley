@@ -1,4 +1,4 @@
-//! The states of the palette, of “Claude’s context” and of “Ship”.
+//! The states of the palette, of “Claude’s context”, of “Ship” and of the image viewer.
 
 use super::{Page, Screen, settings_of};
 use crate::go::{Open, Overlay, PaletteMode};
@@ -6,8 +6,10 @@ use demo::Demo;
 use protocol::{Change, DeliveryKind, DeliveryPlan, DeliveryRisk, RepoDelivery};
 use stage::Stage;
 use std::time::Duration;
+use ui::prelude::ElementId;
 
 const ANSWER: Duration = Duration::from_millis(60);
+const LOAD: Duration = Duration::from_millis(400);
 
 pub fn all() -> Vec<Screen> {
     let screen = |name, overlay: Overlay, scene: fn() -> Demo, steps: fn(&mut Stage)| Screen {
@@ -43,7 +45,20 @@ pub fn all() -> Vec<Screen> {
         screen("chat-ci-running", Overlay::Deliver, Demo::new, |stage| leave(stage, 2_200)),
         screen("chat-ci", Overlay::Deliver, red_checks, |stage| leave(stage, 5_000)),
         screen("tray-servers", Overlay::Tray, Demo::new, |stage| stage.click("mine")),
+        Screen {
+            scene: Demo::read_files,
+            steps: open_image,
+            ..Screen::new("image-viewer", || Page::Thread("th_read".into()), Vec::new())
+        },
     ]
+}
+
+/// The image that Claude read, from the steps of the thread.
+fn open_image(stage: &mut Stage) {
+    for target in [ElementId::from(("work", 1usize)), ("step", 1usize).into(), "picture".into()] {
+        stage.click(target);
+        stage.wait(LOAD);
+    }
 }
 
 fn write(stage: &mut Stage, text: &str) {
