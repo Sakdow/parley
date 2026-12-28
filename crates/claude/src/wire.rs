@@ -330,7 +330,9 @@ fn system(message: Value) -> Vec<Wire> {
         | "mirror_error"
         | "elicitation_complete"
         | "worker_shutting_down"
-        | "control_request_progress" => Vec::new(),
+        | "control_request_progress"
+        | "session_metadata"
+        | "vcs_state_changed" => Vec::new(),
         _ => vec![unknown(&format!("system.{kind}"), message)],
     }
 }

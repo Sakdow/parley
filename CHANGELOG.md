@@ -3,6 +3,13 @@
 A release starts by hand and takes the number `vYYYY.MM.DD.HHMM` from the UTC time of its build. The entries of a
 day ship in the first release after them. The newest day comes first.
 
+## 2026-12-28
+
+### Fixed
+
+- **The notes of Claude Code stay out of the thread.** After an artifact or a push, the thread showed "Unknown Claude
+  Code message" for `session_metadata` or `vcs_state_changed`. The app does not need these notes.
+
 ## 2026-12-23
 
 ### Added
