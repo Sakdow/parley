@@ -21,7 +21,7 @@ pub enum Unanswered {
 #[tracing::instrument(skip_all)]
 pub async fn ask(launch: Launch, text: &str, wait: Duration) -> Result<String, Unanswered> {
     let (session, mut events) = Session::start(launch).map_err(Unanswered::Start)?;
-    let sent = session.send(text, &[]);
+    let sent = session.send(text, &[], false);
     let read = async {
         sent?;
         let mut answer = String::new();

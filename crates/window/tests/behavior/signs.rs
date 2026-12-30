@@ -43,7 +43,22 @@ fn the_look_changes_from_the_band_without_leaving_the_thread() {
     stage.click("change-look");
     stage.click("look-settings");
     stage.wait(EFFECT);
-    assert!(!is_there(&mut stage, "look-panel") && is_there(&mut stage, ("look", 0usize)));
+    assert!(!is_there(&mut stage, "look-panel") && is_there(&mut stage, "look"));
+}
+
+#[test]
+fn escape_closes_what_opens_under_the_band() {
+    let mut stage = open("thread");
+    stage.click("workspace");
+    assert!(is_there(&mut stage, ("workspaces", 0usize)));
+    stage.press("escape");
+    assert!(!is_there(&mut stage, ("workspaces", 0usize)));
+
+    stage.click("workspace");
+    stage.click("change-look");
+    assert!(is_there(&mut stage, "look-panel"));
+    stage.press("escape");
+    assert!(!is_there(&mut stage, "look-panel"));
 }
 
 #[test]

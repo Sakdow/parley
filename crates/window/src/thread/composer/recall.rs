@@ -15,10 +15,7 @@ impl Composer {
         let mine = turns.into_iter().flatten().filter(|turn| matches!(turn.origin, Origin::You));
         let last = mine.max_by_key(|turn| turn.index).map(|turn| turn.text.clone());
         let Some(text) = last.filter(|_| self.input.read(cx).value().is_empty()) else { return cx.propagate() };
-        self.input.update(cx, |input, cx| {
-            input.set_value(text.clone(), window, cx);
-            input.set_selections(vec![(text.len()..text.len(), false)], cx);
-        });
+        write_text(&self.input, text, window, cx);
         self.keep_draft(cx);
     }
 }

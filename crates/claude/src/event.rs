@@ -121,11 +121,14 @@ pub struct Command {
     pub hint: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageState {
     Queued,
-    /// A turn reads it. This is the running turn if the message came between two tools.
-    Taken,
+    /// A turn reads it. This is the running turn if the message came between two tools: `after` is then the last message
+    /// of Claude before it. `None` also when Claude said nothing since the message that it read before.
+    Taken {
+        after: Option<String>,
+    },
     Done,
     /// The stop removed it, or stopped the turn that read it.
     Cancelled,

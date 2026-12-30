@@ -50,6 +50,8 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
    the failed step.
 10. Use one conversation for each lot of tasks. Before the end, write the state and the next steps in
     `target/notes/REPRISE.md`.
+11. Give a screenshot to a subagent, and ask it only for the faults that it sees. Each image that you read stays in
+    your context and fills it sooner.
 
 ## Where code goes
 
@@ -61,6 +63,7 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
 | A message of the Claude Code stream | `claude` |
 | A `git` call | `git` |
 | A call to the forge | `review`, behind the `Forge` trait |
+| A call to the tracker of the tickets | `tracker`, behind the `Tracker` trait |
 | A call to the GitHub releases | `update` |
 | A text that Claude receives | `prompts/texts`, one file for each text |
 | A case that Claude must pass with a text | `crates/evals/cases`, one file for each eval |
@@ -101,6 +104,21 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
 
 `./dev quick` and `./dev check` say when the sources changed and the changelog did not.
 
+## Releases
+
+A release starts by hand on GitHub, and only when the user asks for it. Read
+[decision 022](docs/decisions/022-experimental-releases.md).
+
+| Command | Who gets it |
+|---|---|
+| `gh workflow run release.yml` | Everyone, in the next 6 hours. It starts from `main` |
+| `gh workflow run release.yml -f experimental=true` | Only the apps with "Experimental versions" in Settings, About. `--ref <branch>` starts it from a branch |
+| `gh workflow run promote.yml` | Everyone gets the last experimental release, with the same archive and the same number |
+
+1. Propose an experimental release for a large change, a new screen or a change of the stored data.
+2. If the user does not say which kind, ask. A release for everyone does not come back.
+3. Follow the run to its end, then make sure that the release has its archive: `gh release view <tag>`.
+
 ## Data that the release reads too
 
 Parley Dev and the installed Parley share the settings and the database. The release must start on the data that your
@@ -119,8 +137,8 @@ build writes. Read [decision 019](docs/decisions/019-two-apps-share-the-data.md)
 ## Tests
 
 - A new rule in `core` needs a test in the same file.
-- A new effect in `engine` needs a scenario in `crates/engine/tests/engine`. The scenarios use the false Claude and the
-  false Gitea of the crates `fake-claude` and `fake-gitea`.
+- A new effect in `engine` needs a scenario in `crates/engine/tests/engine`. The scenarios use the false Claude, the
+  false Gitea and the false Jira of the crates `fake-claude`, `fake-gitea` and `fake-jira`.
 - A new screen needs an entry in `window::screens` and a behavior test, as a module of `crates/window/tests/behavior`.
 - Tests never call the real Claude, the network or the real home folder.
 - A change of a text that Claude receives runs its eval, if it has one. A fault in the behavior of Claude gets a case

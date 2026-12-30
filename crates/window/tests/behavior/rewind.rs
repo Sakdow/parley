@@ -3,8 +3,10 @@
 
 #![allow(clippy::unwrap_used, reason = "a test stops at the first surprise")]
 
-use crate::common::*;
-use protocol::{ThreadId, Turn};
+use crate::{common::*, engine::Engine};
+use demo::Demo;
+use protocol::{Command, Live, Refusal, RefusalCode, ThreadId, Turn};
+use window::Page;
 
 /// The thread of the main screen: two messages, and the second one changed three files.
 const THREAD: &str = "th_bug";
@@ -34,6 +36,8 @@ fn a_changed_message_leaves_in_place_of_the_old_one_and_of_what_follows() {
     stage.press("e");
     assert!(is_there(&mut stage, ("edit-message", 0usize)), "the text area replaces the message");
     assert!(is_there(&mut stage, "back-files"), "the turn after it changed files");
+    let names = label(&mut stage, "back-names");
+    assert!(names.contains(".ts") && names.ends_with("Your own changes in them go too."), "{names}");
     stage.write(" Regarde d’abord le déploiement.");
     stage.press("ctrl-enter");
     stage.wait(EFFECT);
@@ -43,6 +47,48 @@ fn a_changed_message_leaves_in_place_of_the_old_one_and_of_what_follows() {
     assert!(turns.iter().all(|turn| !turn.id.as_str().starts_with("th_bug_t")), "{turns:?}");
     let first = turns.first().unwrap();
     assert!(first.text.ends_with("Regarde d’abord le déploiement."), "{:?}", first.text);
+}
+
+#[test]
+fn a_changed_message_that_the_engine_refuses_goes_to_the_message_box() {
+    let trouble = || {
+        let refusal = Refusal::new(RefusalCode::WrongState, "Claude read two messages together here.");
+        Live::Trouble { thread: Some(THREAD.into()), refusal }
+    };
+    let (engine, mut stage) = Engine::open(Demo::new(), Page::Thread(THREAD.into()));
+    let edit = |stage: &mut stage::Stage| {
+        into_view(stage, 0);
+        stage.right_click(("you", 0usize));
+        stage.press("e");
+        stage.press("ctrl-a");
+        stage.write("Read the logs first");
+        stage.press("ctrl-enter");
+        stage.wait(ANSWER);
+    };
+    // What leaves from the message box.
+    let sent = |engine: &Engine, stage: &mut stage::Stage| {
+        stage.press("enter");
+        stage.wait(ANSWER);
+        let heard = engine.heard.borrow();
+        let texts = heard.iter().filter_map(|command| match command {
+            Command::Send(message) => Some(message.text.clone()),
+            _ => None,
+        });
+        texts.collect::<Vec<_>>()
+    };
+    edit(&mut stage);
+    assert!(sent(&engine, &mut stage).is_empty());
+    engine.live(&mut stage, trouble());
+    assert_eq!(sent(&engine, &mut stage), ["Read the logs first"]);
+    engine.live(&mut stage, trouble());
+    assert_eq!(sent(&engine, &mut stage).len(), 1, "it comes back one time");
+
+    let (engine, mut stage) = Engine::open(Demo::new(), Page::Thread(THREAD.into()));
+    edit(&mut stage);
+    engine.pass(&mut stage, EFFECT);
+    assert!(turns(&mut stage).iter().any(|turn| turn.text == "Read the logs first"));
+    engine.live(&mut stage, trouble());
+    assert!(sent(&engine, &mut stage).is_empty(), "the message left, so another trouble does not bring it back");
 }
 
 #[test]

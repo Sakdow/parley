@@ -1,7 +1,7 @@
 //! What the engine does with the disk and with other programs: here, with a false disk and false programs.
 
 use crate::{Demo, Later};
-use core_logic::Input;
+use core_logic::{Fact, Input};
 use protocol::{wire::FromEngine, *};
 use std::time::Duration;
 
@@ -9,6 +9,15 @@ type Answer = (Vec<FromEngine>, Result<(), Refusal>);
 
 /// The time that a server of Claude takes to start.
 const STARTS: Duration = Duration::from_millis(800);
+/// The time that the user takes in the browser.
+const SIGN_IN: Duration = Duration::from_millis(1_500);
+
+fn is_sign_in(later: &Later) -> bool {
+    match later {
+        Later::Fact(fact) => matches!(**fact, Fact::SignedIn { .. }),
+        Later::Live(live) => matches!(**live, Live::Claude(_)),
+    }
+}
 
 fn language(repo: &RepoId, language: &str, state: LanguageState) -> FromEngine {
     let server = LanguageServer { repo: repo.clone(), language: language.into(), state };
@@ -44,15 +53,32 @@ impl Demo {
                 self.disk.remove(path);
                 (self.written(repo, vec![path.clone()]), Ok(()))
             }
+            Command::RestoreEntry { repo, path } => match self.disk.restore(path) {
+                Ok(()) => (self.written(repo, vec![path.clone()]), Ok(())),
+                Err(refusal) => (Vec::new(), Err(refusal)),
+            },
             Command::MoveEntry { repo, from, to } => match self.disk.rename(from, to) {
                 Ok(()) => (self.written(repo, vec![from.clone(), to.clone()]), Ok(())),
                 Err(refusal) => (Vec::new(), Err(refusal)),
             },
             Command::EditFile { .. } => (Vec::new(), Ok(())),
+            Command::AddCopy { .. } | Command::RemoveCopy { .. } | Command::UpdateCopy { .. } => {
+                return self.change_copies(command);
+            }
             Command::CheckClaude => {
                 let Some(health) = self.twist.check.take() else { return Some((Vec::new(), Ok(()))) };
                 self.claude = health.clone();
                 (vec![FromEngine::Live(Live::Claude(health))], Ok(()))
+            }
+            Command::SignIn => {
+                let signed = ClaudeHealth { login: Login::Fine, ..self.claude.clone() };
+                self.after(SIGN_IN, Later::Live(Box::new(Live::Claude(signed))));
+                self.after(SIGN_IN, Later::Fact(Box::new(Fact::SignedIn { since: Timestamp(0) })));
+                (self.set_login(Login::Waiting), Ok(()))
+            }
+            Command::CancelSignIn => {
+                self.later.retain(|(_, later)| !is_sign_in(later));
+                (self.set_login(Login::Out), Ok(()))
             }
             Command::CheckSetup => (vec![FromEngine::Live(Live::Setup(self.setup.clone()))], Ok(())),
             Command::CheckUpdate => (Vec::new(), Ok(())),
@@ -64,6 +90,18 @@ impl Demo {
                 }
                 Err(refusal) => (Vec::new(), Err(refusal)),
             },
+            Command::AddressPull { pull, workspace, turn } => {
+                let (mut news, treated) = self
+                    .decide(Input::Command(Command::TreatPull { pull: pull.clone(), workspace: workspace.clone() }));
+                let thread = self.state.pulls.get(pull).and_then(|pull| pull.review.joined.clone());
+                let (Ok(()), Some(thread)) = (&treated, thread) else { return Some((news, treated)) };
+                let text = self.treat_text(pull);
+                let (turn, attachments, when) = (turn.clone(), Vec::new(), SendWhen::default());
+                let (more, sent) =
+                    self.decide(Input::Command(Command::Send(Outgoing { thread, turn, text, attachments, when })));
+                news.extend(more);
+                (news, sent)
+            }
             Command::SetIdentity { name, email } => match commit_identity(name, email) {
                 Some((name, email)) => {
                     self.set_need(&Need::Identity, SetupState::Ready { found: format!("{name} <{email}>") })
@@ -149,6 +187,11 @@ impl Demo {
             item.state = state.clone();
         }
         (vec![FromEngine::Live(Live::Setup(self.setup.clone()))], Ok(()))
+    }
+
+    fn set_login(&mut self, login: Login) -> Vec<FromEngine> {
+        self.claude.login = login;
+        vec![FromEngine::Live(Live::Claude(self.claude.clone()))]
     }
 
     /// The message that starts the process of Claude starts its servers too.

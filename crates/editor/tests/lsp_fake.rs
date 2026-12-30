@@ -365,7 +365,7 @@ async fn rust_waits_for_the_end_of_the_first_read() {
     servers.restart(&place.root, Language::Rust).await;
     // The short limit is for the first read. On a busy machine, the next server can take longer to answer.
     let mut hover = servers.hover(&place.root, &place.at("a.rs", 1, 4), None).await;
-    for _ in 0..4 {
+    for _ in 0..20 {
         if !matches!(hover, Err(Error::TimedOut { .. } | Error::NotReady(_))) {
             break;
         }

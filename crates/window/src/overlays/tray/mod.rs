@@ -9,7 +9,7 @@ use crate::{
     go::{self, Go, Open, Overlay, Target},
     words,
 };
-use facts::{Entry, Kind, Part, Rules, ServerRow, Source};
+use facts::{Kind, Part, Rules, ServerRow, SkillRow, Source};
 use gpui_kit::component::input::{InputEvent, InputState};
 use protocol::{
     Attachment, Command, ContextFill, DecisionKind, Equipment, Live, Query, Reply, ServerStatus, ThreadId, TurnId,
@@ -29,8 +29,23 @@ struct Reloads(HashMap<ThreadId, Option<TurnId>>);
 
 impl Global for Reloads {}
 
+/// What the panel shows, from top to bottom. Only the skills can be many.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Line {
+    Context,
+    Rules,
+    Skills,
+    /// The search of the skills and their three kinds.
+    Find,
+    Skill(usize),
+    NoSkill,
+    MoreSkills,
+    Tools,
+}
+
 pub struct Tray {
     thread: ThreadId,
+    focus: FocusHandle,
     filter: Entity<InputState>,
     kind: Kind,
     /// `None` until the first answer.
@@ -40,13 +55,17 @@ pub struct Tray {
     muted: Vec<String>,
     fill: Option<ContextFill>,
     counts: [usize; 3],
-    entries: Vec<Entry>,
+    skills: Vec<SkillRow>,
+    lines: Vec<Line>,
     list: ListState,
     selected: Option<usize>,
     rules: Rules,
     servers: Vec<ServerRow>,
     parts: Vec<Part>,
+    all_skills: bool,
     all_mine: bool,
+    /// The rules that Claude reads only with some files are on the screen.
+    all_later: bool,
     all_servers: bool,
     /// The names of the servers that wait for a sign-in are on the screen.
     all_out: bool,
@@ -77,6 +96,7 @@ impl Tray {
                     }),
                 ],
                 thread,
+                focus: cx.focus_handle(),
                 filter,
                 kind: Kind::default(),
                 equipment: None,
@@ -85,13 +105,16 @@ impl Tray {
                 muted: Vec::new(),
                 fill: None,
                 counts: [0; 3],
-                entries: Vec::new(),
+                skills: Vec::new(),
+                lines: Vec::new(),
                 list: ListState::new(0, ListAlignment::Top, px(200.)),
                 selected: None,
                 rules: Rules::default(),
                 servers: Vec::new(),
                 parts: Vec::new(),
+                all_skills: false,
                 all_mine: false,
+                all_later: false,
                 all_servers: false,
                 all_out: false,
                 reloading: None,
@@ -230,16 +253,56 @@ impl Tray {
         let repo = |name: &str| replica.repos.values().find(|repo| repo.name == name).map(|repo| repo.id.clone());
         let heavy = replica.limits.as_ref().map(|limits| limits.heavy.as_slice()).unwrap_or_default();
         self.counts = facts::counts(&equipment.skills);
-        self.rules = facts::rules(&equipment.rules, proposed, repo, &filter);
-        self.servers = facts::servers(&equipment.servers, &self.muted, heavy, &filter);
+        self.rules = facts::rules(&equipment.rules, proposed, repo);
+        self.servers = facts::servers(&equipment.servers, &self.muted, heavy);
         self.parts = facts::parts(equipment, self.fill);
-        let entries = facts::skills(&equipment.skills, self.kind, &filter);
-        if entries != self.entries {
-            self.entries = entries;
-            self.list.reset(self.entries.len());
-            self.selected = if filter.is_empty() { None } else { self.next(None, 1) };
+        let skills = facts::skills(&equipment.skills, self.kind, &filter);
+        if skills != self.skills {
+            self.skills = skills;
+            self.selected = (!filter.is_empty() && !self.skills.is_empty()).then_some(0);
         }
+        self.lay();
         cx.notify();
+    }
+
+    /// The other skills stay behind one line until the user asks for them.
+    fn lay(&mut self) {
+        let mut lines = vec![Line::Context];
+        if self.rules.is_read() || !self.rules.later.is_empty() {
+            lines.push(Line::Rules);
+        }
+        lines.push(Line::Skills);
+        if self.all_skills {
+            lines.push(Line::Find);
+        }
+        let shown = |skill: &SkillRow| self.all_skills || skill.loaded;
+        lines.extend(self.skills.iter().enumerate().filter(|(_, skill)| shown(skill)).map(|(at, _)| Line::Skill(at)));
+        if self.skills.is_empty() {
+            lines.push(Line::NoSkill);
+        }
+        if self.all_skills || !self.skills.iter().all(shown) {
+            lines.push(Line::MoreSkills);
+        }
+        if !self.servers.is_empty() {
+            lines.push(Line::Tools);
+        }
+        let top = self.list.logical_scroll_top();
+        self.list.reset(lines.len());
+        self.list.scroll_to(top);
+        self.lines = lines;
+    }
+
+    /// Shows the other skills, with the keyboard in their search. A second time brings back the short list.
+    fn turn_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.all_skills = !self.all_skills;
+        if self.all_skills {
+            self.filter.focus_handle(cx).focus(window, cx);
+        } else {
+            (self.kind, self.selected) = (Kind::default(), None);
+            self.filter.update(cx, |filter, cx| filter.set_value("", window, cx));
+            self.focus.focus(window, cx);
+        }
+        self.build(cx);
     }
 
     fn typed(&mut self, _: &Entity<InputState>, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -255,11 +318,9 @@ impl Tray {
     }
 
     fn next(&self, from: Option<usize>, step: isize) -> Option<usize> {
-        let count = self.entries.len() as isize;
+        let count = self.skills.len() as isize;
         let start = from.map_or(if step > 0 { -1 } else { count }, |at| at as isize);
-        (1..=count)
-            .map(|n| (start + n * step).rem_euclid(count) as usize)
-            .find(|at| matches!(self.entries[*at], Entry::Skill(_)))
+        (count > 0).then(|| (start + step).rem_euclid(count) as usize)
     }
 
     fn pressed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -272,8 +333,8 @@ impl Tray {
             _ => return,
         };
         self.selected = self.next(self.selected, step);
-        if let Some(at) = self.selected {
-            self.list.scroll_to_reveal_item(if self.next(None, 1) == Some(at) { 0 } else { at });
+        if let Some(line) = self.lines.iter().position(|line| self.selected.map(Line::Skill) == Some(*line)) {
+            self.list.scroll_to_reveal_item(line);
         }
         cx.stop_propagation();
         cx.notify();
@@ -286,7 +347,7 @@ impl Tray {
 
     /// Writes `/name` in the message. The tray closes first, so the message has the keyboard.
     fn use_skill(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Entry::Skill(row)) = self.entries.get(at) else { return };
+        let Some(row) = self.skills.get(at) else { return };
         let skill = Attachment::Skill { name: row.name.to_string() };
         window.dispatch_action(Box::new(go::Close), cx);
         window.dispatch_action(Box::new(go::Attach(skill)), cx);
@@ -320,7 +381,7 @@ impl Tray {
 }
 
 impl Focusable for Tray {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.filter.focus_handle(cx)
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
     }
 }

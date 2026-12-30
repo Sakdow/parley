@@ -35,7 +35,7 @@ engine, so a crash of a window stops no thread. When the user closes the last wi
 4. The windows receive the changes. They apply them to their replica.
 5. A lane takes the effect and sends the message to the `claude` process.
 6. Claude answers with a stream. The windows receive the text every 50 ms. The database receives only finished steps.
-7. If Claude asks for a permission, `core` makes a decision. The thread goes to the group "À toi".
+7. If Claude asks for a permission, `core` makes a decision. The thread goes to the group "Your turn".
 
 If the same command arrives two times, the engine finds the receipt and answers without a second effect.
 
@@ -48,8 +48,9 @@ conversation goes back to it, or a new thread continues from it.
 2. The end of each turn records `reply`: the identifier of the last message of Claude in the main conversation.
 3. The engine reads the turns of the thread in the database, because the core keeps only the last one. It finds the
    last `reply` before the point.
-4. For a rewind, the engine can put back the files of the checkpoint of the first turn that goes. No note tells Claude
-   of these files, because the conversation resumes before the changes.
+4. For a rewind, the engine can put back the files that the turns that go changed, as the checkpoint of the first one
+   has them. The other files of the folder stay. If the user keeps the files, the next message tells Claude which ones
+   are still changed, because the conversation resumes before the changes.
 5. The core deletes the turns after the point and records `resume_at` on the thread. The next start of Claude Code
    adds `--resume-session-at`, and `--fork-session` for a new thread. The first message of the process clears
    `resume_at`.
@@ -101,6 +102,7 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | The link asks for the state and the first thread when it connects | A first image without its content |
 | The replica keeps only the threads that a view shows | A window that grows with each thread of the day |
 | A session of the app runs no hook and no MCP server of the user | A read of the gauges that runs the hooks of the user every 5 minutes |
+| Between two steps, Claude hears of a message that it did not answer | A question during a long turn that gets no answer |
 | A new version is on trial until its engine serves | An update that does not start and leaves the user without the app |
 
 ## Crates
@@ -121,6 +123,7 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | `git` | Status, diff, worktrees, checkpoints, delivery | `protocol` |
 | `graph` | Modules and links, read with tree-sitter | `protocol` |
 | `review` | The client of the forge, the send of a review, the anchors, the watch | `protocol`, `prompts` |
+| `tracker` | The client of the tracker of the tickets: reads a ticket and its comments, changes its status, its owner and its assignee, adds a comment | `protocol` |
 | `secrets` | Finds the secrets and the personal data of a text, and hides them | nothing |
 | `editor` | Language servers, debugger, tests of a file, formatters | `protocol`, `group` |
 | `search` | Search of files by name and of lines by text | `protocol` |
@@ -133,7 +136,7 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | `demo` | An engine in memory with neutral data | `protocol`, `core-logic`, `prompts` |
 | `window` | The screens and the connection to the engine | `protocol`, `prompts`, `ui`, `trace`, `stage`, `demo`, `link` |
 | `evals` | Runs the real Claude Code on the texts of `prompts` and scores the answers. Never in the CI | `prompts`, `claude` |
-| `fake-claude`, `fake-gitea` | The false programs of the tests | nothing |
+| `fake-claude`, `fake-gitea`, `fake-jira` | The false programs of the tests | nothing |
 | `rules` | The checks that rustfmt and clippy do not know | nothing |
 
 ## Inside the engine
@@ -145,6 +148,7 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | `lanes` | Run the effects. A stop or an answer never waits behind another effect |
 | `sessions` | One `claude` process for each thread, its launch, its stream and its tools |
 | `bridge` | The hooks and the MCP tools of the app |
+| `brief` | What a conversation must know of its pull request or of its ticket. It reads the forge, the clone and the tracker, names what it could not read, and keeps what each conversation read already |
 | `hub` | Sends the changes to the windows. A slow window gets a snapshot |
 | `queries` | Answers what does not change the state |
 | `services` | Runs the commands that change files or programs and not the state |
@@ -217,6 +221,9 @@ A new version is on trial until its engine serves. The file `trial` names it and
 
 The trial does not cover a window that the system cannot load, for example when a library is missing.
 
+An experimental release is a prerelease of GitHub. The engine looks at it only with `update.experimental`, and then takes
+the highest number of the two kinds (decision [022](decisions/022-experimental-releases.md)).
+
 The engine of an installed app looks at the latest release every `update.check_hours`. It downloads the archive, checks
 its SHA-256, unpacks it beside the current version and moves the link. The next launch opens the new version. The
 engine and the installer keep the running version and the new one, and delete the others. Parley Dev never updates
@@ -245,6 +252,10 @@ with the original text.
 | Turn | A message and all that it starts |
 | Step | A finished action in a turn |
 | Decision | A question that waits for the user: permission, rule, question, new pull request |
+| Ticket | A ticket of the tracker, as the last read gave it |
+| Work | A ticket that Claude does: its steps, its thread and the result of each step |
+| Step of a work | A copy of a step of the settings, with its state, its result and its turns in the thread |
+| Profile | How an agent works: its prompt, its model and its rights. It is in the settings |
 | Review message | A remark on a line of a pull request, as a draft or sent |
 | Checkpoint | The state of the files before a turn |
 
@@ -266,6 +277,7 @@ in the settings.
 | Checkpoints | Hidden Git references | No file of more than 10 MB * | 14 days, 50 for each thread * |
 | Graph of a commit | A file | 20 MB | 30 days |
 | Smaller copy of a large image | A file named by a hash | 256 MB in all, the oldest go first | 7 days without use |
+| What each conversation read of its pull request or of its ticket, and the files of the ticket | The folder `briefs` | 10 MB for each file, 20 files | Until the user deletes the thread |
 | Live text | Memory | 1 turn | The time of the turn |
 
 The journal lets a window catch up after a lost connection. It does not rebuild the state. If a window is too late, it

@@ -1,26 +1,34 @@
 //! What takes the memory of the app, program by program.
 
-use super::SettingsPage;
+use super::{
+    SettingsPage,
+    row::{Group, Line, group},
+};
 use crate::{client::Ask as _, words};
-use gpui_kit::TestSupportExt as _;
 use protocol::{Heavy, MemoryKind, MemoryLimit, MemoryReport, MemoryWatch, ProcessMemory, RepoId, replica::Replica};
 use std::{cmp::Reverse, time::Duration};
 use ui::prelude::*;
 
 /// Two hours, one bar a minute.
 const MINUTES: usize = 120;
-const GAP: f32 = 2.;
-const CHART: f32 = 44.;
 /// A part of a process smaller than this is not worth a word.
 const SMALL: u64 = 10 << 20;
 
-struct Line {
+struct Program {
     name: String,
     /// The kinds of memory of a process of the app.
-    detail: Option<String>,
+    kinds: String,
     now: u64,
     peak: u64,
     limit: Option<u64>,
+}
+
+impl Program {
+    fn detail(&self) -> String {
+        let limit = self.limit.map(|limit| format!(", limit {}", words::bytes(limit))).unwrap_or_default();
+        let peak = format!("Peak {}{limit}", words::bytes(self.peak));
+        if self.kinds.is_empty() { peak } else { format!("{peak}. {}.", self.kinds) }
+    }
 }
 
 fn kind_name(kind: MemoryKind) -> &'static str {
@@ -37,7 +45,7 @@ fn kinds(memory: &ProcessMemory) -> String {
     kinds.sort_by_key(|(_, bytes)| Reverse(*bytes));
     let words: Vec<String> =
         kinds.iter().map(|(kind, bytes)| format!("{} {}", kind_name(*kind), words::bytes(*bytes))).collect();
-    words.join(" · ")
+    words.join(", ")
 }
 
 fn program_name(program: &Heavy, replica: &Replica) -> String {
@@ -54,23 +62,23 @@ fn program_name(program: &Heavy, replica: &Replica) -> String {
     }
 }
 
-fn lines(report: &MemoryReport, replica: &Replica) -> Vec<Line> {
+fn programs(report: &MemoryReport, replica: &Replica) -> Vec<Program> {
     let watch = &replica.settings.memory;
-    let process = |name: &str, memory: &ProcessMemory, limit: MemoryLimit| Line {
+    let process = |name: &str, memory: &ProcessMemory, limit: MemoryLimit| Program {
         name: name.into(),
-        detail: Some(kinds(memory)).filter(|detail| !detail.is_empty()),
+        kinds: kinds(memory),
         now: memory.bytes(),
         peak: memory.peak_bytes,
         limit: limit.bytes(report.computer_bytes),
     };
-    let mut lines: Vec<Line> = report.window.iter().map(|window| process("Windows", window, watch.window)).collect();
+    let mut lines: Vec<Program> = report.window.iter().map(|window| process("Windows", window, watch.window)).collect();
     lines.push(process("Engine", &report.engine, watch.engine));
-    let mut programs: Vec<Line> = report
+    let mut programs: Vec<Program> = report
         .programs
         .iter()
-        .map(|program| Line {
+        .map(|program| Program {
             name: program_name(&program.program, replica),
-            detail: None,
+            kinds: String::new(),
             now: program.bytes,
             peak: program.peak_bytes,
             limit: program.limit_bytes,
@@ -84,7 +92,7 @@ fn lines(report: &MemoryReport, replica: &Replica) -> Vec<Line> {
 /// What each limit does. A program stops, and the app itself reports an error that the maintainer can study.
 fn limits(report: &MemoryReport, watch: &MemoryWatch) -> String {
     let mut text =
-        "A program over its limit stops. Windows and engine report an app error over their limit".to_string();
+        "A program over its limit stops. The windows and the engine report an app error over theirs".to_string();
     if let Some(rise) = watch.rise.bytes(report.computer_bytes) {
         let time = words::duration(Duration::from_secs(u64::from(watch.rise_mins) * 60));
         text.push_str(&format!(", or after a steady rise of {} in {time}", words::bytes(rise)));
@@ -94,97 +102,38 @@ fn limits(report: &MemoryReport, watch: &MemoryWatch) -> String {
 }
 
 impl SettingsPage {
-    pub(super) fn memory(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let c = *cx.colors();
-        let Some(report) = &self.memory else {
-            let wait = div().py(px(7.)).text_color(c.text_faint).child("Measuring…");
-            return vec![wait.into_any_element()];
-        };
-        let lines = lines(report, cx.replica());
-        let total: u64 = lines.iter().map(|line| line.now).sum();
-        let sum = div().row().items_baseline().gap(px(8.)).child(div().type_title().child(words::bytes(total))).child(
-            div()
-                .text_color(c.text_faint)
-                .child(format!("of {} on this computer", words::bytes(report.computer_bytes))),
-        );
-        let mut rows = vec![sum.into_any_element()];
+    pub(super) fn memory(&self, cx: &App) -> Group {
+        let name = "Memory of the last two hours";
+        let Some(report) = &self.memory else { return group(name, [Line::new("Looks at the memory", "")]) };
+        let programs = programs(report, cx.replica());
+        let total: u64 = programs.iter().map(|program| program.now).sum();
+        let of = format!("Of the {} of this computer", words::bytes(report.computer_bytes));
+        let mut all = Line::new("All the programs", of).control(setting_value(words::bytes(total), cx));
         if report.history.len() > 1 {
-            rows.push(self.chart(report, cx).into_any_element());
+            all = all.child(memory_chart(minutes(report), cx));
         }
-        rows.push(self.table(&lines, cx).into_any_element());
-        let note = |text: String| div().type_small().text_color(c.text_faint).child(text).into_any_element();
-        let notes =
-            div().col().gap(px(4.)).pt(px(7.)).child(note(limits(report, &cx.replica().settings.memory))).child(note(
-                "“Data” includes memory freed but not returned to the system. Logged every minute.".into(),
-            ));
-        rows.push(notes.into_any_element());
-        rows
-    }
-
-    /// The whole app over the last two hours. A minute without a point, such as a minute without the engine, is empty.
-    fn chart(&self, report: &MemoryReport, cx: &App) -> impl IntoElement + use<> {
-        let c = *cx.colors();
-        let now = report.history.last().map_or(0, |point| point.minute);
-        let mut minutes = [None; MINUTES];
-        for point in &report.history {
-            let ago = usize::try_from(now - point.minute).unwrap_or(MINUTES);
-            if let Some(slot) = MINUTES.checked_sub(ago + 1) {
-                minutes[slot] = Some(point.window + point.engine + point.programs);
-            }
-        }
-        let most = minutes.iter().flatten().copied().max().unwrap_or(1).max(1);
-        let bars = minutes.into_iter().enumerate().map(|(at, total)| {
-            let height = total.map_or(0., |total| (total as f32 / most as f32 * CHART).max(1.));
-            let color = if at + 1 == MINUTES { c.text_soft } else { c.line_strong };
-            div().flex_1().min_w(px(1.)).h(px(height)).bg(color)
-        });
-        let edge = div().row().justify_between().type_small().text_color(c.text_faint).child("2h ago").child("now");
-        div()
-            .id("memory-chart")
-            .test_support()
-            .aria_label("App memory, last 2 hours")
-            .col()
-            .gap(px(4.))
-            .pt(px(12.))
-            .pb(px(7.))
-            .child(div().row().items_end().gap(px(GAP)).h(px(CHART)).children(bars))
-            .child(edge)
-    }
-
-    fn table(&self, lines: &[Line], cx: &App) -> Div {
-        let c = *cx.colors();
-        let cell = |text: String| div().w(px(96.)).flex_none().text_right().child(text);
-        let head = div()
-            .row()
-            .h(px(size::NAV_ROW))
-            .type_small()
-            .text_color(c.text_faint)
-            .child(div().fill().child("Program"))
-            .child(cell("Now".into()))
-            .child(cell("Peak".into()))
-            .child(cell("Limit".into()));
-        let rows = lines.iter().enumerate().map(|(at, line)| {
-            let limit = line.limit.map_or_else(|| "–".into(), words::bytes);
-            let name =
-                div().col().fill().min_w_0().child(div().truncate().child(line.name.clone())).children(
-                    line.detail.clone().map(|detail| div().type_small().text_color(c.text_faint).child(detail)),
-                );
-            div()
+        let rows = programs.into_iter().enumerate().map(|(at, program)| {
+            let detail = program.detail();
+            Line::new(program.name, detail)
                 .id(("memory-line", at))
-                .test_support()
-                .aria_label(line.name.clone())
-                .row()
-                .items_start()
-                .py(px(6.))
-                .border_t_1()
-                .border_color(c.line)
-                .child(name)
-                .child(cell(words::bytes(line.now)))
-                .child(cell(words::bytes(line.peak)).text_color(c.text_faint))
-                .child(cell(limit).text_color(c.text_faint))
+                .control(setting_value(words::bytes(program.now), cx))
         });
-        div().col().pt(px(7.)).child(head).children(rows)
+        let limits = Line::new("Limits", limits(report, &cx.replica().settings.memory));
+        group(name, std::iter::once(all).chain(rows).chain([limits]))
     }
+}
+
+/// The whole app over the last two hours. A minute without a point, such as a minute without the engine, is empty.
+fn minutes(report: &MemoryReport) -> Vec<Option<u64>> {
+    let now = report.history.last().map_or(0, |point| point.minute);
+    let mut minutes = vec![None; MINUTES];
+    for point in &report.history {
+        let ago = usize::try_from(now - point.minute).unwrap_or(MINUTES);
+        if let Some(slot) = MINUTES.checked_sub(ago + 1) {
+            minutes[slot] = Some(point.window + point.engine + point.programs);
+        }
+    }
+    minutes
 }
 
 #[cfg(test)]
@@ -203,7 +152,7 @@ mod tests {
             programs: vec![program(Heavy::App, 200_000_000), program(Heavy::Thread { thread }, 900_000_000)],
             history: vec![MemoryPoint { minute: 1, window: 1, engine: 1, programs: 1 }],
         };
-        let names: Vec<String> = lines(&report, &Replica::default()).into_iter().map(|line| line.name).collect();
+        let names: Vec<String> = programs(&report, &Replica::default()).into_iter().map(|line| line.name).collect();
         assert_eq!(names, ["Windows", "Engine", "Claude", "Claude · app questions"]);
     }
 
@@ -213,15 +162,15 @@ mod tests {
             kinds: vec![(MemoryKind::Code, 60 << 20), (MemoryKind::Data, 420 << 20), (MemoryKind::Files, 6 << 20)],
             peak_bytes: 0,
         };
-        assert_eq!(kinds(&memory), "Data 420 MB · Code 60 MB", "a small part is not worth a word");
+        assert_eq!(kinds(&memory), "Data 420 MB, Code 60 MB", "a small part is not worth a word");
     }
 
     #[test]
     fn the_note_says_what_each_limit_does() {
         let report = MemoryReport { computer_bytes: 32 << 30, ..MemoryReport::default() };
         let text = limits(&report, &MemoryWatch::default());
-        assert!(text.ends_with("over their limit, or after a steady rise of 256 MB in 1h."), "{text}");
+        assert!(text.ends_with("over theirs, or after a steady rise of 256 MB in 1h."), "{text}");
         let quiet = MemoryWatch { rise: MemoryLimit::None, ..MemoryWatch::default() };
-        assert!(limits(&report, &quiet).ends_with("over their limit."));
+        assert!(limits(&report, &quiet).ends_with("over theirs."));
     }
 }

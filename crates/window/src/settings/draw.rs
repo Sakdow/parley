@@ -1,101 +1,34 @@
 use super::{
     Part, SettingsPage,
     fields::Slot,
-    row::{Line, chip},
+    row::{Group, group},
 };
-use crate::{
-    client::Ask as _,
-    go::{self, Target},
-    setup,
-    texts::Texts,
-    words,
-};
-use gpui_kit::TestSupportExt as _;
+use crate::texts::Texts;
 use ui::prelude::*;
 
-const WIDTH: f32 = 680.;
-/// The names of the parts need this width on the left.
-const INDEX: f32 = 150.;
-const INDEX_FROM: f32 = 1_300.;
-
-/// The way back to the setup page, with what is not ready.
-fn setup_line(cx: &App) -> impl IntoElement {
-    let replica = cx.replica();
-    let detail = match setup::not_ready(replica) {
-        0 => "All ready.".to_string(),
-        count => format!("{} to set up.", words::count(count, "item")),
-    };
-    let open = Button::new("open-setup", "Open").on_click(go::go(Target::Setup));
-    div().pt(px(16.)).child(Line::new("Setup", detail).control(open))
-}
-
 impl SettingsPage {
-    fn part(&self, at: usize, cx: &mut Context<Self>) -> Div {
-        let (part, title) = Part::ALL[at];
-        let rows = match part {
+    fn groups(&self, part: Part, cx: &mut Context<Self>) -> Vec<Group> {
+        match part {
             Part::Notify => self.notify(cx),
             Part::Reviews => self.reviews(cx),
+            Part::Tickets => vec![group("Jira", self.tickets(cx)), group("Move the ticket in Jira", self.moves(cx))],
+            Part::Steps => self.steps(cx),
             Part::Claude => self.claude(cx),
             Part::Places => self.places(cx),
             Part::Look => self.look(cx),
-            Part::Keys => super::keys::rows(cx),
+            Part::Keys => super::keys::groups(cx),
             Part::Faults => self.faults(cx),
             Part::Engine => self.engine(cx),
-            Part::Memory => self.memory(cx),
             Part::About => self.about(cx),
-        };
-        div().w_full().px(px(40.)).row().items_start().justify_center().child(
-            div()
-                .col()
-                .w_full()
-                .max_w(px(WIDTH))
-                .when(at == 0, |el| el.pt(px(28.)).child(div().type_page().child("Settings")).child(setup_line(cx)))
-                .pb(px(if at + 1 == Part::ALL.len() { 48. } else { 0. }))
-                .child(div().strong().pt(px(25.)).pb(px(7.)).child(title))
-                .children(rows),
-        )
+        }
     }
 
-    /// The list of the parts in the empty space on the left.
-    fn index(&self, cx: &mut Context<Self>) -> Div {
-        let c = *cx.colors();
-        let texts = (None, "Prompts");
-        let parts = Part::ALL.iter().map(|(part, name)| (Some(*part), *name)).chain([texts]);
-        let names = parts.enumerate().map(|(at, (part, name))| {
-            let on = at == self.current;
-            div()
-                .id(("part", at))
-                .test_support()
-                .role(accesskit::Role::Link)
-                .aria_label(name)
-                .aria_selected(on)
-                .tab_index(0)
-                .row()
-                .h(px(size::TREE_ROW))
-                .px(px(8.))
-                .rounded(px(size::RADIUS))
-                .border_1()
-                .border_color(c.line.opacity(0.))
-                .focus_visible(move |s| s.border_color(c.link))
-                .cursor_pointer()
-                .text_color(if on { c.text } else { c.text_faint })
-                .hover(move |s| s.text_color(c.text))
-                .child(name)
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| match part {
-                    Some(part) => this.go_to(part, cx),
-                    None => this.open_texts(window, cx),
-                }))
-        });
-        // The right edge follows the left edge of the column in the center.
-        div()
-            .absolute()
-            .top(px(74.))
-            .left_0()
-            .w(relative(0.5))
-            .flex()
-            .justify_end()
-            .pr(px(WIDTH / 2. + 24.))
-            .child(div().col().w(px(INDEX)).type_small().children(names))
+    fn sections(&self, cx: &mut Context<Self>) -> Vec<NavRow> {
+        let section = |(at, (part, icon, name)): (usize, (Part, Icon, &'static str))| {
+            let open = cx.listener(move |this, _: &ClickEvent, window, cx| this.go_to(part, window, cx));
+            NavRow::new(("part", at), icon, name).selected(part == self.part).on_click(open)
+        };
+        Part::ALL.into_iter().enumerate().map(section).collect()
     }
 
     fn texts(&self, texts: &Entity<Texts>, cx: &mut Context<Self>) -> Div {
@@ -116,25 +49,24 @@ impl SettingsPage {
     /// A list of words with a field to add one.
     pub(super) fn words(&self, slot: Slot, words: &[String], cx: &mut Context<Self>) -> Div {
         let id = slot.name();
-        div()
-            .row()
-            .flex_wrap()
-            .gap(px(6.))
-            .children(words.iter().enumerate().map(|(at, word)| {
-                let gone = word.clone();
-                let remove = cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.change(
-                        |settings| {
-                            if let Some(words) = slot.words(settings) {
-                                words.retain(|word| *word != gone);
-                            }
-                        },
-                        cx,
-                    );
-                });
-                chip((id, at), word.clone(), remove, cx)
-            }))
-            .child(div().w(px(260.)).child(Field::new(self.fields.get(slot), id)))
+        let chips = words.iter().enumerate().map(|(at, word)| {
+            let gone = word.clone();
+            let remove = cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.change(
+                    |settings| {
+                        if let Some(words) = slot.words(settings) {
+                            words.retain(|word| *word != gone);
+                        }
+                    },
+                    cx,
+                );
+            });
+            let remove = Button::icon((id, at), Icon::Close, format!("Remove {word}")).on_click(remove);
+            setting_chip(word.clone(), remove, cx).into_any_element()
+        });
+        let chips: Vec<_> = chips.collect();
+        let field = setting_field(Field::new(self.fields.get(slot), id));
+        setting_words(chips.into_iter().chain([field.into_any_element()]))
     }
 
     pub(super) fn wrong(&self, slot: Slot) -> Option<&'static str> {
@@ -143,26 +75,21 @@ impl SettingsPage {
 }
 
 impl Render for SettingsPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.settings").entered();
         self.drawn = std::time::Instant::now();
         if let Some(texts) = self.texts.clone().filter(|_| self.in_texts) {
             return self.texts(&texts, cx).into_any_element();
         }
-        let this = cx.entity();
-        let parts =
-            list(self.list.clone(), move |at, _, cx| this.update(cx, |this, cx| this.part(at, cx)).into_any_element());
-        div()
+        let groups = self.groups(self.part, cx);
+        let groups: Vec<_> = groups.into_iter().map(|group| settings_group(group.name, group.rows, cx)).collect();
+        let open = settings_section(self.part.name(), &self.scroll, groups, cx);
+        settings_page("Settings", self.sections(cx), open, cx)
             .id("settings")
             .role(accesskit::Role::Main)
             .aria_label("Settings")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::pressed))
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .child(parts.size_full())
-            .when(window.viewport_size().width >= px(INDEX_FROM), |el| el.child(self.index(cx)))
             .into_any_element()
     }
 }

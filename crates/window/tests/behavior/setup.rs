@@ -1,8 +1,13 @@
 //! "Setup": what the app needs, what the user puts off, and the toast at start.
 
-use crate::common::*;
-use protocol::{Need, SetupState};
+use crate::{
+    common::*,
+    engine::{Does, Engine},
+};
+use demo::Demo;
+use protocol::{Command, Need, SetupState, wire::ToEngine};
 use stage::Stage;
+use window::Page;
 
 fn state(stage: &mut Stage, need: Need) -> SetupState {
     replica(stage, |replica| replica.setup.iter().find(|item| item.need == need).map(|item| item.state.clone()))
@@ -16,12 +21,12 @@ fn place(stage: &mut Stage, key: &str) -> usize {
 #[test]
 fn a_need_put_off_stays_on_the_page_without_the_count() {
     let mut stage = open("setup");
-    assert_eq!(label(&mut stage, "setup-status"), "4 items to set up.");
+    assert_eq!(label(&mut stage, "setup-status"), "4 parts are missing. The rest is ready.");
     let forge = place(&mut stage, "forge");
     stage.click(("setup-later", forge));
     stage.wait(ANSWER);
     assert!(replica(&mut stage, |replica| replica.settings.setup_later.contains(&"forge".to_string())));
-    assert_eq!(label(&mut stage, "setup-status"), "3 items to set up, 1 deferred.");
+    assert_eq!(label(&mut stage, "setup-status"), "3 parts are missing. One part waits for later.");
     assert!(is_there(&mut stage, "setup-forge"), "the line keeps its button");
     assert!(!is_there(&mut stage, ("setup-later", forge)));
 }
@@ -75,7 +80,7 @@ fn the_app_asks_once_for_what_is_missing() {
 #[test]
 fn a_ready_computer_has_no_row_and_no_toast() {
     let mut stage = open("setup-ready");
-    assert_eq!(label(&mut stage, "setup-status"), "All ready.");
+    assert_eq!(label(&mut stage, "setup-status"), "All the parts are ready.");
     assert!(!is_there(&mut stage, "setup"));
     assert!(!is_there(&mut stage, "setup-open"));
     assert!(is_there(&mut stage, "setup-start"), "the page leads to a first thread");
@@ -93,8 +98,44 @@ fn the_first_start_goes_on_with_the_setup() {
 }
 
 #[test]
+fn a_workspace_that_the_engine_refuses_can_be_made_again() {
+    let (engine, mut stage) = Engine::open(Demo::empty(), Page::Welcome);
+    stage.wait(ANSWER);
+    stage.click(("found", 0usize));
+    engine.on.set(|frame| match frame {
+        ToEngine::Command { command: Command::CreateWorkspace { .. }, .. } => Does::Refuses,
+        _ => Does::Answers,
+    });
+    let count = |stage: &mut Stage| replica(stage, |replica| replica.workspaces.len());
+    stage.click("create");
+    stage.wait(EFFECT);
+    assert_eq!(count(&mut stage), 0);
+    engine.on.set(|_| Does::Answers);
+    stage.click("create");
+    stage.wait(EFFECT);
+    assert_eq!(count(&mut stage), 1);
+}
+
+#[test]
+fn enter_in_the_name_makes_the_workspace() {
+    let mut stage = open("welcome-first");
+    stage.click("workspace-name");
+    stage.write("Support");
+    stage.press("enter");
+    stage.wait(EFFECT);
+    assert_eq!(replica(&mut stage, |replica| replica.workspaces.len()), 0, "a workspace has a repo");
+    stage.click(("found", 0usize));
+    stage.click("workspace-name");
+    stage.press("enter");
+    stage.wait(EFFECT);
+    let names: Vec<_> =
+        replica(&mut stage, |replica| replica.workspaces.values().map(|one| one.name.clone()).collect());
+    assert_eq!(names, ["Support"]);
+}
+
+#[test]
 fn the_settings_lead_back_to_the_page() {
-    let mut stage = open("settings");
+    let mut stage = open("settings-about");
     stage.click("open-setup");
     stage.wait(ANSWER);
     assert!(is_there(&mut stage, "setup-status"));

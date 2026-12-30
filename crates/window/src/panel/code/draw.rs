@@ -10,7 +10,7 @@ use crate::{client::Ask as _, go, keys::of as keys_of, words};
 use protocol::{CheckpointId, Command, DebugAction};
 use ui::prelude::*;
 
-const EXPLORER: f32 = 228.;
+const EXPLORER: f32 = 248.;
 /// The files of the menu of the path.
 const RECENT: usize = 10;
 
@@ -35,17 +35,17 @@ impl Face {
 
 impl CodePanel {
     /// `+29 −2`, without the part that is zero.
-    fn counts(added: u32, removed: u32, cx: &App) -> AnyElement {
+    pub(super) fn counts(added: u32, removed: u32, cx: &App) -> Div {
         let c = cx.colors();
         let part = |sign: &str, count: u32, color: Hsla| {
             (count > 0).then(|| div().text_color(color).child(format!("{sign}{count}")))
         };
         let parts = [part("+", added, c.added), part("−", removed, c.removed)];
-        div().row().flex_none().gap(px(4.)).type_small().children(parts.into_iter().flatten()).into_any_element()
+        div().row().flex_none().gap(px(4.)).type_small().children(parts.into_iter().flatten())
     }
 
     /// The faces of a file, if it has more than one. A file that did not change has no diff.
-    fn switch(&self, has_diff: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn switch(&self, has_diff: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let way = self.file().and_then(|file| file.read(cx).way());
         let ways: &[Face] =
             if way.is_some() { &[Face::Way(Way::Preview), Face::Way(Way::Source)] } else { &[Face::File] };
@@ -58,7 +58,7 @@ impl CodePanel {
             return None;
         }
         let selected = faces.iter().position(|face| *face == now).unwrap_or_default();
-        let options = faces.iter().fold(Segmented::new("view", selected), |all, face| all.option(face.label()));
+        let options = faces.iter().fold(Segmented::new("view", selected).slim(), |all, face| all.option(face.label()));
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let Some(face) = faces.get(index).copied() else { return };
@@ -84,7 +84,7 @@ impl CodePanel {
     }
 
     /// The size of an image: all of it in its place, or its real one.
-    fn zoom(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn zoom(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let is_full = self.file()?.read(cx).is_full(cx)?;
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
@@ -96,69 +96,77 @@ impl CodePanel {
         Some(zoom.on_pick(pick).into_any_element())
     }
 
-    fn header(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let c = *cx.colors();
-        let bar = div()
-            .row()
-            .flex_none()
-            .h(px(size::TAB_BAR))
-            .pl(px(12.))
-            .pr(px(8.))
-            .gap(px(10.))
-            .border_b_1()
-            .border_color(c.line);
+    fn header(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.scope.is_page() {
+            return self.top(cx).into_iter().collect();
+        }
         match self.spot.clone() {
-            Spot::Folder(_) => None,
+            Spot::Folder(_) => Vec::new(),
             Spot::Diff(_) => {
-                let changes = self.changes.read(cx);
-                let (files, added, removed) = changes.size();
-                let title = match (&self.scope.thread, changes.since) {
-                    (None, _) => "Changes",
-                    (Some(_), Since::Turn) => "This turn",
-                    (Some(_), Since::Commit) => "Uncommitted",
-                    (Some(_), Since::Start) => "Since start",
-                };
-                let turn = changes.turn.clone().filter(|_| changes.since == Since::Turn && files > 0);
-                let counts = (files > 0).then(|| Self::counts(added, removed, cx));
-                let revert = turn.map(|checkpoint| self.revert_all(checkpoint, cx));
-                let switch = self.switch(files > 0, cx).filter(|_| files > 0);
-                Some(
-                    bar.children(self.tree_toggle(cx))
-                        .child(div().fill().truncate().child(title))
-                        .children(counts)
-                        .children(revert)
-                        .children(self.pager(cx))
-                        .children(switch)
-                        .into_any_element(),
-                )
+                let (lead, pager) = (self.tree_toggle(false, cx), self.pager(cx).map(IntoElement::into_any_element));
+                let bar = self.diff.update(cx, |diff, cx| diff.bar(lead, pager, cx));
+                bar.or_else(|| self.no_change_bar(cx)).into_iter().chain(self.part_line(cx)).collect()
             }
             Spot::File(key, _) => {
-                let change = self.changes.read(cx).file(&key.0, &key.1).map(|file| (file.added, file.removed));
+                let changes = self.changes.read(cx);
+                let who = changes.writer(&key.0, &key.1);
+                let change = changes.file(&key.0, &key.1).map(|file| (file.added, file.removed));
                 let counts = change.map(|(added, removed)| Self::counts(added, removed, cx));
-                let (zoom, switch) = (self.zoom(cx), self.switch(change.is_some(), cx));
-                let path = self.path(&key, cx);
-                let save = self.save_button(cx);
-                let pager = change.and_then(|_| self.pager(cx));
-                let bar = bar.children(self.tree_toggle(cx)).child(path).children(save).children(counts);
-                Some(bar.children(pager).children(zoom).children(switch).into_any_element())
+                let bar = file_bar(cx)
+                    .children(self.tree_toggle(false, cx))
+                    .child(self.path(&key, change.is_some(), cx))
+                    .children(self.save_button(cx))
+                    .children(counts)
+                    .child(file_say(who, cx).text_right())
+                    .children(change.and_then(|_| self.pager(cx)))
+                    .children(self.zoom(cx))
+                    .children(self.switch(false, cx));
+                vec![bar.into_any_element()]
             }
         }
     }
 
-    /// Beside a thread, the explorer folds when a file opens. This button brings it back. The page of the files
-    /// keeps it.
-    fn tree_toggle(&self, cx: &mut Context<Self>) -> Option<Button> {
+    /// Without a change, the files are the only thing to open here.
+    fn no_change_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let named = self.changes.read(cx).loaded;
+        Some(file_bar(cx).child(self.tree_toggle(named, cx)?).into_any_element())
+    }
+
+    /// The change on the screen is only a part of the one of the thread: which part, and the way to the whole.
+    fn part_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let changes = self.changes.read(cx);
+        let text = match changes.since {
+            Since::Turn => "Only the last turn",
+            // The switch of the explorer says it too.
+            Since::Commit if !self.tree => "Only what is not in a commit",
+            _ => return None,
+        };
+        let turn = changes.turn.clone().filter(|_| changes.since == Since::Turn && changes.size().0 > 0);
+        let revert = turn.map(|checkpoint| self.revert_all(checkpoint, cx));
+        let model = self.changes.clone();
+        let whole = Button::new("whole-change", "Show the whole change").quiet().small();
+        let whole = whole.on_click(move |_, _, cx| model.update(cx, |changes, cx| changes.set_since(Since::Start, cx)));
+        let actions = revert.into_iter().chain([whole.into_any_element()]);
+        Some(result_bar(text, actions, cx).into_any_element())
+    }
+
+    /// Beside a thread, the explorer waits behind this button. The page of the files always has it.
+    fn tree_toggle(&self, named: bool, cx: &mut Context<Self>) -> Option<Button> {
         self.scope.thread.as_ref()?;
-        let name = if self.tree { "Hide files" } else { "Show files" };
+        let name = if self.tree { "Hide the files" } else { "Show the files" };
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.tree = !this.tree;
             cx.notify();
         });
-        Some(Button::icon("toggle-files", Icon::Sidebar, name).small().quiet().selected(self.tree).on_click(toggle))
+        let button = match named {
+            true => Button::new("toggle-files", name).before(Icon::Rows),
+            false => Button::icon("toggle-files", Icon::Rows, name),
+        };
+        Some(button.small().quiet().selected(self.tree).on_click(toggle))
     }
 
     /// `‹ 3 of 7 ›` through the changed files.
-    fn pager(&self, cx: &mut Context<Self>) -> Option<Pager> {
+    pub(super) fn pager(&self, cx: &mut Context<Self>) -> Option<Pager> {
         let (keys, at) = self.changed_place(cx);
         let this = cx.weak_entity();
         let step = move |back: bool, window: &mut Window, cx: &mut App| {
@@ -170,7 +178,7 @@ impl CodePanel {
     }
 
     /// Puts the files of the last turn back as they were before it, after a confirmation.
-    fn revert_all(&self, checkpoint: CheckpointId, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn revert_all(&self, checkpoint: CheckpointId, cx: &mut Context<Self>) -> AnyElement {
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.reverting = !this.reverting;
             cx.notify();
@@ -202,40 +210,16 @@ impl CodePanel {
         with_menu(button, menu).into_any_element()
     }
 
-    /// Where the file is. It opens the list of the files that the user had before.
-    fn path(&self, (repo, path): &Key, cx: &mut Context<Self>) -> AnyElement {
-        let c = *cx.colors();
-        let name = cx.replica().repos.get(&repo.base()).map(|repo| repo.name.clone()).unwrap_or_default();
-        let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
-        let parents: Vec<&str> =
-            std::iter::once(name.as_str()).chain(folder.split('/')).filter(|part| !part.is_empty()).collect();
+    /// The name of the file. It opens the list of the files that the user had before.
+    fn path(&self, (repo, path): &Key, has_change: bool, cx: &mut Context<Self>) -> AnyElement {
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.recent = !this.recent;
             cx.notify();
         });
-        let crumb = div()
-            .id("path")
-            .test_support()
-            .role(accesskit::Role::Button)
-            .aria_label(format!("{path}. Recent files"))
-            .tab_index(0)
-            .row()
-            .min_w_0()
-            .h(px(24.))
-            .mx(px(-6.))
-            .px(px(5.))
-            .rounded(px(size::RADIUS))
-            .border_1()
-            .border_color(c.active.opacity(0.))
-            .type_small()
-            .text_color(c.text_faint)
-            .cursor_pointer()
-            .hover(move |s| s.bg(c.hover).text_color(c.text_soft))
-            .focus_visible(move |s| s.border_color(c.link))
-            .when(self.recent, |el| el.bg(c.active).text_color(c.text_soft))
-            .on_click(toggle)
-            .child(div().min_w_0().truncate().child(parents.join(" / ")))
-            .child(div().flex_none().child(format!(" / {file}")));
+        let name = FilePick::new("path", words::file_name(path).to_string(), format!("{path}. Recent files"))
+            .path(path.clone())
+            .open(self.recent)
+            .on_click(toggle);
         let menu = self.recent.then(|| {
             let this = cx.weak_entity();
             let close = move |_: &mut Window, cx: &mut App| {
@@ -244,9 +228,17 @@ impl CodePanel {
                     cx.notify();
                 });
             };
-            floating(Place::Below, self.recent_menu(cx), close)
+            let mut menu = self.recent_menu(cx);
+            if has_change {
+                let (repo, path) = (repo.clone(), path.clone());
+                let see = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.wish(&Wish::Diff { repo: repo.clone(), path: Some(path.clone()) }, window, cx);
+                });
+                menu = menu.item("See the change", see).icon(Icon::Code).apart();
+            }
+            floating(Place::Below, menu, close)
         });
-        div().relative().row().fill().child(crumb).children(menu).into_any_element()
+        with_menu(name, menu).min_w_0().into_any_element()
     }
 
     fn recent_menu(&self, cx: &mut Context<Self>) -> Menu {
@@ -272,7 +264,7 @@ impl CodePanel {
     }
 
     /// Only for a text that is not on the disk yet.
-    fn save_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn save_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let file = self.file()?.read(cx);
         if !file.is_dirty() && !file.is_saving() {
             return None;
@@ -280,7 +272,8 @@ impl CodePanel {
         let save = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.on_file(window, cx, |file, window, cx| file.save(window, cx));
         });
-        let button = Button::new("save", "Save").small().key(keys_of::<Save>(cx)).disabled(file.is_stuck());
+        let button = Button::new("save", "Save").key(keys_of::<Save>(cx)).disabled(file.is_stuck());
+        let button = if self.scope.is_page() { button.primary() } else { button.small() };
         Some(button.on_click(save).into_any_element())
     }
 
@@ -293,7 +286,7 @@ impl CodePanel {
     }
 
     /// The keys of the panel. They act on the file that shows, wherever the keyboard is.
-    fn with_keys(&self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn with_keys(&self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         macro_rules! file {
             ($root:expr, $on:ident, $($action:ident $method:ident),* $(,)?) => {
                 $root$(.on_action(cx.listener(|this, _: &$action, window, cx| {
@@ -354,7 +347,10 @@ impl Render for CodePanel {
         let full = || StyleRefinement::default().size_full();
         let header = self.header(cx);
         let server = self.server_line(cx);
+        let open = self.drawer.read(cx).is_open();
+        let has_drawer = open || self.file().is_none_or(|file| file.read(cx).has_lines());
         let drawer = StyleRefinement::default().flex_none().w_full().h(px(self.drawer.read(cx).height()));
+        let drawer = AnyView::from(self.drawer.clone()).cached(drawer);
         let explorer = div()
             .flex_none()
             .w(px(EXPLORER))
@@ -369,6 +365,9 @@ impl Render for CodePanel {
             .children(header)
             .children(server)
             .child(div().flex_1().min_h_0().overflow_hidden().child(self.content().cached(full())));
+        if self.scope.is_page() {
+            return work.size_full().children(open.then_some(drawer)).children(self.foot(cx)).into_any_element();
+        }
         let root = div()
             .id("code")
             .key_context(keys::CONTEXT)
@@ -376,7 +375,7 @@ impl Render for CodePanel {
             .col()
             .size_full()
             .child(div().flex().flex_1().min_h_0().when(self.tree, |el| el.child(explorer)).child(work))
-            .child(AnyView::from(self.drawer.clone()).cached(drawer));
-        self.with_keys(root, cx)
+            .children(has_drawer.then_some(drawer));
+        self.with_keys(root, cx).into_any_element()
     }
 }

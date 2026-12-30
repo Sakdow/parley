@@ -3,70 +3,92 @@
 use super::{
     SettingsPage,
     fields::Slot,
-    row::{Line, choice, nearest, switch},
+    row::{Group, Line, choice, group, nearest, switch},
 };
-use crate::client::Ask as _;
+use crate::{client::Ask as _, words};
 use protocol::{Command, ReviewSettings};
+use std::collections::BTreeSet;
 use ui::prelude::*;
 
 const POLLS: [(u32, &str); 2] = [(60, "Every minute"), (300, "Every 5 minutes")];
-const HOLDS: [(u32, &str); 4] = [(0, "None"), (5, "5s"), (10, "10s"), (30, "30s")];
+const HOLDS: [(u32, &str); 4] = [(0, "None"), (5, "5 seconds"), (10, "10 seconds"), (30, "30 seconds")];
 
 impl SettingsPage {
-    pub(super) fn reviews(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn reviews(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let settings = self.settings(cx);
-        let ReviewSettings { language, conventional, short, hold_secs, apart, .. } = settings.review.clone();
-        let english = language == "en";
-        [
-            Line::new("Check for new PRs", "Polls the forge, even with the window closed.").control(choice(
-                "poll",
-                &POLLS,
-                nearest(&[60, 300], settings.forge.poll_secs),
-                self.set(|s, secs| s.forge.poll_secs = secs, cx),
-            )),
-            self.token_line(settings.forge.has_token, cx),
-            Line::new("Forge URL", "Where the app reads PRs and posts your comments.")
-                .wrong(self.wrong(Slot::Forge))
-                .control(div().w(px(280.)).child(Field::new(self.fields.get(Slot::Forge), Slot::Forge.name()))),
-            switch(
-                "apart",
-                "Keep review threads apart",
-                "They stay in Reviews, out of your thread list.",
-                apart,
-                self.set(|s, on| s.review.apart = on, cx),
-            ),
-            Line::new("Send delay", "Time to cancel.").control(choice(
-                "hold",
-                &HOLDS,
-                nearest(&[0, 5, 10, 30], hold_secs),
-                self.set(|s, secs| s.review.hold_secs = secs, cx),
-            )),
-            Line::new("Comment language", "Claude writes on the forge in this language.").control(choice(
+        let ReviewSettings { language, conventional, short, hold_secs, on_work, .. } = settings.review.clone();
+        let address = Line::new("Address", "")
+            .wrong(self.wrong(Slot::Forge))
+            .control(setting_field(Field::new(self.fields.get(Slot::Forge), Slot::Forge.name())));
+        let poll = Line::new("Look for new PRs", "Also when the window is closed").control(choice(
+            "poll",
+            &POLLS,
+            nearest(&[60, 300], settings.forge.poll_secs),
+            self.set(|s, secs| s.forge.poll_secs = secs, cx),
+        ));
+        let comments = [
+            Line::new("Language", "").control(choice(
                 "language",
                 &[(false, "French"), (true, "English")],
-                english,
+                language == "en",
                 self.set(|s, english| s.review.language = if english { "en" } else { "fr" }.into(), cx),
             )),
             switch(
                 "short",
                 "Short comments",
-                "One idea per comment. The review prompt sets the length.",
+                "One idea in each comment",
                 short,
                 self.set(|s, on| s.review.short = on, cx),
             ),
             switch(
                 "conventional",
                 "Type prefix",
-                "Like “issue (blocking):” or “question:”.",
+                "For example “question:” in Gitea",
                 conventional,
                 self.set(|s, on| s.review.conventional = on, cx),
             ),
-            Line::new("Hidden repos", "Their PRs don’t show in Reviews.")
-                .wrong(self.wrong(Slot::Hidden))
-                .child(self.words(Slot::Hidden, &settings.forge.muted, cx)),
+            Line::new("Send delay", "The time to undo").control(choice(
+                "hold",
+                &HOLDS,
+                if hold_secs == 0 { 0 } else { nearest(&[5, 10, 30], hold_secs) },
+                self.set(|s, secs| s.review.hold_secs = secs, cx),
+            )),
+        ];
+        let apart = switch(
+            "apart",
+            "Keep the reviews out of Work",
+            "They stay in Reviews only",
+            !on_work,
+            self.set(|s, apart: bool| s.review.on_work = !apart, cx),
+        );
+        vec![
+            group("Gitea", [address, self.token_line(settings.forge.has_token, cx), poll]),
+            group("Comments of Claude", comments),
+            group("List", [apart, self.hidden(&settings.forge.muted, cx)]),
         ]
-        .map(IntoElement::into_any_element)
-        .into()
+    }
+
+    /// The repositories that the forge gave, and the ones that are already hidden.
+    fn hidden(&self, muted: &[String], cx: &mut Context<Self>) -> Line {
+        let replica = cx.replica();
+        let slugs = replica.pulls.values().map(|pull| pull.slug.clone());
+        let slugs = slugs.chain(replica.repos.values().filter_map(|repo| repo.slug.clone()));
+        let slugs: BTreeSet<String> = slugs.chain(muted.iter().cloned()).collect();
+        let now = if muted.is_empty() { "None".into() } else { words::count(muted.len(), "repo") };
+        let toggle = self.set(
+            |s, slug: String| match s.forge.muted.iter().position(|known| *known == slug) {
+                Some(at) => drop(s.forge.muted.remove(at)),
+                None => s.forge.muted.push(slug),
+            },
+            cx,
+        );
+        let pick = Pick::new("hidden", now, |menu| {
+            slugs.into_iter().fold(menu.width(260.), |menu, slug| {
+                let (toggle, on) = (toggle.clone(), muted.contains(&slug));
+                menu.item(slug.clone(), move |_, window, cx| toggle(slug.clone(), window, cx)).checked(on)
+            })
+        });
+        Line::new("Hide a repo", "Its PRs do not come to the list").control(pick)
     }
 
     fn token_line(&self, has: bool, cx: &mut Context<Self>) -> Line {
@@ -75,10 +97,8 @@ impl SettingsPage {
             this.fields.get(Slot::Token).focus_handle(cx).focus(window, cx);
             cx.notify();
         });
-        let line = Line::new(
-            "Forge access",
-            if has { "Token kept in the system keychain." } else { "No token, no PRs. Kept in the system keychain." },
-        );
+        let detail = if has { "Token in the keychain of the system" } else { "No token. No PR arrives." };
+        let line = Line::new("Access", detail);
         if !self.token {
             return line.control(Button::new("token", if has { "Change token" } else { "Add token" }).on_click(open));
         }
@@ -88,15 +108,13 @@ impl SettingsPage {
             this.close_token(window, cx);
         });
         let cancel = cx.listener(|this, _: &ClickEvent, window, cx| this.close_token(window, cx));
-        line.wrong(self.wrong(Slot::Token)).child(
-            div()
-                .row()
-                .gap(px(8.))
-                .child(div().fill().child(Field::new(self.fields.get(Slot::Token), Slot::Token.name())))
-                .child(Button::new("save-token", "Save").on_click(save))
-                .when(has, |el| el.child(Button::new("remove-token", "Delete token").quiet().on_click(remove)))
-                .child(Button::new("cancel-token", "Cancel").quiet().on_click(cancel)),
-        )
+        let buttons = [
+            Some(Button::new("save-token", "Save").on_click(save)),
+            has.then(|| Button::new("remove-token", "Delete token").quiet().on_click(remove)),
+            Some(Button::new("cancel-token", "Cancel").quiet().on_click(cancel)),
+        ];
+        let field = Field::new(self.fields.get(Slot::Token), Slot::Token.name());
+        line.wrong(self.wrong(Slot::Token)).child(field_form(field, buttons.into_iter().flatten()))
     }
 
     /// The token goes to the engine and leaves the memory of the page.

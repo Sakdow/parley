@@ -100,13 +100,8 @@ impl ThreadView {
 }
 
 fn check_line(index: usize, check: &Check, cx: &App) -> StatusLine {
-    let sign = match check.state {
-        CheckState::Pending => Waves::new().into_any_element(),
-        state => {
-            let (mark, color) = check_mark(state, cx);
-            icon(mark).text_color(color).into_any_element()
-        }
-    };
+    let (mark, color) = check_mark(check.state, cx);
+    let sign = icon(mark).text_color(color);
     let tone = match check.state {
         CheckState::Failure => Tone::Bad,
         CheckState::Success => Tone::Good,

@@ -1,7 +1,7 @@
 //! The menu of a row: what opens, what is new, where the entry is, and its end.
 
 use super::{Explorer, Kind, RowMenu, Stop, Wish, entries::Making};
-use crate::{go, keys, panel::code::keys::files, thread::work};
+use crate::{keys, panel::code::keys::files, thread::work};
 use protocol::Attachment;
 use ui::prelude::*;
 
@@ -75,10 +75,10 @@ impl Explorer {
                 });
                 items = items.item("View diff", diff).icon(Icon::Changes);
             }
-            if self.scope.thread.is_some() {
-                let attach = act(|_, stop, window, cx| {
+            if self.scope.can_ask() {
+                let attach = act(|this, stop, window, cx| {
                     let (repo, path) = stop.key().clone();
-                    window.dispatch_action(Box::new(go::Attach(Attachment::File { repo, path })), cx);
+                    this.scope.attach(Attachment::File { repo, path }, window, cx);
                 });
                 items = items.item("Attach to message", attach).icon(Icon::Attach);
             }

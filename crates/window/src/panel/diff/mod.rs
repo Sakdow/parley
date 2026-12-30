@@ -14,7 +14,7 @@ pub use rows::Spot;
 
 use file::Colors;
 use protocol::{DiffSide, FileDiff, FileStatus};
-use rows::{Name, Part, Row};
+use rows::{Name, Row};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -26,8 +26,10 @@ use ui::{Design, code::Painter, prelude::*};
 const OVERDRAW: f32 = 400.;
 /// The lines that stay visible above a line that the view goes to.
 const ABOVE: usize = 5;
-/// The heads of the files and the gaps.
+/// The heads of the files.
 const HEAD: f32 = 32.;
+/// The lines that the diff does not show.
+const GAP: f32 = 30.;
 
 /// The letter of a file in a list of changes.
 pub fn change_of(status: FileStatus) -> FileChange {
@@ -45,15 +47,6 @@ pub struct Note {
     pub key: SharedString,
     /// `None` for a note that is on no line.
     pub spot: Option<Spot>,
-}
-
-/// One part of the short view.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Item {
-    Title(SharedString),
-    Note(SharedString),
-    /// A note with the lines around its place.
-    Excerpt(SharedString),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,10 +70,6 @@ pub enum DiffEvent {
     },
     /// The files are in the list.
     Loaded,
-    /// The file at the top of the list.
-    Top(SharedString),
-    /// The list left the short view to show a file.
-    Left,
 }
 
 type DrawNote = Rc<dyn Fn(&SharedString, &mut Window, &mut App) -> AnyElement>;
@@ -95,22 +84,22 @@ pub struct DiffView {
     names: HashMap<SharedString, Name>,
     keys: Vec<SharedString>,
     notes: Vec<(Name, Spot)>,
-    short: Option<Vec<Part>>,
     folded: HashSet<SharedString>,
     read: Option<HashSet<SharedString>>,
     rows: Vec<Row>,
     /// The row of the head of each file.
     heads: Vec<usize>,
     list: ListState,
-    /// Where the other view was, to find it again.
-    other: ListOffset,
     cursor: Option<Row>,
-    top: Option<u32>,
     /// The file and the line to show when the files arrive.
     wanted: Option<(SharedString, Option<u32>)>,
     can_write: bool,
     /// Each block of changed lines has a head with a button that takes it out of its file.
     can_revert: bool,
+    /// One file at a time, without its head: the owner shows its name.
+    alone: bool,
+    /// The file that shows when there are many and `alone` keeps one.
+    shown: Option<SharedString>,
     draw: DrawNote,
     look: Look,
     focus: FocusHandle,
@@ -133,18 +122,17 @@ impl DiffView {
             names: HashMap::new(),
             keys: Vec::new(),
             notes: Vec::new(),
-            short: None,
             folded: HashSet::new(),
             read: None,
             rows: Vec::new(),
             heads: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
-            other: ListOffset::default(),
             cursor: None,
-            top: None,
             wanted: None,
             can_write: false,
             can_revert: false,
+            alone: false,
+            shown: None,
             draw: Rc::new(draw),
             look: Design::global(cx).look,
             focus: cx.focus_handle(),
@@ -164,6 +152,10 @@ impl DiffView {
         self.can_write = can_write;
     }
 
+    pub fn set_alone(&mut self, alone: bool) {
+        self.alone = alone;
+    }
+
     pub fn can_revert(&mut self, can_revert: bool, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.can_revert, can_revert) != can_revert {
             self.refresh(cx);
@@ -178,6 +170,11 @@ impl DiffView {
         self._files = cx.spawn(async move |this, cx| {
             let files = files.await;
             let _ = this.update(cx, |this, cx| {
+                let same = this.files.first().map(|file| &file.path) == files.first().map(|file| &file.path);
+                if this.alone && !same {
+                    this.rows.clear();
+                    this.list.reset(0);
+                }
                 this.files = files;
                 this.forget_colors();
                 this.refresh(cx);
@@ -272,25 +269,39 @@ impl DiffView {
         self.refresh(cx);
     }
 
-    /// Shows only these parts, or all the files with `None`.
-    pub fn set_short(&mut self, items: Option<Vec<Item>>, cx: &mut Context<Self>) {
-        let was_short = self.short.is_some();
-        self.short = items.map(|items| {
-            let parts = items.into_iter().map(|item| match item {
-                Item::Title(title) => Part::Title(self.name(&title)),
-                Item::Note(key) => Part::Note(self.name(&key)),
-                Item::Excerpt(key) => Part::Excerpt(self.name(&key)),
-            });
-            parts.collect()
-        });
-        if was_short == self.short.is_some() {
-            return self.refresh(cx);
+    /// Shows this file only. The owner shows its name and goes from one to the other.
+    pub fn show_alone(&mut self, path: &SharedString, cx: &mut Context<Self>) {
+        self.alone = true;
+        if self.shown.as_ref() == Some(path) {
+            return;
         }
-        let here = self.list.logical_scroll_top();
+        self.shown = Some(path.clone());
+        self.cursor = None;
         self.rows.clear();
         self.list.reset(0);
         self.refresh(cx);
-        self.list.scroll_to(std::mem::replace(&mut self.other, here));
+    }
+
+    /// The lines around a place, with their colors when they are here.
+    pub fn around(&mut self, spot: &Spot, before: usize, after: usize, cx: &mut Context<Self>) -> Vec<ExcerptLine> {
+        let Some((index, block, line, count)) = rows::find(&self.files, spot) else { return Vec::new() };
+        let index = index as usize;
+        if self.asked.get(index) == Some(&false) {
+            self.paint(vec![index], cx);
+        }
+        let colors = self.colors.get(index).and_then(Option::as_ref).and_then(|colors| colors.get(block as usize));
+        let lines = line.saturating_sub(before)..count.min(line + 1 + after);
+        let lines = lines.filter_map(|at| {
+            let content = self.files.get(index)?.line(block, at as u32)?;
+            Some(ExcerptLine {
+                number: content.new.or(content.old),
+                kind: content.kind(),
+                text: content.text.clone(),
+                runs: colors.and_then(|colors| colors.get(at).cloned()),
+                here: at == line,
+            })
+        });
+        lines.collect()
     }
 
     /// The files that the user read are folded. `None` hides the mark.
@@ -339,11 +350,17 @@ impl DiffView {
 
     /// Computes the rows again and gives the list only the part that changed.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let rows = match &self.short {
-            Some(parts) => rows::short(&self.files, &self.notes, parts),
-            None => rows::all(&self.files, &self.notes, |file| self.is_folded(file)),
+        let only = self.shown.as_ref().filter(|_| self.alone);
+        let rows = rows::all(&self.files, &self.notes, |file| match (self.alone, only) {
+            (true, Some(only)) => self.files.get(file as usize).is_none_or(|file| file.path != *only),
+            (true, None) => false,
+            (false, _) => self.is_folded(file),
+        });
+        let rows = match (self.can_revert, self.alone) {
+            (_, true) => rows.into_iter().filter(|row| !matches!(row, Row::File(_))).collect(),
+            (true, false) => rows::with_heads(rows, &self.files),
+            (false, false) => rows,
         };
-        let rows = if self.can_revert && self.short.is_none() { rows::with_heads(rows, &self.files) } else { rows };
         if let Some((range, count)) = rows::changed(&self.rows, &rows) {
             // A splice at the start of an empty list moves the view to its end.
             if self.rows.is_empty() {
@@ -397,15 +414,16 @@ impl DiffView {
             return;
         }
         let Some(file) = self.files.iter().position(|file| file.path == path).map(|file| file as u32) else { return };
-        if self.short.is_some() {
-            self.set_short(None, cx);
-            cx.emit(DiffEvent::Left);
+        if self.alone {
+            self.show_alone(&path.to_string().into(), cx);
         }
         let Some(line) = line else {
             self.go_to_head(file);
             return cx.notify();
         };
-        self.fold(file, false, cx);
+        if !self.alone {
+            self.fold(file, false, cx);
+        }
         let Some(row) = rows::row_of(&self.rows, &self.files, file, line) else {
             self.go_to_head(file);
             return cx.notify();
@@ -507,18 +525,10 @@ impl DiffView {
         cx.notify();
     }
 
-    /// Tells the owner which file is at the top, one time for each change.
-    fn watch_top(&mut self, cx: &mut Context<Self>) {
+    /// The file whose head stays at the top of the list.
+    fn file_at_top(&self) -> Option<u32> {
         let item = self.list.logical_scroll_top().item_ix;
-        let top = match self.heads.partition_point(|head| *head <= item) {
-            0 => None,
-            count => Some(count as u32 - 1),
-        };
-        if std::mem::replace(&mut self.top, top) != top
-            && let Some(file) = top.and_then(|file| self.files.get(file as usize))
-        {
-            cx.emit(DiffEvent::Top(file.path.clone()));
-        }
+        self.heads.partition_point(|head| *head <= item).checked_sub(1).map(|file| file as u32)
     }
 }
 
@@ -531,7 +541,6 @@ impl Focusable for DiffView {
 impl Render for DiffView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.diff").entered();
-        self.watch_top(cx);
         self.paint_near(window, cx);
         self.view(window, cx)
     }

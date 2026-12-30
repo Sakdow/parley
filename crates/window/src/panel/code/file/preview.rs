@@ -56,6 +56,11 @@ impl FileView {
         matches!(self.state, State::Ready) && self.way() != Some(Way::Preview)
     }
 
+    /// The file has lines for a language server, or its text is on its way.
+    pub fn has_lines(&self) -> bool {
+        self.shows_text() || (matches!(self.state, State::Loading) && has_text(&self.path))
+    }
+
     /// The place to come back to, from 1. Only a text has one.
     pub fn spot(&self, cx: &App) -> Option<(u32, u32)> {
         if self.shows_text() { Some(self.place(cx)) } else { self.wanted }

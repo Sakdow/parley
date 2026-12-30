@@ -33,6 +33,7 @@ store.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 trace.workspace = true
+tracker.workspace = true
 tracing.workspace = true
 trash = "5"
 update.workspace = true
@@ -40,6 +41,7 @@ update.workspace = true
 [dev-dependencies]
 fake-claude.workspace = true
 fake-gitea.workspace = true
+fake-jira.workspace = true
 protocol = { workspace = true, features = ["fixtures"] }
 
 [lints]

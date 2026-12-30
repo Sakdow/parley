@@ -193,7 +193,7 @@ mod tests {
     fn the_end_of_a_turn_says_what_waits_for_the_user() {
         let thread = fixtures::thread("t");
         let turn = Turn { state: TurnState::Done, ..fixtures::turn("u", &thread, 0) };
-        let file = |path: &str| FileStat { repo: "r".into(), path: path.into(), added: 1, removed: 0 };
+        let file = |path: &str| FileStat { repo: "r".into(), path: path.into(), old_path: None, added: 1, removed: 0 };
         let item = |kind| ReportItem::new(kind, "", "");
         let worked = Turn {
             changed: vec![file("a.rs"), file("b.rs"), file("c.rs")],

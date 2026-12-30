@@ -1,7 +1,7 @@
 //! The folders that the app follows: the repositories of the workspaces and the worktrees of the threads. A change on the
 //! disk updates the list of files, the language servers, the status and the windows.
 
-use crate::{Engine, Shared, blocking, failed, prompt};
+use crate::{Engine, Shared, blocking, failed, forge, prompt};
 use context::Tree;
 use prompts::Values;
 use protocol::*;
@@ -25,7 +25,10 @@ pub struct Repos {
     receiver: Mutex<Option<UnboundedReceiver<Event>>>,
     followed: Mutex<HashMap<RepoId, Followed>>,
     search: Mutex<Cancel>,
+    names: Mutex<Cancel>,
     opening: tokio::sync::Mutex<()>,
+    /// The threads that asked for a folder and did not get it. Their messages must not run in the folder of the user.
+    without_folder: Mutex<HashMap<(ThreadId, RepoId), Refusal>>,
 }
 
 #[derive(Clone)]
@@ -66,8 +69,26 @@ impl Repos {
             receiver: Mutex::new(Some(receiver)),
             followed: Mutex::default(),
             search: Mutex::default(),
+            names: Mutex::default(),
             opening: tokio::sync::Mutex::default(),
+            without_folder: Mutex::default(),
         }
+    }
+
+    fn without_folder(&self) -> MutexGuard<'_, HashMap<(ThreadId, RepoId), Refusal>> {
+        self.without_folder.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn refused_folder(&self, thread: &ThreadId, repo: &RepoId, refusal: &Refusal) {
+        let detail = format!("Claude has no folder to work in. {}", refusal.detail);
+        self.without_folder().insert((thread.clone(), repo.clone()), Refusal::new(refusal.code, detail));
+    }
+
+    /// Why the thread has no folder. The next turn asks for the folder again.
+    pub fn has_folders(&self, thread: &Thread) -> Result<(), Refusal> {
+        let refused = self.without_folder();
+        let mut missing = thread.repos().filter(|repo| thread.folder_of(repo).is_none());
+        missing.find_map(|repo| refused.get(&(thread.id.clone(), repo.clone())).cloned()).map_or(Ok(()), Err)
     }
 
     fn followed(&self) -> MutexGuard<'_, HashMap<RepoId, Followed>> {
@@ -81,6 +102,11 @@ impl Repos {
     /// Keeps the new search and gives the one before it.
     pub fn next_search(&self, search: Cancel) -> Cancel {
         std::mem::replace(&mut self.search.lock().unwrap_or_else(PoisonError::into_inner), search)
+    }
+
+    /// The same for the names. The two searches of one text run at the same time.
+    pub fn next_names(&self, search: Cancel) -> Cancel {
+        std::mem::replace(&mut self.names.lock().unwrap_or_else(PoisonError::into_inner), search)
     }
 
     /// The folders and the files of `path`. A followed repository keeps them until a change or for `age`.
@@ -118,12 +144,14 @@ fn wanted(engine: &Engine) -> BTreeMap<RepoId, PathBuf> {
     let mut wanted: BTreeMap<RepoId, PathBuf> =
         used.filter_map(|id| state.repos.get(id)).map(|repo| (repo.id.clone(), repo.path.clone())).collect();
     for thread in state.threads.values().filter(|thread| !thread.archived) {
-        let Some(repo) = thread.repos().next().and_then(|id| state.repos.get(id)) else { continue };
-        let place = thread.place_of(repo);
-        if let (Some(_), Some(cwd)) = (place.worktree(), &thread.cwd) {
-            wanted.insert(place, cwd.clone());
+        for repo in thread.repos().filter_map(|id| state.repos.get(id)) {
+            let place = thread.place_of(repo);
+            if let (Some(_), Some(folder)) = (place.worktree(), thread.folder_of(&repo.id)) {
+                wanted.insert(place, folder.clone());
+            }
         }
     }
+    wanted.extend(engine.copies.followed());
     wanted
 }
 
@@ -333,8 +361,9 @@ pub async fn move_to(engine: &Shared, repo: &RepoId, path: PathBuf) -> Result<()
     })?;
     let worktrees: Vec<PathBuf> = {
         let state = engine.state();
-        let threads = state.threads.values().filter(|thread| !thread.archived && thread.repos().next() == Some(repo));
-        threads.filter(|thread| thread.place_of(&old).worktree().is_some()).filter_map(|t| t.cwd.clone()).collect()
+        let threads = state.threads.values().filter(|thread| !thread.archived);
+        let threads = threads.filter(|thread| thread.place_of(&old).worktree().is_some());
+        threads.filter_map(|thread| thread.folder_of(repo).cloned()).collect()
     };
     if !worktrees.is_empty() {
         let (git, top) = (engine.git.clone(), info.path.clone());
@@ -400,18 +429,94 @@ pub async fn moved(engine: &Shared, repo: &RepoId) -> Result<MovedRepo, Refusal>
     Ok(MovedRepo { missing: true, candidates })
 }
 
-/// A folder of its own for a thread, because another thread writes in the repository.
-pub async fn worktree(engine: &Shared, thread: &ThreadId, repo: &RepoId) -> Result<(), Refusal> {
+/// Makes the folder of a thread in a repository, or keeps the reason for its messages.
+pub async fn give_folder(engine: &Shared, thread: &ThreadId, repo: &RepoId) {
+    engine.repos.without_folder().remove(&(thread.clone(), repo.clone()));
+    if let Err(refusal) = worktree(engine, thread, repo).await {
+        engine.repos.refused_folder(thread, repo, &refusal);
+    }
+}
+
+/// The folder of a thread in a repository. A thread that corrects a pull request goes on its branch. Another one gets a
+/// folder and a branch of its own.
+async fn worktree(engine: &Shared, thread: &ThreadId, repo: &RepoId) -> Result<(), Refusal> {
     let (thread, repo) = (engine.thread(thread)?, engine.repo(repo)?);
+    // Two messages can ask for the folder before the first answer, for example with a stop between them.
+    if thread.folder_of(&repo.id).is_some() {
+        return Ok(());
+    }
     let under = engine.options.folder.join("worktrees").join(repo.id.as_str());
-    let branch = branch_name(engine, &thread, &repo)?;
+    let own = branch_name(engine, &thread, &repo)?;
+    let pull = {
+        let state = engine.state();
+        let is_here = |pull: &&Pull| pull.state == PullState::Open && pull.repo.as_ref() == Some(&repo.id);
+        thread.pulls().filter_map(|id| state.pulls.get(id)).find(is_here).cloned()
+    };
+    let pull = match pull {
+        Some(pull) => forge::have_commits(engine, &pull.id)
+            .await
+            .inspect_err(|refusal| tracing::info!(%refusal, "a correction starts without the commits"))
+            .ok()
+            .map(|(pull, _)| pull),
+        None => None,
+    };
+    let busy = |other: &Thread| {
+        matches!(other.status, ThreadStatus::Working | ThreadStatus::Waiting)
+            || matches!(other.activity, Activity::ReadyToShip { .. })
+    };
+    let used = folders_of_others(engine, &thread.id, busy);
+    // The branch of a work becomes a pull request, so it leaves out the commits that the user did not push.
+    let is_work = thread.work.is_some();
     let git = engine.git.clone();
+    let (id, clone) = (repo.id.clone(), repo.path.clone());
     let made = blocking(move || {
-        std::fs::create_dir_all(&under)?;
-        Ok::<_, anyhow::Error>(git.repo(&repo.path).add_worktree(&under, &branch, None)?)
+        let clone = git.repo(&clone);
+        match pull {
+            Some(pull) => pull_folder(&git, &clone, &pull, &under, &own, &used),
+            None => {
+                let start = if is_work { clone.base_rev()? } else { None };
+                clone.add_worktree(&under, &own, start.as_deref()).map(|tree| tree.path)
+            }
+        }
     });
-    let cwd = made.await.map_err(failed)?.path;
-    engine.brain.told(core_logic::Fact::WorktreeReady { thread: thread.id, cwd }).await
+    let cwd = made.await.map_err(failed)?;
+    engine.brain.told(core_logic::Fact::WorktreeReady { thread: thread.id, repo: Some(id), cwd }).await
+}
+
+fn folders_of_others(engine: &Engine, except: &ThreadId, is_wanted: impl Fn(&Thread) -> bool) -> HashSet<PathBuf> {
+    let state = engine.state();
+    let others = state.threads.values().filter(|other| other.id != *except && !other.archived && is_wanted(other));
+    others.flat_map(|other| other.cwd.iter().chain(other.folders.values())).cloned().collect()
+}
+
+/// A folder on the branch of the pull request, at its last commit. Git gives a branch to one folder at a time, so a
+/// branch where another thread works makes a new one from the same commit. So does a branch of a fork that has the name
+/// of the default branch or of the base: the one here is not the branch of the pull request.
+fn pull_folder(
+    git: &git::Git,
+    clone: &git::Repo,
+    pull: &Pull,
+    under: &Path,
+    own: &str,
+    used: &HashSet<PathBuf>,
+) -> git::Result<PathBuf> {
+    let (branch, head) = (pull.head.branch.as_str(), pull.head.sha.as_str());
+    if branch == pull.base.branch || clone.is_base(branch)? {
+        return Ok(clone.add_worktree(under, own, Some(head))?.path);
+    }
+    let holder = clone.worktrees()?.into_iter().find(|tree| !tree.missing && tree.branch.as_deref() == Some(branch));
+    let is_local = clone.has_branch(branch)?;
+    let path = match holder {
+        Some(tree) if used.contains(&tree.path) => return Ok(clone.add_worktree(under, own, Some(head))?.path),
+        Some(tree) => tree.path,
+        None if is_local => clone.worktree_on(under, branch)?.path,
+        None => return Ok(clone.add_worktree(under, branch, Some(head))?.path),
+    };
+    // A branch with commits of its own stays as the user left it, and Claude reads that it is not at the last commit.
+    if let Err(error) = git.repo(&path).fast_forward(head) {
+        tracing::info!(%error, "the branch of a pull request does not go to its last commit");
+    }
+    Ok(path)
 }
 
 pub fn branch_name(engine: &Engine, thread: &Thread, repo: &Repo) -> Result<String, Refusal> {
@@ -438,21 +543,53 @@ fn slug(title: &str, thread: &ThreadId) -> String {
     format!("{}-{end}", slug.trim_end_matches('-')).trim_start_matches('-').to_string()
 }
 
-/// Deletes the worktree of a thread that is gone, unless it has work that no branch of a remote has.
-pub async fn leave_worktree(engine: &Shared, thread: &Thread) {
-    let Some(repo) = thread.repos().next().and_then(|id| engine.repo(id).ok()) else { return };
-    let (Some(_), Some(cwd)) = (thread.place_of(&repo).worktree(), thread.cwd.clone()) else { return };
-    if !cwd.starts_with(engine.options.folder.join("worktrees")) {
+/// Deletes the worktrees of a thread that is gone, unless one has work that no branch of a remote has.
+pub async fn leave_worktrees(engine: &Shared, thread: &Thread) {
+    let ours = engine.options.folder.join("worktrees");
+    let used = folders_of_others(engine, &thread.id, |_| true);
+    let is_free = |(repo, folder): &(Repo, PathBuf)| {
+        thread.place_of(repo).worktree().is_some() && folder.starts_with(&ours) && !used.contains(folder)
+    };
+    let folders: Vec<(Repo, PathBuf)> = engine.folders(thread).into_iter().filter(is_free).collect();
+    if folders.is_empty() {
         return;
     }
+    let _gate = engine.copies.gate.lock().await;
     let git = engine.git.clone();
     blocking(move || {
-        let clean = git.repo(&cwd).status().is_ok_and(|status| status.dirty == 0);
-        if clean && let Err(error) = git.repo(&repo.path).remove_worktree(&cwd, false) {
-            tracing::warn!(%error, "a worktree was not deleted");
+        for (repo, folder) in folders {
+            let clean = git.repo(&folder).standing().is_ok_and(|standing| standing.dirty == 0 && !standing.loose);
+            if clean && let Err(error) = git.repo(&repo.path).remove_worktree(&folder, false) {
+                tracing::warn!(%error, "a worktree was not deleted");
+            }
         }
     })
     .await;
+}
+
+/// Makes again the worktrees that left with the archive of the thread. Claude Code finds a conversation by its folder, so
+/// each one comes back at its place.
+pub async fn bring_back(engine: &Shared, thread: &ThreadId) -> Result<(), Refusal> {
+    let thread = engine.thread(thread)?;
+    let ours = engine.options.folder.join("worktrees");
+    let is_gone = |(repo, folder): &(Repo, PathBuf)| {
+        thread.place_of(repo).worktree().is_some() && folder.starts_with(&ours) && !folder.is_dir()
+    };
+    let gone: Vec<(Repo, PathBuf)> = engine.folders(&thread).into_iter().filter(is_gone).collect();
+    if thread.is_review() || gone.is_empty() {
+        return Ok(());
+    }
+    let own = |(repo, folder): (Repo, PathBuf)| {
+        let end = Timestamp::now().0;
+        branch_name(engine, &thread, &repo).map(|branch| (repo, folder, format!("{branch}-{end}")))
+    };
+    let gone = gone.into_iter().map(own).collect::<Result<Vec<_>, Refusal>>()?;
+    let _gate = engine.copies.gate.lock().await;
+    let git = engine.git.clone();
+    let made = blocking(move || {
+        gone.iter().try_for_each(|(repo, folder, other)| git.repo(&repo.path).worktree_again(folder, other))
+    });
+    made.await.map_err(failed)
 }
 
 #[cfg(test)]

@@ -18,6 +18,14 @@ impl ThreadView {
                 cx.command(Command::Decide { decision: decision.clone(), answer: answer.clone() });
             }
         };
+        let written = self.writes_here(cx);
+        let this = cx.weak_entity();
+        let refuse = || {
+            let (this, decision) = (this.clone(), id.clone());
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.refuse(&decision, window, cx));
+            }
+        };
         let key = SharedString::from(format!("decision-{id}"));
         let button = |id: &'static str, label: &'static str| Button::new(id, label).small();
         match &decision.kind {
@@ -26,7 +34,12 @@ impl ThreadView {
                 div()
                     .child(
                         Banner::new(key, permission_text(tool, *verb, target, cx))
-                            .child(button("deny", "Decline").quiet().on_click(answer(Answer::Deny { reason: None })))
+                            .child(
+                                button("deny", "Decline")
+                                    .quiet()
+                                    .when(written, |button| button.key("Enter"))
+                                    .on_click(refuse()),
+                            )
                             .when(always, |banner| {
                                 banner
                                     .child(button("always", "Always").on_click(answer(Answer::Allow { always: true })))
@@ -34,7 +47,7 @@ impl ThreadView {
                             .child(
                                 button("allow", "Allow")
                                     .primary()
-                                    .key("Enter")
+                                    .when(!written, |button| button.key("Enter"))
                                     .on_click(answer(Answer::Allow { always: false })),
                             ),
                     )
@@ -61,7 +74,7 @@ impl ThreadView {
                     .into_any_element()
             }
             DecisionKind::MessagesReady { pull, count } => {
-                let text = format!("{} to review", words::count(*count as usize, "message"));
+                let text = words::ready_messages(*count);
                 let target = Target::Pull { pull: pull.clone(), path: None, line: None };
                 let close = answer(Answer::Dismiss);
                 Banner::new(key, text)
@@ -82,7 +95,7 @@ impl ThreadView {
                     .detail(reason.clone())
                     .stacked()
                     .child(button("see-point", "View").quiet().on_click(go::go(target)))
-                    .child(button("keep-point", "Keep").on_click(answer(Answer::Deny { reason: None })))
+                    .child(button("keep-point", "Keep").on_click(refuse()))
                     .child(button("remove-point", "Remove").primary().on_click(answer(Answer::Allow { always: false })))
                     .into_any_element()
             }
@@ -97,7 +110,7 @@ impl ThreadView {
                     .detail(format!("{reason} New text: “{text}”"))
                     .stacked()
                     .child(button("see-point", "View").quiet().on_click(go::go(target)))
-                    .child(button("keep-text", "Keep mine").on_click(answer(Answer::Deny { reason: None })))
+                    .child(button("keep-text", "Keep mine").on_click(refuse()))
                     .child(
                         button("replace-text", "Replace").primary().on_click(answer(Answer::Allow { always: false })),
                     )
@@ -111,17 +124,73 @@ impl ThreadView {
         }
     }
 
-    /// A choice of the question that waits. With one answer it goes at once, with many it is checked. The choice
-    /// after the last one is the answer of the user in their own words.
-    pub(super) fn pick(&mut self, index: u32, window: &mut Window, cx: &mut Context<Self>) {
+    /// The message box has words for the question on the screen.
+    pub(super) fn writes_here(&self, cx: &App) -> bool {
+        !self.composer.read(cx).is_empty(cx) && self.elsewhere(cx).is_none()
+    }
+
+    /// The words of the message box say why.
+    fn refuse(&mut self, decision: &DecisionId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.writes_here(cx) {
+            return self.composer.update(cx, |composer, cx| composer.submit(SendWhen::Now, window, cx));
+        }
+        cx.command(Command::Decide { decision: decision.clone(), answer: Answer::Deny { reason: None } });
+    }
+
+    /// While a question, a permission or a plan waits, the message is the answer. False when nothing waits for words.
+    /// An answer takes no files, so they stay in the box.
+    pub(super) fn answer(
+        &mut self,
+        text: &str,
+        files: &[Attachment],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(decision) = self.decision(cx).filter(|_| self.elsewhere(cx).is_none()) else { return false };
+        let is_question = matches!(decision.kind, DecisionKind::Question { .. });
+        let takes_words = matches!(
+            decision.kind,
+            DecisionKind::Question { .. }
+                | DecisionKind::Permission { .. }
+                | DecisionKind::Withdraw { .. }
+                | DecisionKind::Rewrite { .. }
+        );
+        if !takes_words {
+            return false;
+        }
+        let decision = decision.id.clone();
+        for file in files {
+            self.composer.update(cx, |composer, cx| composer.attach(file.clone(), cx));
+        }
+        if text.is_empty() && !(is_question && !self.picked.is_empty()) {
+            go::tell("An answer needs words. The files stay here.", None, window, cx);
+            return true;
+        }
+        if !files.is_empty() {
+            go::tell("An answer takes no files. They stay for the next message.", None, window, cx);
+        }
+        let words = (!text.is_empty()).then(|| text.to_string());
+        let answer = match is_question {
+            true => Answer::Choose { picked: std::mem::take(&mut self.picked), text: words.clone() },
+            false => Answer::Deny { reason: words.clone() },
+        };
+        let sent = cx.command_result(Command::Decide { decision, answer });
+        cx.spawn_in(window, async move |this, cx| {
+            if let (Err(_), Some(words)) = (sent.await, words) {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.composer.update(cx, |composer, cx| composer.quote(&words, window, cx));
+                });
+            }
+        })
+        .detach();
+        true
+    }
+
+    /// A choice of the question that waits. With one answer it goes at once, with many it is checked.
+    pub(super) fn pick(&mut self, index: u32, cx: &mut Context<Self>) {
         let Some(decision) = self.decision(cx).cloned() else { return };
         let DecisionKind::Question { choices, many, .. } = &decision.kind else { return };
-        if index as usize == choices.len() {
-            self.own_answer = !self.own_answer;
-            self.composer.focus_handle(cx).focus(window, cx);
-            return cx.notify();
-        }
-        if index as usize > choices.len() {
+        if index as usize >= choices.len() {
             return;
         }
         if !many {
@@ -145,47 +214,23 @@ impl ThreadView {
     ) -> AnyElement {
         let c = *cx.colors();
         let id = decision.id.clone();
-        let written = !self.composer.read(cx).is_empty(cx);
-        let own = self.own_answer || written;
-        let other = Choice { label: "Other".into(), detail: "Type your own answer".into() };
-        let listed = choices.iter().chain((!choices.is_empty()).then_some(&other));
-        let rows = listed.enumerate().map(|(index, choice)| {
-            let on = if index == choices.len() { own } else { self.picked.contains(&(index as u32)) };
-            let pick = cx.listener(move |this, _: &ClickEvent, window, cx| this.pick(index as u32, window, cx));
-            let content = if choice.detail.is_empty() {
-                div().child(choice.label.clone())
-            } else {
-                two_lines(choice.label.clone(), choice.detail.clone(), cx)
-            };
-            Row::new(("choice", index))
-                .name(choice.label.clone())
-                .selected(on)
-                .py(px(5.))
-                .start(
-                    div()
-                        .size(px(18.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(5.))
-                        .border_1()
-                        .border_color(if on { c.text } else { c.line_strong })
-                        .type_key()
-                        .text_color(c.text_faint)
-                        .child(if on {
-                            icon(Icon::Check).size(px(12.)).into_any_element()
-                        } else {
-                            (index + 1).to_string().into_any_element()
-                        }),
-                )
-                .child(content)
-                .on_click(pick)
+        let written = self.writes_here(cx);
+        let writes = self.own_answer || written;
+        let rows = choices.iter().enumerate().map(|(index, choice)| {
+            let on = self.picked.contains(&(index as u32));
+            let (label, is_advised) = choice.shown();
+            ChoiceRow::new(("choice", index), label.to_string(), on)
+                .number(index + 1, writes)
+                .many(many)
+                .detail(choice.detail.clone())
+                .advised(is_advised)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick(index as u32, cx)))
         });
         let rows: Vec<_> = rows.collect();
         let send = {
             let id = id.clone();
             cx.listener(move |this, _: &ClickEvent, window, cx| {
-                if !this.composer.read(cx).is_empty(cx) {
+                if this.writes_here(cx) {
                     return this.composer.update(cx, |composer, cx| composer.submit(SendWhen::Now, window, cx));
                 }
                 let answer = Answer::Choose { picked: std::mem::take(&mut this.picked), text: None };
@@ -195,57 +240,42 @@ impl ThreadView {
         let skip = cx.listener(move |_, _: &ClickEvent, _, cx| {
             cx.command(Command::Decide { decision: id.clone(), answer: Answer::Dismiss });
         });
-        let help = match (choices.len(), many) {
-            (0, _) => "Type your answer below.".to_string(),
-            _ if own => "Type your answer below, then Enter.".to_string(),
-            (count, false) => format!("Pick an answer or press 1–{}.", (count + 1).min(9)),
-            (_, true) => "Check one or more, then Reply.".to_string(),
-        };
+        let head = div()
+            .flex()
+            .items_start()
+            .gap(px(9.))
+            .child(div().row().flex_none().h(px(20.)).child(Dot::new(Tone::Signal)))
+            .child(div().fill().type_title().text_color(c.text_strong).child(text.to_string()))
+            .child(
+                Button::new("skip", "Skip")
+                    .small()
+                    .quiet()
+                    .tip("Claude goes on without an answer")
+                    .on_click(skip)
+                    .into_any_element(),
+            );
+        let reply = many.then(|| {
+            let is_empty = self.picked.is_empty() && !written;
+            let reply = Button::new("answer", "Reply").small().primary().disabled(is_empty).on_click(send);
+            let help = div().fill().type_small().text_color(c.text_faint).child("Check one or more");
+            div().row().gap(px(8.)).pl(px(10.)).child(help).child(reply)
+        });
         div()
             .id("question")
             .test_support()
             .col()
-            .gap(px(8.))
-            .pt(px(10.))
-            .pb(px(20.))
-            .px(px(12.))
-            .mb(px(-12.))
-            .border_1()
+            .gap(px(4.))
+            .pt(px(12.))
+            .pb(px(8.))
+            .pl(px(14.))
+            .pr(px(8.))
+            .border_b_1()
             .border_color(c.line_strong)
-            .rounded_t(px(size::RADIUS_CARD))
-            .bg(c.pane)
-            .child(
-                div()
-                    .row()
-                    .gap(px(8.))
-                    .type_small()
-                    .text_color(c.signal_text)
-                    .child(icon(Icon::Message).size(px(size::ICON_SMALL)))
-                    .child(div().fill().child("Question from Claude"))
-                    .child(
-                        Button::new("skip", "Skip")
-                            .small()
-                            .quiet()
-                            .tip("Claude goes on without an answer")
-                            .on_click(skip),
-                    ),
-            )
-            .child(div().text_color(c.text).child(text.to_string()))
+            .child(head)
             .when(!rows.is_empty(), |el| {
-                el.child(div().id("choices").col().mx(px(-6.)).max_h(px(300.)).overflow_y_scroll().children(rows))
+                el.child(div().id("choices").col().max_h(px(320.)).overflow_y_scroll().children(rows))
             })
-            .child(div().row().gap(px(8.)).child(div().fill().type_small().text_color(c.text_faint).child(help)).when(
-                many,
-                |el| {
-                    el.child(
-                        Button::new("answer", "Reply")
-                            .small()
-                            .primary()
-                            .disabled(self.picked.is_empty() && !written)
-                            .on_click(send),
-                    )
-                },
-            ))
+            .children(reply)
             .into_any_element()
     }
 }

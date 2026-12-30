@@ -1,26 +1,18 @@
-//! The correction that Claude proposes, or what happens before there is one.
+//! The correction that Claude proposes and its lines.
 
 use super::{
     FaultsPage,
     detail::source,
-    facts::{self, DiffFile, DiffLine, Watch},
-    link,
+    facts::{self, DiffFile, DiffLine},
 };
-use crate::{
-    client::Ask as _,
-    go::{Target, go},
-    words,
-};
-use accesskit::Role;
-use gpui_kit::{TestSupportExt as _, component::highlighter::HighlightTheme};
-use protocol::{Cure, Fault, FaultState, RepoId};
+use gpui_kit::component::highlighter::HighlightTheme;
+use protocol::Cure;
 use std::rc::Rc;
 use ui::{
     code::{self, LineKind, Runs},
     prelude::*,
 };
 
-const LABEL: f32 = 104.;
 /// A longer correction scrolls in its own box.
 const LINES: usize = 24;
 
@@ -49,135 +41,56 @@ pub fn colors(files: &[DiffFile], theme: &HighlightTheme) -> Vec<Vec<Runs>> {
     files.iter().map(color).collect()
 }
 
-pub(super) fn fact(name: &'static str, value: impl IntoElement, cx: &App) -> Div {
-    let name = div().w(px(LABEL)).flex_none().text_color(cx.colors().text_faint).child(name);
-    div().flex().gap(px(12.)).child(name).child(div().fill().child(value))
-}
-
 impl FaultsPage {
-    pub(super) fn correction(&self, fault: &Fault, cx: &mut Context<Self>) -> Div {
-        let is_ready = fault.state == FaultState::Studied && fault.cure.is_some();
-        let note = (!is_ready).then(|| self.note(fault, cx));
-        let cure = fault.cure.as_ref().map(|cure| self.cure(cure, cx));
-        let title = if fault.cure.is_some() { "Proposed fix" } else { "Claude’s study" };
-        div().col().child(page_section(title, cx)).child(div().col().gap(px(20.)).children(note).children(cure))
-    }
-
-    fn cure(&self, cure: &Cure, cx: &mut Context<Self>) -> Div {
-        let c = *cx.colors();
+    /// What changes, how sure Claude is, and the test that keeps the error away.
+    pub(super) fn cure(&self, cure: &Cure, cx: &App) -> Div {
+        let sizes = self.open.iter().flat_map(|open| &open.files);
+        let (added, removed) = sizes.fold((0, 0), |(a, r), file| (a + file.added, r + file.removed));
+        let change = markdown("change", cure.change.trim().to_string(), cx);
         let (sure, why) = facts::sure(cure.sure);
-        let sure = div().child(sure).child(div().type_small().text_color(c.text_faint).child(why));
-        let test = cure.test.trim().to_string();
+        let test = Some(cure.test.trim()).filter(|test| !test.is_empty());
+        fault_part("Fix of Claude", cx)
+            .child(fault_line(change, Some(line_counts(added, removed, cx).into_any_element())))
+            .child(fault_note(format!("{sure}. {why}"), cx))
+            .children(test.map(|test| fault_note(format!("Adds the test {test}."), cx)))
+    }
+
+    /// The files of the correction, under the buttons that answer it.
+    pub(super) fn files(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let open = self.open.as_ref().filter(|open| !open.files.is_empty())?;
         let repo = self.repo(cx);
-        let files = self.open.iter().flat_map(|open| open.files.iter().zip(&open.drawn)).enumerate();
-        let files: Vec<_> = files.map(|(at, (file, lines))| diff(at, file, lines, repo.as_ref(), cx)).collect();
-        div()
-            .col()
-            .gap(px(10.))
-            .child(fact("Cause", markdown("cause", cure.cause.trim().to_string(), cx), cx))
-            .child(fact("Change", markdown("change", cure.change.trim().to_string(), cx), cx))
-            .when(!test.is_empty(), |el| el.child(fact("Added test", div().type_code().truncate().child(test), cx)))
-            .child(fact("Confidence", sure, cx))
-            .child(div().col().gap(px(12.)).mt(px(8.)).children(files))
-    }
-
-    /// Why there is no correction yet, and what the user can do.
-    fn note(&self, fault: &Fault, cx: &mut Context<Self>) -> Div {
-        let replica = cx.replica();
-        let session = replica.settings.maintainer.as_ref().and_then(|maintainer| maintainer.thread.as_ref());
-        let session = session.and_then(|thread| replica.threads.get(thread));
-        let (title, detail) = match fault.state {
-            FaultState::Ignored => ("Ignored".into(), "Still counted, never studied.".into()),
-            FaultState::Fixed => {
-                ("Marked as fixed".into(), "Back in the list if a newer version hits it again.".into())
-            }
-            FaultState::Studying => {
-                let doing = session.map_or_else(|| "reading the code".into(), |thread| words::doing(&thread.activity));
-                (format!("Claude is {doing}"), "The fix shows here. The app code does not change.".into())
-            }
-            FaultState::Fixing => {
-                let thread = fault.thread.as_ref().and_then(|thread| replica.threads.get(thread));
-                let name = |thread: &protocol::Thread| format!("Fixing in “{}”", thread.title);
-                let again = "Back in the list if the next version hits it again.";
-                (thread.map_or_else(|| "Fixing in a thread".into(), name), again.into())
-            }
-            FaultState::Studied => (
-                "Cause not found".into(),
-                "The session shows what Claude read. A new study starts from the latest facts.".into(),
-            ),
-            FaultState::New => ("Not studied yet".into(), self.next_step()),
+        let file = |(at, (file, lines)): (usize, (&DiffFile, &Rc<[Drawn]>))| {
+            let first = file.lines.iter().find(|line| line.kind != LineKind::Same);
+            let first = first.and_then(|line| line.new.or(line.old));
+            let show = repo.as_ref().map(|repo| source(repo, &file.path, first));
+            fault_file(at, &file.path, (file.added, file.removed), show, rows(at, lines), cx)
         };
-        let shows_session = matches!(fault.state, FaultState::Studying | FaultState::Studied);
-        let session = session.filter(|_| shows_session).map(|thread| {
-            Button::new("session", "Open session").small().on_click(go(Target::Thread(thread.id.clone())))
-        });
-        let start = (self.watch == Watch::Off && fault.state == FaultState::New)
-            .then(|| Button::new("link", "Link session").primary().on_click(|_, _, cx| link::pick_source(cx)));
-        let text = div().fill().child(div().child(title)).child(div().text_color(cx.colors().text_faint).child(detail));
-        div().row().gap(px(16.)).child(text).children(session).children(start)
-    }
-
-    fn next_step(&self) -> String {
-        match self.watch {
-            Watch::Off => "Link the app source folder so Claude can find the cause.".into(),
-            Watch::Opening => "Opening the source folder. The study starts next.".into(),
-            Watch::Paused => "Auto studies paused. This one can still start.".into(),
-            Watch::Full(count) => {
-                format!("Hourly limit reached ({}). This one can still start.", words::count(count as usize, "study"))
-            }
-            Watch::On => "Worst errors go first. Start this one now to skip ahead.".into(),
-        }
+        let files: Vec<_> = open.files.iter().zip(&open.drawn).enumerate().map(file).collect();
+        Some(fault_part("Changed files", cx).children(files))
     }
 }
 
-fn diff(at: usize, file: &DiffFile, lines: &Rc<[Drawn]>, repo: Option<&RepoId>, cx: &App) -> Div {
-    let c = *cx.colors();
-    let first = file.lines.iter().find(|line| line.kind != LineKind::Same).and_then(|line| line.new.or(line.old));
+fn rows(at: usize, lines: &Rc<[Drawn]>) -> impl IntoElement + use<> {
     let height = lines.len().min(LINES) as f32 * size::CODE_LINE;
-    let rows = {
-        let lines = lines.clone();
-        uniform_list(("diff", at), lines.len(), move |range, _, cx| {
-            let line = |index: usize| {
-                let Drawn { line, runs } = &lines[index];
-                let drawn = code::Line {
-                    old: line.old,
-                    new: line.new,
-                    kind: line.kind,
-                    text: line.text.clone(),
-                    runs: runs.clone(),
-                    both: true,
-                    lit: false,
-                };
-                let edge = cx.colors().line_strong;
-                code::line(index, drawn, cx).when(line.jumps, |el| el.border_t_1().border_color(edge))
+    let lines = lines.clone();
+    uniform_list(("diff", at), lines.len(), move |range, _, cx| {
+        let line = |index: usize| {
+            let Drawn { line, runs } = &lines[index];
+            let drawn = code::Line {
+                old: line.old,
+                new: line.new,
+                kind: line.kind,
+                text: line.text.clone(),
+                runs: runs.clone(),
+                both: true,
+                lit: false,
             };
-            range.map(line).collect::<Vec<_>>()
-        })
-    };
-    let head = div()
-        .id(("diff-file", at))
-        .test_support()
-        .row()
-        .gap(px(8.))
-        .h(px(34.))
-        .px(px(12.))
-        .border_b_1()
-        .border_color(c.line)
-        .child(icon(Icon::File).size(px(size::ICON_SMALL)).text_color(c.text_faint))
-        .child(div().fill().truncate().type_code().child(file.path.clone()))
-        .child(div().text_color(c.added).child(format!("+{}", file.added)))
-        .child(div().text_color(c.removed).child(format!("−{}", file.removed)));
-    let head = match repo {
-        Some(repo) => head
-            .role(Role::Link)
-            .aria_label(format!("Open {} in the Code panel", file.path))
-            .tab_index(0)
-            .cursor_pointer()
-            .hover(move |s| s.bg(c.hover))
-            .focus_visible(move |s| s.bg(c.hover))
-            .on_click(source(repo, &file.path, first)),
-        None => head,
-    };
-    let rows = rows.with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained);
-    div().card(cx).child(head).child(rows.h(px(height)).w_full())
+            let edge = cx.colors().line_strong;
+            code::line(index, drawn, cx).when(line.jumps, |el| el.border_t_1().border_color(edge))
+        };
+        range.map(line).collect::<Vec<_>>()
+    })
+    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+    .h(px(height))
+    .w_full()
 }

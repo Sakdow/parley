@@ -5,11 +5,11 @@ use super::{Piece, ThreadView};
 use crate::{
     client::Ask as _,
     go::{self, Target},
-    keys,
+    keys, words,
 };
 use gpui_kit::{actions, component::input::TextareaState};
-use protocol::{Command, Origin, ThreadId, TurnState, replica::OpenThread};
-use std::collections::HashSet;
+use protocol::{Command, Origin, ThreadId, TurnId, TurnState, replica::OpenThread};
+use std::collections::BTreeSet;
 use ui::{Place, prelude::*};
 
 actions!(message, [EditMessage, ResumeHere, BranchHere]);
@@ -20,6 +20,8 @@ pub const CONTEXT: &str = "MessageMenu";
 /// The lines of the text area of a message that changes.
 const ROWS: (usize, usize) = (2, 12);
 const BUSY: &str = "Stop Claude first";
+/// The files that show by their name before a restore.
+const NAMES: usize = 3;
 
 /// What replaces a message, or shows under it, after a choice in its menu.
 pub(super) enum Back {
@@ -44,20 +46,20 @@ enum Choice {
 }
 
 /// The turns from a point: the messages that Claude read, and the files that they changed.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct Rest {
     pub messages: usize,
-    pub files: usize,
+    pub files: Vec<String>,
 }
 
 pub(super) fn rest(open: &OpenThread, from: u32) -> Rest {
-    let mut files = HashSet::new();
+    let mut files = BTreeSet::new();
     let mut messages = 0;
     for turn in open.turns.range(from..).map(|(_, turn)| turn) {
         messages += usize::from(turn.origin.calls_claude());
-        files.extend(turn.changed.iter().map(|file| (&file.repo, &file.path)));
+        files.extend(turn.changed.iter().map(|file| (&file.path, &file.repo)));
     }
-    Rest { messages, files: files.len() }
+    Rest { messages, files: files.into_iter().map(|(path, _)| path.clone()).collect() }
 }
 
 fn busy(open: &OpenThread) -> bool {
@@ -78,6 +80,15 @@ fn put_back(count: usize, when: &str) -> String {
     match count {
         1 => format!("Also restore the file to {when} this message"),
         _ => format!("Also restore the {count} files to {when} this message"),
+    }
+}
+
+/// `cart.ts, total.ts and 2 more`
+fn named(files: &[String]) -> String {
+    let names: Vec<&str> = files.iter().take(NAMES).map(|path| words::file_name(path)).collect();
+    match files.len().saturating_sub(NAMES) {
+        0 => names.join(", "),
+        more => format!("{} and {more} more", names.join(", ")),
     }
 }
 
@@ -169,6 +180,7 @@ impl ThreadView {
         let turn = open.and_then(|open| open.turns.get(&at)).cloned();
         let is_busy = open.is_some_and(busy);
         let later = open.map(|open| rest(open, at + 1)).unwrap_or_default();
+        let changed = open.map(|open| rest(open, at).files).unwrap_or_default();
         let has_later = open.is_some_and(|open| open.turns.range(at + 1..).next().is_some());
         let this = cx.weak_entity();
         let act = |choice: Choice| {
@@ -211,7 +223,10 @@ impl ThreadView {
             menu = menu
                 .item("Restore files only", restore)
                 .icon(Icon::Changes)
-                .detail(detail("As before this message".into()))
+                .detail(detail(match named(&changed).as_str() {
+                    "" => "As before this message".into(),
+                    names => format!("{names}, with your own changes"),
+                }))
                 .disabled(is_busy)
                 .apart();
         }
@@ -220,21 +235,17 @@ impl ThreadView {
 
     fn edit_message(&mut self, at: u32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(turn) = self.turn(at, cx).cloned() else { return };
-        let files = cx.replica().open.get(&self.id).is_some_and(|open| rest(open, at).files > 0);
+        let files = cx.replica().open.get(&self.id).is_some_and(|open| !rest(open, at).files.is_empty());
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(ROWS.0, ROWS.1));
-        input.update(cx, |input, cx| {
-            let end = turn.text.len();
-            input.set_value(turn.text.clone(), window, cx);
-            input.set_selections(vec![(end..end, false)], cx);
-            input.focus(window, cx);
-        });
+        write_text(&input, turn.text, window, cx);
+        input.focus_handle(cx).focus(window, cx);
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
         self.back = Some(Back::Edit { at, input, files });
         self.measure_message(at, cx);
     }
 
     fn ask_resume(&mut self, at: u32, window: &mut Window, cx: &mut Context<Self>) {
-        let files = cx.replica().open.get(&self.id).is_some_and(|open| rest(open, at + 1).files > 0);
+        let files = cx.replica().open.get(&self.id).is_some_and(|open| !rest(open, at + 1).files.is_empty());
         self.back = Some(Back::Resume { at, files });
         self.back_focus.focus(window, cx);
         self.measure_message(at, cx);
@@ -271,10 +282,32 @@ impl ThreadView {
 
     fn rewind(&mut self, at: u32, files: bool, text: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(turn) = self.turn(at, cx).map(|turn| turn.id.clone()) else { return };
-        cx.command(Command::Rewind { thread: self.id.clone(), turn, files, text });
+        self.rerun = text.clone().map(|text| (turn.clone(), text));
+        let sent = cx.command_result(Command::Rewind { thread: self.id.clone(), turn, files, text });
+        cx.spawn_in(window, async move |this, cx| {
+            if sent.await.is_err() {
+                let _ = this.update_in(cx, |this, window, cx| this.not_rerun(window, cx));
+            }
+        })
+        .detach();
         self.close_back(window, cx);
         self.list.set_follow_mode(FollowMode::Tail);
         self.list.scroll_to_end();
+    }
+
+    /// The engine looks for the answer to keep after it took the command, so its refusal comes later. The new text goes to
+    /// the message box.
+    pub(super) fn not_rerun(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, text)) = self.rerun.take() {
+            self.write_again(&text, window, cx);
+        }
+    }
+
+    /// The old message left the thread, so the new one took its place.
+    pub(super) fn forget_rerun(&mut self, cx: &App) {
+        let open = cx.replica().open.get(&self.id);
+        let stays = |old: &TurnId| open.is_some_and(|open| open.turns.values().any(|turn| turn.id == *old));
+        self.rerun.take_if(|(old, _)| !stays(old));
     }
 
     fn send_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -299,22 +332,33 @@ impl ThreadView {
     }
 
     /// The switch that puts the files back too. Its state lives in `back`.
-    fn files_switch(&self, label: String, on: bool, cx: &mut Context<Self>) -> Div {
+    fn files_switch(&self, changed: &[String], when: &str, on: bool, cx: &mut Context<Self>) -> Div {
+        let label = put_back(changed.len(), when);
         let toggle = cx.listener(|this, on: &bool, _, cx| {
             if let Some(Back::Edit { files, .. } | Back::Resume { files, .. }) = &mut this.back {
                 *files = *on;
             }
             cx.notify();
         });
+        // The restore puts back whole files, and the user can work in the same ones.
+        let warning = if on { ". Your own changes in them go too." } else { "" };
+        let names = SharedString::from(format!("{}{warning}", named(changed)));
+        let names = div()
+            .id("back-names")
+            .test_support()
+            .aria_label(names.clone())
+            .text_color(cx.colors().text_faint)
+            .child(names);
         div()
             .row()
+            .items_start()
             .gap(px(8.))
             .type_small()
             .text_color(cx.colors().text_soft)
             .child(
                 Switch::new("back-files", label.clone(), on).on_toggle(move |on, window, cx| toggle(&on, window, cx)),
             )
-            .child(div().fill().min_w_0().child(label))
+            .child(div().fill().min_w_0().col().gap(px(2.)).child(label).child(names))
     }
 
     fn back_frame(cx: &App) -> Div {
@@ -344,7 +388,6 @@ impl ThreadView {
         let forgets = (later.messages > 0).then(|| format!("Claude forgets {}.", following(later.messages)));
         let cancel = cx.listener(|this, _: &ClickEvent, window, cx| this.close_back(window, cx));
         let send = cx.listener(|this, _: &ClickEvent, window, cx| this.send_edit(window, cx));
-        let label = put_back(changed.files, "before");
         let element = Self::back_frame(cx)
             .id(("edit-message", at as usize))
             .test_support()
@@ -352,7 +395,7 @@ impl ThreadView {
             .bg(c.raised)
             .child(text_area(input, "Edited message"))
             .children(forgets.map(|text| div().type_small().text_color(c.text_faint).child(text)))
-            .when(changed.files > 0, |el| el.child(self.files_switch(label, *files, cx)))
+            .when(!changed.files.is_empty(), |el| el.child(self.files_switch(&changed.files, "before", *files, cx)))
             .child(
                 div()
                     .row()
@@ -391,7 +434,6 @@ impl ThreadView {
                 this.rewind(at, files, None, window, cx);
             }
         });
-        let label = put_back(later.files, "after");
         let element = Self::back_frame(cx)
             .id(("resume-card", at as usize))
             .test_support()
@@ -400,7 +442,7 @@ impl ThreadView {
             .mt(px(8.))
             .bg(c.pane)
             .child(forgets)
-            .when(later.files > 0, |el| el.child(self.files_switch(label, files, cx)))
+            .when(!later.files.is_empty(), |el| el.child(self.files_switch(&later.files, "after", files, cx)))
             .child(
                 div()
                     .row()
@@ -423,7 +465,7 @@ impl ThreadView {
     /// The lines at the top of a thread that continues the conversation of another one.
     pub(super) fn branched(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(from) = self.thread(cx).and_then(|thread| thread.branched_from.clone()) else {
-            return div().into_any_element();
+            return gpui_kit::Empty.into_any_element();
         };
         let c = *cx.colors();
         let title = cx.replica().threads.get(&from.thread).map(|thread| thread.title.clone());
@@ -472,7 +514,7 @@ mod tests {
     }
 
     fn stat(path: &str) -> FileStat {
-        FileStat { repo: "r".into(), path: path.into(), added: 1, removed: 0 }
+        FileStat { repo: "r".into(), path: path.into(), old_path: None, added: 1, removed: 0 }
     }
 
     #[test]
@@ -488,8 +530,9 @@ mod tests {
             note,
             Turn { changed: vec![stat("b.ts")], ..turn("t3", &thread, 3) },
         ]);
-        assert_eq!(rest(&open, 1), Rest { messages: 2, files: 2 });
-        assert_eq!(rest(&open, 0), Rest { messages: 3, files: 2 });
+        let files = ["a.ts", "b.ts"].map(String::from).to_vec();
+        assert_eq!(rest(&open, 1), Rest { messages: 2, files: files.clone() });
+        assert_eq!(rest(&open, 0), Rest { messages: 3, files });
         assert_eq!(rest(&open, 4), Rest::default());
     }
 
@@ -500,5 +543,9 @@ mod tests {
         assert_eq!(gone(1), "It leaves the thread.");
         assert_eq!(put_back(1, "after"), "Also restore the file to after this message");
         assert_eq!(put_back(3, "before"), "Also restore the 3 files to before this message");
+        let files = ["src/a.ts", "src/b.ts", "lib/c.ts", "d.ts", "e.ts"].map(String::from);
+        assert_eq!(named(&files[..1]), "a.ts");
+        assert_eq!(named(&files[..3]), "a.ts, b.ts, c.ts");
+        assert_eq!(named(&files), "a.ts, b.ts, c.ts and 2 more");
     }
 }

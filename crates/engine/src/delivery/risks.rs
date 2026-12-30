@@ -168,7 +168,8 @@ mod tests {
     fn a_test_before_the_last_change_does_not_count() {
         let thread = fixtures::thread("a");
         let repo = RepoId::from("r");
-        let file = |path: &str| FileStat { repo: repo.clone(), path: path.into(), added: 1, removed: 0 };
+        let file =
+            |path: &str| FileStat { repo: repo.clone(), path: path.into(), old_path: None, added: 1, removed: 0 };
         let turn = Turn { changed: vec![file("src/a.ts")], ..fixtures::turn("t", &thread, 0) };
         let page = |steps: Vec<Step>, turn: &Turn| ThreadPage {
             turns: vec![turn.clone()],

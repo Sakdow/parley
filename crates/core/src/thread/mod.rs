@@ -1,9 +1,12 @@
 use crate::*;
+use std::collections::BTreeMap;
 
 mod facts;
 mod notice;
 mod queue;
+mod recover;
 mod rewind;
+mod stop;
 
 const TITLE_LENGTH: usize = 60;
 
@@ -35,12 +38,21 @@ impl Draft<'_> {
             muted: Vec::new(),
             fill: None,
             launched: 0,
+            asks: Vec::new(),
+            agents: Vec::new(),
+            folders: BTreeMap::new(),
+            busy_since: None,
+            named: false,
             created_at: self.now,
             updated_at: self.now,
             archived: false,
+            pinned: false,
             branched_from: None,
+            work: None,
             draft: None,
             resume_at: None,
+            unseen: Vec::new(),
+            left: Vec::new(),
             delivered: None,
             remote: Remote::Off,
         }
@@ -79,9 +91,25 @@ impl Draft<'_> {
         if outgoing.text.trim().is_empty() && outgoing.attachments.is_empty() {
             return Err(Refusal::new(RefusalCode::Invalid, "the message is empty"));
         }
+        if self.start_with(&outgoing)? {
+            return Ok(());
+        }
         // The message leaves the message box, so its draft goes.
-        let thread = Thread { draft: None, ..thread };
-        self.start_turn(thread, outgoing.turn, Origin::You, outgoing.text, outgoing.attachments, outgoing.when)
+        let mut thread = Thread { draft: None, ..thread };
+        let mut when = outgoing.when;
+        // The messages that wait since a crash are older than this one, and so is the last one if it did not leave.
+        if self.running_turn(&thread.id).is_none() {
+            let waiting = self.open_turns(&thread.id);
+            let first = || waiting.first().filter(|turn| !turn.sent).cloned();
+            if let Some(oldest) = self.not_sent(&thread.id).or_else(first) {
+                if waiting.iter().any(|turn| turn.id != oldest.id) {
+                    when = SendWhen::AfterTurn;
+                }
+                self.begin(thread, oldest)?;
+                thread = self.thread(&outgoing.thread)?;
+            }
+        }
+        self.start_turn(thread, outgoing.turn, Origin::You, outgoing.text, outgoing.attachments, when)
     }
 
     /// The text of the message box of a thread. The thread keeps its place in the lists.
@@ -117,6 +145,7 @@ impl Draft<'_> {
             attachments,
             state: if busy { TurnState::Queued } else { TurnState::Running },
             sent: !busy || when == SendWhen::Now,
+            during: false,
             started_at: self.now,
             ended_at: None,
             usage: None,
@@ -125,6 +154,7 @@ impl Draft<'_> {
             checkpoint: None,
             failure: None,
             reply: None,
+            step: None,
         };
         if !busy {
             self.settle_folder(&mut thread);
@@ -136,73 +166,45 @@ impl Draft<'_> {
             self.run(Effect::Prompt { thread: thread.id.clone(), turn: id });
         }
         thread.updated_at = self.now;
+        // A thread where Claude works is in the lists.
+        self.comes_back(&mut thread);
+        let (id, thread_id) = (turn.id.clone(), thread.id.clone());
+        let turn = if turn.sent { self.leaves(turn) } else { turn };
         self.put(Change::Turn(turn));
         self.put(Change::Thread(thread));
+        self.turn_joins_step(&thread_id, &id);
         Ok(())
     }
 
-    /// Two threads never write in the same folder. The second one gets a worktree.
+    /// The second thread of a folder gets a worktree, also for a plan: its code comes in the folder where it started. So
+    /// does a thread that corrects a pull request: the folder of the user can be on another branch.
     fn settle_folder(&mut self, thread: &mut Thread) {
-        if thread.cwd.is_some() {
-            return;
-        }
-        let Some(repo) = thread.repos().next().and_then(|id| self.state.repos.get(id)).cloned() else { return };
-        let writes = thread.mode == Mode::Auto && thread.kind == ThreadKind::Work;
-        if writes && self.state.holder(&repo, &thread.id).is_some() {
-            self.run(Effect::Worktree { thread: thread.id.clone(), repo: repo.id });
-        } else {
-            thread.cwd = Some(repo.path);
-        }
-    }
-
-    pub fn stop(&mut self, id: &ThreadId) -> Result<(), Refusal> {
-        let mut thread = self.thread(id)?;
-        let open = self.open_turns(id);
-        if open.iter().any(|turn| turn.sent) {
-            self.run(Effect::Interrupt { thread: id.clone() });
-        }
-        for turn in open.into_iter().filter(|turn| turn.state == TurnState::Queued) {
-            self.put(Change::Turn(Turn { state: TurnState::Stopped, ended_at: Some(self.now), ..turn }));
-        }
-        self.expire_permissions(id);
-        if self.running_turn(id).is_none() {
-            thread.status = ThreadStatus::Idle;
-            self.put(Change::Thread(thread));
-        }
-        Ok(())
-    }
-
-    /// The subagents in the background show as stopped at once. Claude Code ends each one after it.
-    pub fn stop_agents(&mut self, id: &ThreadId) -> Result<(), Refusal> {
-        let working = |step: &&Step| {
-            &step.thread == id
-                && matches!(&step.body, StepBody::Tool(tool) if tool.verb == ToolVerb::Agent && tool.background && !tool.stopped)
-        };
-        let steps: Vec<Step> = self.state.calls.values().filter(working).cloned().collect();
-        if steps.is_empty() {
-            return Err(wrong_state("no subagent works in the background"));
-        }
-        for step in steps {
-            if let StepBody::Tool(tool) = &step.body {
-                let tool = ToolStep { stopped: true, ..tool.clone() };
-                self.put(Change::Step(Step { body: StepBody::Tool(tool), ..step }));
+        let repos: Vec<Repo> = thread.repos().filter_map(|id| self.state.repos.get(id)).cloned().collect();
+        let works = thread.kind == ThreadKind::Work;
+        let writes = works && thread.mode == Mode::Auto;
+        let wants_copy = writes && self.wants_copy(thread);
+        for (position, repo) in repos.into_iter().enumerate() {
+            if thread.folder_of(&repo.id).is_some() {
+                continue;
+            }
+            let is_held = || self.state.holder(&repo, &thread.id).is_some();
+            let needs_copy = || works && is_held() || writes && self.corrects(thread, &repo.id);
+            if wants_copy || position == 0 && needs_copy() {
+                self.run(Effect::Worktree { thread: thread.id.clone(), repo: repo.id });
+            } else if position == 0 {
+                thread.cwd = Some(repo.path);
             }
         }
-        self.run(Effect::StopAgents { thread: id.clone() });
-        Ok(())
     }
 
-    pub fn resume(&mut self, id: &ThreadId) -> Result<(), Refusal> {
-        let thread = self.thread(id)?;
-        if !matches!(thread.status, ThreadStatus::Interrupted { .. } | ThreadStatus::Failed { .. }) {
-            return Err(wrong_state("the thread is not interrupted"));
-        }
-        let turn = self.id();
-        self.start_turn(thread, turn, Origin::You, "Continue.".into(), Vec::new(), SendWhen::Now)
+    /// The thread has an open pull request of this repository.
+    fn corrects(&self, thread: &Thread, repo: &RepoId) -> bool {
+        let is_here = |pull: &Pull| pull.state == PullState::Open && pull.repo.as_ref() == Some(repo);
+        thread.pulls().filter_map(|id| self.state.pulls.get(id)).any(is_here)
     }
 
     pub fn archive(&mut self, id: &ThreadId) -> Result<(), Refusal> {
-        self.stop(id)?;
+        self.end_work_of(id)?;
         let thread = self.thread(id)?;
         let joined: Vec<PullId> =
             self.state.pulls.values().filter(|p| p.review.joined.as_ref() == Some(id)).map(|p| p.id.clone()).collect();
@@ -214,6 +216,24 @@ impl Draft<'_> {
         self.run(Effect::CloseSession { thread: id.clone() });
         self.put(Change::Thread(Thread { archived: true, status: ThreadStatus::Idle, ..thread }));
         Ok(())
+    }
+
+    /// The archive ends. The thread takes back its reviews that no other thread took, and its work.
+    pub(crate) fn comes_back(&mut self, thread: &mut Thread) {
+        if !std::mem::take(&mut thread.archived) {
+            return;
+        }
+        for pull in thread.pulls() {
+            if let Ok(mut pull) = self.pull(pull)
+                && pull.review.joined.is_none()
+                && !thread.is_review()
+            {
+                pull.review.joined = Some(thread.id.clone());
+                self.put(Change::Pull(Box::new(pull)));
+            }
+        }
+        self.work_comes_back(&thread.id);
+        self.run(Effect::BringBack { thread: thread.id.clone() });
     }
 
     pub fn add_subject(&mut self, id: &ThreadId, subject: Subject) -> Result<(), Refusal> {
@@ -251,7 +271,7 @@ impl Draft<'_> {
         if self.running_turn(&checkpoint.thread).is_some() {
             return Err(wrong_state("stop the turn before you restore the files"));
         }
-        self.run(Effect::Restore { checkpoint: id.clone() });
+        self.run(Effect::Restore { thread: checkpoint.thread.clone(), checkpoint: id.clone() });
         Ok(())
     }
 
@@ -293,6 +313,7 @@ impl Draft<'_> {
             attachments: Vec::new(),
             state: TurnState::Done,
             sent: false,
+            during: false,
             started_at: self.now,
             ended_at: Some(self.now),
             usage: None,
@@ -301,11 +322,23 @@ impl Draft<'_> {
             checkpoint: None,
             failure: None,
             reply: None,
+            step: None,
         }
     }
 
-    fn last_turn(&self, thread: &ThreadId) -> Option<Turn> {
+    pub(crate) fn last_turn(&self, thread: &ThreadId) -> Option<Turn> {
         self.state.turns.values().filter(|t| &t.thread == thread).max_by_key(|t| t.index).cloned()
+    }
+
+    pub(crate) fn last_ended(&self, thread: &ThreadId) -> Option<Turn> {
+        let turns = self.state.turns.values().filter(|turn| &turn.thread == thread);
+        let ended = turns.filter_map(|turn| self.turn(&turn.id).ok()).filter(|turn| !turn.state.is_open());
+        ended.max_by_key(|turn| turn.index)
+    }
+
+    /// A turn runs, or Claude Code already has the message of the next one.
+    pub(crate) fn is_at_work(&self, thread: &ThreadId) -> bool {
+        self.open_turns(thread).iter().any(|turn| turn.state == TurnState::Running || turn.sent)
     }
 
     pub fn fact(&mut self, fact: Fact) -> Result<(), Refusal> {
@@ -313,9 +346,13 @@ impl Draft<'_> {
             Fact::EngineStarted => self.recover(),
             Fact::Agent { thread, fact } => self.agent(&thread, fact)?,
             Fact::Tool { thread, call, caller, tool } => self.tool(&thread, call, caller.as_deref(), tool)?,
-            Fact::WorktreeReady { thread, cwd } => {
-                let thread = self.thread(&thread)?;
-                self.put(Change::Thread(Thread { cwd: Some(cwd), ..thread }));
+            Fact::WorktreeReady { thread, repo, cwd } => {
+                let mut thread = self.thread(&thread)?;
+                match repo.filter(|repo| thread.repos().next() != Some(repo)) {
+                    Some(repo) => drop(thread.folders.insert(repo, cwd)),
+                    None => thread.cwd = Some(cwd),
+                }
+                self.put(Change::Thread(thread));
             }
             Fact::CheckpointMade { checkpoint } => {
                 if let Ok(turn) = self.turn(&checkpoint.turn) {
@@ -324,7 +361,7 @@ impl Draft<'_> {
                 self.put(Change::Checkpoint(checkpoint));
             }
             Fact::CheckpointPruned { checkpoint } => self.put(Change::CheckpointGone(checkpoint)),
-            Fact::Measured { turn, changed } => self.measured(&turn, changed)?,
+            Fact::Measured { turn, changed, left } => self.measured(&turn, changed, left)?,
             Fact::Restored { checkpoint, files, block } => {
                 let thread = self.state.checkpoints.get(&checkpoint).map(|c| c.thread.clone());
                 if let Some(thread) = thread {
@@ -332,8 +369,8 @@ impl Draft<'_> {
                 }
             }
             Fact::Summarized { thread, summary } => self.fresh(&thread, summary)?,
-            Fact::Rewound { thread, at, dropped, text } => self.rewound(&thread, at, dropped, text)?,
-            Fact::Branched { id, thread, turn, at } => self.branched(id, thread, turn, at)?,
+            Fact::Rewound { thread, at, dropped, next, stay } => self.rewound(&thread, at, (dropped, stay), next)?,
+            Fact::Branched { id, thread, turn, answered, at } => self.branched(id, thread, (turn, answered), at)?,
 
             Fact::RepoOpened { workspace, repo } => {
                 let mut workspace = self.workspace(&workspace)?;
@@ -364,6 +401,10 @@ impl Draft<'_> {
             }
             Fact::PullSeen { pull, notice, workspace } => self.pull_seen(pull, notice, workspace)?,
             Fact::HoldElapsed { pull } => self.hold_elapsed(&pull)?,
+            Fact::EndElapsed { pull } => self.end_elapsed(&pull)?,
+            Fact::PullEnded { pull, how } => self.pull_ended(&pull, how)?,
+            Fact::EndFailed { pull, reason } => self.end_failed(&pull, reason)?,
+            Fact::AnswerHeld { decision, text } => self.answer_held(&decision, text)?,
             Fact::MessagesSent { pull, sent } => self.messages_sent(&pull, sent)?,
             Fact::SendFailed { pull, messages, reason } => self.send_failed(&pull, messages, &reason)?,
             Fact::TakenBack { pull, remotes } => self.taken_back(&pull, &remotes)?,
@@ -373,7 +414,7 @@ impl Draft<'_> {
                     self.put(Change::Message(ReviewMessage { text, ..message }));
                 }
             }
-            Fact::AnchorsMoved { moves } => self.anchors_moved(moves),
+            Fact::AnchorsMoved { moves, on } => self.anchors_moved(moves, &on),
 
             Fact::MinutePassed => self.study_next()?,
             Fact::StaleFound { workspace, line } => self.stale_found(workspace, line),
@@ -383,6 +424,7 @@ impl Draft<'_> {
             Fact::DeliveryMoved { delivery, step, state, detail, failure } => {
                 self.delivery_moved(&delivery, step, state, (detail, failure))?;
             }
+            Fact::NotShipped { thread, reason } => self.not_shipped(&thread, reason),
             Fact::TokenStored { present } => {
                 let mut settings = self.state.settings.clone();
                 settings.forge.has_token = present;
@@ -391,41 +433,14 @@ impl Draft<'_> {
                     self.run(Effect::PollPulls);
                 }
             }
+            Fact::TrackerTokenStored { present } => self.tracker_token_stored(present),
+            Fact::SignedIn { since } => self.signed_in(since)?,
+            Fact::TicketsRead { changed, gone, follows } => self.tickets_read(changed, gone, follows)?,
+            Fact::EditFailed { ticket, edit, before } => self.edit_failed(&ticket, &edit, *before)?,
+            Fact::CommentDue { ticket } => self.comment_due(&ticket)?,
+            Fact::CommentLeft { ticket, failure } => self.comment_left(&ticket, failure)?,
         }
         Ok(())
-    }
-
-    /// The engine starts. The processes of the last run are gone.
-    fn recover(&mut self) {
-        let open: Vec<Turn> = self.state.turns.values().filter(|t| t.state.is_open()).cloned().collect();
-        for turn in open {
-            let thread = turn.thread.clone();
-            self.put(Change::Turn(match turn.state {
-                TurnState::Queued => Turn { sent: false, ..turn },
-                _ => Turn { state: TurnState::Interrupted, ended_at: Some(self.now), ..turn },
-            }));
-            if let Ok(thread) = self.thread(&thread) {
-                self.put(Change::Thread(Thread {
-                    status: ThreadStatus::Interrupted { at: self.now },
-                    activity: Activity::Quiet,
-                    ..thread
-                }));
-            }
-        }
-        let calls: Vec<Step> = self.state.calls.values().cloned().collect();
-        for step in calls {
-            self.end_call(step, None, ToolState::Failed);
-        }
-        let threads: Vec<ThreadId> = self.state.threads.keys().cloned().collect();
-        for thread in threads {
-            self.expire_permissions(&thread);
-        }
-        let linked: Vec<Thread> = self.state.threads.values().filter(|t| !t.remote.is_off()).cloned().collect();
-        for thread in linked {
-            self.put(Change::Thread(Thread { remote: Remote::Off, ..thread }));
-        }
-        self.release_messages();
-        self.fail_deliveries();
     }
 
     fn end_call(&mut self, step: Step, output: Option<Blob>, state: ToolState) {
@@ -468,6 +483,8 @@ impl Draft<'_> {
     ) -> Result<(), Refusal> {
         let id = thread.id.clone();
         let finished = state == TurnState::Done;
+        // A stop takes the messages that wait. One that came after it leaves now.
+        let goes_on = finished || state == TurnState::Stopped;
         // A subagent or a command in the background continues after the turn that started it.
         self.end_calls(&id, |tool| !tool.background && (!finished || tool.parent.is_none()));
         thread.status = match &state {
@@ -477,16 +494,20 @@ impl Draft<'_> {
         };
         thread.activity = Activity::Quiet;
         thread.updated_at = self.now;
+        if turn.has_read(finished) {
+            thread.unseen.clear();
+        }
         self.put(Change::Turn(Turn { state, usage, ended_at: Some(self.now), ..turn.clone() }));
         self.put(Change::Thread(thread));
         if !finished {
             self.expire_permissions(&id);
         }
         self.run(Effect::Measure { thread: id.clone(), turn: turn.id.clone() });
-        if finished {
+        if goes_on {
             self.start_next(&id)?;
         }
         self.review_turn_ended(&id, finished)?;
+        self.work_turn_ended(&id, finished)?;
         self.study_ended(&id)?;
         self.settle_status(&id)?;
         // Without a checkpoint, no file count comes later.
@@ -498,13 +519,13 @@ impl Draft<'_> {
 
     /// Claude reads the message of `next` in the middle of its work. What it does from now on belongs to `next`.
     fn join(&mut self, thread: Thread, running: Option<Turn>, next: Turn) {
-        let id = thread.id.clone();
+        let (id, during) = (thread.id.clone(), running.is_some());
         if let Some(running) = running {
             self.run(Effect::Measure { thread: id.clone(), turn: running.id.clone() });
             self.put(Change::Turn(Turn { state: TurnState::Done, ended_at: Some(self.now), ..running }));
         }
         self.run(Effect::Checkpoint { thread: id, turn: next.id.clone() });
-        self.put(Change::Turn(Turn { state: TurnState::Running, sent: true, started_at: self.now, ..next }));
+        self.put(Change::Turn(Turn { state: TurnState::Running, sent: true, during, started_at: self.now, ..next }));
         self.put(Change::Thread(at_work(thread)));
     }
 
@@ -535,8 +556,13 @@ impl Draft<'_> {
         self.run(Effect::Checkpoint { thread: id.clone(), turn: next.id.clone() });
         self.run(Effect::Prompt { thread: id, turn: next.id.clone() });
         self.review_started(&next.origin)?;
-        self.put(Change::Turn(Turn { state: TurnState::Running, sent: true, started_at: self.now, ..next }));
-        self.put(Change::Thread(at_work(thread)));
+        let id = next.id.clone();
+        let next = self.leaves(next);
+        let (state, started_at) = (TurnState::Running, self.now);
+        let next = Turn { state, sent: true, started_at, ended_at: None, failure: None, ..next };
+        self.put(Change::Turn(next));
+        self.put(Change::Thread(at_work(thread.clone())));
+        self.turn_joins_step(&thread.id, &id);
         Ok(())
     }
 
@@ -562,9 +588,10 @@ impl Draft<'_> {
         Ok(())
     }
 
-    fn measured(&mut self, id: &TurnId, changed: Vec<FileStat>) -> Result<(), Refusal> {
+    /// `left` counts the files of earlier turns that wait for a commit when this turn changed none.
+    fn measured(&mut self, id: &TurnId, changed: Vec<FileStat>, left: u32) -> Result<(), Refusal> {
         let turn = self.turn(id)?;
-        let files = changed.len() as u32;
+        let files = if changed.is_empty() { left } else { changed.len() as u32 };
         let thread = self.thread(&turn.thread)?;
         if files > 0 && thread.status == ThreadStatus::Idle && thread.kind == ThreadKind::Work {
             self.put(Change::Thread(Thread { activity: Activity::ReadyToShip { files }, ..thread }));
@@ -583,7 +610,14 @@ impl Draft<'_> {
             model: old.model.clone(),
             effort: old.effort,
         });
-        let new = Thread { title: old.title.clone(), cwd: old.cwd.clone(), muted: old.muted.clone(), ..new };
+        let new = Thread {
+            title: old.title.clone(),
+            cwd: old.cwd.clone(),
+            folders: old.folders.clone(),
+            muted: old.muted.clone(),
+            unseen: old.unseen.clone(),
+            ..new
+        };
         self.put(Change::Thread(new.clone()));
         self.put(Change::Thread(Thread { archived: true, ..old.clone() }));
         for pull in old.pulls() {

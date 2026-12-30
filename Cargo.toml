@@ -15,6 +15,7 @@ gpui-kit = { version = "=1.0.0", features = [
     "tree-sitter-typescript", "tree-sitter-yaml",
 ] }
 anyhow = "1"
+arboard = "3.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
@@ -35,6 +36,7 @@ diagram = { path = "crates/diagram" }
 editor = { path = "crates/editor" }
 fake-claude = { path = "crates/fake-claude" }
 fake-gitea = { path = "crates/fake-gitea" }
+fake-jira = { path = "crates/fake-jira" }
 git = { path = "crates/git" }
 graph = { path = "crates/graph" }
 group = { path = "crates/group" }
@@ -47,6 +49,7 @@ secrets = { path = "crates/secrets" }
 stage = { path = "crates/stage" }
 store = { path = "crates/store" }
 trace = { path = "crates/trace" }
+tracker = { path = "crates/tracker" }
 update = { path = "crates/update" }
 ui = { path = "crates/ui" }
 

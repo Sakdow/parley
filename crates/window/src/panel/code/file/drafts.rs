@@ -43,6 +43,10 @@ impl Drafts {
         cx.default_global::<Self>().kept.remove(key)
     }
 
+    pub fn has(key: &Key, cx: &App) -> bool {
+        cx.try_global::<Self>().is_some_and(|drafts| drafts.kept.contains_key(key))
+    }
+
     pub fn rename(repo: &RepoId, from: &str, to: &str, cx: &mut App) {
         let kept = &mut cx.default_global::<Self>().kept;
         let old: Vec<Key> = kept.keys().filter(|key| key.0 == *repo).cloned().collect();

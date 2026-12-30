@@ -4,8 +4,8 @@ use super::{
     Deliver,
     plan::{footer, sheet},
 };
-use crate::{client::Ask as _, words};
-use protocol::{Delivery, DeliveryKind, DeliveryState, DeliveryStep};
+use crate::{client::Ask as _, panel::pull::info::check_mark, words};
+use protocol::{CheckState, Delivery, DeliveryKind, DeliveryState, DeliveryStep};
 use ui::prelude::*;
 
 /// The address of the pull request, after the forge opened it.
@@ -26,9 +26,12 @@ impl Deliver {
         let mut names: Vec<_> = delivery.steps.iter().filter_map(|step| replica.repos.get(&step.repo)).collect();
         names.dedup_by(|a, b| a.id == b.id);
         let title = match names.as_slice() {
-            [one] => format!("Shipping {}", one.name),
-            many => format!("Shipping {}", words::count(many.len(), "repo")),
+            [one] => one.name.clone(),
+            many => words::count(many.len(), "repo"),
         };
+        let has_left = |step: &DeliveryStep| step.kind == DeliveryKind::Follow || step.state == DeliveryState::Done;
+        let over = delivery.steps.iter().all(has_left);
+        let title = format!("{} {title}", if over { "Shipped to" } else { "Shipping to" });
         let pulls: Vec<_> = delivery.steps.iter().filter(|step| step.kind == DeliveryKind::Pull).collect();
         let pull = match pulls.as_slice() {
             [one] => link(one),
@@ -40,8 +43,8 @@ impl Deliver {
             Self::sent_step(at, step, title, detail, url, cx)
         });
         let rows: Vec<_> = rows.collect();
-        let body = div().id("sent-steps").col().min_h_0().overflow_y_scroll().children(rows);
-        sheet(title, cx).child(body).child(self.outcome(delivery, pull, cx))
+        let body = div().col().children(rows);
+        sheet(title, cx).child(sheet_body("sent-steps", &self.scroll, body, cx)).child(self.outcome(delivery, pull, cx))
     }
 
     fn sent_step(
@@ -56,6 +59,10 @@ impl Deliver {
         let waits = step.state == DeliveryState::Waiting;
         let sign = match step.state {
             DeliveryState::Waiting => Dot::new(Tone::Faint).hollow().into_any_element(),
+            DeliveryState::Running if step.kind == DeliveryKind::Follow => {
+                let (mark, color) = check_mark(CheckState::Pending, cx);
+                icon(mark).text_color(color).into_any_element()
+            }
             DeliveryState::Running => Waves::new().into_any_element(),
             DeliveryState::Done => icon(Icon::Check).text_color(c.added).into_any_element(),
             DeliveryState::Failed { .. } => icon(Icon::Warning).text_color(c.removed).into_any_element(),
@@ -75,10 +82,8 @@ impl Deliver {
             .aria_label(words::join([title.clone(), detail.clone()]))
             .flex()
             .items_start()
-            .gap(px(12.))
-            .pl(px(10.))
-            .pr(px(4.))
-            .py(px(8.))
+            .gap(px(11.))
+            .py(px(6.))
             .child(div().w(px(size::ICON)).h(px(20.)).flex_none().row().justify_center().child(sign))
             .child(
                 div()
@@ -98,12 +103,12 @@ impl Deliver {
             pull.map(|url| Button::new("open-pull", "Open PR").after(Icon::External).on_click(open_link(url)));
         let again = cx.listener(|this, _: &ClickEvent, window, cx| this.prepare(window, cx));
         let Some(step) = failed else {
-            if delivery.is_open() {
+            if delivery.is_sending() {
                 return footer("Keeps running if you close", cx).children(open_pull);
             }
-            return footer("All shipped", cx)
+            return footer(if delivery.is_open() { "Checks still run" } else { "All shipped" }, cx)
                 .child(Button::new("again", "Ship again").quiet().on_click(again))
-                .children(open_pull.map(Button::primary));
+                .children(open_pull);
         };
         if step.kind == DeliveryKind::Follow {
             let replica = cx.replica();

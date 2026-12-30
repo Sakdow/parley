@@ -66,6 +66,9 @@ pub enum Command {
     /// Stops the subagents of the thread that work in the background. The turn goes on.
     StopAgents {
         thread: ThreadId,
+        /// The call that started one of them. `None` stops them all.
+        #[serde(default)]
+        agent: Option<String>,
     },
     Resume {
         thread: ThreadId,
@@ -89,6 +92,10 @@ pub enum Command {
         text: String,
     },
     Archive {
+        thread: ThreadId,
+    },
+    /// The thread is in the lists again.
+    Unarchive {
         thread: ThreadId,
     },
     AddSubject {
@@ -128,6 +135,10 @@ pub enum Command {
     },
     /// Looks for Claude Code again.
     CheckClaude,
+    /// Claude Code opens the browser, and the user signs in there. `Live::Claude` tells the rest. Then the threads that
+    /// stopped for the login go on.
+    SignIn,
+    CancelSignIn,
     /// Looks again at what the app needs. The windows get `Live::Setup` if something changed.
     CheckSetup,
     /// Looks for a new version of the app now. The engine puts it beside the current one, and the windows see it.
@@ -144,6 +155,15 @@ pub enum Command {
     Decide {
         decision: DecisionId,
         answer: Answer,
+    },
+    /// The user changes the answer of a closed question. The engine forgets a closed question, so the window gives it.
+    /// Claude gets the new answer a few seconds later, and `KeepAnswer` takes it back before.
+    ChangeAnswer {
+        decision: Box<Decision>,
+        answer: Answer,
+    },
+    KeepAnswer {
+        decision: DecisionId,
     },
     Restore {
         checkpoint: CheckpointId,
@@ -173,7 +193,67 @@ pub enum Command {
     WatchPull {
         url: String,
     },
+    /// Reads the pull requests again now.
+    CheckPulls,
     LaunchReview(ReviewLaunch),
+    /// An empty token deletes it from the keyring.
+    SetTrackerToken {
+        token: String,
+    },
+    /// Reads the tickets again now.
+    CheckTickets,
+    /// Reads one ticket from its link or its key, and keeps it.
+    WatchTicket {
+        text: String,
+    },
+    EditTicket {
+        ticket: TicketId,
+        edit: TicketEdit,
+    },
+    /// Writes a comment on the ticket, after a delay.
+    CommentTicket {
+        ticket: TicketId,
+        text: String,
+    },
+    CancelComment {
+        ticket: TicketId,
+    },
+    LaterTicket {
+        ticket: TicketId,
+        on: bool,
+    },
+
+    StartWork(Box<WorkStart>),
+    /// A message about one step of a work, whatever the step where Claude is.
+    AskStep {
+        step: String,
+        message: Outgoing,
+    },
+    /// The user read the result of the step that waits. The next step gets `note`, when it is not empty.
+    GoOn {
+        work: WorkId,
+        note: String,
+    },
+    /// Runs a step again. The results after it stay, and show that they can be wrong.
+    RedoStep {
+        work: WorkId,
+        step: String,
+        note: String,
+    },
+    /// No other step starts, or the work goes on. A work that the user ended too early goes on too.
+    PauseWork {
+        work: WorkId,
+        on: bool,
+    },
+    /// Replaces the steps that did not start. A work that ended goes on with them.
+    PlanSteps {
+        work: WorkId,
+        steps: Vec<PlannedStep>,
+    },
+    /// The work ends where it is.
+    EndWork {
+        work: WorkId,
+    },
     JoinReview {
         pull: PullId,
         thread: ThreadId,
@@ -186,6 +266,18 @@ pub enum Command {
         pull: PullId,
         workspace: WorkspaceId,
     },
+    /// Asks Claude to answer the comments of a pull request of the user and to solve its conflict, in its work thread.
+    /// The engine writes the message from the text `treat`.
+    AddressPull {
+        pull: PullId,
+        workspace: WorkspaceId,
+        turn: TurnId,
+    },
+    /// Makes the conversation of a review without a pass, for a question about the pull request.
+    TalkReview {
+        pull: PullId,
+        workspace: WorkspaceId,
+    },
     EditReview {
         pull: PullId,
         general: Option<String>,
@@ -195,6 +287,11 @@ pub enum Command {
         pull: PullId,
         path: String,
         read: bool,
+    },
+    /// Keeps a thread, a review or a ticket in the sidebar.
+    Pin {
+        what: RowOf,
+        on: bool,
     },
     IgnoreName {
         pull: PullId,
@@ -224,6 +321,10 @@ pub enum Command {
     Recover {
         message: MessageId,
     },
+    /// Drops a comment that the user wrote. A point of Claude stays, so the user can put it back.
+    DeleteMessage {
+        message: MessageId,
+    },
     Fix {
         message: MessageId,
         thread: FixTarget,
@@ -241,6 +342,35 @@ pub enum Command {
         pull: PullId,
     },
     CancelSend {
+        pull: PullId,
+    },
+    /// The user read these points of Claude and wants them in the review. A point that was left out comes back.
+    KeepMessages {
+        messages: Vec<MessageId>,
+    },
+    /// Merges the pull request on the forge, after a delay. Only the user asks for it.
+    MergePull {
+        pull: PullId,
+    },
+    /// The user does not merge this commit now. The pull request then asks nothing, and the merge stays possible.
+    PutOffMerge {
+        pull: PullId,
+    },
+    /// Closes the pull request on the forge without a merge, after a delay.
+    ClosePull {
+        pull: PullId,
+    },
+    /// Takes back a merge or a close that waits, or forgets the one that the forge refused.
+    CancelEnd {
+        pull: PullId,
+    },
+    /// Asks a person of the forge for a review.
+    AskReviewer {
+        pull: PullId,
+        login: String,
+    },
+    /// Forgets a pull request that the user added with its link.
+    UnwatchPull {
         pull: PullId,
     },
     /// Writes on the forge under a talk. `Live::Answered` tells when the forge has it.
@@ -296,6 +426,26 @@ pub enum Command {
         repo: RepoId,
         path: String,
     },
+    /// Takes back the last entry that went to the trash from this path. It never replaces a file that exists.
+    RestoreEntry {
+        repo: RepoId,
+        path: String,
+    },
+    /// Makes a worktree on `branch`, or on a new branch that starts at the last commit of the default branch.
+    AddCopy {
+        repo: RepoId,
+        branch: Option<String>,
+    },
+    /// Removes a worktree and keeps its branch. The thread that works there closes. Without `lose`, it refuses when work
+    /// is lost.
+    RemoveCopy {
+        copy: RepoId,
+        lose: bool,
+    },
+    /// Merges the default branch of the remote into the branch of the folder.
+    UpdateCopy {
+        copy: RepoId,
+    },
     Deliver(DeliveryPlan),
 
     /// Links a Claude session to the source of the app. It studies the errors of the app.
@@ -312,6 +462,10 @@ pub enum Command {
     FixFault {
         fault: FaultId,
         thread: ThreadId,
+    },
+    /// Drops the correction of Claude. The cause that the study found stays.
+    RefuseFix {
+        fault: FaultId,
     },
     IgnoreFault {
         fault: FaultId,
@@ -345,7 +499,14 @@ pub enum Command {
 impl Command {
     /// These commands do not wait behind the other work of a thread.
     pub fn is_urgent(&self) -> bool {
-        matches!(self, Self::Stop { .. } | Self::StopAgents { .. } | Self::Decide { .. } | Self::CancelSend { .. })
+        matches!(
+            self,
+            Self::Stop { .. }
+                | Self::StopAgents { .. }
+                | Self::Decide { .. }
+                | Self::KeepAnswer { .. }
+                | Self::CancelSend { .. }
+        )
     }
 }
 

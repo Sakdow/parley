@@ -81,9 +81,40 @@ pub enum Piece {
         turn: u32,
         step: u32,
     },
+    /// A question of Claude that has its answer. The time changes with the answer.
+    Asked {
+        id: DecisionId,
+        answered: Option<Timestamp>,
+    },
     /// The subagents that Claude starts in a turn, on one line. The panel shows them.
     Team {
         turn: u32,
+    },
+    /// What the step of a work must do, at the top of its part of the conversation.
+    Task,
+    /// A step of a work starts here, in the conversation of all the steps.
+    Step {
+        turn: u32,
+    },
+    /// The app started the step again.
+    Again {
+        turn: u32,
+    },
+    /// What the user said for a step that did not start.
+    Note {
+        at: usize,
+    },
+    /// The step has no message yet.
+    Quiet,
+    /// What a step did, by its place in the log of the work.
+    Did {
+        at: usize,
+        /// The user accepted what the step gave, so the line names the user.
+        accepted: bool,
+    },
+    /// Claude read the ticket and asked these questions.
+    Read {
+        asked: usize,
     },
 }
 
@@ -92,7 +123,14 @@ impl Piece {
     pub fn is_line(&self) -> bool {
         matches!(
             self,
-            Self::Tool { .. } | Self::Think { .. } | Self::Work { .. } | Self::Point { .. } | Self::Team { .. }
+            Self::Tool { .. }
+                | Self::Think { .. }
+                | Self::Work { .. }
+                | Self::Point { .. }
+                | Self::Asked { .. }
+                | Self::Team { .. }
+                | Self::Did { .. }
+                | Self::Read { .. }
         )
     }
 }
@@ -106,15 +144,94 @@ pub struct Show {
 
 /// What the thread shows from outside its page.
 #[derive(Debug, Default)]
-pub struct Around {
+pub struct Around<'a> {
     /// When the last pass of the review of the thread ended.
     pub concluded: Option<Timestamp>,
     /// The pull requests that each delivery opened, among those that the state knows.
     pub opened: HashMap<DeliveryId, Vec<PullId>>,
+    /// The closed questions of the thread, the first one first.
+    pub asked: Vec<&'a Decision>,
+    pub steps: Option<Steps<'a>>,
+    /// The page beside the conversation shows the passes of the review.
+    pub hides_passes: bool,
+}
+
+/// The steps of the work that owns the conversation.
+#[derive(Debug, Clone, Copy)]
+pub struct Steps<'a> {
+    pub work: &'a Work,
+    pub shows: &'a Shows,
+}
+
+/// What the conversation of a work shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Shows {
+    #[default]
+    All,
+    /// What Claude read and asked before its work.
+    Ticket,
+    /// The key of the only step to show.
+    Step(String),
+}
+
+/// What the steps did, in the order of the conversation.
+struct Events<'a>(std::iter::Peekable<Box<dyn Iterator<Item = (usize, &'a WorkEvent, bool)> + 'a>>);
+
+impl<'a> Events<'a> {
+    /// `from` is the start of the first turn that the window has. The older events wait for the older turns.
+    fn of(steps: Option<Steps<'a>>, only: Option<&'a WorkStep>, from: Option<Timestamp>) -> Self {
+        let log = steps.into_iter().flat_map(|steps| {
+            let planned = steps.work.log.iter().rposition(|event| matches!(event.did, StepDid::Planned { .. }));
+            steps.work.log.iter().enumerate().map(move |(at, event)| {
+                let step = steps.work.step(&event.step);
+                let accepted = step.is_some_and(|step| step.model.stop && step.state == StepState::Done);
+                (at, event, accepted && planned == Some(at))
+            })
+        });
+        let shows = move |(_, event, _): &(usize, &WorkEvent, bool)| {
+            only.is_none_or(|only| only.key == event.step) && from.is_none_or(|from| event.at >= from)
+        };
+        Self((Box::new(log.filter(shows)) as Box<dyn Iterator<Item = _>>).peekable())
+    }
+
+    /// What happened until this time, or all of it.
+    fn until(&mut self, time: Option<Timestamp>, pieces: &mut Vec<Piece>) {
+        while let Some((at, _, accepted)) = self.0.next_if(|(_, event, _)| time.is_none_or(|time| event.at <= time)) {
+            pieces.push(Piece::Did { at, accepted });
+        }
+    }
+}
+
+/// The tab of the ticket: the questions of Claude with the answers of the user.
+fn on_ticket(around: &Around) -> Vec<Piece> {
+    let asked = around.asked.iter().map(|one| Piece::Asked { id: one.id.clone(), answered: one.answered_at });
+    match around.asked.len() {
+        0 => vec![Piece::Quiet],
+        count => std::iter::once(Piece::Read { asked: count }).chain(asked).collect(),
+    }
 }
 
 pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) -> Vec<Piece> {
     let mut pieces = Vec::with_capacity(open.turns.len() * 4);
+    let shows = around.steps.map(|steps| steps.shows);
+    if shows == Some(&Shows::Ticket) {
+        return on_ticket(around);
+    }
+    let only = around.steps.and_then(|steps| match steps.shows {
+        Shows::Step(key) => steps.work.step(key),
+        Shows::All | Shows::Ticket => None,
+    });
+    if let Some(step) = only {
+        if step.runs == 0 {
+            pieces.extend((0..step.notes.len()).map(|at| Piece::Note { at }));
+            pieces.push(Piece::Quiet);
+            return pieces;
+        }
+        pieces.push(Piece::Task);
+    }
+    let first = open.turns.values().next().filter(|_| open.more).map(|turn| turn.started_at);
+    let mut events = Events::of(around.steps, only, first);
+    let (mut kept, mut last) = (only.is_none(), None);
     let mut deliveries: Vec<&Delivery> = open.deliveries.values().collect();
     deliveries.sort_by_key(|delivery| std::cmp::Reverse(delivery.at));
     let card = open.changes_turn().map(|turn| turn.index);
@@ -127,7 +244,22 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
             continue;
         }
         while let Some(delivery) = deliveries.pop_if(|delivery| delivery.at < turn.started_at) {
-            delivered(&mut pieces, delivery, around);
+            if kept {
+                delivered(&mut pieces, delivery, around);
+            }
+        }
+        events.until(Some(turn.started_at), &mut pieces);
+        if around.hides_passes && matches!(turn.origin, Origin::Review { .. }) {
+            continue;
+        }
+        let step = around.steps.and_then(|steps| steps.work.step_of(&turn.id));
+        kept = only.is_none_or(|only| step.is_some_and(|step| step.key == only.key));
+        if !kept {
+            continue;
+        }
+        if let Some(step) = step.filter(|step| only.is_none() && last != Some(&step.key)) {
+            last = Some(&step.key);
+            pieces.push(Piece::Step { turn: index });
         }
         match &turn.origin {
             Origin::Joined { pull } => {
@@ -144,14 +276,20 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
                 continue;
             }
             Origin::Background => pieces.push(Piece::Event { turn: index }),
+            _ if turn.step.is_some() && turn.text.is_empty() => {
+                if step.is_some_and(|step| step.turns.first() != Some(&turn.id)) {
+                    pieces.push(Piece::Again { turn: index });
+                }
+            }
             _ => pieces.push(Piece::You { turn: index, queued: turn.state == TurnState::Queued }),
         }
         // In the normal mode, a finished turn folds its work behind one line, grouped or not while it ran.
         let folds = show.detail == Detail::Normal && !turn.state.is_open();
+        let asked = Asked::of(turn, &around.asked);
         if show.group_tools || folds {
-            steps(&mut pieces, turn, open, show.detail);
+            steps(&mut pieces, turn, open, show.detail, asked);
         } else {
-            each_step(&mut pieces, turn, open, show.detail);
+            each_step(&mut pieces, turn, open, show.detail, asked);
         }
         if turn.state == TurnState::Running && !open.live.is_empty() {
             pieces.push(Piece::Live { turn: index });
@@ -159,16 +297,31 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
         if matches!(turn.state, TurnState::Stopped | TurnState::Interrupted | TurnState::Failed { .. }) {
             pieces.push(Piece::Ended { turn: index });
         }
+        if around.steps.is_some_and(|steps| tells_the_change(steps.work, turn)) {
+            continue;
+        }
         if card == Some(index) {
             pieces.push(Piece::Changes { turn: index });
         } else if !turn.state.is_open() && !turn.changed.is_empty() {
             pieces.push(Piece::PastChanges { turn: index });
         }
     }
-    for delivery in deliveries.into_iter().rev() {
-        delivered(&mut pieces, delivery, around);
+    if kept {
+        for delivery in deliveries.into_iter().rev() {
+            delivered(&mut pieces, delivery, around);
+        }
+    }
+    events.until(None, &mut pieces);
+    if pieces == [Piece::Task] {
+        pieces.push(Piece::Quiet);
     }
     pieces
+}
+
+/// The log has a line for the files of this turn.
+fn tells_the_change(work: &Work, turn: &Turn) -> bool {
+    let is_change = |event: &WorkEvent| matches!(event.did, StepDid::Changed { .. });
+    work.log.iter().any(|event| is_change(event) && event.turn.as_ref() == Some(&turn.id))
 }
 
 fn delivered(pieces: &mut Vec<Piece>, delivery: &Delivery, around: &Around) {
@@ -178,16 +331,36 @@ fn delivered(pieces: &mut Vec<Piece>, delivery: &Delivery, around: &Around) {
     pieces.extend(opened.map(|pull| Piece::Checks { pull: pull.clone() }));
 }
 
+/// The closed questions of one turn that have no line yet, the last one first.
+struct Asked<'a>(Vec<&'a Decision>);
+
+impl<'a> Asked<'a> {
+    fn of(turn: &Turn, all: &[&'a Decision]) -> Self {
+        Self(all.iter().rev().filter(|one| one.turn.as_ref() == Some(&turn.id)).copied().collect())
+    }
+
+    /// The questions that Claude asked before this step, or all of them.
+    fn before(&mut self, step: Option<&Step>) -> Vec<Piece> {
+        let is_past = |one: &mut &Decision| step.is_none_or(|step| one.created_at < step.at);
+        let next = || self.0.pop_if(is_past).map(|one| Piece::Asked { id: one.id.clone(), answered: one.answered_at });
+        std::iter::from_fn(next).collect()
+    }
+}
+
 /// The steps of the main conversation. Those of a subagent show in its own view.
-fn steps(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail) {
+fn steps(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail, mut asked: Asked) {
     let running = turn.state == TurnState::Running;
-    let steps: Vec<&Step> = open.steps_of(&turn.id).filter(|step| shown(step, detail)).collect();
+    let hides = !asked.0.is_empty();
+    let main = open.steps_of(&turn.id).filter(|step| shown(step, detail) && !(hides && asks(step)));
+    let steps: Vec<&Step> = main.collect();
     let is_text = |step: &&&Step| matches!(step.body, StepBody::Say { .. } | StepBody::Raw { .. });
     // In the normal mode, all that comes before the last action folds in one line with it.
     let answer = match detail {
         Detail::Normal => steps.len() - steps.iter().rev().take_while(is_text).count(),
         Detail::Detailed | Detail::Full => 0,
     };
+    // The answer to a message that came during the work shows, also when the work goes on after it.
+    let reply = steps.iter().find(is_text).filter(|_| turn.during).map(|step| step.index);
     let mut work = None;
     let close = |work: &mut Option<(u32, u32)>, pieces: &mut Vec<Piece>, running: bool| {
         if let Some((from, until)) = work.take() {
@@ -196,7 +369,12 @@ fn steps(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail
     };
     for (position, step) in steps.iter().enumerate() {
         let at = (turn.index, step.index);
-        let folded = position < answer;
+        let folded = position < answer && reply != Some(step.index);
+        let said = asked.before(Some(step));
+        if !said.is_empty() {
+            close(&mut work, pieces, false);
+            pieces.extend(said);
+        }
         match &step.body {
             StepBody::Say { .. } if !folded => {
                 close(&mut work, pieces, false);
@@ -228,7 +406,9 @@ fn steps(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail
         }
     }
     let at_work = running && open.live.is_empty();
-    close(&mut work, pieces, at_work);
+    let said = asked.before(None);
+    close(&mut work, pieces, at_work && said.is_empty());
+    pieces.extend(said);
     let shows_work = matches!(pieces.last(), Some(Piece::Work { running: true, .. }));
     if at_work && !shows_work {
         let next = steps.last().map_or(0, |step| step.index + 1);
@@ -237,16 +417,18 @@ fn steps(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail
 }
 
 /// Each text and each tool on its own line, in the order of the turn.
-fn each_step(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail) {
-    let main = open.steps_of(&turn.id).filter(|step| shown(step, detail));
-    let last = lines(pieces, turn.index, main, detail);
+fn each_step(pieces: &mut Vec<Piece>, turn: &Turn, open: &OpenThread, detail: Detail, mut asked: Asked) {
+    let hides = !asked.0.is_empty();
+    let main = open.steps_of(&turn.id).filter(|step| shown(step, detail) && !(hides && asks(step)));
+    let last = lines(pieces, turn.index, main, detail, &mut asked);
+    pieces.extend(asked.before(None));
     if turn.state == TurnState::Running && open.live.is_empty() {
         working(pieces, turn.index, last);
     }
 }
 
 /// A step of the main conversation. A change of the task list shows only in the full mode: the list itself is under
-/// the message box and in the swarm.
+/// the message box and in the panel of the agents.
 fn shown(step: &Step, detail: Detail) -> bool {
     let task = matches!(&step.body, StepBody::Tool(tool) if TASK_TOOLS.contains(&tool.name.as_str()));
     step.parent().is_none() && (!task || detail == Detail::Full)
@@ -269,9 +451,11 @@ fn lines<'a>(
     turn: u32,
     steps: impl Iterator<Item = &'a Step>,
     detail: Detail,
+    asked: &mut Asked,
 ) -> Option<(u32, bool)> {
     let mut last = None;
     for step in steps {
+        pieces.extend(asked.before(Some(step)));
         let tool_runs = matches!(&step.body, StepBody::Tool(tool) if tool.state == ToolState::Running);
         last = Some((step.index + 1, tool_runs));
         pieces.push(match &step.body {
@@ -291,6 +475,12 @@ fn lines<'a>(
         });
     }
     last
+}
+
+/// A question to the user. When it has a line of its own, the call says nothing more.
+fn asks(step: &Step) -> bool {
+    let name = |tool: &ToolStep| matches!(tool.name.rsplit("__").next(), Some("AskUserQuestion" | "ask_decision"));
+    matches!(&step.body, StepBody::Tool(tool) if name(tool))
 }
 
 /// A call that wrote a point of a review. A refused call stays in the work, where Claude tries again.
@@ -358,7 +548,7 @@ impl Tally {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::fixtures::{page, thread, turn};
+    use protocol::fixtures::{decision, page, thread, ticket, turn, work, work_step};
     use protocol::replica::Replica;
 
     fn step(turn: &Turn, index: u32, body: StepBody) -> Step {
@@ -419,8 +609,11 @@ mod tests {
     }
 
     fn shown(state: TurnState, steps: Vec<StepBody>, show: Show) -> Vec<Piece> {
+        lines_of(Turn { state, ..turn("t", &thread("a"), 0) }, steps, show)
+    }
+
+    fn lines_of(turn: Turn, steps: Vec<StepBody>, show: Show) -> Vec<Piece> {
         let thread = thread("a");
-        let turn = Turn { state, ..turn("t", &thread, 0) };
         let mut page = page(thread.clone());
         page.steps = steps.into_iter().enumerate().map(|(index, body)| step(&turn, index as u32, body)).collect();
         page.turns = vec![turn];
@@ -451,6 +644,154 @@ mod tests {
         );
     }
 
+    fn at(second: i64, step: Step) -> Step {
+        Step { at: Timestamp(second), ..step }
+    }
+
+    #[test]
+    fn a_closed_question_cuts_the_work_where_claude_asked_it() {
+        let thread = thread("a");
+        let turn = Turn { state: TurnState::Done, ..turn("t", &thread, 0) };
+        let ask = match tool(ToolVerb::App, "ask") {
+            StepBody::Tool(tool) => StepBody::Tool(ToolStep { name: "mcp__app__ask_decision".into(), ..tool }),
+            other => other,
+        };
+        let bodies = [tool(ToolVerb::Read, "a.rs"), ask, tool(ToolVerb::Edit, "a.rs"), say("It is done.")];
+        let mut page = page(thread.clone());
+        let steps = bodies.into_iter().enumerate();
+        page.steps = steps.map(|(index, body)| at(index as i64 * 10, step(&turn, index as u32, body))).collect();
+        page.turns = vec![turn.clone()];
+        let mut replica = Replica::default();
+        replica.load_thread(page);
+        let closed = |id: &str, asked| Decision {
+            turn: Some(turn.id.clone()),
+            created_at: Timestamp(asked),
+            answered_at: Some(Timestamp(19)),
+            ..decision(id, &thread)
+        };
+        let (first, last) = (closed("d", 11), closed("late", 40));
+        let around = Around { asked: vec![&first, &last], ..Around::default() };
+        let show = |group_tools| Show { detail: Detail::Normal, group_tools };
+        let asked = |id: &str| Piece::Asked { id: id.into(), answered: Some(Timestamp(19)) };
+        let wanted = [
+            Piece::You { turn: 0, queued: false },
+            Piece::Work { turn: 0, from: 0, until: 0, running: false },
+            asked("d"),
+            Piece::Work { turn: 0, from: 2, until: 2, running: false },
+            Piece::Say { turn: 0, step: 3 },
+            asked("late"),
+        ];
+        assert_eq!(build(&thread, &replica.open[&thread.id], show(true), &around), wanted);
+    }
+
+    #[test]
+    fn a_conversation_beside_its_review_shows_only_what_the_user_asked() {
+        let thread = thread("a");
+        let pass = Turn { origin: Origin::Review { pull: "p".into() }, ..turn("pass", &thread, 0) };
+        let question = turn("question", &thread, 1);
+        let mut page = page(thread.clone());
+        page.steps = vec![step(&pass, 0, say("I read it.")), step(&question, 0, say("Yes."))];
+        page.turns = vec![pass, question];
+        let mut replica = Replica::default();
+        replica.load_thread(page);
+        let show = Show { detail: Detail::Normal, group_tools: true };
+        let shown = |hides_passes| {
+            let around = Around { hides_passes, ..Around::default() };
+            build(&thread, &replica.open[&thread.id], show, &around)
+        };
+        assert!(shown(false).contains(&Piece::Say { turn: 0, step: 0 }));
+        assert!(!shown(true).contains(&Piece::Say { turn: 0, step: 0 }));
+        assert!(shown(true).contains(&Piece::Say { turn: 1, step: 0 }));
+    }
+
+    /// The conversation of a work: the plan, a message of the user, then the code, that ran two times.
+    #[test]
+    fn a_step_shows_only_its_part_of_the_conversation() {
+        let thread = thread("a");
+        let of_step = |id: &str, index, key: &str| Turn {
+            text: String::new(),
+            step: Some(key.into()),
+            state: TurnState::Done,
+            ..turn(id, &thread, index)
+        };
+        let turns =
+            vec![of_step("turn-plan", 0, "plan"), of_step("turn-code", 1, "code"), of_step("turn-again", 2, "code")];
+        let mut page = page(thread.clone());
+        page.steps = turns.iter().map(|turn| step(turn, 0, say("Done."))).collect();
+        page.turns = turns;
+        let mut replica = Replica::default();
+        replica.load_thread(page);
+        let mut code = work_step("code", StepState::Done);
+        code.turns.push("turn-again".into());
+        let later = WorkStep {
+            runs: 0,
+            notes: vec![StepNote { text: "On the fast one".into(), ..StepNote::default() }],
+            ..work_step("tests", StepState::Waiting)
+        };
+        let steps = vec![work_step("plan", StepState::Done), code, later];
+        let work = Work { steps, ..work("w", &thread, &ticket("t")) };
+        let show = Show { detail: Detail::Normal, group_tools: true };
+        let part = |shows| {
+            let around = Around { steps: Some(Steps { work: &work, shows: &shows }), ..Around::default() };
+            build(&thread, &replica.open[&thread.id], show, &around)
+        };
+        let only = |key: &str| part(Shows::Step(key.into()));
+        let said = |turn| Piece::Say { turn, step: 0 };
+        assert_eq!(only("code"), [Piece::Task, said(1), Piece::Again { turn: 2 }, said(2)]);
+        assert_eq!(only("tests"), [Piece::Note { at: 0 }, Piece::Quiet]);
+        assert_eq!(part(Shows::Ticket), [Piece::Quiet]);
+        let all = part(Shows::All);
+        let starts = all.iter().filter(|piece| matches!(piece, Piece::Step { .. })).count();
+        assert_eq!((starts, all.contains(&Piece::Task)), (2, false));
+    }
+
+    #[test]
+    fn what_a_step_did_comes_after_its_turn_and_before_the_next_one() {
+        let thread = Thread { work: Some("w".into()), ..thread("t") };
+        let changed = FileStat { repo: "r".into(), path: "a.rs".into(), old_path: None, added: 1, removed: 0 };
+        let of_step = |id: &str, index: u32, step: &str| Turn {
+            step: Some(step.into()),
+            text: String::new(),
+            state: TurnState::Done,
+            started_at: Timestamp(i64::from(index) * 10),
+            changed: vec![changed.clone()],
+            ..turn(id, &thread, index)
+        };
+        let turns = vec![of_step("turn-plan", 0, "plan"), of_step("turn-code", 1, "code")];
+        let mut page = page(thread.clone());
+        page.steps = turns.iter().map(|turn| step(turn, 0, say("Done."))).collect();
+        page.turns = turns;
+        let mut replica = Replica::default();
+        replica.load_thread(page);
+        let mut plan = work_step("plan", StepState::Done);
+        plan.model.stop = true;
+        let event = |at, step: &str, turn: Option<&str>, did| WorkEvent {
+            at: Timestamp(at),
+            step: step.into(),
+            turn: turn.map(TurnId::from),
+            secs: 0,
+            did,
+        };
+        let log = vec![
+            event(5, "plan", Some("turn-plan"), StepDid::Planned { lines: 3 }),
+            event(15, "code", Some("turn-code"), StepDid::Changed { again: false }),
+        ];
+        let steps = vec![plan, work_step("code", StepState::Asks)];
+        let work = Work { steps, log, ..work("w", &thread, &ticket("t")) };
+        let show = Show { detail: Detail::Normal, group_tools: true };
+        let part = |shows| {
+            let around = Around { steps: Some(Steps { work: &work, shows: &shows }), ..Around::default() };
+            build(&thread, &replica.open[&thread.id], show, &around)
+        };
+        let (planned, changed) = (Piece::Did { at: 0, accepted: true }, Piece::Did { at: 1, accepted: false });
+        let said = |turn| Piece::Say { turn, step: 0 };
+        assert_eq!(part(Shows::Step("code".into())), [Piece::Task, said(1), changed.clone()]);
+        let all = part(Shows::All);
+        let place = |piece: &Piece| all.iter().position(|one| one == piece).unwrap();
+        assert!(place(&said(0)) < place(&planned) && place(&planned) < place(&Piece::Step { turn: 1 }));
+        assert_eq!(all.last(), Some(&changed));
+    }
+
     fn point(state: ToolState) -> StepBody {
         match tool(ToolVerb::App, "app.add_point") {
             StepBody::Tool(tool) => StepBody::Tool(ToolStep { name: "mcp__app__add_point".into(), state, ..tool }),
@@ -479,6 +820,34 @@ mod tests {
                 Piece::Say { turn: 0, step: 5 },
             ]
         );
+    }
+
+    #[test]
+    fn the_answer_to_a_message_that_came_during_the_work_never_folds() {
+        let steps = || {
+            vec![
+                tool(ToolVerb::Read, "a.rs"),
+                say("Your answer."),
+                tool(ToolVerb::Edit, "a.rs"),
+                say("I go on."),
+                tool(ToolVerb::Run, "npm test"),
+                say("It is done."),
+            ]
+        };
+        let work = |from, until, running| Piece::Work { turn: 0, from, until, running };
+        let you = Piece::You { turn: 0, queued: false };
+        let show = Show { detail: Detail::Normal, group_tools: true };
+        let lines = |state, during, count| {
+            let turn = Turn { state, during, ..turn("t", &thread("a"), 0) };
+            lines_of(turn, steps().into_iter().take(count).collect(), show)
+        };
+        let answer = Piece::Say { turn: 0, step: 1 };
+        assert_eq!(
+            lines(TurnState::Done, true, 6),
+            [you.clone(), work(0, 0, false), answer.clone(), work(2, 4, false), Piece::Say { turn: 0, step: 5 }]
+        );
+        assert_eq!(lines(TurnState::Running, true, 3), [you.clone(), work(0, 0, false), answer, work(2, 2, true)]);
+        assert_eq!(lines(TurnState::Done, false, 6), [you, work(0, 4, false), Piece::Say { turn: 0, step: 5 }]);
     }
 
     #[test]
@@ -601,7 +970,7 @@ mod tests {
     #[test]
     fn the_last_turn_that_changed_files_has_its_files_and_a_reverted_block_is_a_note() {
         let thread = thread("a");
-        let stat = FileStat { repo: "repo".into(), path: "a.rs".into(), added: 3, removed: 1 };
+        let stat = FileStat { repo: "repo".into(), path: "a.rs".into(), old_path: None, added: 3, removed: 1 };
         let changed = |id: &str, index: u32| Turn {
             changed: vec![stat.clone()],
             checkpoint: Some(format!("c{index}").into()),

@@ -9,7 +9,9 @@
 
 extern crate gpui_kit as gpui;
 
+mod agents;
 pub mod client;
+mod crew;
 mod faults;
 pub mod go;
 mod health;
@@ -18,9 +20,10 @@ pub mod link;
 pub mod memory;
 mod meter;
 mod models;
-mod new_thread;
+mod notices;
 mod overlays;
 mod panel;
+mod questions;
 mod reviews;
 pub mod screens;
 mod settings;
@@ -33,12 +36,14 @@ pub mod startup;
 mod team;
 mod texts;
 mod thread;
+mod tickets;
 mod toasts;
 mod top_bar;
 mod update;
 pub mod warm;
 mod welcome;
 pub mod words;
+mod work;
 
 pub use keys::bind as bind_keys;
 pub use shell::{MIN_SIZE, Page, Shell, open_window};

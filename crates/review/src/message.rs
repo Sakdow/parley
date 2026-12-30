@@ -12,17 +12,21 @@ pub fn label(kind: MessageKind) -> &'static str {
     }
 }
 
-/// Writes the label, the title and the text. A label that is already in the message is removed first, so a text that
-/// Claude or the user starts with `question:` does not get a second one.
+/// Writes the label, the title and the text.
 pub fn format(message: &ReviewMessage, settings: &ReviewSettings) -> String {
-    let (title, text) = (clean(&message.title), clean(&message.text));
-    let body = match (title, text) {
+    let body = body(message);
+    if settings.conventional && !body.is_empty() { format!("{}: {body}", label(message.kind)) } else { body }
+}
+
+/// The title and the text. A label that is already in the message is removed, so a text that Claude or the user starts
+/// with `question:` does not get a second one. The title of a comment of the user is the start of its text.
+pub(crate) fn body(message: &ReviewMessage) -> String {
+    match (clean(&message.title), clean(&message.text)) {
         ("", text) => text.to_string(),
         (title, "") => title.to_string(),
         (title, text) if text.starts_with(title) => text.to_string(),
         (title, text) => format!("{title}\n\n{text}"),
-    };
-    if settings.conventional && !body.is_empty() { format!("{}: {body}", label(message.kind)) } else { body }
+    }
 }
 
 fn clean(text: &str) -> &str {
@@ -83,6 +87,7 @@ pub(crate) mod tests {
 
     pub fn message(id: &str, kind: MessageKind, title: &str, text: &str) -> ReviewMessage {
         ReviewMessage {
+            kept: false,
             id: id.into(),
             pull: "pr_1".into(),
             anchor: Anchor { path: "src/a.ts".into(), side: DiffSide::New, line: 4, text: "const a = 1;".into() },
@@ -90,6 +95,8 @@ pub(crate) mod tests {
             title: title.into(),
             text: text.into(),
             original: None,
+            wrote: None,
+            on: None,
             proof: None,
             state: MessageState::Draft,
             at: Timestamp(0),

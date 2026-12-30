@@ -1,7 +1,7 @@
 mod link;
 mod tasks;
 
-use crate::{Event, Launch, launch, limits, process};
+use crate::{Event, Launch, launch, limits, process, wire};
 use anyhow::Context;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use link::{Link, Waiting};
@@ -147,14 +147,22 @@ impl Session {
         let (Some(stdin), Some(stdout), Some(stderr)) = pipes else {
             anyhow::bail!("Claude Code has no input or output. Start the session again");
         };
+        let start = match &launch.unanswered {
+            Some(_) => {
+                let hooks = json!({ tasks::BETWEEN_EVENT: [{"hookCallbackIds": [wire::BETWEEN]}] });
+                json!({"subtype": "initialize", "hooks": hooks})
+            }
+            None => json!({"subtype": "initialize"}),
+        };
         let (link, events) = Link::new();
         let (sender, receiver) = mpsc::channel(EVENTS);
         tokio::spawn(tasks::write(stdin, link.clone()));
         tokio::spawn(tasks::deliver(events, sender));
-        let read = tokio::spawn(tasks::read(stdout, launch.cwd.clone(), link.clone()));
+        let read = tokio::spawn(tasks::read(stdout, launch.cwd.clone(), link.clone(), launch.unanswered.take()));
         tokio::spawn(tasks::supervise(child, launch.group.take(), read, stderr, link.clone()));
         let session = Self { link, id, pid };
-        session.link.ask(json!({"subtype": "initialize"}), Waiting::Start)?;
+        // A process that ends at once refuses it. `Event::Exited` tells why.
+        let _ = session.link.ask(start, Waiting::Start);
         tracing::info!(pid, session = session.id, "Claude Code started");
         Ok((session, receiver))
     }
@@ -175,8 +183,8 @@ impl Session {
     /// Queues a message and returns its identifier. It never waits for the process.
     ///
     /// During a turn, Claude reads the message after the current tool. If no tool follows, the message starts the next
-    /// turn. `Event::Message` tells which one.
-    pub fn send(&self, text: &str, images: &[Image]) -> Result<String, Error> {
+    /// turn. `Event::Message` tells which one. `asks`: the user waits for an answer. See `Launch::unanswered`.
+    pub fn send(&self, text: &str, images: &[Image], asks: bool) -> Result<String, Error> {
         let content = if images.is_empty() {
             Value::from(text)
         } else {
@@ -184,13 +192,14 @@ impl Session {
                 let data = BASE64_STANDARD.encode(&image.data);
                 json!({"type": "image", "source": {"type": "base64", "media_type": image.media_type, "data": data}})
             };
-            let text = json!({"type": "text", "text": text});
-            std::iter::once(text).chain(images.iter().map(image)).collect()
+            // The API refuses an empty text.
+            let text = (!text.trim().is_empty()).then(|| json!({"type": "text", "text": text}));
+            text.into_iter().chain(images.iter().map(image)).collect()
         };
         let id = uuid::Uuid::new_v4().to_string();
         let message = json!({"role": "user", "content": content});
         let line = json!({"type": "user", "message": message, "parent_tool_use_id": null, "uuid": id});
-        self.link.queue(id.clone(), &line)?;
+        self.link.queue(id.clone(), &line, asks)?;
         Ok(id)
     }
 
@@ -273,11 +282,22 @@ impl Session {
     }
 
     /// Remote Control: claude.ai and the Claude app show the session and send messages to it, as the VS Code extension
-    /// does. On gives the link of the session.
-    pub async fn remote_control(&self, on: bool) -> Result<Option<String>, Error> {
-        let reply = self.link.request(json!({"subtype": "remote_control", "enabled": on}), REMOTE_WAIT).await?;
+    /// does. On gives the link of the session. Without a name, the service lists the session under the name of the
+    /// machine and random words.
+    pub async fn remote_control(&self, on: bool, name: &str) -> Result<Option<String>, Error> {
+        let mut body = json!({"subtype": "remote_control", "enabled": on});
+        if !name.is_empty() {
+            body["name"] = name.into();
+        }
+        let reply = self.link.request(body, REMOTE_WAIT).await?;
         let url = reply.get("session_url").and_then(Value::as_str);
         Ok(url.filter(|url| !url.is_empty()).map(str::to_owned))
+    }
+
+    /// Changes the name of the session, also in claude.ai and in the Claude app if Remote Control is on.
+    pub async fn rename(&self, title: &str) -> Result<(), Error> {
+        let body = json!({"subtype": "rename_session", "title": title, "source": "host"});
+        self.link.request(body, REQUEST_WAIT).await.map(drop)
     }
 
     /// Connects or cuts an MCP server for this session.

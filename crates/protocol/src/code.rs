@@ -225,6 +225,27 @@ pub struct Place {
     pub text: String,
 }
 
+/// A name that a file declares, or a title of a document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Symbol {
+    pub path: String,
+    pub name: String,
+    pub kind: SymbolKind,
+    /// From 1.
+    pub line: u32,
+    /// 1 for a method of a class or for a title under the first one.
+    pub depth: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolKind {
+    Function,
+    Type,
+    Value,
+    Title,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {
     pub place: Place,

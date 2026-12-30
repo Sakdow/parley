@@ -38,6 +38,17 @@ impl Resolver {
         }
     }
 
+    /// The files with code of a module.
+    pub fn files_of(&self, module: &str) -> Vec<String> {
+        if self.files.contains(module) {
+            return vec![module.into()];
+        }
+        let is_here = |path: &&String| lang(path) == Some(Lang::Go) && go::unit(path) == module;
+        let mut files: Vec<_> = self.files.iter().filter(is_here).cloned().collect();
+        files.sort_unstable();
+        files
+    }
+
     pub fn has_package(&self, package: &str) -> bool {
         self.go.has_package(package)
     }

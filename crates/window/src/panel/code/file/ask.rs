@@ -94,13 +94,14 @@ impl FileView {
                     this.dismiss(window, cx);
                 }
                 Ok(_) => {}
-                Err(refusal) => this.refuse_name(words::refusal(&refusal).0, cx),
+                Err(refusal) => this.refuse_name(words::refusal_line(&refusal), cx),
             });
         });
     }
 
-    fn refuse_name(&mut self, note: &'static str, cx: &mut Context<Self>) {
-        if let Some(rename) = &mut self.rename {
+    /// The new name waits for an answer that does not come. The field says why, and the user can try again.
+    pub fn refuse_name(&mut self, note: impl Into<SharedString>, cx: &mut Context<Self>) {
+        if let Some(rename) = self.rename.as_mut().filter(|rename| rename.busy) {
             rename.busy = false;
             rename.note = Some(note.into());
         }

@@ -1,8 +1,11 @@
 //! The process that runs the threads for all the windows.
 
-use super::{SettingsPage, row::switch};
-use crate::words;
-use protocol::EngineStats;
+use super::{
+    SettingsPage,
+    row::{Group, Line, group, switch},
+};
+use crate::{client::Ask as _, words};
+use protocol::{EngineStats, ProcessMemory};
 use std::time::Duration;
 use ui::prelude::*;
 
@@ -21,83 +24,67 @@ fn time(micros: u64) -> String {
     }
 }
 
-fn facts(stats: &EngineStats) -> [(&'static str, String); 8] {
-    let number = |value: u64| words::thousands(value);
-    [
-        ("Uptime", words::duration(Duration::from_secs(stats.uptime_secs))),
-        ("Memory", words::bytes(stats.memory_bytes)),
-        ("Threads and settings", words::bytes(stats.db_bytes)),
-        ("Stored long outputs", words::bytes(stats.blob_bytes)),
-        ("Claude Code sessions", number(stats.claude_processes.into())),
-        ("Open windows", number(stats.windows.into())),
-        ("Stored changes", number(stats.journal_rows)),
-        ("PID", stats.pid.to_string()),
-    ]
-}
+/// Where the memory is in the scroll of the section: after its title and the first group.
+pub const MEMORY: usize = 2;
 
 impl SettingsPage {
-    pub(super) fn engine(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let c = *cx.colors();
+    pub(super) fn engine(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let trace = switch(
             "trace",
-            "Record operation timings",
-            "Written to disk. Useful when the app is slow.",
+            "Record the timings",
+            "For a slow screen. It fills the disk.",
             self.settings(cx).trace,
             self.set(|s, on| s.trace = on, cx),
         );
-        let Some(stats) = &self.stats else {
-            return vec![trace.into_any_element()];
+        let fact = |name: &'static str, detail: &'static str, value: String| {
+            Line::new(name, detail).control(setting_value(value, cx))
         };
-        let fact = |(name, value): &(&'static str, String)| {
-            div()
-                .row()
-                .justify_between()
-                .h(px(size::NAV_ROW))
-                .child(div().text_color(c.text_faint).child(*name))
-                .child(value.clone())
+        let Some(stats) = &self.stats else { return vec![group("", [trace]), self.memory(cx)] };
+        let since = cx.now() - Duration::from_secs(stats.uptime_secs);
+        let since = match words::same_day(since, cx.now(), cx.zone()) {
+            true => words::time(since, cx.zone()),
+            false => words::date(since, cx.zone()),
         };
-        let facts = facts(stats);
-        let (left, right) = facts.split_at(facts.len() / 2);
-        let grid = div()
-            .flex()
-            .gap(px(48.))
-            .py(px(7.))
-            .border_t_1()
-            .border_color(c.line)
-            .child(div().col().fill().children(left.iter().map(fact)))
-            .child(div().col().fill().children(right.iter().map(fact)));
-        let mut rows = vec![grid.into_any_element(), trace.into_any_element()];
+        let memory = self.memory.as_ref();
+        let window = memory.and_then(|report| report.window.as_ref()).map_or(0, ProcessMemory::bytes);
+        let own = memory.map_or(stats.memory_bytes, |report| report.engine.bytes() + window);
+        let mut groups = vec![
+            group(
+                "",
+                [
+                    fact("Running since", "", since),
+                    fact("Agents", "The programs of Claude Code that run", stats.claude_processes.to_string()),
+                    fact("Memory", "Engine and windows", words::bytes(own)),
+                    fact("Long outputs on the disk", "", words::bytes(stats.blob_bytes)),
+                    trace,
+                ],
+            ),
+            self.memory(cx),
+            group(
+                "Details",
+                [
+                    fact("Conversations and settings on the disk", "", words::bytes(stats.db_bytes)),
+                    fact("Open windows", "", stats.windows.to_string()),
+                    fact("Stored changes", "", words::thousands(stats.journal_rows)),
+                    fact("Process", "The number of the engine in the system", stats.pid.to_string()),
+                ],
+            ),
+        ];
         if !stats.timings.is_empty() {
-            rows.push(self.timings(stats, cx).into_any_element());
+            groups.push(self.timings(stats, cx));
         }
-        rows
+        groups
     }
 
-    fn timings(&self, stats: &EngineStats, cx: &App) -> Div {
-        let c = *cx.colors();
+    /// The operations by their slowest time. One in a hundred takes longer than the value at the right.
+    fn timings(&self, stats: &EngineStats, cx: &App) -> Group {
         let mut timings: Vec<_> = stats.timings.iter().collect();
         timings.sort_by_key(|(_, _, _, worst)| std::cmp::Reverse(*worst));
-        let cell = |text: String| div().w(px(96.)).flex_none().text_right().child(text);
-        let head = div()
-            .row()
-            .h(px(size::NAV_ROW))
-            .type_small()
-            .text_color(c.text_faint)
-            .child(div().fill().child("Slowest operations"))
-            .child(cell("Count".into()))
-            .child(cell("Median".into()))
-            .child(cell("p99".into()));
-        div().pt(px(7.)).border_t_1().border_color(c.line).child(head).children(timings.into_iter().take(TIMINGS).map(
-            |(name, count, half, worst)| {
-                div()
-                    .row()
-                    .h(px(size::TREE_ROW))
-                    .child(div().fill().truncate().type_code().child(name.clone()))
-                    .child(cell(words::thousands(*count)).text_color(c.text_faint))
-                    .child(cell(time(*half)).text_color(c.text_faint))
-                    .child(cell(time(*worst)))
-            },
-        ))
+        let rows = timings.into_iter().take(TIMINGS).map(|(name, count, half, worst)| {
+            let detail = format!("{} times, usually {}", words::thousands(*count), time(*half));
+            Line::new(name.clone(), detail).control(setting_value(time(*worst), cx))
+        });
+        group("Slowest operations", rows)
     }
 }
 

@@ -14,7 +14,7 @@ const REPO: &str = "repo_nodes";
 const LOAD: Duration = Duration::from_millis(400);
 
 fn tree() -> Stage {
-    let mut stage = open("code");
+    let mut stage = open("code-files");
     stage.wait(LOAD);
     stage
 }
@@ -137,6 +137,20 @@ fn the_trash_takes_the_entry_of_the_cursor() {
     assert!(disk(&mut stage, "search/operations.ts").is_none());
     stage.wait(Duration::from_secs(7));
     assert!(!is_there(&mut stage, "entry-notice"));
+}
+
+#[test]
+fn the_notice_of_the_trash_takes_the_file_back() {
+    let mut stage = tree();
+    let before = disk(&mut stage, "search/operations.ts");
+    pick(&mut stage, "search/operations.ts");
+    stage.press("delete");
+    stage.wait(LOAD);
+    stage.click("entry-undo");
+    stage.wait(LOAD);
+    assert!(!is_there(&mut stage, "entry-notice"));
+    assert!(row(&mut stage, "search/operations.ts").is_some());
+    assert_eq!(disk(&mut stage, "search/operations.ts"), before);
 }
 
 #[test]

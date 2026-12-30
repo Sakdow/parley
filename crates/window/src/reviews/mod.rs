@@ -1,34 +1,52 @@
-//! The page of the reviews, and the left part of a review that has no conversation yet.
+//! The page of the reviews, the page of one pull request and what they say.
 
+pub mod act;
 pub mod arrived;
 mod draw;
-mod overview;
-mod say;
+mod page;
+pub mod say;
 pub mod talks;
 
-pub use overview::Overview;
+pub use page::ReviewPage;
 
 use crate::{
     client::{Ask as _, News},
-    go::{self, Go, Overlay, Target},
-    panel::pull::{treat, workspace_of},
+    go::{Go, Target},
 };
 use gpui_kit::component::input::{InputEvent, InputState};
 use protocol::{
-    Command, Live, MessageState, Pull, PullId, Query, Refusal,
+    Command, Live, Pull, PullId, Refusal, SendState,
     replica::{PullGroup, Touch},
 };
 use std::{collections::BTreeMap, time::Duration};
 use ui::prelude::*;
 
-const GROUPS: [PullGroup; 4] = [PullGroup::ToRead, PullGroup::NotReviewed, PullGroup::Mine, PullGroup::Sent];
+/// The groups of the page, in their order. The finished pull requests come after them, behind a button.
+const GROUPS: [(PullGroup, &str); 4] = [
+    (PullGroup::ToRead, "Comments to read"),
+    (PullGroup::ToReview, "To review"),
+    (PullGroup::Yours, "Yours"),
+    (PullGroup::Waiting, "Waiting for others"),
+];
 /// A shorter wait shows nothing, so an empty page does not blink.
 const PATIENCE: Duration = Duration::from_millis(300);
+/// The ages change without any event.
+const MINUTE: Duration = Duration::from_secs(60);
+/// A row counts the seconds before its review or its merge leaves.
+const SECOND: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq)]
 enum Line {
-    Group { group: PullGroup, count: usize, is_first: bool },
-    Pull { pull: PullId, group: PullGroup, is_last: bool },
+    Group {
+        name: &'static str,
+        count: usize,
+    },
+    Pull(PullId),
+    Done {
+        count: usize,
+    },
+    /// The end of the list, so the last row does not touch the edge of the window.
+    End,
 }
 
 /// A pull request that the user pasted and that is not in the list.
@@ -52,6 +70,8 @@ pub struct ReviewsPage {
     repo: Option<String>,
     repos: Vec<(String, usize)>,
     choosing: bool,
+    menu: FocusHandle,
+    shows_done: bool,
     lines: Vec<Line>,
     picked: Option<PullId>,
     pasted: Option<Pasted>,
@@ -60,14 +80,16 @@ pub struct ReviewsPage {
     /// The list is complete, or the engine had the time to send it.
     settled: bool,
     list: ListState,
+    focus: FocusHandle,
     _wait: Task<()>,
+    _clock: Task<()>,
     _subscriptions: [Subscription; 2],
 }
 
 impl ReviewsPage {
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search or paste a Gitea link"));
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search, or paste a Gitea link"));
             let client = cx.client();
             let subscriptions = [
                 cx.subscribe_in(&client, window, |this: &mut Self, _, news, window, cx| match news {
@@ -76,7 +98,6 @@ impl ReviewsPage {
                         if let Some(pasted) = this.pasted.as_mut().filter(|pasted| pasted.step == Step::Asked) {
                             pasted.step = Step::Offered;
                         }
-                        this.ask_messages(cx);
                         this.refresh(cx);
                     }
                     News::Live(live) => {
@@ -105,12 +126,16 @@ impl ReviewsPage {
                 repo: None,
                 repos: Vec::new(),
                 choosing: false,
+                menu: cx.focus_handle(),
+                shows_done: false,
                 lines: Vec::new(),
                 picked: None,
                 pasted: None,
                 found: None,
                 settled: false,
                 list: ListState::new(0, ListAlignment::Top, px(200.)),
+                focus: cx.focus_handle(),
+                _clock: Task::ready(()),
                 _wait: cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(PATIENCE).await;
                     let _ = this.update(cx, |this: &mut Self, cx| {
@@ -120,41 +145,61 @@ impl ReviewsPage {
                 }),
                 _subscriptions: subscriptions,
             };
-            this.ask_messages(cx);
             this.refresh(cx);
             this
         })
     }
 
-    /// The list counts the messages, and the engine gives them only for a review that a screen asked.
-    fn ask_messages(&self, cx: &mut Context<Self>) {
-        let pulls: Vec<_> = cx.replica().pulls_in(PullGroup::ToRead).into_iter().map(|pull| pull.id.clone()).collect();
-        for pull in pulls {
-            cx.ask(Query::Review { pull }).detach();
-        }
+    /// Draws again when a second or a minute passes: a row can count the seconds before it leaves.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let is_held = |pull: &Pull| {
+            let end = pull.review.end.as_ref().map(|end| &end.state);
+            [Some(&pull.review.send), end].into_iter().flatten().any(|send| matches!(send, SendState::Held { .. }))
+        };
+        let wait = if cx.replica().pulls.values().any(is_held) { SECOND } else { MINUTE };
+        self._clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(wait).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        let _span = tracing::debug_span!("reviews.rows").entered();
         let text = self.search.read(cx).value();
         let link = say::link(&text);
         let mut repos: BTreeMap<String, usize> = BTreeMap::new();
-        let mut lines = Vec::new();
-        for group in GROUPS {
+        let mut shown_in = |group: PullGroup| -> Vec<PullId> {
             let pulls = cx.replica().pulls_in(group);
             for pull in &pulls {
                 *repos.entry(pull.slug.clone()).or_default() += 1;
             }
-            let is_shown = |pull: &&&Pull| match &link {
+            let is_shown = |pull: &&Pull| match &link {
                 Some((slug, number)) => pull.number == *number && pull.slug.eq_ignore_ascii_case(slug),
                 None => self.repo.as_ref().is_none_or(|repo| *repo == pull.slug) && say::matches(pull, &text),
             };
-            let shown: Vec<_> = pulls.iter().filter(is_shown).map(|pull| pull.id.clone()).collect();
-            let count = shown.len();
-            if count > 0 {
-                lines.push(Line::Group { group, count, is_first: lines.is_empty() });
+            pulls.into_iter().filter(is_shown).map(|pull| pull.id.clone()).collect()
+        };
+        let mut lines = Vec::new();
+        for (group, name) in GROUPS {
+            let shown = shown_in(group);
+            if !shown.is_empty() {
+                lines.push(Line::Group { name, count: shown.len() });
+                lines.extend(shown.into_iter().map(Line::Pull));
             }
-            let line = |(index, pull)| Line::Pull { pull, group, is_last: index + 1 == count };
-            lines.extend(shown.into_iter().enumerate().map(line));
+        }
+        let done = shown_in(PullGroup::Done);
+        if !done.is_empty() {
+            lines.push(Line::Done { count: done.len() });
+            if self.shows_done || !text.trim().is_empty() {
+                lines.extend(done.into_iter().map(Line::Pull));
+            }
+        }
+        if !lines.is_empty() {
+            lines.push(Line::End);
         }
         self.repos = repos.into_iter().collect();
         self.repos.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -183,18 +228,19 @@ impl ReviewsPage {
             let first = self.pulls().next().cloned();
             self.picked = first.filter(|_| !text.trim().is_empty());
         }
+        self.tick(cx);
         cx.notify();
     }
 
-    fn pulls(&self) -> impl Iterator<Item = &PullId> {
-        self.lines.iter().filter_map(|line| if let Line::Pull { pull, .. } = line { Some(pull) } else { None })
+    /// Searches a text that another page gives, such as a label.
+    pub fn find(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| search.set_value(text.to_string(), window, cx));
+        self.repo = None;
+        self.refresh(cx);
     }
 
-    /// The messages of a review that leave with “Send all”.
-    fn ready(pull: &PullId, cx: &App) -> usize {
-        let is_ready =
-            |m: &&protocol::ReviewMessage| matches!(m.state, MessageState::Draft | MessageState::Failed { .. });
-        cx.replica().messages_of(pull).into_iter().filter(is_ready).count()
+    fn pulls(&self) -> impl Iterator<Item = &PullId> {
+        self.lines.iter().filter_map(|line| if let Line::Pull(pull) = line { Some(pull) } else { None })
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
@@ -273,32 +319,12 @@ impl ReviewsPage {
             None => 0,
         };
         self.picked = pulls.get(next).cloned();
-        let is_picked = |line: &Line| matches!(line, Line::Pull { pull, .. } if Some(pull) == self.picked.as_ref());
+        let is_picked = |line: &Line| matches!(line, Line::Pull(pull) if Some(pull) == self.picked.as_ref());
         if let Some(line) = self.lines.iter().position(is_picked) {
             // The head of the first group comes back with its first row.
             self.list.scroll_to_reveal_item(if line == 1 { 0 } else { line });
         }
         cx.notify();
-    }
-
-    /// What the button of a row does.
-    fn act(pull: &PullId, group: PullGroup, window: &mut Window, cx: &mut App) {
-        match group {
-            PullGroup::NotReviewed => {
-                window.dispatch_action(Box::new(go::Open(Overlay::Launch(pull.clone()))), cx);
-            }
-            PullGroup::Mine => {
-                let joined = cx.replica().pulls.get(pull).and_then(|pull| pull.review.joined.clone());
-                match (joined, workspace_of(pull, cx)) {
-                    (Some(thread), _) => window.dispatch_action(Box::new(Go(Target::Thread(thread))), cx),
-                    (None, Some(workspace)) => treat(pull.clone(), workspace, window, cx),
-                    (None, None) => window.dispatch_action(Box::new(Go(Target::Review(pull.clone()))), cx),
-                }
-            }
-            PullGroup::ToRead | PullGroup::Sent => {
-                window.dispatch_action(Box::new(Go(Target::Review(pull.clone()))), cx);
-            }
-        }
     }
 }
 

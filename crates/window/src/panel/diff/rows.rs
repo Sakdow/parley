@@ -5,10 +5,6 @@ use protocol::{DiffSide, FileStatus};
 use std::{collections::HashMap, ops::Range};
 use ui::prelude::SharedString;
 
-/// The lines that an excerpt shows before and after its line.
-const BEFORE: usize = 3;
-const AFTER: usize = 2;
-
 /// A line of a file, before or after the change.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Spot {
@@ -42,9 +38,6 @@ pub enum Row {
     /// Why a file shows no line.
     Quiet(u32),
     End(u32),
-    Title(Name),
-    /// The line that an excerpt shows.
-    Excerpt(Name),
 }
 
 impl Row {
@@ -52,15 +45,6 @@ impl Row {
     pub fn takes_cursor(self) -> bool {
         matches!(self, Self::File(_) | Self::Gap { .. } | Self::Line { .. })
     }
-}
-
-/// One part of the short view, in the order of the owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Part {
-    Title(Name),
-    Note(Name),
-    /// A note with the lines around its place.
-    Excerpt(Name),
 }
 
 type Places<'a> = HashMap<(&'a str, DiffSide, u32), Vec<Name>>;
@@ -120,31 +104,6 @@ pub fn all(files: &[impl AsRef<File>], notes: &[(Name, Spot)], is_folded: impl F
     rows
 }
 
-/// Only the parts that the owner chose.
-pub fn short(files: &[impl AsRef<File>], notes: &[(Name, Spot)], parts: &[Part]) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for part in parts {
-        match *part {
-            Part::Title(name) => rows.push(Row::Title(name)),
-            Part::Note(name) => rows.push(Row::Note(name)),
-            Part::Excerpt(name) => {
-                rows.push(Row::Excerpt(name));
-                let spot = notes.iter().find(|(other, _)| *other == name).map(|(_, spot)| spot);
-                match spot.and_then(|spot| find(files, spot)) {
-                    Some((file, block, line, count)) => {
-                        let row = |line: usize| Row::Line { file, block, line: line as u32 };
-                        rows.extend((line.saturating_sub(BEFORE)..=line).map(row));
-                        rows.push(Row::Note(name));
-                        rows.extend((line + 1..count.min(line + 1 + AFTER)).map(row));
-                    }
-                    None => rows.push(Row::Note(name)),
-                }
-            }
-        }
-    }
-    rows
-}
-
 /// The file, the block and the line of a spot, with the number of lines of the block.
 pub fn find(files: &[impl AsRef<File>], spot: &Spot) -> Option<(u32, u32, usize, usize)> {
     let index = files.iter().position(|file| file.as_ref().path == spot.path)?;
@@ -166,8 +125,10 @@ pub fn find(files: &[impl AsRef<File>], spot: &Spot) -> Option<(u32, u32, usize,
 /// The row of a line that the owner knows only by its number. A line of the new file wins.
 pub fn row_of(rows: &[Row], files: &[impl AsRef<File>], file: u32, line: u32) -> Option<usize> {
     let content = files.get(file as usize)?.as_ref();
-    let start = rows.iter().position(|row| *row == Row::File(file))?;
-    let of_file = || rows.iter().enumerate().skip(start).take_while(|(_, row)| !matches!(row, Row::End(_)));
+    let end = rows.iter().position(|row| *row == Row::End(file))?;
+    let before = rows.get(..end)?;
+    let start = before.iter().rposition(|row| matches!(row, Row::End(_))).map_or(0, |other| other + 1);
+    let of_file = || before.iter().enumerate().skip(start);
     let at = |matches: &dyn Fn(Row) -> bool| of_file().find(|(_, row)| matches(**row)).map(|(index, _)| index);
     let is_line = |row: Row, side: DiffSide| match row {
         Row::Line { block, line: index, .. } => content.line(block, index).is_some_and(|found| match side {
@@ -272,32 +233,14 @@ mod tests {
     }
 
     #[test]
-    fn an_excerpt_has_the_lines_around_its_note() {
-        let notes = [(7, spot("a.py", DiffSide::New, 2)), (8, spot("gone.py", DiffSide::New, 2))];
-        let rows = short(&files(), &notes, &[Part::Note(1), Part::Excerpt(7), Part::Title(2), Part::Excerpt(8)]);
-        let expected = [
-            Row::Note(1),
-            Row::Excerpt(7),
-            line(0),
-            line(1),
-            line(2),
-            Row::Note(7),
-            line(3),
-            line(4),
-            Row::Title(2),
-            Row::Excerpt(8),
-            Row::Note(8),
-        ];
-        assert_eq!(rows, expected);
-    }
-
-    #[test]
     fn a_line_number_finds_its_row() {
         let files = files();
         let rows = all(&files, &[], |_| false);
         assert_eq!(row_of(&rows, &files, 0, 2), Some(3));
         assert_eq!(row_of(&rows, &files, 0, 900), rows.iter().position(|row| matches!(row, Row::Gap { .. })));
         assert_eq!(row_of(&rows, &files, 1, 1), None);
+        let headless: Vec<_> = rows.into_iter().filter(|row| !matches!(row, Row::File(_))).collect();
+        assert_eq!(row_of(&headless, &files, 0, 2), Some(2), "a file that is alone has no head");
     }
 
     #[test]

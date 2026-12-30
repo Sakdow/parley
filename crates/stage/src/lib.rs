@@ -24,6 +24,9 @@ use ui::{Assets, Look};
 /// The size of the screens in the images, in points. The image has two pixels for each point.
 pub const SIZE: (f32, f32) = (1440., 900.);
 
+/// The most turns of the wheel to reach an element of a list.
+const REACH: usize = 60;
+
 pub struct Stage {
     cx: HeadlessAppContext,
     /// The one that gets the clicks and the keys.
@@ -173,6 +176,20 @@ impl Stage {
 
     pub fn scroll(&mut self, id: impl Into<ElementId>, lines: f32) {
         self.in_window(|window, cx| window.scroll(id, ScrollDelta::Pixels(point(px(0.), px(-20. * lines))), cx));
+    }
+
+    /// Scrolls a list down until an element of it is on the screen.
+    pub fn reach(&mut self, list: &'static str, id: impl Into<ElementId>) {
+        let id = id.into();
+        let is_shown = |stage: &mut Self| stage.find(id.clone()).is_some_and(|found| found.visible());
+        for _ in 0..REACH {
+            if is_shown(self) {
+                return;
+            }
+            self.scroll(list, 6.);
+            self.settle();
+        }
+        panic!("{id:?} is not in the list {list}");
     }
 
     pub fn find(&mut self, id: impl Into<ElementId>) -> Option<ElementSnapshot> {

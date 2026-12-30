@@ -2,6 +2,7 @@ use super::{DAY, HOUR, MINUTE, ago};
 use crate::{Demo, NOW};
 use protocol::*;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// Writes the turns of a thread in order.
 pub(super) struct Script<'a> {
@@ -30,6 +31,7 @@ impl<'a> Script<'a> {
             attachments: Vec::new(),
             state: if until.is_some() { TurnState::Done } else { TurnState::Running },
             sent: true,
+            during: false,
             started_at: ago(from),
             ended_at: until.map(ago),
             usage: until.map(|_| Usage { input: 1_840, output: 2_210, cache_read: 88_000, cache_write: 4_100 }),
@@ -38,12 +40,27 @@ impl<'a> Script<'a> {
             checkpoint: None,
             failure: None,
             reply: None,
+            step: None,
         };
         self.turns += 1;
         self.step = 0;
         self.turn = Some(turn.clone());
         self.demo.put(Change::Turn(turn));
         self
+    }
+
+    pub(super) fn fails(&mut self, reason: &str) -> &mut Self {
+        if let Some(turn) = self.turn.clone() {
+            self.demo.put(Change::Turn(Turn { state: TurnState::Failed { reason: reason.into() }, ..turn }));
+        }
+        self
+    }
+
+    /// The turn belongs to this step of a work.
+    pub(super) fn of_step(&mut self, key: &str) -> Option<Turn> {
+        let turn = Turn { step: Some(key.into()), ..self.turn.clone()? };
+        self.demo.put(Change::Turn(turn.clone()));
+        Some(turn)
     }
 
     pub(super) fn step(&mut self, body: StepBody) -> &mut Self {
@@ -235,7 +252,7 @@ impl<'a> Script<'a> {
         }))
     }
 
-    fn report(&mut self, changed: &[(&str, u32, u32)], report: Vec<ReportItem>) -> &mut Self {
+    pub(super) fn report(&mut self, changed: &[(&str, u32, u32)], report: Vec<ReportItem>) -> &mut Self {
         if let Some(mut turn) = self.turn.clone() {
             turn.report = report;
             turn.changed = changed
@@ -243,6 +260,7 @@ impl<'a> Script<'a> {
                 .map(|(path, added, removed)| FileStat {
                     repo: "repo_nodes".into(),
                     path: (*path).into(),
+                    old_path: None,
                     added: *added,
                     removed: *removed,
                 })
@@ -256,7 +274,8 @@ impl<'a> Script<'a> {
             };
             turn.checkpoint = Some(checkpoint.id.clone());
             self.demo.put(Change::Checkpoint(checkpoint));
-            self.demo.put(Change::Turn(turn));
+            self.demo.put(Change::Turn(turn.clone()));
+            self.turn = Some(turn);
         }
         self
     }
@@ -279,12 +298,21 @@ pub(super) fn thread(id: &str, title: &str, subjects: Vec<Subject>, updated: i64
         muted: Vec::new(),
         fill: Some(ContextFill { used: 44_000, size: 200_000 }),
         launched: 0,
+        asks: Vec::new(),
+        agents: Vec::new(),
+        folders: BTreeMap::new(),
+        busy_since: None,
+        named: false,
         created_at: ago(updated + HOUR),
         updated_at: ago(updated),
         archived: false,
+        pinned: false,
         branched_from: None,
+        work: None,
         draft: None,
         resume_at: None,
+        unseen: Vec::new(),
+        left: Vec::new(),
         delivered: None,
         remote: Remote::Off,
     }
@@ -320,6 +348,8 @@ pub fn fill(demo: &mut Demo) {
         answer: None,
         answered_at: None,
         expired: false,
+        before: Vec::new(),
+        next: None,
     }));
 }
 
@@ -387,12 +417,15 @@ fn support(demo: &mut Demo) {
         answer: None,
         answered_at: None,
         expired: false,
+        before: Vec::new(),
+        next: None,
     }));
 }
 
 fn readme(demo: &mut Demo) {
     let thread = Thread {
         status: ThreadStatus::Working,
+        busy_since: Some(ago(4 * MINUTE)),
         activity: Activity::Reading { files: 4 },
         cwd: Some("/home/you/dev/.worktrees/readme".into()),
         ..thread("th_readme", "README for the node", vec![repo("repo_nodes")], MINUTE)

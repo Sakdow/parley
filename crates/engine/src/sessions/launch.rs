@@ -1,6 +1,6 @@
 //! How a `claude` process starts for a thread.
 
-use crate::{Engine, failed, forge};
+use crate::{Engine, brief, failed, forge, works};
 use claude::{APP_SERVER, ASK_TOOL, Launch, WRITERS};
 use core_logic::tools;
 use prompts::Values;
@@ -12,6 +12,14 @@ use std::path::{Path, PathBuf};
 pub const THREAD_VARIABLE: &str = "APP_THREAD";
 /// Gives the task tools of Claude Code to every model.
 const TASKS_VARIABLE: &str = "CLAUDE_CODE_ENABLE_TODO_TOOLS";
+/// Claude Code reads the rules (`CLAUDE.md`, `.claude/rules`) of the folders of `--add-dir` only with this variable.
+const RULES_VARIABLE: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
+/// How long the first turn of a process waits for the MCP servers. Without it, a turn starts before the connectors of
+/// claude.ai answer, and Claude reads that their tools do not exist.
+const SERVERS_WAIT: (&str, &str) = ("CLAUDE_CODE_MCP_STARTUP_WAIT_MS", "10000");
+/// Gives the tools that make and publish artifacts. `claude -p` starts without them, and no page of its documentation
+/// names this variable.
+const ARTIFACTS: (&str, &str) = ("CLAUDE_CODE_ARTIFACT", "1");
 /// A question to the user is a tool call that can wait for hours.
 const TOOL_TIMEOUT_MS: u64 = 7 * 24 * 3600 * 1000;
 
@@ -29,18 +37,28 @@ pub fn compose(engine: &Engine, thread: &Thread, forget: bool) -> Result<Launch,
     }
     let mut add_dirs: Vec<PathBuf> =
         folders.iter().map(|(_, folder)| folder.clone()).filter(|folder| !cwd.starts_with(folder)).collect();
-    if matches!(thread.kind, ThreadKind::Review { .. }) {
+    if thread.reviewed().is_some() {
         let copies = forge::copies(engine);
         std::fs::create_dir_all(&copies).map_err(failed)?;
         add_dirs.push(copies);
     }
+    // The files of a ticket. The folder is there before them, because a process takes its folders at its start.
+    if thread.reviewed().is_some() || thread.worked().is_some() || thread.pulls().next().is_some() {
+        let attached = brief::attached(engine, &thread.id);
+        std::fs::create_dir_all(&attached).map_err(failed)?;
+        add_dirs.push(attached);
+        add_dirs.extend(brief::attached_before(engine, thread));
+    }
     let scope = engine.scope(thread);
-    let config = Values::default().with("config", engine.options.config.display().to_string());
-    let append = engine.write(&prompts::SYSTEM, scope.as_deref(), &config)?;
+    let system = flags(thread).with("config", engine.options.config.display().to_string());
+    let mut append = engine.write(&prompts::SYSTEM, scope.as_deref(), &system)?;
+    if let Some(lead) = works::lead(engine, thread)? {
+        append = format!("{append}\n\n{lead}");
+    }
     let mut denied_tools = vec![ASK_TOOL.to_string()];
-    denied_tools.extend(thread.muted.iter().map(|server| format!("mcp__{server}")));
+    denied_tools.extend(thread.muted.iter().map(|server| context::tools_of(server)));
     // A review and a study of an error only read. The user decides what changes, after them.
-    if matches!(thread.kind, ThreadKind::Review { .. } | ThreadKind::Maintain) {
+    if thread.reviewed().is_some() || thread.kind == ThreadKind::Maintain {
         denied_tools.extend(WRITERS.map(String::from));
     }
     Ok(Launch {
@@ -56,14 +74,31 @@ pub fn compose(engine: &Engine, thread: &Thread, forget: bool) -> Result<Launch,
         isolated: false,
         settings: settings(engine, thread),
         mcp_config: mcp(engine, thread),
+        agents: works::agents(engine, thread)?,
         system_append: Some(append),
+        unanswered: Some(engine.write(&prompts::UNANSWERED, scope.as_deref(), &Values::default())?),
         add_dirs,
         denied_tools,
         allowed_tools: vec![format!("mcp__{APP_SERVER}")],
         env: env(engine, &thread.id),
         more_args: engine.state().settings.claude.args.clone(),
-        group: engine.memory.open(Heavy::Thread { thread: thread.id.clone() }),
+        group: None,
     })
+}
+
+/// The text names only the tools that this thread has.
+fn flags(thread: &Thread) -> Values {
+    let listed = tools::list(thread);
+    let has = |name: &str| listed.iter().any(|tool| tool["name"] == name);
+    let own = ["name_thread", "propose_rule", "report_turn", "finish_step"];
+    own.into_iter().fold(Values::default(), |values, name| values.flag(name, has(name))).flag("team", has("read_team"))
+}
+
+/// What a process takes only at its start. It takes a new model and a new mode while it runs, and a resumed conversation
+/// keeps its first text after the system prompt.
+pub fn setup(launch: &Launch) -> String {
+    let Launch { binary, effort, settings, mcp_config, agents, add_dirs, denied_tools, env, more_args, .. } = launch;
+    json!([binary, effort, settings, mcp_config, agents, add_dirs, denied_tools, env, more_args]).to_string()
 }
 
 /// A session without a thread: no tool, no hook, no MCP server and no repository.
@@ -98,17 +133,21 @@ fn scratch(engine: &Engine, name: &str) -> Result<PathBuf, Refusal> {
 
 fn env(engine: &Engine, thread: &ThreadId) -> Vec<(String, String)> {
     let mut env = engine.options.env.clone();
-    let claude = engine.state().settings.claude.clone();
-    if claude.tasks {
-        env.push((TASKS_VARIABLE.to_string(), "1".to_string()));
-    }
-    env.extend(claude.env);
+    env.push((RULES_VARIABLE.to_string(), "1".to_string()));
+    env.extend(chosen(engine.state().settings.claude.clone()));
     env.extend([
         (link::FOLDER_VARIABLE.to_string(), engine.options.folder.display().to_string()),
         (THREAD_VARIABLE.to_string(), thread.to_string()),
         ("MCP_TOOL_TIMEOUT".to_string(), TOOL_TIMEOUT_MS.to_string()),
     ]);
     env
+}
+
+/// The last value of a name wins, so the variables of the user come after those of the app.
+fn chosen(claude: ClaudeSettings) -> Vec<(String, String)> {
+    let app = [Some(SERVERS_WAIT), Some(ARTIFACTS), claude.tasks.then_some((TASKS_VARIABLE, "1"))];
+    let app = app.into_iter().flatten().map(|(name, value)| (name.to_string(), value.to_string()));
+    app.chain(claude.env).collect()
 }
 
 fn mcp(engine: &Engine, thread: &Thread) -> Value {
@@ -145,8 +184,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_text_of_the_app_names_only_the_tools_of_the_thread() {
+        use protocol::fixtures;
+        let names = ["name_thread", "propose_rule", "report_turn", "finish_step", "read_team"];
+        let told = |thread: &Thread| {
+            let text =
+                prompts::template::render(prompts::SYSTEM.text, &flags(thread).with("config", "/config")).unwrap();
+            assert!(text.contains("open_in_face") && text.contains("ask_decision"), "{text}");
+            names.into_iter().filter(|name| text.contains(name)).collect::<Vec<_>>()
+        };
+        let thread = fixtures::thread("a");
+        let new = Thread { named: false, ..thread.clone() };
+        assert_eq!(told(&new), ["name_thread", "propose_rule", "report_turn", "read_team"]);
+        let named = Thread { named: true, ..thread.clone() };
+        assert_eq!(told(&named), ["propose_rule", "report_turn", "read_team"]);
+        let work = Thread { work: Some("SHOP-1".into()), ..named.clone() };
+        assert_eq!(told(&work), ["propose_rule", "finish_step", "read_team"]);
+        let review = Thread { kind: ThreadKind::Review { pull: "p".into() }, ..named };
+        assert_eq!(told(&review), Vec::<&str>::new());
+    }
+
+    #[test]
     fn a_path_is_one_word_for_the_shell() {
         assert_eq!(quoted(Path::new("/opt/my app/engine")), "'/opt/my app/engine'");
         assert_eq!(quoted(Path::new("/it's")), r"'/it'\''s'");
+    }
+
+    #[test]
+    fn the_variables_of_the_app_hold_unless_the_user_says_otherwise() {
+        for (name, value) in [SERVERS_WAIT, ARTIFACTS] {
+            let last = |claude: ClaudeSettings| {
+                chosen(claude).into_iter().rev().find(|(key, _)| key == name).map(|(_, value)| value)
+            };
+            assert_eq!(last(ClaudeSettings::default()).as_deref(), Some(value));
+            let env = [(name.to_string(), "0".to_string())].into();
+            assert_eq!(last(ClaudeSettings { env, ..ClaudeSettings::default() }).as_deref(), Some("0"));
+        }
     }
 }

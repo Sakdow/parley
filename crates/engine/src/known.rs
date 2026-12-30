@@ -1,6 +1,6 @@
 //! What the engine knows and never writes in the database.
 
-use protocol::{ClaudeHealth, ClaudeModel, Gauge, Limits, SettingsFile, SetupItem, Share};
+use protocol::{ClaudeHealth, ClaudeModel, Gauge, Limits, Login, ServiceRead, SettingsFile, SetupItem, Share};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     path::{Path, PathBuf},
@@ -35,6 +35,7 @@ struct Inner {
     models_of: Option<String>,
     settings_file: SettingsFile,
     setup: Vec<SetupItem>,
+    forge: ServiceRead,
 }
 
 impl Known {
@@ -69,6 +70,23 @@ impl Known {
         changed
     }
 
+    pub fn forge(&self) -> ServiceRead {
+        self.inner().forge.clone()
+    }
+
+    /// Tells whether the forge answered for the first time, stopped or came back. The time of a later good read alone is
+    /// not news.
+    pub fn set_forge(&self, refusal: Option<protocol::Refusal>, now: protocol::Timestamp) -> bool {
+        let mut inner = self.inner();
+        let is_first = refusal.is_none() && inner.forge.at.is_none();
+        let changed = is_first || inner.forge.refusal != refusal;
+        if refusal.is_none() {
+            inner.forge.at = Some(now);
+        }
+        inner.forge.refusal = refusal;
+        changed
+    }
+
     pub fn setup(&self) -> Vec<SetupItem> {
         self.inner().setup.clone()
     }
@@ -84,10 +102,17 @@ impl Known {
         self.inner().claude.clone()
     }
 
-    /// The check of the program does not see the models: they stay.
+    pub fn set_login(&self, login: Login) -> bool {
+        let mut inner = self.inner();
+        let changed = inner.claude.login != login;
+        inner.claude.login = login;
+        changed
+    }
+
+    /// The check of the program sees neither the models nor the login: they stay.
     pub fn set_claude(&self, health: ClaudeHealth) -> bool {
         let mut inner = self.inner();
-        let health = ClaudeHealth { models: inner.claude.models.clone(), ..health };
+        let health = ClaudeHealth { models: inner.claude.models.clone(), login: inner.claude.login.clone(), ..health };
         let changed = inner.claude != health;
         inner.claude = health;
         drop(inner);

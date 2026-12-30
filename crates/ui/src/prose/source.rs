@@ -208,7 +208,7 @@ fn place(line: &Line, words: &str) -> Range<usize> {
 }
 
 /// The name that GitHub gives to a title in a link.
-fn slug(title: &str) -> String {
+pub(super) fn slug(title: &str) -> String {
     let mut words = String::new();
     let mut rest = title;
     // A link counts for its words only.

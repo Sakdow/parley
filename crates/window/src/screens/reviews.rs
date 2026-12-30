@@ -1,4 +1,4 @@
-//! The states of the reviews: the list, the messages, the sends and the map.
+//! The states of the reviews: the list, the messages and the sends.
 
 use super::{Page, Screen};
 use crate::{client::Ask as _, go::ToggleThread};
@@ -11,15 +11,26 @@ use ui::prelude::ElementId;
 pub(super) const PAUSE: Duration = Duration::from_millis(60);
 const LOAD: Duration = Duration::from_millis(400);
 /// `pages/store.py` in the files of `pr_7`, the file with the points of Claude.
-const STORE: usize = 2;
+const STORE: usize = 3;
+/// The long file of `large`.
+const LONG: usize = 1;
 
-fn review() -> Page {
+pub(super) fn review() -> Page {
     Page::Review("pr_7".into())
 }
 
-/// The pull request of the user, before its review.
-fn mine() -> Page {
+/// The pull request of the user, with two remarks.
+pub(super) fn mine() -> Page {
     Page::Review("pr_4".into())
+}
+
+/// Nobody read it here.
+pub(super) fn new() -> Page {
+    Page::Review("pr_12".into())
+}
+
+fn approved_page() -> Page {
+    Page::Review("pr_approved".into())
 }
 
 #[allow(clippy::too_many_lines, reason = "one entry for each screen")]
@@ -33,7 +44,16 @@ pub fn all() -> Vec<Screen> {
         screen("reviews-empty", || Page::Reviews, nothing, |stage| stage.wait(LOAD)),
         screen("reviews-no-token", || Page::Reviews, no_token, |stage| stage.wait(LOAD)),
         screen("reviews-search", || Page::Reviews, Demo::new, |stage| stage.write("token")),
-        screen("reviews-nothing", || Page::Reviews, Demo::new, |stage| stage.write("invoice")),
+        screen(
+            "reviews-nothing",
+            || Page::Reviews,
+            Demo::new,
+            |stage| {
+                stage.write("invoice");
+                stage.wait(LOAD);
+            },
+        ),
+        screen("reviews-offline", || Page::Reviews, offline, |stage| stage.wait(LOAD)),
         screen(
             "reviews-link",
             || Page::Reviews,
@@ -74,53 +94,43 @@ pub fn all() -> Vec<Screen> {
             },
         ),
         screen("review-ready", || Page::Thread("th_bug".into()), ready, |stage| stage.wait(LOAD)),
-        screen("review-file", review, Demo::new, |stage| open_file(stage, STORE)),
-        screen("review-edit", review, Demo::new, |stage| {
-            open_drafts(stage);
-            command(
-                stage,
-                Command::EditMessage {
-                    message: "rm_text".into(),
-                    text: Some("The PR deletes this key. The node still reads it.".into()),
-                    kind: None,
-                },
-            );
-            bring(stage, "kind-rm_text");
+        screen("review-pull", review, Demo::new, |stage| pick_tab(stage, PULL)),
+        screen("review-new", new, Demo::new, |stage| stage.wait(PAUSE)),
+        screen("review-hotfix", || Page::Review("pr_31".into()), Demo::new, |stage| stage.wait(PAUSE)),
+        screen("review-draft", new, draft, |stage| stage.wait(PAUSE)),
+        screen("review-runs", new, Demo::new, |stage| {
+            stage.click("start-review");
+            stage.wait(LOAD);
+        }),
+        screen("review-read", review, Demo::new, |stage| pick_step(stage, 0)),
+        screen("review-comments", review, Demo::new, |stage| stage.wait(PAUSE)),
+        screen("review-comments-read", review, read_all, |stage| stage.wait(PAUSE)),
+        screen("review-comments-none", review, silent, |stage| pick_step(stage, 1)),
+        screen("review-kinds", review, Demo::new, |stage| {
+            let text = "The PR deletes this key. The node still reads it.".to_string();
+            command(stage, Command::EditMessage { message: "rm_text".into(), text: Some(text), kind: None });
             stage.click("kind-rm_text");
         }),
-        screen("review-check", review, Demo::new, |stage| {
-            open_drafts(stage);
-            command(stage, Command::Discard { message: "rm_cut".into() });
-            stage.click("check-review");
-        }),
-        screen("review-held", review, Demo::new, |stage| {
-            open_drafts(stage);
-            stage.click("check-review");
-            stage.click("send-review");
-        }),
+        screen("review-lost", review, lost, |stage| stage.click("line-rm_commit")),
+        screen("review-withdraw", review, withdraw, |stage| stage.click("line-rm_cut")),
+        screen("review-rewrite", review, rewrite, |stage| stage.click("line-rm_commit")),
+        screen("review-check", review, read_all, |stage| stage.click("check-review")),
+        screen("review-check-early", review, Demo::new, |stage| pick_step(stage, 2)),
+        screen("review-held", review, read_all, send),
         screen("review-failed", review, refused, |stage| {
-            open_drafts(stage);
-            stage.click("check-review");
-            stage.click("send-review");
-            stage.wait(Duration::from_secs(6));
-            stage.wait(Duration::from_secs(1));
+            send(stage);
+            leave(stage);
         }),
-        screen("review-sent", review, Demo::new, |stage| {
-            open_drafts(stage);
-            command(stage, Command::Discard { message: "rm_cut".into() });
-            stage.click("check-review");
-            stage.click("send-review");
-            stage.wait(Duration::from_secs(6));
-            stage.wait(Duration::from_secs(1));
+        screen("review-sent", review, read_all, |stage| {
+            send(stage);
+            leave(stage);
         }),
-        screen("review-lost", review, lost, |stage| {
-            open_drafts(stage);
-            // The lines that left the pull request close the list.
-            for _ in 0..4 {
-                stage.scroll("diff", 1000.);
-            }
-            stage.click("line-rm_commit");
+        screen("review-sent-pull", review, read_all, |stage| {
+            send(stage);
+            leave(stage);
+            pick_tab(stage, PULL);
         }),
+        screen("review-file", review, Demo::new, |stage| open_file(stage, STORE)),
         screen("review-write", review, Demo::new, |stage| {
             open_file(stage, STORE);
             let line = first_line(stage) + 2;
@@ -128,59 +138,108 @@ pub fn all() -> Vec<Screen> {
             stage.click(("write", line));
             stage.write("Why keep this line?");
         }),
-        screen("review-comments", review, Demo::new, open_comments),
-        screen("review-comments-mine", mine, Demo::new, |stage| {
-            see_diff(stage);
-            stage.click("lens-back");
+        screen("review-written", review, Demo::new, |stage| {
+            open_file(stage, STORE);
+            let line = first_line(stage) + 2;
+            stage.hover(("line", line));
+            stage.click(("write", line));
+            stage.write("Why keep this line?");
+            stage.press("ctrl-enter");
             stage.wait(PAUSE);
-            open_comments(stage);
+            pick_tab(stage, 1);
         }),
-        screen("review-join", review, Demo::new, |stage| stage.click("join")),
+        screen("review-large", review, large, |stage| {
+            open_file(stage, LONG);
+            stage.scroll("diff", 400.);
+        }),
+        screen("review-no-diff", mine, no_diff, |stage| pick_tab(stage, FILES)),
+        screen("review-again", review, read_all, |stage| {
+            stage.click("review-more");
+            stage.click(menu_item(2));
+            stage.wait(PAUSE);
+        }),
+        screen("review-menu", review, Demo::new, |stage| stage.click("review-more")),
+        screen("review-join", review, Demo::new, |stage| {
+            pick_tab(stage, PULL);
+            stage.click("join");
+        }),
         screen("review-joined", || Page::Thread("th_bug".into()), joined, |stage| stage.click(subject(1))),
+        screen("review-talk", review, Demo::new, |stage| {
+            stage.click("ask-claude");
+            stage.wait(PAUSE);
+        }),
+        screen("review-wide", review, Demo::new, |stage| {
+            stage.in_window(|window, cx| window.dispatch_action(Box::new(ToggleThread), cx));
+            stage.wait(PAUSE);
+        }),
         screen("review-mine", mine, Demo::new, |stage| stage.wait(PAUSE)),
-        screen("review-talks", mine, Demo::new, |stage| stage.scroll("overview", 900.)),
+        screen("review-merge", approved_page, approved, |stage| stage.wait(PAUSE)),
+        screen("review-merges", approved_page, approved, |stage| {
+            stage.click("merge");
+            stage.wait(PAUSE);
+        }),
+        screen("review-merge-failed", approved_page, no_merge, |stage| {
+            stage.click("merge");
+            leave(stage);
+        }),
+        screen("review-merged", approved_page, approved, |stage| {
+            stage.click("merge");
+            leave(stage);
+        }),
+        screen("review-talks", mine, Demo::new, |stage| stage.scroll("pull-about", 900.)),
         screen("review-answer", mine, Demo::new, |stage| {
-            stage.scroll("overview", 900.);
+            stage.scroll("pull-about", 900.);
             stage.click(("talk-answer", 1usize));
             stage.write("The model takes 8,000 tokens. 1,800 characters make fewer than 600.");
         }),
         screen("review-answer-refused", mine, answer_fails, |stage| {
-            stage.scroll("overview", 900.);
+            stage.scroll("pull-about", 900.);
             stage.click(("talk-answer", 1usize));
             stage.write("The model takes 8,000 tokens.");
             stage.press("ctrl-enter");
             stage.wait(LOAD);
         }),
-        screen("review-talks-failed", mine, no_talks, |stage| stage.scroll("overview", 900.)),
-        screen("review-no-diff", mine, no_diff, see_diff),
-        screen("review-map", review, Demo::new, open_map),
-        screen("review-sections", review, Demo::new, |stage| stage.wait(PAUSE)),
-        screen("review-withdraw", review, withdraw, |stage| stage.wait(PAUSE)),
-        screen("review-rewrite", review, rewrite, |stage| stage.wait(PAUSE)),
-        screen("review-wide", review, Demo::new, |stage| {
-            stage.in_window(|window, cx| window.dispatch_action(Box::new(ToggleThread), cx));
-            stage.wait(PAUSE);
-        }),
-        screen("review-hotfix", || Page::Review("pr_31".into()), Demo::new, |stage| stage.wait(PAUSE)),
-        screen("review-map-before", review, Demo::new, |stage| {
-            open_map(stage);
-            stage.click(("map-version", 0usize));
-        }),
-        screen("review-map-link", review, Demo::new, |stage| {
-            open_map(stage);
-            stage.click(("point", 1usize));
-        }),
-        screen("review-map-large", review, large, open_map),
-        screen("review-map-empty", review, no_map, open_map),
-        screen("review-large", review, large, |stage| {
-            open_file(stage, STORE);
-            stage.scroll("diff", 400.);
-        }),
+        screen("review-talks-failed", mine, no_talks, |stage| stage.scroll("pull-about", 900.)),
     ]
 }
 
+/// The places of the tabs.
+const PULL: usize = 0;
+const FILES: usize = 2;
+pub(super) const MAP: usize = 3;
+
 fn subject(index: u64) -> ElementId {
     ElementId::NamedInteger("subject".into(), index)
+}
+
+fn menu_item(index: usize) -> ElementId {
+    ("review-menu", index).into()
+}
+
+pub(super) fn pick_tab(stage: &mut Stage, tab: usize) {
+    stage.click(("pull-tabs", tab));
+    stage.wait(PAUSE);
+}
+
+/// One of the three steps of the review.
+fn pick_step(stage: &mut Stage, step: usize) {
+    if stage.find("round-track").is_none() {
+        pick_tab(stage, 1);
+    }
+    stage.click(("round-track", step));
+    stage.wait(PAUSE);
+}
+
+fn send(stage: &mut Stage) {
+    stage.click("check-review");
+    stage.click("send-review");
+    stage.wait(PAUSE);
+}
+
+/// The review or the merge leaves, and the forge answers.
+fn leave(stage: &mut Stage) {
+    stage.wait(Duration::from_secs(6));
+    stage.wait(Duration::from_secs(1));
 }
 
 /// Scrolls the list of the pull request until the middle of the element is in the list, where a click reaches it.
@@ -200,37 +259,94 @@ fn first_line(stage: &mut Stage) -> usize {
     (1..80usize).find(|row| stage.find(("line", *row)).is_some_and(|found| found.visible())).unwrap_or(1)
 }
 
-/// The panel of a review opens on its sections, and a file of the list opens its diff.
+/// Opens a file of the tree.
 fn open_file(stage: &mut Stage, at: usize) {
-    stage.click(("pull-file", at));
-    stage.wait(PAUSE);
-}
-
-fn open_comments(stage: &mut Stage) {
-    stage.click("pull-comments");
-    stage.wait(PAUSE);
-}
-
-/// The drafts of the review, without what people wrote on the forge.
-fn open_drafts(stage: &mut Stage) {
-    open_comments(stage);
-    stage.click(ElementId::NamedInteger("comments-filter".into(), 1));
-    stage.wait(PAUSE);
-}
-
-fn open_map(stage: &mut Stage) {
-    stage.click("pull-map");
-    stage.wait(PAUSE);
-}
-
-fn see_diff(stage: &mut Stage) {
-    stage.click("see-diff");
+    pick_tab(stage, FILES);
+    stage.click(("tree", at));
     stage.wait(PAUSE);
 }
 
 pub(super) fn command(stage: &mut Stage, command: Command) {
     stage.update(|cx| cx.command(command));
     stage.wait(PAUSE);
+}
+
+/// The user kept each comment of Claude, except one that stays here.
+fn read_all() -> Demo {
+    let mut demo = Demo::new();
+    for id in ["rm_text", "rm_commit", "rm_index", "rm_test"] {
+        message(id, &mut demo, |message| message.kept = true);
+    }
+    message("rm_cut", &mut demo, |message| message.state = MessageState::Discarded);
+    demo
+}
+
+/// Claude read it and has nothing to say.
+fn silent() -> Demo {
+    let mut demo = Demo::new();
+    for id in ["rm_text", "rm_commit", "rm_index", "rm_test", "rm_cut"] {
+        demo.put(Change::MessageGone("pr_7".into(), id.into()));
+    }
+    if let Some(mut pull) = pull(&mut demo, "pr_7") {
+        pull.review.verdict = Verdict::Approve;
+        pull.review.general = String::new();
+        if let Some(end) = &mut pull.review.conclusion {
+            (end.verdict, end.reason) = (Verdict::Approve, "The split keeps each word, and the tests pass.".into());
+        }
+        demo.put(Change::Pull(Box::new(pull)));
+    }
+    demo
+}
+
+fn draft() -> Demo {
+    let mut demo = Demo::new();
+    if let Some(pull) = pull(&mut demo, "pr_12") {
+        demo.put(Change::Pull(Box::new(Pull { draft: true, ..pull })));
+    }
+    demo
+}
+
+/// A pull request of the user that waits only for its merge.
+fn approved() -> Demo {
+    let mut demo = Demo::new();
+    if let Some(pull) = pull(&mut demo, "pr_4") {
+        let one = |login: &str, hours: i64| Reviewer {
+            login: login.into(),
+            state: ReviewerState::Approved,
+            at: Some(Timestamp(demo::NOW.0 - hours * 3_600_000)),
+            old: false,
+        };
+        let check = |name: &str| Check {
+            name: name.into(),
+            state: CheckState::Success,
+            detail: String::new(),
+            url: format!("https://ci.atelier.test/{name}"),
+        };
+        demo.put(Change::Pull(Box::new(Pull {
+            id: "pr_approved".into(),
+            number: 33,
+            title: "feat(tables): keep the order of the columns".into(),
+            remarks: 0,
+            conflict: false,
+            reviewers: vec![one("camille", 2), one("sacha", 5)],
+            checks: Some(Checks {
+                state: Some(CheckState::Success),
+                all: ["lint", "tests", "image"].map(check).to_vec(),
+            }),
+            ..pull
+        })));
+    }
+    demo
+}
+
+fn no_merge() -> Demo {
+    let mut demo = approved();
+    demo.twist.end_fails = Some("Your token cannot merge on this repo. Give it the write right, then retry.".into());
+    demo
+}
+
+pub(super) fn pull(demo: &mut Demo, id: &str) -> Option<Pull> {
+    pulls(demo).into_iter().find(|pull| pull.id.as_str() == id)
 }
 
 /// The forge is connected and has no pull request for the user.
@@ -284,8 +400,14 @@ fn pulls(demo: &mut Demo) -> Vec<Pull> {
 }
 
 fn refused() -> Demo {
+    let mut demo = read_all();
+    demo.twist.send_fails = Some("Gitea returns 403: your token cannot write reviews.".into());
+    demo
+}
+
+fn offline() -> Demo {
     let mut demo = Demo::new();
-    demo.twist.send_fails = Some("The forge returns 403: your token cannot write reviews.".into());
+    demo.twist.offline = Some(Timestamp(demo::NOW.0 - 5 * 60_000));
     demo
 }
 
@@ -307,6 +429,8 @@ fn asked(kind: DecisionKind) -> Demo {
         answer: None,
         answered_at: None,
         expired: false,
+        before: Vec::new(),
+        next: None,
     }));
     demo
 }
@@ -329,6 +453,8 @@ fn withdraw() -> Demo {
         answer: None,
         answered_at: None,
         expired: false,
+        before: Vec::new(),
+        next: None,
     }));
     demo
 }
@@ -353,6 +479,8 @@ fn rewrite() -> Demo {
         answer: None,
         answered_at: None,
         expired: false,
+        before: Vec::new(),
+        next: None,
     }));
     demo
 }
@@ -367,13 +495,13 @@ fn ready() -> Demo {
 
 fn no_diff() -> Demo {
     let mut demo = Demo::new();
-    demo.twist.no_diff = Some(Refusal::new(RefusalCode::Failed, "The forge has not answered for 30 seconds."));
+    demo.twist.no_diff = Some(Refusal::new(RefusalCode::Failed, "Gitea has not answered for 30 seconds."));
     demo
 }
 
 fn no_talks() -> Demo {
     let mut demo = Demo::new();
-    demo.twist.no_talks = Some(Refusal::new(RefusalCode::Failed, "The forge has not answered for 30 seconds."));
+    demo.twist.no_talks = Some(Refusal::new(RefusalCode::Failed, "Gitea has not answered for 30 seconds."));
     demo
 }
 
@@ -407,17 +535,12 @@ fn lost() -> Demo {
     demo
 }
 
-fn no_map() -> Demo {
-    let mut demo = Demo::new();
-    demo.twist.map = Some(ArchMap::default());
-    demo
-}
-
-/// 300 files and 10 000 lines.
+/// 300 files, and one of 10 000 lines at the top of the tree.
 pub fn large() -> Demo {
     let mut demo = Demo::new();
-    let diff = large_diff(300, 34);
-    demo.twist.map = Some(large_map(&diff));
+    let mut diff = large_diff(300, 34);
+    diff.extend(large_diff(1, 10_000).into_iter().map(|file| FileDiff { path: "bench/pages.ts".into(), ..file }));
+    demo.twist.map = Some(super::map::large_map(&diff));
     demo.twist.diff = Some(diff);
     demo
 }
@@ -453,39 +576,4 @@ pub fn large_diff(files: usize, lines: u32) -> Vec<FileDiff> {
         }
     };
     (0..files).map(file).collect()
-}
-
-/// The map that the engine gives for many files: some new links, many that were there.
-fn large_map(diff: &[FileDiff]) -> ArchMap {
-    let source: Vec<_> = diff.iter().filter(|file| file.path.starts_with("src/")).collect();
-    let module = |(index, file): (usize, &&FileDiff)| Module {
-        id: file.path.clone(),
-        label: file.path.trim_start_matches("src/").trim_end_matches(".ts").into(),
-        files: 1,
-        lines_before: 200,
-        lines_after: 200,
-        added: (index as u32 * 37) % 240 + 1,
-        removed: (index as u32 * 23) % 90,
-        change: if index % 11 == 4 { Change3::Added } else { Change3::Changed },
-    };
-    let modules: Vec<_> = source.iter().enumerate().map(module).collect();
-    let link = |index: usize| {
-        let (from, to) =
-            (&modules[(index * 7) % modules.len()], &modules[(index * 13 + index / 5 + 1) % modules.len()]);
-        let change = if index.is_multiple_of(30) { Change3::Added } else { Change3::Same };
-        let text = format!("import {{ read }} from '{}'", to.id);
-        let line = Anchor { path: from.id.clone(), side: DiffSide::New, line: 11, text };
-        Link { from: from.id.clone(), to: to.id.clone(), change, line: Some(line) }
-    };
-    let links: Vec<_> = (0..500).map(link).filter(|link| link.from != link.to).collect();
-    let name = |id: &str| modules.iter().find(|one| one.id == id).map(|one| one.label.clone()).unwrap_or_default();
-    let point = |link: &Link| Point {
-        kind: PointKind::NewLink { from: link.from.clone(), to: link.to.clone(), against: false },
-        subject: format!("{} → {}", name(&link.from), name(&link.to)),
-        anchor: link.line.clone(),
-        risk: 35,
-        message: None,
-    };
-    let points = links.iter().filter(|link| link.change == Change3::Added).map(point).collect();
-    ArchMap { points, links, modules, unread: vec!["Ruby".into()], ..Default::default() }
 }

@@ -37,6 +37,21 @@ impl Repo {
         }
     }
 
+    /// The submodules of a commit: the path of each one and its commit.
+    #[tracing::instrument(skip_all, fields(repo = %self.name()))]
+    pub fn submodules(&self, rev: &str) -> Result<Vec<(String, String)>> {
+        if self.read("cat-file").args(["-e", &format!("{}:.gitmodules", check_rev(rev)?)]).run()?.code != Some(0) {
+            return Ok(Vec::new());
+        }
+        let output = self.read("ls-tree").args(["-r", "-z", "--full-tree", rev]).bytes()?;
+        let links = items(&output).filter(|item| item.starts_with(b"160000"));
+        let link = |item: &[u8]| {
+            let commit = lossy(item).split_whitespace().nth(2)?.to_string();
+            Some((lossy(after_tab(item)?), commit))
+        };
+        Ok(links.filter_map(link).collect())
+    }
+
     /// The files of a revision, or the files on the disk that Git does not ignore. Sorted, without the submodules.
     #[tracing::instrument(skip_all, fields(repo = %self.name(), files))]
     pub fn list_files(&self, rev: Option<&str>) -> Result<Vec<String>> {

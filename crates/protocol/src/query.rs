@@ -61,11 +61,37 @@ pub enum Query {
     AllChanges {
         thread: ThreadId,
     },
+    /// The folders of the repositories of a workspace: those of the user and the worktrees.
+    Copies {
+        workspace: WorkspaceId,
+    },
+    /// What is not committed in one folder. With `all`, what its branch changes too.
+    CopyChanges {
+        copy: RepoId,
+        all: bool,
+    },
+    /// The place of a folder on the disk, in bytes. It reads each file, so it can take seconds.
+    CopySize {
+        copy: RepoId,
+    },
     FindFile {
         workspace: WorkspaceId,
         text: String,
     },
     Grep(Grep),
+    /// The functions and the types of a repository whose name holds the text.
+    Names {
+        repo: RepoId,
+        text: String,
+        limit: u32,
+    },
+    /// The names that one file declares. `text` is the text of the file if it is not the one of the disk.
+    Symbols {
+        repo: RepoId,
+        path: String,
+        #[serde(default)]
+        text: Option<String>,
+    },
     Blame {
         repo: RepoId,
         path: String,
@@ -122,8 +148,23 @@ pub enum Query {
     Talks {
         pull: PullId,
     },
+    /// The comments and the history of a ticket, and the statuses that it can take, from the tracker.
+    Ticket {
+        ticket: TicketId,
+    },
+    /// The people that the tracker accepts on a ticket.
+    People {
+        ticket: TicketId,
+        text: String,
+    },
+    /// The names that a ticket can take in the tracker.
+    Statuses,
     /// The texts that the app writes, with the changes of the user.
     Prompts,
+    /// The profiles that the repositories of a workspace share in `.claude/agents`.
+    SharedProfiles {
+        workspace: WorkspaceId,
+    },
     /// The messages of a review. A page of its thread has them too.
     Review {
         pull: PullId,
@@ -147,6 +188,16 @@ pub enum Query {
     Search {
         workspace: WorkspaceId,
         text: String,
+    },
+    /// The answered questions of Claude, the last answer first. `before` gives the ones after a page.
+    Questions {
+        workspace: WorkspaceId,
+        /// Only the questions of this conversation.
+        #[serde(default)]
+        thread: Option<ThreadId>,
+        text: String,
+        before: Option<Timestamp>,
+        limit: u32,
     },
     EngineStats,
     Memory,
@@ -179,8 +230,11 @@ pub enum Reply {
     File(FileText),
     Image(ImageInfo),
     Changes(Vec<RepoChanges>),
+    Copies(Vec<RepoCopy>),
+    Size(u64),
     Files(Vec<FoundFile>),
     Places(Vec<Place>),
+    Symbols(Vec<Symbol>),
     Blame(Vec<BlameLine>),
     Tests(Vec<TestCase>),
     Hover(Option<HoverCard>),
@@ -190,7 +244,11 @@ pub enum Reply {
     Diff(Vec<FileDiff>),
     Map(Box<ArchMap>),
     Talks(Vec<Talk>),
+    Ticket(Box<TicketPage>),
+    People(Vec<Person>),
+    Statuses(Vec<TicketStatus>),
     Prompts(Vec<PromptInfo>),
+    Profiles(Vec<SharedProfile>),
     Equipment(Box<Equipment>),
     FolderContext(FolderContext),
     Limits(Limits),
@@ -198,6 +256,7 @@ pub enum Reply {
     Review(ReviewPage),
     RestorePlan(Vec<RestorePlan>),
     Hits(Vec<Hit>),
+    Questions(QuestionPage),
     Stats(EngineStats),
     Memory(Box<MemoryReport>),
 }
@@ -211,6 +270,10 @@ pub struct Snapshot {
     pub threads: Vec<Thread>,
     pub decisions: Vec<Decision>,
     pub pulls: Vec<Pull>,
+    #[serde(default)]
+    pub tickets: Vec<Ticket>,
+    #[serde(default)]
+    pub works: Vec<Work>,
     pub faults: Vec<Fault>,
     pub settings: Settings,
     #[serde(default)]
@@ -229,6 +292,24 @@ pub struct ClaudeHealth {
     /// What its last session offered, in its order. Empty until a session started.
     #[serde(default)]
     pub models: Vec<ClaudeModel>,
+    #[serde(default)]
+    pub login: Login,
+}
+
+/// The login of Claude Code. The app learns it from the turns: Claude Code does not say when a login is too old.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum Login {
+    /// No turn failed for the login.
+    #[default]
+    Fine,
+    Out,
+    /// Claude Code waits for the user in the browser.
+    Waiting,
+    /// The sign-in ended without a login.
+    Failed {
+        reason: String,
+    },
 }
 
 /// A model that Claude Code offers.

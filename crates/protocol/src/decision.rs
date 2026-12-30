@@ -17,11 +17,35 @@ pub struct Decision {
     pub answered_at: Option<Timestamp>,
     /// Claude Code no longer waits for the answer.
     pub expired: bool,
+    /// The answers that the user changed since, the first one first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<PastAnswer>,
+    /// The new answer of the user. Claude does not have it yet, so the user can take it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<NextAnswer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PastAnswer {
+    pub answer: Answer,
+    pub at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NextAnswer {
+    pub answer: Answer,
+    /// When Claude gets it.
+    pub at: Timestamp,
 }
 
 impl Decision {
     pub fn is_open(&self) -> bool {
         self.answer.is_none() && !self.expired
+    }
+
+    /// Something can still happen to it, so the engine keeps it in memory.
+    pub fn is_live(&self) -> bool {
+        self.is_open() || self.next.is_some()
     }
 }
 
@@ -77,6 +101,9 @@ pub enum DecisionKind {
         reason: String,
     },
 }
+
+/// What Claude reads when the user skips its question.
+pub const NO_ANSWER: &str = "The user does not answer this question. Use your judgment.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {

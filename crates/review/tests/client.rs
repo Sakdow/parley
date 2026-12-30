@@ -56,6 +56,13 @@ async fn a_pasted_link_gives_the_pull_request_with_its_remarks() {
     let pull = fetch(&forge, &link.at, None).await.unwrap();
     assert_eq!((pull.number, pull.state, pull.requested), (7, PullState::Open, true));
     assert_eq!(pull.remarks, 1, "only the line where the user wrote counts on the pull request of someone else");
+
+    // Another app answers a line with a review of its own.
+    server.remark(REPO, 7, RemarkSpec::new(ME, "src/a.ts", 4, "And here?"));
+    assert_eq!(fetch(&forge, &link.at, None).await.unwrap().remarks, 1, "nobody answered");
+    server.remark(REPO, 7, RemarkSpec::new("heron", "src/a.ts", 4, "Here too"));
+    server.remark(REPO, 7, RemarkSpec::new("sorrel", "src/a.ts", 5, "Nice"));
+    assert_eq!(fetch(&forge, &link.at, None).await.unwrap().remarks, 2);
 }
 
 #[tokio::test]
@@ -78,6 +85,18 @@ async fn the_diff_replaces_a_missing_clone() {
 }
 
 #[tokio::test]
+async fn the_commits_come_from_the_oldest_and_the_newest_stay_when_there_are_too_many() {
+    let server = two_pulls().pull(PullSpec::new(REPO, 70, "feat: long", "heron").commits(70));
+    let server = server.start().await.unwrap();
+    let commits = client(&server).commits(&at(70), 60).await.unwrap();
+    assert_eq!((commits.list.len(), commits.count), (60, 70));
+    let (first, last) = (&commits.list[0], &commits.list[59]);
+    assert_eq!((first.message.as_str(), first.author.as_str()), ("feat: part 11\n\nWhy part 11.", "heron"));
+    assert_eq!(last.message, "feat: part 70\n\nWhy part 70.");
+    assert!(last.at.0 > 0 && last.sha.len() == 40);
+}
+
+#[tokio::test]
 async fn the_reviews_and_the_discussions_have_their_lines() {
     let server = two_pulls().start().await.unwrap();
     server.remark(REPO, 9, RemarkSpec::new("heron", "src/a.ts", 2, "Keep it").on_old_line());
@@ -93,14 +112,15 @@ async fn an_answer_goes_under_its_talk() {
     server.remark(REPO, 7, RemarkSpec::new("sorrel", "src/a.ts", 3, "Why this name?"));
     server.say(REPO, 7, "heron", "Ready for a look");
     let forge = client(&server);
-    let before = everything(&forge, &at(7), false).await.unwrap().shown();
+    let head = forge.pull(&at(7)).await.unwrap().head.sha;
+    let before = everything(&forge, &at(7), false).await.unwrap().shown(&head);
     assert_eq!(before.len(), 2, "the reviews of other people are read too");
     assert!(before.iter().all(|talk| !talk.waits), "the user joined no talk yet");
 
     let line = before[0].place.clone().unwrap();
-    answer(&forge, &at(7), Some(&line), "It says what it holds.", "abc").await.unwrap();
-    answer(&forge, &at(7), None, "@heron I read it.", "abc").await.unwrap();
-    let after = everything(&forge, &at(7), false).await.unwrap().shown();
+    answer(&forge, &at(7), Some(&line), "It says what it holds.", &head).await.unwrap();
+    answer(&forge, &at(7), None, "@heron I read it.", &head).await.unwrap();
+    let after = everything(&forge, &at(7), false).await.unwrap().shown(&head);
     let authors = |talk: &protocol::Talk| talk.remarks.iter().map(|r| r.author.clone()).collect::<Vec<_>>();
     assert_eq!(after.len(), 3);
     assert_eq!(authors(&after[0]), ["sorrel", ME]);

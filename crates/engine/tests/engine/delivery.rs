@@ -53,7 +53,7 @@ fn the_work_becomes_a_pull_request() {
     assert_eq!((proposed.base.as_str(), proposed.commit.as_deref()), ("main", Some("Corrige le total")));
     assert!(proposed.branch.starts_with("wip/corrige-le-total-"), "{}", proposed.branch);
     assert_eq!(proposed.pull.as_ref().unwrap().body, "- Le total vaut 2\n\nNot done yet\n\n- Les tests");
-    assert_eq!(plan.risks, [DeliveryRisk::NotTested { repo }]);
+    assert_eq!((&*plan.risks, plan.tested), (&[DeliveryRisk::NotTested { repo }][..], None));
     assert_eq!(remote.gitea.writes().len(), 0, "a plan sends nothing");
 
     let branch = "fix/total".to_string();
@@ -87,6 +87,20 @@ fn the_work_becomes_a_pull_request() {
 }
 
 #[test]
+fn a_file_with_a_new_name_is_one_file_in_the_plan() {
+    let app = App::new(Scenario::new().turn(Plays::on("Rename").run("git mv src/total.ts src/sum.ts").say("Done.")));
+    let folder = app.repo("app", &[("src/total.ts", "export const total = 1;\nexport const half = 0.5;\n")]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&folder]);
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: window.repo("app") }]);
+    let turn = window.send(&thread, "Rename the file");
+    window.end(&thread, &turn);
+    window.until("the files of the turn", |w| (!w.turn(&thread, &turn)?.changed.is_empty()).then_some(()));
+    let plan = plan(&mut window, &thread);
+    assert_eq!((&*plan.repos[0].files, plan.repos[0].moved), (&["src/sum.ts".into(), "src/total.ts".into()][..], 1));
+}
+
+#[test]
 fn a_turn_that_changes_files_without_a_report_asks_claude_for_it() {
     let report = |title: &str| json!({ "items": [{ "kind": "done", "title": title }] });
     let scenario = Scenario::new()
@@ -114,7 +128,8 @@ fn claude_receives_the_checks_that_failed() {
     let mut window = app.window();
     let workspace = window.workspace("Work", &[&remote.clone]);
     let spec = PullSpec::new(SLUG, 3, "fix: correct the total", ME).branches("fix/total", "main");
-    remote.gitea.add_pull(spec.check("lint", "success", "").check("tests", "failure", "2 tests fail in total.test.ts"));
+    let spec = spec.check("lint", "success", "").check("tests", "failure", "2 tests fail in total.test.ts");
+    remote.gitea.add_pull(spec.job(Some("expected 3, found 2")));
     remote.connect(&mut window, 1);
     let failed = |pull: &&Pull| pull.checks.as_ref().is_some_and(|checks| checks.state == Some(CheckState::Failure));
     let pull = window.until("the checks", |window| window.replica.pulls.values().find(failed).map(|p| p.id.clone()));
@@ -124,6 +139,8 @@ fn claude_receives_the_checks_that_failed() {
     let said = window.until("the message", |window| window.turn(&thread, &turn).map(|turn| turn.text.clone()));
     assert!(said.contains("- `tests`: 2 tests fail in total.test.ts") && said.contains("`fix/total`"), "{said}");
     assert!(!said.contains("lint"), "only the failed checks go: {said}");
+    let log = said.split_once("Log: the file `").and_then(|(_, rest)| rest.split('`').next()).unwrap();
+    assert_eq!(fs::read_to_string(log).unwrap(), "expected 3, found 2");
 }
 
 #[test]
@@ -154,6 +171,72 @@ fn a_second_delivery_goes_to_the_open_pull_request() {
         let kinds = [DeliveryKind::Commit, DeliveryKind::Push].into_iter().chain(pull);
         assert_eq!(states(&done), kinds.map(|kind| (kind, DeliveryState::Done)).collect::<Vec<_>>());
         assert_eq!(app.git(&remote.clone, &["rev-parse", "HEAD"]), remote.tip(&app, &branch));
+    }
+    assert_eq!(remote.gitea.writes().len(), 1, "one pull request for the two deliveries");
+}
+
+#[test]
+fn a_commit_can_stay_here_when_its_pull_request_is_open() {
+    let app = App::new(work().turn(Plays::new().edit_file("src/total.ts", "= 2", "= 3").say("The total is 3.")));
+    let remote = Remote::new(&app, &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&remote.clone]);
+    remote.connect(&mut window, 1);
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: window.repo("app") }]);
+    let mut tip = String::new();
+    for (text, count) in [("Corrige le total", 1), ("Encore", 2)] {
+        let turn = window.send(&thread, text);
+        window.end(&thread, &turn);
+        window.until("the files of the turn", |w| (!w.turn(&thread, &turn)?.changed.is_empty()).then_some(()));
+        let mut plan = plan(&mut window, &thread);
+        plan.follow = false;
+        plan.repos[0].push = false;
+        let branch = plan.repos[0].branch.clone();
+        window.command(Command::Deliver(plan)).unwrap();
+        let done = window.until("the end", |window| {
+            let all = window.replica.open[&thread].deliveries.values();
+            let ended: Vec<&Delivery> = all.filter(|delivery| !delivery.is_open()).collect();
+            (ended.len() == count).then(|| ended[count - 1].clone())
+        });
+        if count == 1 {
+            tip = remote.tip(&app, &branch);
+        } else {
+            assert_eq!(states(&done), [(DeliveryKind::Commit, DeliveryState::Done)]);
+            assert_eq!(remote.tip(&app, &branch), tip, "nothing left");
+            assert_ne!(app.git(&remote.clone, &["rev-parse", "HEAD"]), tip);
+        }
+    }
+}
+
+/// The checks of a pull request can take an hour.
+#[test]
+fn a_delivery_leaves_while_the_checks_of_the_first_one_run() {
+    let app = App::new(work().turn(Plays::new().edit_file("src/total.ts", "= 2", "= 3").say("The total is 3.")));
+    let remote = Remote::new(&app, &[FILE]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&remote.clone]);
+    remote.connect(&mut window, 1);
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo: window.repo("app") }]);
+    for (text, count) in [("Corrige le total", 1), ("Encore", 2)] {
+        let turn = window.send(&thread, text);
+        window.end(&thread, &turn);
+        window.until("the files of the turn", |w| (!w.turn(&thread, &turn)?.changed.is_empty()).then_some(()));
+        let plan = plan(&mut window, &thread);
+        assert!(plan.follow, "the app follows the checks");
+        let branch = plan.repos[0].branch.clone();
+        window.command(Command::Deliver(plan)).unwrap();
+        window.until("the checks", |window| {
+            let all = window.replica.open[&thread].deliveries.values();
+            let left = all.filter(|delivery| !delivery.is_sending()).count();
+            (left == count).then_some(())
+        });
+        let first = window.replica.open[&thread].deliveries.values().next().unwrap();
+        assert!(count == 2 || first.is_open(), "the checks of the first one run");
+        assert_eq!(app.git(&remote.clone, &["rev-parse", "HEAD"]), remote.tip(&app, &branch));
+        assert_eq!(
+            app.git(&remote.clone, &["show", "HEAD:src/total.ts"]),
+            format!("export const total = {};", count + 1)
+        );
     }
     assert_eq!(remote.gitea.writes().len(), 1, "one pull request for the two deliveries");
 }

@@ -1,10 +1,9 @@
-//! The words for what changes between the modules.
+//! The words of the map.
 
 use crate::words;
-use protocol::{ArchMap, MessageState, Point, PointKind, ReviewMessage};
-
-/// From this risk, something can break outside the files of the pull request.
-pub const HIGH: u8 = 75;
+use protocol::{
+    ArchMap, AsideWhy, MapDepth, MapPart, MessageState, PartKind, Point, PointKind, ReviewMessage, StepWay,
+};
 
 pub fn title(point: &Point) -> String {
     match &point.kind {
@@ -12,6 +11,14 @@ pub fn title(point: &Point) -> String {
         PointKind::StillRead { name, .. } => format!("{name} removed but still read"),
         PointKind::NewDependency { name } => format!("New dependency: {name}"),
         PointKind::Schema => format!("Schema: {}", point.subject),
+    }
+}
+
+/// Why the pull request has no map.
+pub fn off(is_one: bool) -> &'static str {
+    match is_one {
+        true => "Only one file changed. There is nothing to link.",
+        false => "No code changed. There is nothing to link.",
     }
 }
 
@@ -43,8 +50,57 @@ pub fn state(map: &ArchMap, point: &Point, message: Option<&ReviewMessage>) -> S
     }
 }
 
+/// What a step of the way does, after its name.
+pub fn step(way: &StepWay) -> String {
+    match way {
+        StepWay::Calls(name) => format!("calls {name}"),
+        StepWay::Comment => "has the comment".into(),
+        StepWay::CalledBy(name) => format!("is called by {name}"),
+    }
+}
+
+/// The second line of a part, without the number of its line.
+pub fn under(part: &MapPart, depth: MapDepth) -> String {
+    let folder = || part.path.rsplit_once('/').map_or("", |(folder, _)| folder).to_string();
+    match (part.kind, depth) {
+        (PartKind::Repo, _) => "Another repo".into(),
+        (_, MapDepth::Functions) => words::file_name(&part.path).into(),
+        (PartKind::Test, MapDepth::Modules) => words::count(part.files as usize, "file"),
+        (_, MapDepth::Modules) if part.files > 1 => words::count(part.files as usize, "file"),
+        (_, MapDepth::Modules | MapDepth::Files) => folder(),
+    }
+}
+
+pub fn aside(why: AsideWhy) -> &'static str {
+    match why {
+        AsideWhy::Doc => "Documentation",
+        AsideWhy::Settings => "Settings of a tool",
+        AsideWhy::Generated => "Generated",
+        AsideWhy::Room => "The map is full",
+    }
+}
+
+/// Why a level has nothing to draw.
+pub fn nothing(depth: MapDepth, languages: &[String]) -> String {
+    unread(languages).unwrap_or_else(|| match depth {
+        MapDepth::Modules => "No module changes.".into(),
+        MapDepth::Files => "No file has a place here.".into(),
+        MapDepth::Functions => "No function changes.".into(),
+    })
+}
+
+/// The changed parts that have no place.
+pub fn more(count: u32, depth: MapDepth) -> Option<String> {
+    let one = match depth {
+        MapDepth::Modules => "module",
+        MapDepth::Files => "file",
+        MapDepth::Functions => "function",
+    };
+    (count > 0).then(|| format!("{} not shown", words::count(count as usize, one)))
+}
+
 pub fn unread(languages: &[String]) -> Option<String> {
-    (!languages.is_empty()).then(|| format!("Map can’t read {} yet.", languages.join(", ")))
+    (!languages.is_empty()).then(|| format!("The map can’t read {} yet.", languages.join(", ")))
 }
 
 pub fn ignored(count: usize) -> Option<String> {

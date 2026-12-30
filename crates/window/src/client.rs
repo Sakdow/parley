@@ -2,9 +2,9 @@ use crate::startup::{self, Step};
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 use jiff::tz::TimeZone;
 use protocol::{
-    Command, CommandId, DebugState, LanguageState, Live, Problem, ProcessMemory, Query, Refusal, RefusalCode, Reply,
-    RepoId, RequestId, SendWhen, TestState, ThreadId, Timestamp, Turn, TurnState,
-    replica::{Replica, Touch},
+    Attachment, Command, CommandId, DebugState, Draft, LanguageState, Live, Problem, ProcessMemory, Query, Refusal,
+    RefusalCode, Reply, RepoId, RequestId, SendWhen, Settings, TestState, ThreadId, Timestamp, Turn, TurnState,
+    replica::{PullGroup, Replica, Touch},
     wire::{FromEngine, ToEngine},
 };
 use std::{
@@ -98,7 +98,20 @@ pub struct Client {
     unsent: Vec<ToEngine>,
     /// The commands whose refusal the view shows in its own place.
     quiet: HashSet<CommandId>,
+    /// The last settings that a view sent, until the engine answers.
+    changing: Option<(CommandId, Box<Settings>)>,
+    /// What the message boxes had when their views closed. The engine keeps only the text of a thread.
+    pub unsent_messages: HashMap<Addressee, UnsentMessage>,
     _pump: Task<()>,
+}
+
+/// The thread of a message, and the call of its agent when the message goes to a subagent.
+pub type Addressee = (ThreadId, Option<String>);
+
+#[derive(Debug, Default)]
+pub struct UnsentMessage {
+    pub text: String,
+    pub attachments: Vec<Attachment>,
 }
 
 /// The live events that a screen reads more than one time.
@@ -156,6 +169,8 @@ impl Client {
                 results: HashMap::new(),
                 unsent: Vec::new(),
                 quiet: HashSet::new(),
+                changing: None,
+                unsent_messages: HashMap::new(),
                 _pump: pump,
             }
         });
@@ -188,6 +203,7 @@ impl Client {
                     self.replies.drain().for_each(|(_, waiting)| drop(waiting.try_send(Err(lost()))));
                     self.results.drain().for_each(|(_, waiting)| drop(waiting.try_send(Err(lost()))));
                     self.quiet.clear();
+                    self.changing = None;
                     cx.emit(News::Connection);
                 }
                 Incoming::Handover(build) => {
@@ -241,6 +257,7 @@ impl Client {
                 }
             }
             FromEngine::Ack { id, result } => {
+                self.changing.take_if(|(sent, _)| *sent == id);
                 if let (Err(refusal), false) = (&result, self.quiet.remove(&id)) {
                     // The editor shows both texts of a change and asks which one to keep. It is no failure.
                     if refusal.code != RefusalCode::Changed {
@@ -269,6 +286,7 @@ impl Client {
                 self.replica.load(*snapshot);
                 self.loaded = true;
                 (self.out)(ToEngine::Follow { seq });
+                self.ask_comments();
                 cx.emit(News::Loaded);
                 Reply::Snapshot(Box::default())
             }
@@ -292,6 +310,14 @@ impl Client {
                 Reply::Review(Default::default())
             }
             reply => reply,
+        }
+    }
+
+    /// The snapshot has no comments, and the lists count those of each review to read.
+    fn ask_comments(&mut self) {
+        let pulls = self.replica.pulls_in(PullGroup::ToRead).into_iter().map(|pull| pull.id.clone());
+        for pull in pulls.collect::<Vec<_>>() {
+            drop(self.request(Query::Review { pull }));
         }
     }
 
@@ -404,6 +430,9 @@ impl Client {
         if quiet {
             self.quiet.insert(id.clone());
         }
+        if let Command::UpdateSettings(settings) = &command {
+            self.changing = Some((id.clone(), settings.clone()));
+        }
         let (sender, receiver) = async_channel::bounded(1);
         self.results.insert(id.clone(), sender);
         self.send(ToEngine::Command { id, command });
@@ -412,6 +441,12 @@ impl Client {
 
     /// Shows the result of a frequent command before the answer of the engine.
     fn show_now(&mut self, command: &Command, cx: &mut Context<Self>) {
+        if let Command::Draft { thread, text } = command {
+            let draft = (!text.trim().is_empty()).then(|| Draft { text: text.clone(), at: self.now() });
+            let Some(kept) = self.replica.threads.get_mut(thread) else { return };
+            kept.draft = draft;
+            return cx.emit(News::Touch(Touch::Thread(thread.clone())));
+        }
         let Command::Send(message) = command else { return };
         let now = self.now();
         let Some(open) = self.replica.open.get_mut(&message.thread) else { return };
@@ -428,6 +463,7 @@ impl Client {
                 attachments: message.attachments.clone(),
                 state: if running { TurnState::Queued } else { TurnState::Running },
                 sent: !running || message.when == SendWhen::Now,
+                during: false,
                 started_at: now,
                 ended_at: None,
                 usage: None,
@@ -436,9 +472,15 @@ impl Client {
                 checkpoint: None,
                 failure: None,
                 reply: None,
+                step: None,
             },
         );
         cx.emit(News::Touch(Touch::Thread(message.thread.clone())));
+    }
+
+    /// The settings with the changes that are on their way. A new change starts from them, so it loses none.
+    fn settings(&self) -> &Settings {
+        self.changing.as_ref().map_or(&self.replica.settings, |(_, settings)| settings)
     }
 
     pub fn now(&self) -> Timestamp {
@@ -454,6 +496,8 @@ fn offline<T>() -> Result<T, Refusal> {
 pub trait Ask {
     fn client(&self) -> Entity<Client>;
     fn replica(&self) -> &Replica;
+    /// What a change of the settings starts from. A screen shows the ones of the replica.
+    fn settings(&self) -> &Settings;
     fn live(&self) -> &LiveState;
     fn now(&self) -> Timestamp;
     fn zone(&self) -> &TimeZone;
@@ -472,6 +516,10 @@ impl Ask for App {
 
     fn replica(&self) -> &Replica {
         &self.global::<Handle>().0.read(self).replica
+    }
+
+    fn settings(&self) -> &Settings {
+        self.global::<Handle>().0.read(self).settings()
     }
 
     fn live(&self) -> &LiveState {

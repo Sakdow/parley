@@ -1,11 +1,13 @@
 //! What the shell does with the actions of the views.
 
-use super::{PANEL_MIN, Page, Pane, Shell, THREAD_MIN};
+use super::{Grip, PANEL_MIN, Page, SIDEBAR_MAX, SIDEBAR_MIN, Shell, THREAD_MIN};
 use crate::{
+    agents::{Place, Shown},
     client::Ask as _,
     go::*,
-    overlays::{self, Scope},
-    thread::work,
+    overlays::{self, AskView, Scope},
+    sidebar::Sidebar,
+    thread::{ThreadView, work},
 };
 use std::path::{Path, PathBuf};
 use ui::{OpenPath, prelude::*};
@@ -20,9 +22,34 @@ impl Shell {
                 }
                 self.show(Page::Thread(thread), window, cx);
             }
+            Target::Work => self.show(Page::Work, window, cx),
+            Target::Tickets => self.show(Page::Tickets, window, cx),
+            Target::Ticket(ticket) => self.show(Page::Ticket(ticket), window, cx),
+            Target::Questions => self.show(Page::Questions, window, cx),
+            Target::Question(decision) => {
+                self.show(Page::Questions, window, cx);
+                if let Some(page) = &self.questions {
+                    page.update(cx, |page, cx| page.open(&decision, window, cx));
+                }
+            }
+            Target::Agents => self.show(Page::Agents, window, cx),
+            Target::Profile(id) => self.show_crew(Shown::Profile(id), window, cx),
+            Target::StepModel(id) => self.show_crew(Shown::Step(id), window, cx),
+            Target::StepList(id) => self.show_crew(Shown::List(id), window, cx),
             Target::Reviews => self.show(Page::Reviews, window, cx),
             Target::Review(pull) => self.show(Page::Review(pull), window, cx),
-            Target::New => self.show(Page::New, window, cx),
+            Target::Launch(pull) => {
+                self.show(Page::Review(pull), window, cx);
+                if let Some(page) = self.review() {
+                    page.update(cx, |page, cx| page.launch(false, window, cx));
+                }
+            }
+            Target::New => drop(self.ask(window, cx)),
+            Target::Ask(text) => {
+                if let Some(ask) = self.ask(window, cx) {
+                    ask.update(cx, |ask, cx| ask.write(&text, window, cx));
+                }
+            }
             Target::Files => self.show(Page::Files, window, cx),
             Target::Settings(section) => self.show(Page::Settings(section), window, cx),
             Target::Setup => self.show(Page::Setup, window, cx),
@@ -35,10 +62,17 @@ impl Shell {
             Target::Workspace(None) => self.show(Page::Welcome, window, cx),
             Target::Workspace(workspace) => {
                 self.workspace.clone_from(&workspace);
-                let page = self.first_page(cx);
+                let page = self.first_page();
                 self.set_workspace(workspace, page, window, cx);
             }
             target => self.show_in_panel(target, true, window, cx),
+        }
+    }
+
+    fn show_crew(&mut self, shown: Shown, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(Page::Agents, window, cx);
+        if let Some(page) = &self.agents {
+            page.update(cx, |page, cx| page.show(shown, window, cx));
         }
     }
 
@@ -46,12 +80,18 @@ impl Shell {
     /// takes the keyboard when the user opens it, and not when Claude shows something.
     pub(super) fn show_in_panel(&mut self, target: Target, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlay(window, cx);
-        if !self.has_panel() && self.page != Page::Files {
+        if let Some(steps) = self.steps(cx) {
+            return steps.update(cx, |steps, cx| steps.show(target, window, cx));
+        }
+        if !self.has_panel() && self.page != Page::Files && self.review().is_none() {
             let page = match &target {
                 Target::Pull { pull, .. } => Page::Review(pull.clone()),
                 _ => Page::Files,
             };
             self.show(page, window, cx);
+        }
+        if let Some(review) = self.review() {
+            return review.update(cx, |review, cx| review.show(target, focus, window, cx));
         }
         let pane = self.pane(window, cx);
         let shown = pane.open;
@@ -88,6 +128,12 @@ impl Shell {
     }
 
     pub(super) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(steps) = self.steps(cx) {
+            return steps.update(cx, |steps, cx| steps.toggle_panel(window, cx));
+        }
+        if let Some(review) = self.review() {
+            return review.update(cx, |review, cx| review.toggle_talk(window, cx));
+        }
         if !self.has_panel() {
             return;
         }
@@ -105,6 +151,9 @@ impl Shell {
 
     /// Gives the width to the panel, or brings the left part back. A hidden panel opens.
     pub(super) fn toggle_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(review) = self.review() {
+            return review.update(cx, |review, cx| review.toggle_wide(window, cx));
+        }
         if !self.has_panel() {
             return;
         }
@@ -134,14 +183,20 @@ impl Shell {
     /// The keys go through the focus. What leaves the screen gives it to what stays.
     fn focus_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self.pane(window, cx);
-        let focus = match (&pane.thread, &pane.overview) {
-            (Some(thread), _) => Some(thread.focus_handle(cx)),
-            (None, Some(overview)) => Some(overview.focus_handle(cx)),
-            (None, None) => None,
-        };
-        if let Some(focus) = focus {
-            focus.focus(window, cx);
+        if let Some(thread) = &pane.thread {
+            thread.focus_handle(cx).focus(window, cx);
         }
+    }
+
+    /// The keyboard was in a part that left the screen. A part that is not on the screen hears no key, so the keyboard
+    /// goes to the first one that is.
+    pub(super) fn catch_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let overlay = self.overlay.as_ref().map(|opened| opened.focus.clone());
+        let pane = self.panes.iter().find(|pane| pane.page == self.page && pane.open);
+        let panel = pane.map(|pane| pane.panel.focus_handle(cx));
+        let all = overlay.into_iter().chain([self.page_focus.clone()]).chain(panel);
+        let shown = all.into_iter().find(|focus| focus.is_rendered(window));
+        shown.unwrap_or_else(|| self.focus.clone()).focus(window, cx);
     }
 
     pub(super) fn open(&mut self, Open(overlay): &Open, window: &mut Window, cx: &mut Context<Self>) {
@@ -149,12 +204,16 @@ impl Shell {
         if opened.as_ref() == Some(overlay) {
             return;
         }
-        if let Overlay::Launch(pull) = overlay
-            && self.pull(cx).as_ref() != Some(pull)
+        let thread = match self.page {
+            Page::Files => self.pane(window, cx).panel.clone().read(cx).copy_thread(cx),
+            _ => self.thread(cx),
+        };
+        if *overlay == Overlay::Ask
+            && let (None, Some(workspace)) = (&self.ask, &self.workspace)
         {
-            self.show(Page::Review(pull.clone()), window, cx);
+            self.ask = Some(AskView::new(workspace.clone(), window, cx));
         }
-        let scope = Scope { workspace: self.workspace.clone(), thread: self.thread(cx) };
+        let scope = Scope { workspace: self.workspace.clone(), thread, ask: self.ask.clone() };
         if let Some(opened) = overlays::open(overlay.clone(), scope, window, cx) {
             self.overlay = Some(opened);
             cx.notify();
@@ -172,21 +231,26 @@ impl Shell {
     }
 
     pub(super) fn close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
-        if self.close_overlay(window, cx).is_none() {
+        if self.close_overlay(window, cx).is_none() && !self.sidebar.update(cx, Sidebar::close) {
             cx.propagate();
         }
     }
 
     pub(super) fn go_back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = self.back.pop() else { return };
-        let here = self.page.clone();
-        self.show(page, window, cx);
-        self.back.pop_if(|page| *page == here);
+        self.ahead.push(self.page.clone());
+        self.turn_to(page, window, cx);
+    }
+
+    pub(super) fn go_forward(&mut self, _: &Forward, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.ahead.pop() else { return };
+        self.back.push(self.page.clone());
+        self.turn_to(page, window, cx);
     }
 
     pub(super) fn launch_review(&mut self, _: &LaunchReview, window: &mut Window, cx: &mut Context<Self>) {
         match self.pull(cx) {
-            Some(pull) => self.open(&Open(Overlay::Launch(pull)), window, cx),
+            Some(pull) => self.go(&Go(Target::Launch(pull)), window, cx),
             None => self.show(Page::Reviews, window, cx),
         }
     }
@@ -195,17 +259,23 @@ impl Shell {
     pub(super) fn next_decision(&mut self, _: &NextDecision, window: &mut Window, cx: &mut Context<Self>) {
         let here = self.thread(cx);
         let replica = cx.replica();
-        let open = replica.decisions.values().filter(|d| d.is_open() && d.thread.is_some() && d.thread != here);
-        let next = open.min_by_key(|d| d.created_at).and_then(|d| d.thread.clone());
-        match next {
-            Some(thread) => self.go(&Go(Target::Thread(thread)), window, cx),
-            None => self.focus_message(&FocusMessage, window, cx),
+        let open = replica.decisions.values().filter(|one| one.is_open()).cloned().chain(replica.agent_questions());
+        let open = open.filter(|one| self.workspace.as_ref().is_none_or(|here| *here == one.workspace));
+        let next = open.filter(|one| one.thread.is_some() && one.thread != here).min_by_key(|one| one.created_at);
+        let next = next.and_then(|one| cx.replica().threads.get(&one.thread?).cloned());
+        let Some(thread) = next else { return self.focus_message(&FocusMessage, window, cx) };
+        let target = Place::of(&thread, cx).target;
+        let is_review = matches!(target, Target::Review(_));
+        self.go(&Go(target), window, cx);
+        // The question of a review is in its conversation.
+        if is_review {
+            self.focus_message(&FocusMessage, window, cx);
         }
     }
 
     pub(super) fn next_detail(&mut self, _: &NextDetail, _: &mut Window, cx: &mut Context<Self>) {
         use protocol::{Command, Detail};
-        let mut settings = cx.replica().settings.clone();
+        let mut settings = cx.settings().clone();
         settings.detail = match settings.detail {
             Detail::Normal => Detail::Detailed,
             Detail::Detailed => Detail::Full,
@@ -214,31 +284,67 @@ impl Shell {
         cx.command(Command::UpdateSettings(settings.into()));
     }
 
+    /// The thread on the screen, with its message box.
+    fn messages(&self, cx: &App) -> Option<Entity<ThreadView>> {
+        match self.steps(cx) {
+            Some(steps) => Some(steps.read(cx).thread().clone()),
+            None if self.review().is_some() => self.review()?.read(cx).talk().cloned(),
+            None => self.panes.last().filter(|pane| pane.page == self.page)?.thread.clone(),
+        }
+    }
+
     pub(super) fn focus_message(&mut self, _: &FocusMessage, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Pane { thread: Some(thread), .. }) = self.panes.last().filter(|pane| pane.page == self.page) {
-            thread.focus_handle(cx).focus(window, cx);
+        if let Some(thread) = self.messages(cx) {
+            return thread.focus_handle(cx).focus(window, cx);
+        }
+        if let Some(review) = self.review() {
+            review.update(cx, |review, cx| review.ask(None, window, cx));
+        }
+    }
+
+    pub(super) fn find_reviews(
+        &mut self,
+        FindReviews(text): &FindReviews,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(Page::Reviews, window, cx);
+        if let Some(page) = &self.reviews {
+            page.update(cx, |page, cx| page.find(text, window, cx));
         }
     }
 
     pub(super) fn attach(&mut self, Attach(attachment): &Attach, window: &mut Window, cx: &mut Context<Self>) {
         let attachment = attachment.clone();
-        if let Some(Pane { thread: Some(thread), .. }) = self.panes.last().filter(|pane| pane.page == self.page) {
+        if let Some(thread) = self.messages(cx) {
             let composer = thread.read(cx).composer.clone();
             composer.update(cx, |composer, cx| composer.attach(attachment, cx));
             return composer.focus_handle(cx).focus(window, cx);
         }
-        self.show(Page::New, window, cx);
-        if let Some(new) = &self.new {
-            new.update(cx, |new, cx| new.attach(attachment, cx));
+        if let Some(review) = self.review() {
+            return review.update(cx, |review, cx| review.ask(Some(attachment), window, cx));
+        }
+        if let Some(ask) = self.ask(window, cx) {
+            ask.update(cx, |ask, cx| ask.attach(attachment, cx));
         }
     }
 
-    pub(super) fn resize(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.resizing {
-            return;
+    /// The window that starts a thread. It opens if it is closed.
+    fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<AskView>> {
+        if self.overlay.as_ref().is_none_or(|opened| opened.overlay != Overlay::Ask) {
+            self.open(&Open(Overlay::Ask), window, cx);
         }
+        self.ask.clone()
+    }
+
+    pub(super) fn resize(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(grip) = self.resizing else { return };
         if !event.dragging() {
-            self.resizing = false;
+            self.resizing = None;
+            return cx.notify();
+        }
+        if grip == Grip::Sidebar {
+            self.sidebar_px = f32::from(event.position.x).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
             return cx.notify();
         }
         let left = self.sidebar_width();

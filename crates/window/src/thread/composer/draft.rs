@@ -1,8 +1,12 @@
 //! The text of the message box stays with its thread, in the engine: from one window to another and after a restart.
+//! The files that go with it stay in this program.
 
 use super::Composer;
-use crate::{client::Ask as _, words};
-use protocol::Command;
+use crate::{
+    client::{Ask as _, UnsentMessage},
+    words,
+};
+use protocol::{Command, ThreadId};
 use std::time::Duration;
 use ui::prelude::*;
 
@@ -13,11 +17,14 @@ impl Composer {
     /// The text that the thread kept, in an empty message box.
     pub(super) fn restore_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = &self.thread else { return };
+        let address = (thread.clone(), None);
+        let unsent = cx.client().update(cx, |client, _| client.unsent_messages.remove(&address));
+        self.attachments.extend(unsent.into_iter().flat_map(|unsent| unsent.attachments));
         let Some(draft) = cx.replica().threads.get(thread).and_then(|thread| thread.draft.clone()) else { return };
         if !self.input.read(cx).value().is_empty() {
             return;
         }
-        self.input.update(cx, |input, cx| input.set_value(draft.text, window, cx));
+        write_text(&self.input, draft.text, window, cx);
         self.restored = Some(draft.at);
     }
 
@@ -31,14 +38,33 @@ impl Composer {
             cx.background_executor().timer(PAUSE).await;
             let _ = this.update(cx, |this, cx| {
                 this.keeping = None;
-                let text = this.input.read(cx).value().to_string();
-                let kept = cx.replica().threads.get(&thread).and_then(|thread| thread.draft.as_ref());
-                let kept = kept.map(|draft| draft.text.as_str()).unwrap_or_default();
-                if text != kept && !(text.trim().is_empty() && kept.is_empty()) {
-                    cx.command(Command::Draft { thread, text });
-                }
+                this.give_draft(thread, cx);
             });
         }));
+    }
+
+    fn give_draft(&self, thread: ThreadId, cx: &mut App) {
+        let text = self.input.read(cx).value().to_string();
+        let kept = cx.replica().threads.get(&thread).and_then(|thread| thread.draft.as_ref());
+        let kept = kept.map(|draft| draft.text.as_str()).unwrap_or_default();
+        if text != kept && !(text.trim().is_empty() && kept.is_empty()) {
+            cx.command(Command::Draft { thread, text });
+        }
+    }
+
+    /// The view goes away. The next one of this thread takes what the user did not send.
+    pub(super) fn leave(&mut self, cx: &mut App) {
+        let Some(thread) = self.thread.clone().filter(|thread| cx.replica().threads.contains_key(thread)) else {
+            return;
+        };
+        let attachments = std::mem::take(&mut self.attachments);
+        if !attachments.is_empty() {
+            let unsent = UnsentMessage { attachments, ..UnsentMessage::default() };
+            cx.client().update(cx, |client, _| client.unsent_messages.insert((thread.clone(), None), unsent));
+        }
+        if self.keeping.take().is_some() {
+            self.give_draft(thread, cx);
+        }
     }
 
     /// Says where the text of the message box comes from, until the user changes it.

@@ -1,4 +1,4 @@
-use crate::{Demo, Later};
+use crate::{Demo, Later, scene};
 use core_logic::{
     AgentFact, Fact,
     tools::{AppTool, ProposeFix},
@@ -23,13 +23,18 @@ impl Demo {
         if let Some(Origin::Fault { fault }) = origin {
             return self.study(thread, turn, &fault);
         }
+        let step = self.state.turns.get(&turn).and_then(|turn| turn.step.clone());
+        let work = self.state.threads.get(&thread).and_then(|thread| self.state.works.get(thread.work.as_ref()?));
+        if let Some(step) = step.and_then(|key| work?.step(&key).cloned()) {
+            return self.play_step(thread, turn, &step);
+        }
         let mut at = 200;
         let mut fact = |demo: &mut Self, wait: u64, fact: AgentFact| {
             at += wait;
             let fact = Fact::Agent { thread: thread.clone(), fact };
             demo.after(Duration::from_millis(at), Later::Fact(Box::new(fact)));
         };
-        fact(self, 0, AgentFact::Took { turn: turn.clone() });
+        fact(self, 0, AgentFact::Took { turn: turn.clone(), after: None });
         let call = format!("call_{turn}");
         fact(
             self,
@@ -58,6 +63,34 @@ impl Demo {
         self.after(live + Duration::from_millis(40), Later::Fact(Box::new(end(&thread, false))));
     }
 
+    /// Reads a file, then gives the result of the step.
+    fn play_step(&mut self, thread: ThreadId, turn: TurnId, step: &WorkStep) {
+        let call = format!("call_{turn}");
+        let claude = |fact| Fact::Agent { thread: thread.clone(), fact };
+        let read = AgentFact::ToolStart {
+            call: call.clone(),
+            name: "Read".into(),
+            verb: ToolVerb::Read,
+            target: "search/db.ts".into(),
+            input: serde_json::json!({ "file_path": "search/db.ts" }),
+            parent: None,
+        };
+        let done = scene::finished(step);
+        let said = AgentFact::Text { text: format!("{}.", done.summary), parent: None };
+        let tool = AppTool::FinishStep(done);
+        let facts = [
+            (200, claude(AgentFact::Took { turn, after: None })),
+            (400, claude(read)),
+            (1_600, claude(AgentFact::ToolEnd { call, output: Blob::inline("136 lines"), state: ToolState::Done })),
+            (1_800, claude(said)),
+            (2_000, Fact::Tool { thread: thread.clone(), call: RequestId::new(), caller: None, tool }),
+            (2_200, end(&thread, false)),
+        ];
+        for (at, fact) in facts {
+            self.after(Duration::from_millis(at), Later::Fact(Box::new(fact)));
+        }
+    }
+
     /// Reads the place of an error of the app, then proposes a correction.
     fn study(&mut self, thread: ThreadId, turn: TurnId, fault: &FaultId) {
         let Some(report) = self.state.faults.get(fault).map(|fault| fault.last.clone()) else { return };
@@ -83,7 +116,7 @@ impl Demo {
             sure: Sure::Likely,
         };
         let mut facts = vec![
-            (200, claude(AgentFact::Took { turn })),
+            (200, claude(AgentFact::Took { turn, after: None })),
             (400, claude(read)),
             (2_000, claude(AgentFact::ToolEnd { call, output: Blob::inline("240 lines"), state: ToolState::Done })),
         ];

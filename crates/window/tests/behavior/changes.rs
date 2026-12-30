@@ -36,6 +36,7 @@ fn a_block_leaves_its_file_and_its_note_puts_it_back() {
     stage.click("review-turn");
     stage.wait(EFFECT);
 
+    stage.hover(("line", 10usize));
     stage.click(("revert-block", 104usize));
     stage.wait(EFFECT);
     let note = last_turn(&mut stage);
@@ -70,7 +71,13 @@ fn an_earlier_turn_has_only_the_size_of_its_changes() {
         demo.put(Change::Turn(Turn {
             state: TurnState::Done,
             report: vec![ReportItem::new(ReportKind::NotDone, "Tests not run", "They need Docker")],
-            changed: vec![FileStat { repo: "repo_nodes".into(), path: path.into(), added: 32, removed: 1 }],
+            changed: vec![FileStat {
+                repo: "repo_nodes".into(),
+                path: path.into(),
+                old_path: None,
+                added: 32,
+                removed: 1,
+            }],
             checkpoint: Some(format!("cp_{index}").into()),
             ..turn(&format!("tu_{index}"), &thread, index as u32)
         }));

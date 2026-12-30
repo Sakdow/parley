@@ -268,7 +268,7 @@ impl ThreadView {
             .rounded(px(8.))
             .bg(c.raised)
             .border_1()
-            .border_color(c.link)
+            .border_color(c.text_faint)
             .on_action(cx.listener(Self::close_find))
             .child(div().fill().child(Field::new(&find.input, "Search thread").icon(Icon::Search).bare()))
             .child(

@@ -1,13 +1,15 @@
-//! The states of the palette, of “Claude’s context” and of “Ship”.
+//! The states of the palette, of “Claude’s context”, of “Ship” and of the image viewer.
 
-use super::{Page, Screen, settings_of};
+use super::{Page, Screen, settings_of, snapshot};
 use crate::go::{Open, Overlay, PaletteMode};
 use demo::Demo;
 use protocol::{Change, DeliveryKind, DeliveryPlan, DeliveryRisk, RepoDelivery};
 use stage::Stage;
 use std::time::Duration;
+use ui::prelude::ElementId;
 
 const ANSWER: Duration = Duration::from_millis(60);
+const LOAD: Duration = Duration::from_millis(400);
 
 pub fn all() -> Vec<Screen> {
     let screen = |name, overlay: Overlay, scene: fn() -> Demo, steps: fn(&mut Stage)| Screen {
@@ -16,24 +18,33 @@ pub fn all() -> Vec<Screen> {
         ..Screen::new(name, || Page::Thread("th_bug".into()), vec![Box::new(Open(overlay))])
     };
     let palette = |name, mode, steps| screen(name, Overlay::Palette(mode), Demo::new, steps);
+    let ask = |name, steps| Screen { steps, ..Screen::new(name, || Page::Work, vec![Box::new(Open(Overlay::Ask))]) };
     vec![
+        ask("ask-ticket", |stage| write(stage, "STORE-214")),
+        ask("ask-unknown", |stage| write(stage, "STORE-999")),
+        ask("ask-place", |stage| {
+            write(stage, "Write a message to the team");
+            stage.click("place");
+            stage.wait(ANSWER);
+        }),
         palette("palette-typed", PaletteMode::All, |stage| write(stage, "pa")),
+        palette("palette-nothing", PaletteMode::All, |stage| write(stage, "zzz")),
         palette("palette-none", PaletteMode::Files, |stage| write(stage, "zzz")),
         palette("palette-recent", PaletteMode::Files, |_| {}),
         palette("palette-files", PaletteMode::Files, |stage| write(stage, "search.t")),
         palette("palette-text", PaletteMode::Text, |stage| write(stage, "client")),
         screen("palette-many", Overlay::Palette(PaletteMode::Text), many_files, |stage| write(stage, "te")),
-        screen("tray-skills", Overlay::Tray, Demo::new, |stage| write(stage, "writ")),
-        screen("tray-none", Overlay::Tray, Demo::new, |stage| write(stage, "zzz")),
+        screen("tray-skills", Overlay::Tray, Demo::new, |stage| find_skill(stage, "writ")),
+        screen("tray-none", Overlay::Tray, Demo::new, |stage| find_skill(stage, "zzz")),
         screen("tray-full", Overlay::Tray, Demo::full_context, |_| {}),
         screen("deliver-texts", Overlay::Deliver, Demo::new, |stage| {
             stage.click(("files", 0usize));
-            stage.click(("read", 0usize));
         }),
         screen("deliver-risks", Overlay::Deliver, risky, |_| {}),
         screen("deliver-secret", Overlay::Deliver, secret, |_| {}),
         screen("deliver-repos", Overlay::Deliver, two_repos, |_| {}),
         screen("deliver-no-token", Overlay::Deliver, no_token, |_| {}),
+        screen("deliver-again", Overlay::Deliver, again, |_| {}),
         screen("deliver-nothing", Overlay::Deliver, nothing, |_| {}),
         screen("deliver-running", Overlay::Deliver, Demo::new, |stage| send(stage, 900)),
         screen("deliver-checks", Overlay::Deliver, Demo::new, |stage| send(stage, 2_200)),
@@ -42,13 +53,32 @@ pub fn all() -> Vec<Screen> {
         screen("deliver-red", Overlay::Deliver, red_checks, |stage| send(stage, 5_000)),
         screen("chat-ci-running", Overlay::Deliver, Demo::new, |stage| leave(stage, 2_200)),
         screen("chat-ci", Overlay::Deliver, red_checks, |stage| leave(stage, 5_000)),
-        screen("tray-servers", Overlay::Tray, Demo::new, |stage| stage.click("mine")),
+        screen("chat-push-failed", Overlay::Deliver, refused_push, |stage| leave(stage, 5_000)),
+        screen("tray-rules", Overlay::Tray, Demo::new, |stage| stage.click("mine")),
+        Screen {
+            scene: Demo::read_files,
+            steps: open_image,
+            ..Screen::new("image-viewer", || Page::Thread("th_read".into()), Vec::new())
+        },
     ]
+}
+
+/// The image that Claude read, from the steps of the thread.
+fn open_image(stage: &mut Stage) {
+    for target in [ElementId::from(("work", 1usize)), ("step", 1usize).into(), "picture".into()] {
+        stage.click(target);
+        stage.wait(LOAD);
+    }
 }
 
 fn write(stage: &mut Stage, text: &str) {
     stage.write(text);
     stage.wait(ANSWER);
+}
+
+fn find_skill(stage: &mut Stage, text: &str) {
+    stage.click("more-skills");
+    write(stage, text);
 }
 
 fn send(stage: &mut Stage, time: u64) {
@@ -101,6 +131,7 @@ fn two_repos() -> Demo {
         plan.repos.push(RepoDelivery {
             repo: "repo_stack".into(),
             files: vec!["compose.yaml".into()],
+            moved: 0,
             commit: Some("chore(search): keep the whole page".into()),
             parent: None,
             ..module
@@ -114,6 +145,17 @@ fn no_token() -> Demo {
     let mut settings = settings_of(&mut demo);
     settings.forge.has_token = false;
     demo.put(Change::Settings(settings.into()));
+    demo
+}
+
+/// The branch of the thread has an open pull request.
+fn again() -> Demo {
+    let mut demo = with(|twist| twist.plan = Some(|plan| (plan.repos[0].pull, plan.repos[0].push) = (None, true)));
+    let nodes = snapshot(&mut demo).pulls.into_iter().find(|pull| pull.mine && pull.slug.ends_with("/nodes"));
+    if let Some(mut pull) = nodes {
+        pull.head.branch = "fix/whole-page".into();
+        demo.put(Change::Pull(pull.into()));
+    }
     demo
 }
 

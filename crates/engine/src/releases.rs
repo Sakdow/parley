@@ -77,7 +77,8 @@ async fn look(engine: &Shared, client: &update::Client, install: &link::Install)
     let _alone = LOOKING.lock().await;
     let settings = engine.state().settings.update.clone();
     let token = token(engine, &settings.token_command).await;
-    let source = Source { api: GITHUB, repo: &settings.repo, token: token.as_deref() };
+    let experimental = settings.experimental;
+    let source = Source { api: GITHUB, repo: &settings.repo, token: token.as_deref(), experimental };
     let found = update::look(client, &source, install, link::BUILD).await?;
     match &found {
         Found::Latest => tracing::debug!("the app has the last version"),

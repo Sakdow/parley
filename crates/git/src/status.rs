@@ -115,7 +115,7 @@ impl Repo {
     }
 
     /// Name and target of the references that can tell the default branch.
-    fn base_refs(&self) -> Result<Vec<(String, String)>> {
+    pub(crate) fn base_refs(&self) -> Result<Vec<(String, String)>> {
         let names =
             ["remotes/origin/HEAD", "remotes/origin/main", "remotes/origin/master", "heads/main", "heads/master"];
         let output = self
@@ -138,7 +138,7 @@ impl Repo {
     }
 }
 
-fn default_branch(refs: &[(String, String)]) -> Option<String> {
+pub(crate) fn default_branch(refs: &[(String, String)]) -> Option<String> {
     let head = refs.iter().find(|(name, _)| name == "refs/remotes/origin/HEAD");
     if let Some(branch) = head.and_then(|(_, target)| target.strip_prefix("refs/remotes/origin/")) {
         return Some(branch.into());

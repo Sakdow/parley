@@ -17,93 +17,125 @@ pub use link::OpenPath;
 pub use place::Folder;
 pub use viewer::DiagramView;
 
-use crate::{Design, style};
+use crate::{Design, Palette, style};
 use gpui_kit::{
-    AbsoluteLength, App, ElementId, Entity, HighlightStyle, Overflow, Pixels, SharedString, StyleRefinement,
-    component::text::{MarkdownExtensions, TextView, TextViewState, TextViewStyle},
+    AbsoluteLength, App, ElementId, Entity, FontWeight, HighlightStyle, Hsla, Overflow, SharedString, StyleRefinement,
+    base::{TextView, TextViewStyle},
+    component::text::{MarkdownExtensions, TextViewState},
     prelude::*,
     px, rems, transparent_black,
 };
 use std::{borrow::Cow, sync::LazyLock};
 use web_image::WebImage;
 
-/// The size of the titles, from the first level.
+/// The size of the text around the titles.
 #[derive(Clone, Copy)]
-enum Titles {
-    /// For a text that fills a column.
+enum Body {
+    /// A file, a ticket, a card: 14 px.
     Page,
-    /// For a short text in a card.
-    Card,
+    /// What people and Claude say: 15 px.
+    Message,
 }
 
-impl Titles {
-    fn size(self, level: u8) -> Pixels {
-        let size = match (self, level) {
-            (Self::Page, 1) => 24.,
-            (Self::Page, 2) => 19.,
-            (Self::Page, 3) => 16.,
-            (Self::Page, 4) => 15.,
-            (Self::Card, 1) => 17.,
-            (Self::Card, 2) => 15.,
-            (Self::Card, 3) => 14.,
-            _ => 13.,
-        };
-        style::text(size)
+impl Body {
+    /// The size and the height of a line of a title, from the first level.
+    fn title(self, level: u8) -> (f32, f32) {
+        match (self, level) {
+            (_, 1) => (18., 26.),
+            (Self::Page, 2) => (15., 23.),
+            (Self::Page, _) => (14., 22.),
+            (Self::Message, 2) => (16., 24.),
+            (Self::Message, _) => (15., 24.),
+        }
     }
 }
 
 /// A text that Claude writes. The state stays in the view, so a scroll does not parse the text again.
 pub fn prose(state: &Entity<TextViewState>, cx: &App) -> TextView {
-    dressed(TextView::new(state), Titles::Page, cx)
+    dressed(TextView::new(state), Body::Message, Design::global(cx).palette.text, cx)
 }
 
 /// A short text in Markdown.
 pub fn markdown(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> TextView {
+    folded(id, text, Body::Page, Design::global(cx).palette.text, cx)
+}
+
+/// A short text in Markdown that steps back behind the others.
+pub fn markdown_soft(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> TextView {
+    folded(id, text, Body::Page, Design::global(cx).palette.text_soft, cx)
+}
+
+/// What a person wrote, in the size of a message.
+pub fn markdown_message(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> TextView {
+    folded(id, text, Body::Message, Design::global(cx).palette.text, cx)
+}
+
+fn folded(id: impl Into<ElementId>, text: impl Into<SharedString>, body: Body, ink: Hsla, cx: &App) -> TextView {
     let text = text.into();
     let text = match source::folded(&text) {
         Cow::Borrowed(_) => text,
         Cow::Owned(text) => text.into(),
     };
-    dressed(TextView::markdown(id, text), Titles::Card, cx)
+    dressed(TextView::markdown(id, text), body, ink, cx)
 }
 
-fn dressed(text: TextView, titles: Titles, cx: &App) -> TextView {
-    let c = cx.global::<Design>().palette;
+fn dressed(text: TextView, body: Body, ink: Hsla, cx: &App) -> TextView {
     // The toolkit parses the text again when the parsers change, so all the texts share one set.
     static BLOCKS: LazyLock<MarkdownExtensions> = LazyLock::new(|| {
         fold::install(notes::install(diagram::install(MarkdownExtensions::default()))).plugin(WebImage)
     });
     let place = place::here(cx);
     let images = place.clone();
-    text.style(text_style(titles, cx))
-        .inline_code_style(
-            StyleRefinement::default().bg(c.raised).text_color(c.text).rounded(px(4.)).px(px(4.)).py(px(1.)),
-        )
+    text.style(text_style(body, ink, Design::global(cx)))
         .selectable(true)
         .markdown_extensions(BLOCKS.clone())
-        .code_block_actions(code::head)
+        .code_block_actions(code::corner)
         .image_source(move |url| place::image(images.as_ref(), url))
         .on_link_click(place::on_click(place))
 }
 
-fn text_style(titles: Titles, cx: &App) -> TextViewStyle {
-    let design = Design::global(cx);
+fn text_style(body: Body, ink: Hsla, design: &Design) -> TextViewStyle {
     let c = design.palette;
     let mut table = StyleRefinement::default().bg(transparent_black()).border_0();
     table.overflow.x = Some(Overflow::Scroll);
     let mut cell = StyleRefinement::default().border_color(transparent_black()).py(px(6.)).pl_0().pr(px(20.));
     cell.text.line_height = Some(AbsoluteLength::from(px(20.)).into());
-    let mut style = TextViewStyle::default()
-        .paragraph_gap(rems(0.75))
-        .heading_font_size(move |level, _: Pixels| titles.size(level))
-        .code_block(code::block(&c))
-        .table(table)
-        .table_head(
-            StyleRefinement::default().bg(transparent_black()).text_color(c.text_faint).border_color(c.line_strong),
+    TextViewStyle::default()
+        .with_foreground(ink)
+        .with_muted_foreground(c.text_soft)
+        .with_link(ink)
+        .with_link_hover(c.text_strong)
+        .with_selection(c.selection)
+        .with_border(c.line_strong)
+        .with_paragraph_gap(rems(0.75))
+        .with_heading(move |level| title(body, level, &c))
+        .with_list_style(StyleRefinement::default().text_left().min_w(px(18.)).pr(px(4.)).text_color(c.text_faint))
+        .with_code_background(c.window)
+        .with_code_block(code::block(&c))
+        .with_table(table)
+        .with_table_head(
+            StyleRefinement::default().bg(transparent_black()).text_color(c.text_soft).border_color(c.line_strong),
         )
-        .table_cell(cell)
-        .inline_code(HighlightStyle { background_color: Some(c.raised), ..Default::default() });
-    // The style names no theme of colors: with one, the toolkit compiles each grammar in a frame. See `code::block`.
-    style.is_dark = design.look.dark;
-    style
+        .with_table_cell(cell)
+        .with_table_row_hover(c.raised)
+        .with_inline_code(HighlightStyle { background_color: Some(c.hover), ..Default::default() })
+        .with_inline_code_style(
+            StyleRefinement::default()
+                .bg(c.hover)
+                .text_color(ink)
+                .text_size(style::text(12.5))
+                .rounded(px(4.))
+                .px(px(5.))
+                .py(px(1.)),
+        )
+        .with_dark(design.look.dark)
+}
+
+fn title(body: Body, level: u8, c: &Palette) -> StyleRefinement {
+    let (size, line) = body.title(level);
+    StyleRefinement::default()
+        .text_size(style::text(size))
+        .line_height(px(line))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c.text_strong)
 }

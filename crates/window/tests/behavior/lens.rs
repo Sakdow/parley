@@ -44,8 +44,12 @@ fn the_cross_of_the_last_subject_hides_it_with_the_panel_and_a_link_brings_it_ba
     stage.wait(ANSWER);
     stage.click(("close-subject", 0usize));
     stage.wait(ANSWER);
-    assert!(!is_there(&mut stage, ("subject", 0usize)));
-    assert!(!is_there(&mut stage, "lens-title"), "no subject is left, so the panel hides");
+    assert_eq!(label(&mut stage, ("subject", 0usize)), "Questions");
+    assert_eq!(label(&mut stage, "lens-title"), "Questions", "the next subject takes its place");
+    stage.hover(("subject", 0usize));
+    stage.click(("close-subject", 0usize));
+    stage.wait(ANSWER);
+    assert!(!is_there(&mut stage, "lens-title"), "nothing is left, so the panel hides");
     let file = Target::File { repo: "repo_nodes".into(), path: "search/db.ts".into(), line: Some(12) };
     dispatch(&mut stage, Go(file));
     assert!(shows_code(&mut stage));
@@ -68,9 +72,6 @@ fn back_and_forward_walk_the_subjects() {
     dispatch(&mut stage, Go(Target::Pull { pull: "pr_7".into(), path: None, line: None }));
     assert_eq!(label(&mut stage, "lens-title"), "PR #7");
 
-    stage.click("lens-back");
-    stage.wait(ANSWER);
-    assert!(is_there(&mut stage, "pull-sections"), "the pages of the pull request come first");
     stage.click("lens-back");
     stage.wait(ANSWER);
     assert_eq!(label(&mut stage, "lens-title"), "Code");

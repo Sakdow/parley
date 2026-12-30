@@ -50,7 +50,7 @@ impl CheckRow {
 }
 
 /// On is filled in the color of the main action and off is an outline, as a [`super::Switch`].
-fn check_box(on: bool, cx: &App) -> Div {
+pub(super) fn check_box(on: bool, cx: &App) -> Div {
     let c = *cx.colors();
     div()
         .flex()
@@ -89,7 +89,7 @@ impl RenderOnce for CheckRow {
             .when_some(self.on_toggle, |el, action| {
                 el.cursor_pointer()
                     .tab_index(0)
-                    .focus_visible(move |s| s.border_color(c.link))
+                    .focus_visible(move |s| s.border_color(c.text_strong))
                     .hover(move |s| s.bg(c.hover))
                     .on_click(move |_, window, cx| action(!on, window, cx))
             })

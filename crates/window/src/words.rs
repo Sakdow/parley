@@ -17,6 +17,35 @@ pub fn count(number: usize, one: &str) -> String {
     format!("{} {}", thousands(number as u64), plural(number, one))
 }
 
+/// What a decision asks, in one line.
+pub fn question_of(decision: &Decision) -> String {
+    match &decision.kind {
+        DecisionKind::Question { text, .. } => first_line(text),
+        DecisionKind::Permission { target, tool, .. } => {
+            let what = if target.is_empty() { tool } else { target };
+            format!("Allow “{}”?", first_line(what))
+        }
+        DecisionKind::Rule(rule) => format!("Keep a new rule for {}?", rule.folder),
+        DecisionKind::Stale(line) => format!("Correct {}, line {}?", line.path, line.line),
+        DecisionKind::Conflict { path, .. } => format!("Which version of {}?", file_name(path)),
+        DecisionKind::MessagesReady { count: ready, .. } => ready_messages(*ready),
+        DecisionKind::Withdraw { title, .. } => format!("Remove “{title}”?"),
+        DecisionKind::Rewrite { title, .. } => format!("Replace your text of “{title}”?"),
+        DecisionKind::PullArrived { .. } => "A new PR to review".into(),
+        DecisionKind::FaultStudied { .. } => "An app error to read".into(),
+    }
+}
+
+/// What a review that ended left to read. Claude can find nothing.
+pub fn ready_messages(ready: u32) -> String {
+    if ready == 0 { "The review is done".into() } else { format!("{} to review", count(ready as usize, "message")) }
+}
+
+/// The first line of a text that is not empty.
+pub fn first_line(text: &str) -> String {
+    text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_string()
+}
+
 /// The regular English plural of `one`, for any number but 1.
 fn plural(number: usize, one: &str) -> String {
     if number == 1 {
@@ -31,18 +60,7 @@ fn plural(number: usize, one: &str) -> String {
     }
 }
 
-/// A comma between the thousands: 12,000.
-pub fn thousands(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text = String::with_capacity(digits.len() + 4);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
-}
+pub use ui::thousands;
 
 /// The kind of an image, its size in pixels and its weight. `None` if the engine cannot read it.
 pub fn image(info: &ImageInfo) -> Option<[String; 3]> {
@@ -81,8 +99,18 @@ pub fn duration(time: Duration) -> String {
 pub fn elapsed(time: Duration) -> String {
     match time.as_secs() {
         secs @ 0..=59 => format!("{secs}s"),
+        secs @ 60..=3599 if secs % 60 == 0 => format!("{}m", secs / 60),
         secs @ 60..=3599 => format!("{}m {}s", secs / 60, secs % 60),
         secs => format!("{}h {:02}m", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// How long something took, in a narrow place: `40 s`, `7 min`, `1h 05m`.
+pub fn brief(time: Duration) -> String {
+    match time.as_secs() {
+        secs @ 0..=59 => format!("{} s", secs.max(1)),
+        secs @ 60..=3599 => format!("{} min", secs / 60),
+        _ => elapsed(time),
     }
 }
 
@@ -105,6 +133,48 @@ pub fn ago(now: Timestamp, at: Timestamp, zone: &TimeZone) -> String {
     }
 }
 
+/// The age of a thing in a list where each one has the same short form: `now`, `5m`, `3h`, `2d`, `5w`, `4mo`.
+pub fn age(now: Timestamp, at: Timestamp) -> String {
+    let minutes = now.since(at).as_secs() / 60;
+    let (hours, days) = (minutes / 60, minutes / 1440);
+    match (minutes, hours, days) {
+        (0, ..) => "now".into(),
+        (_, 0, _) => format!("{minutes}m"),
+        (.., 0) => format!("{hours}h"),
+        (.., 1..=13) => format!("{days}d"),
+        (.., 14..=59) => format!("{}w", days / 7),
+        _ => format!("{}mo", days / 30),
+    }
+}
+
+/// The age of a thing in a list that has room for it: `now`, `18 min`, `9 h`, `26 days`, `5 weeks`, `3 months`.
+pub fn long_age(now: Timestamp, at: Timestamp) -> String {
+    let minutes = now.since(at).as_secs() / 60;
+    match (minutes, minutes / 60, (minutes / 1440) as usize) {
+        (0, ..) => "now".into(),
+        (_, 0, _) => format!("{minutes} min"),
+        (_, hours, 0) => format!("{hours} h"),
+        (.., days @ 1..=29) => count(days, "day"),
+        (.., days @ 30..=59) => count(days / 7, "week"),
+        (.., days) => count(days / 30, "month"),
+    }
+}
+
+/// The same text with a capital letter first.
+pub fn sentence(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+/// How long a piece of work lasts until `now`, in a few letters.
+pub fn lasted(since: Timestamp, now: Timestamp) -> String {
+    match now.since(since).as_secs() / 60 {
+        0 => "now".into(),
+        minutes @ 1..=59 => format!("{minutes}m"),
+        minutes => format!("{}h {:02}m", minutes / 60, minutes % 60),
+    }
+}
+
 fn zoned(at: Timestamp, zone: &TimeZone) -> ZonedDateTime {
     jiff::Timestamp::from_millisecond(at.0).unwrap_or_default().to_zoned_datetime(zone.clone())
 }
@@ -118,6 +188,7 @@ fn days(now: Timestamp, at: Timestamp, zone: &TimeZone) -> i32 {
 }
 
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const WEEK: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// 08:50
@@ -130,6 +201,19 @@ pub fn time(at: Timestamp, zone: &TimeZone) -> String {
 pub fn date(at: Timestamp, zone: &TimeZone) -> String {
     let at = zoned(at, zone);
     format!("{} {}", MONTHS[(at.month() - 1) as usize], at.day())
+}
+
+/// When a thing of a list came last: `16:12`, `yesterday`, `Sunday`, then the date.
+pub fn day(now: Timestamp, at: Timestamp, zone: &TimeZone) -> String {
+    match days(now, at, zone) {
+        0 => time(at, zone),
+        1 => "yesterday".into(),
+        2..=6 => {
+            let place = zoned(at, zone).weekday().to_monday_zero_offset() as usize;
+            WEEK.get(place).copied().unwrap_or_default().into()
+        }
+        _ => date(at, zone),
+    }
 }
 
 /// When a limit starts again from zero.
@@ -145,15 +229,30 @@ pub fn reset(now: Timestamp, at: Timestamp, zone: &TimeZone) -> String {
 
 pub fn activity(thread: &Thread) -> String {
     match (&thread.status, &thread.activity) {
+        (ThreadStatus::Idle, _) if thread.launched > 0 => working(thread),
         (ThreadStatus::Waiting, Activity::ReadyToShip { .. }) | (ThreadStatus::Idle, Activity::ReadyToShip { .. }) => {
             "ready to ship".into()
         }
         (ThreadStatus::Waiting, _) => "needs your answer".into(),
         (ThreadStatus::Interrupted { .. }, _) => "interrupted".into(),
+        (status, _) if status.is_signed_out() => "signed out".into(),
         (ThreadStatus::Failed { .. }, _) => "failed".into(),
         (ThreadStatus::Idle, Activity::Shipped) => "shipped".into(),
         (ThreadStatus::Idle, _) => "waiting for you".into(),
         (ThreadStatus::Working, activity) => doing(activity),
+    }
+}
+
+/// What a thread at work does: Claude itself, or what it launched and goes on after its turn.
+pub fn working(thread: &Thread) -> String {
+    if thread.status == ThreadStatus::Working {
+        return doing(&thread.activity);
+    }
+    let agents = thread.agents.len();
+    match (agents, (thread.launched as usize).saturating_sub(agents)) {
+        (0, commands) => count(commands, "background command"),
+        (agents, 0) => count(agents, "agent"),
+        (agents, commands) => format!("{}, {}", count(agents, "agent"), count(commands, "command")),
     }
 }
 
@@ -224,8 +323,7 @@ pub fn model(id: Option<&str>) -> String {
     let mut parts = id.trim_start_matches("claude-").split('-');
     let name = parts.next().unwrap_or(id);
     let version: Vec<_> = parts.take_while(|part| part.len() < 4 && part.parse::<u8>().is_ok()).collect();
-    let mut letters = name.chars();
-    let name: String = letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default();
+    let name = sentence(name);
     if version.is_empty() { name } else { format!("{name} {}", version.join(".")) }
 }
 
@@ -397,6 +495,14 @@ mod tests {
         assert_eq!(duration(Duration::from_secs(48)), "48 seconds");
         assert_eq!(duration(Duration::from_secs(60 * 130)), "2h 10m");
         assert_eq!(elapsed(Duration::from_secs(134)), "2m 14s");
+        assert_eq!(elapsed(Duration::from_secs(180)), "3m");
+    }
+
+    #[test]
+    fn a_day_of_this_week_has_its_name() {
+        let now = Timestamp(1_798_534_800_000);
+        let day = |minutes: i64| day(now, Timestamp(now.0 - minutes * MINUTE), &TimeZone::UTC);
+        assert_eq!([day(30), day(1440), day(2 * 1440), day(9 * 1440)], ["08:30", "yesterday", "Sunday", "Dec 20"]);
     }
 
     #[test]
@@ -418,6 +524,23 @@ mod tests {
         assert_eq!(ago(now, Timestamp(now.0 - 20 * 60 * MINUTE), &zone), "yesterday");
         assert_eq!(ago(now, Timestamp(now.0 - 3 * 24 * 60 * MINUTE), &zone), "3d ago");
         assert_eq!(ago(now, Timestamp(now.0 - 40 * 24 * 60 * MINUTE), &zone), "Aug 25");
+    }
+
+    #[test]
+    fn an_age_is_a_number_and_a_letter() {
+        let now = Timestamp(20_000 * 24 * 60 * MINUTE);
+        let said =
+            [0, 5, 180, 26 * 60, 16 * 1440, 100 * 1440].map(|minutes| age(now, Timestamp(now.0 - minutes * MINUTE)));
+        assert_eq!(said, ["now", "5m", "3h", "1d", "2w", "3mo"]);
+        assert_eq!(sentence("editing 2 files"), "Editing 2 files");
+    }
+
+    #[test]
+    fn a_long_age_has_its_unit() {
+        let now = Timestamp(20_000 * 24 * 60 * MINUTE);
+        let said = [0, 18, 9 * 60, 1440, 26 * 1440, 36 * 1440, 100 * 1440]
+            .map(|minutes| long_age(now, Timestamp(now.0 - minutes * MINUTE)));
+        assert_eq!(said, ["now", "18 min", "9 h", "1 day", "26 days", "5 weeks", "3 months"]);
     }
 
     #[test]

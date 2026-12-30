@@ -90,9 +90,24 @@ impl Demo {
         let values = template::Values::default()
             .with("pull", format!("{}#{}", pull.slug, pull.number))
             .with("branch", &pull.head.branch)
+            .with("folder", "")
             .with("failed", failed.join("\n"));
         let own = self.texts.get(&("checks".to_string(), None)).map(String::as_str);
         render(own.unwrap_or(prompts::CHECKS.text), &values)
+    }
+
+    /// The message that asks Claude to answer the comments of a pull request of the user.
+    pub(crate) fn treat_text(&self, pull: &PullId) -> String {
+        let Some(pull) = self.state.pulls.get(pull) else { return String::new() };
+        let values = template::Values::default()
+            .with("pull", format!("{}#{}", pull.slug, pull.number))
+            .with("pull_request", &pull.title)
+            .with("checks", "No check runs on this commit.")
+            .with("branch", &pull.head.branch)
+            .with("base", &pull.base.branch)
+            .flag("conflict", pull.conflict)
+            .with("remarks", if pull.remarks > 0 { format!("- {} on the forge", pull.remarks) } else { String::new() });
+        render(prompts::TREAT.text, &values).unwrap_or_default()
     }
 }
 

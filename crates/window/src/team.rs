@@ -92,25 +92,24 @@ pub fn name_of(member: &Member, team: &[Agent]) -> String {
     }
 }
 
-/// Who a post of the user goes to: `@Bench big files measure 1k` goes to the agent Bench big files, a text without
-/// a name to all. The first word of a name is enough when one agent has it: `@bench measure 1k`.
-pub fn addressee(text: &str, team: &[Agent]) -> (Option<Member>, String) {
-    let Some(rest) = text.trim().strip_prefix('@') else { return (None, text.trim().to_string()) };
+/// Who else a post of the user goes to: `@Bench big files measure 1k` goes to the agent Bench big files, `@claude` to
+/// the main conversation and `@all` to each member. The first word of a name is enough when one agent has it: `@bench
+/// measure 1k`. `None` when the text names nobody. `team` has the call and the name of each agent.
+pub fn addressee(text: &str, team: &[(&str, &str)]) -> Option<(Option<Member>, String)> {
+    let rest = text.trim().strip_prefix('@')?;
     let lower = rest.to_lowercase();
-    let whole = team
-        .iter()
-        .map(|agent| (agent, agent.name()))
-        .filter(|(_, name)| lower.starts_with(&name.to_lowercase()))
-        .max_by_key(|(_, name)| name.len());
+    let named = team.iter().filter(|(_, name)| lower.starts_with(&name.to_lowercase()));
+    let whole = named.max_by_key(|(_, name)| name.len());
     let word = lower.split_whitespace().next().unwrap_or_default();
     let first = |name: &str| name.split_whitespace().next().is_some_and(|first| first.to_lowercase() == word);
-    let by_word: Vec<_> = team.iter().filter(|agent| first(&agent.name())).collect();
+    let by_word: Vec<_> = team.iter().filter(|(_, name)| first(name)).collect();
     let after = |name: &str| rest.get(name.len()..).unwrap_or(rest).trim().to_string();
     match (whole, by_word.as_slice()) {
-        (Some((agent, name)), _) => (Some(Member::Agent(agent.call().into())), after(&name)),
-        (None, [agent]) => (Some(Member::Agent(agent.call().into())), after(word)),
-        _ if word == "claude" => (Some(Member::Claude), after("claude")),
-        _ => (None, text.trim().to_string()),
+        (Some((call, name)), _) => Some((Some(Member::Agent((*call).into())), after(name))),
+        (None, [(call, _)]) => Some((Some(Member::Agent((*call).into())), after(word))),
+        _ if word == "claude" => Some((Some(Member::Claude), after(word))),
+        _ if word == "all" => Some((None, after(word))),
+        _ => None,
     }
 }
 
@@ -120,16 +119,19 @@ pub fn has_any(open: &OpenThread) -> bool {
     steps.any(|step| matches!(&step.body, StepBody::Tool(tool) if tool.verb == ToolVerb::Agent))
 }
 
-/// What the agents do, in few words: `2 working, 1 asks you, 1 done`.
+/// What the agents do, in few words: `1 working, 1 asks you, 1 done`. Each agent counts one time.
 pub fn tally(team: &[Agent]) -> String {
-    let count = |state: AgentState| team.iter().filter(|agent| agent.state() == state).count();
-    let part = |state: AgentState| match count(state) {
+    let count = |state: AgentState, asks: bool| {
+        team.iter().filter(|agent| agent.state() == state && (agent.asks > 0) == asks).count()
+    };
+    let part = |state: AgentState| match count(state, false) {
         0 => String::new(),
         n => format!("{n} {}", state.word().to_lowercase()),
     };
-    let asks = match team.iter().map(|agent| agent.asks).sum::<usize>() {
+    let asks = match count(AgentState::Working, true) {
         0 => String::new(),
-        n => format!("{n} asks you"),
+        1 => "1 asks you".into(),
+        n => format!("{n} ask you"),
     };
     let ended = [AgentState::Failed, AgentState::Stopped, AgentState::Done].map(part);
     words::join([part(AgentState::Working), asks].into_iter().chain(ended))
@@ -164,11 +166,6 @@ impl Agent<'_> {
         }
     }
 
-    /// The calls of tools. The texts are not steps.
-    pub fn tools(&self) -> usize {
-        self.steps.iter().filter(|step| matches!(step.body, StepBody::Tool(_))).count()
-    }
-
     /// What it gives back to the main conversation, once it ends.
     pub fn result(&self) -> Option<&str> {
         let output = self.tool.output.as_ref().map(|output| output.head.as_str());
@@ -193,20 +190,6 @@ impl Agent<'_> {
             _ => None,
         });
         said.unwrap_or_else(|| first_line(self.task()))
-    }
-
-    /// `22 steps, 1m 12s`. The time shows once it ends.
-    pub fn meta(&self) -> String {
-        let ended = self.tool.ended_at.filter(|_| self.state() != AgentState::Working);
-        let spent = ended.map(|ended| words::elapsed(ended.since(self.head.at)));
-        words::join([words::count(self.tools(), "step"), spent.unwrap_or_default()])
-    }
-
-    /// Since it started: up to its last step while it works, its whole time once it ends.
-    pub fn time(&self) -> String {
-        let ended = self.tool.ended_at.filter(|_| self.state() != AgentState::Working);
-        let end = ended.or_else(|| self.steps.last().map(|step| step.at));
-        end.map(|end| words::elapsed(end.since(self.head.at))).unwrap_or_default()
     }
 
     fn text(&self, key: &str) -> Option<&str> {
@@ -273,9 +256,7 @@ mod tests {
         ]);
         let team = of(&open);
         assert_eq!(team.iter().map(Agent::call).collect::<Vec<_>>(), ["a1", "a2"]);
-        assert_eq!(team[0].tools(), 2);
         assert_eq!(team[0].headline(), "Found it in search.ts");
-        assert_eq!(team[0].meta(), "2 steps, 1m 12s");
         assert_eq!(team[1].headline(), "I look in the node.");
         assert_eq!(team[1].kind(), Some("Explore"));
         assert_eq!(tally(&team), "1 working, 1 done");
@@ -284,17 +265,13 @@ mod tests {
 
     #[test]
     fn a_post_names_one_agent_with_an_at() {
-        let open = open(vec![
-            tool("a1", ToolVerb::Agent, ToolState::Running, None),
-            tool("a2", ToolVerb::Agent, ToolState::Running, None),
-        ]);
-        let team = of(&open);
-        let to = |call: &str| Some(Member::Agent(call.into()));
-        assert_eq!(addressee("@target of A2 measure it", &team), (to("a2"), "measure it".into()));
-        assert_eq!(addressee("@Claude stop them", &team), (Some(Member::Claude), "stop them".into()));
-        assert_eq!(addressee("  all of you, stop ", &team), (None, "all of you, stop".into()));
-        assert_eq!(addressee("@nobody here", &team), (None, "@nobody here".into()));
-        assert_eq!(addressee("@target stop", &team), (None, "@target stop".into()), "two agents have this word");
+        let team = [("a1", "Target of a1"), ("a2", "Target of a2")];
+        let to = |to: Member, text: &str| Some((Some(to), text.to_string()));
+        assert_eq!(addressee("@target of A2 measure it", &team), to(Member::Agent("a2".into()), "measure it"));
+        assert_eq!(addressee("@Claude stop them", &team), to(Member::Claude, "stop them"));
+        assert_eq!(addressee("  @all stop ", &team), Some((None, "stop".into())));
+        assert_eq!(addressee("@nobody here", &team), None);
+        assert_eq!(addressee("@target stop", &team), None, "two agents have this word");
     }
 
     #[test]
@@ -341,7 +318,7 @@ mod tests {
         let team = of(&open);
         assert_eq!((team[0].asks, team[1].asks), (1, 0));
         assert_eq!(asking(&open, &team).iter().map(|post| post.id.as_str()).collect::<Vec<_>>(), ["post_1"]);
-        assert_eq!(tally(&team), "1 working, 1 asks you, 1 done");
+        assert_eq!(tally(&team), "1 asks you, 1 done");
     }
 
     #[test]
@@ -349,6 +326,5 @@ mod tests {
         let team_of = open(vec![tool("a1", ToolVerb::Agent, ToolState::Running, None)]);
         let team = of(&team_of);
         assert_eq!(team[0].headline(), "Find the key.");
-        assert_eq!(team[0].meta(), "0 steps");
     }
 }

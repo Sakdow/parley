@@ -38,16 +38,11 @@ pub fn counts(skills: &[Skill]) -> [usize; 3] {
 }
 
 #[derive(Debug, PartialEq)]
-pub enum Entry {
-    Title { text: &'static str, end: String },
-    Skill(SkillRow),
-}
-
-#[derive(Debug, PartialEq)]
 pub struct SkillRow {
     pub name: SharedString,
+    /// Why Claude read it. Empty if it did not.
+    pub why: SharedString,
     pub detail: SharedString,
-    pub end: String,
     /// Claude loaded it in this thread.
     pub loaded: bool,
 }
@@ -67,7 +62,8 @@ fn cause(cause: &Cause) -> String {
     }
 }
 
-pub fn skills(skills: &[Skill], kind: Kind, filter: &str) -> Vec<Entry> {
+/// The skills that Claude read in the thread, then the others, the most used first.
+pub fn skills(skills: &[Skill], kind: Kind, filter: &str) -> Vec<SkillRow> {
     let found = skills.iter().filter(|skill| kind.takes(skill)).filter(|skill| {
         let why = skill.cause.as_ref().map(cause).unwrap_or_default();
         let text = format!("{} {} {why}", skill.name, skill.text);
@@ -75,32 +71,14 @@ pub fn skills(skills: &[Skill], kind: Kind, filter: &str) -> Vec<Entry> {
     });
     let (loaded, mut others): (Vec<_>, Vec<_>) = found.partition(|skill| skill.cause.is_some());
     others.sort_by_key(|skill| std::cmp::Reverse(skill.threads));
-    let mut entries = Vec::new();
-    if !loaded.is_empty() {
-        let bytes = loaded.iter().map(|skill| skill.bytes).sum();
-        entries.push(Entry::Title { text: "Skills loaded in this thread", end: weight(bytes) });
-        entries.extend(loaded.into_iter().map(|skill| {
-            Entry::Skill(SkillRow {
-                name: skill.name.clone().into(),
-                detail: skill.cause.as_ref().map(cause).unwrap_or_default().into(),
-                end: weight(skill.bytes),
-                loaded: true,
-            })
-        }));
-    }
-    if !others.is_empty() {
-        let end = if others[0].threads > 0 { "threads" } else { "" };
-        entries.push(Entry::Title { text: "Available", end: end.into() });
-        entries.extend(others.into_iter().map(|skill| {
-            Entry::Skill(SkillRow {
-                name: skill.name.clone().into(),
-                detail: skill.text.clone().into(),
-                end: if skill.threads > 0 { skill.threads.to_string() } else { String::new() },
-                loaded: false,
-            })
-        }));
-    }
-    entries
+    let row = |skill: &Skill| SkillRow {
+        name: skill.name.clone().into(),
+        why: skill.cause.as_ref().map(cause).unwrap_or_default().into(),
+        detail: words::join([skill.text.clone(), weight(skill.bytes)].into_iter().filter(|text| !text.is_empty()))
+            .into(),
+        loaded: skill.cause.is_some(),
+    };
+    loaded.into_iter().chain(others).map(row).collect()
 }
 
 /// Where the text of a rule opens.
@@ -119,8 +97,10 @@ pub enum Source {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuleRow {
     pub name: String,
+    /// The files that it covers.
+    pub place: String,
+    /// Why Claude read it, and its size.
     pub detail: String,
-    pub end: String,
     pub source: Source,
 }
 
@@ -133,7 +113,6 @@ pub struct Rules {
     pub repo: Vec<RuleRow>,
     /// Rules that Claude reads only with some files.
     pub later: Vec<RuleRow>,
-    pub total: u32,
 }
 
 impl Rules {
@@ -151,24 +130,22 @@ pub fn rules<'a>(
     rules: &[Rule],
     proposed: impl Iterator<Item = (&'a Decision, Option<&'a str>)>,
     repo: impl Fn(&str) -> Option<RepoId>,
-    filter: &str,
 ) -> Rules {
-    let takes = |row: &RuleRow| lookup::rank(&format!("{} {}", row.name, row.detail), filter).is_some();
     let mut out = Rules::default();
     let proposed = proposed.filter_map(|(decision, owner)| match &decision.kind {
         DecisionKind::Rule(rule) => Some(RuleRow {
-            name: [owner.unwrap_or_default(), &rule.folder].join("/").trim_matches('/').to_string(),
-            detail: String::new(),
-            end: "proposed".into(),
+            name: "Claude proposes a rule".into(),
+            place: String::new(),
+            detail: [owner.unwrap_or_default(), &rule.folder].join("/").trim_matches('/').to_string(),
             source: Source::Proposed(decision.id.clone()),
         }),
         _ => None,
     });
-    out.proposed = proposed.filter(takes).collect();
+    out.proposed = proposed.collect();
     for rule in rules {
-        let (owner, reach) = match &rule.scope {
-            RuleReach::Everywhere => (None, String::new()),
-            RuleReach::Repo { name } => (Some(name), format!("for {name}")),
+        let (owner, place) = match &rule.scope {
+            RuleReach::Everywhere => (None, "All repos".into()),
+            RuleReach::Repo { name } => (Some(name), name.clone()),
             RuleReach::Paths { repo, globs } => (Some(repo), globs.join(", ")),
         };
         let source = match owner.and_then(|name| repo(name)) {
@@ -183,18 +160,18 @@ pub fn rules<'a>(
         };
         let row = RuleRow {
             name,
-            detail: rule.cause.as_ref().filter(|_| rule.loaded).map(cause).unwrap_or(reach),
-            end: weight(rule.bytes),
+            place,
+            detail: words::join(
+                [rule.cause.as_ref().filter(|_| rule.loaded).map(cause).unwrap_or_default(), weight(rule.bytes)]
+                    .into_iter()
+                    .filter(|text| !text.is_empty()),
+            ),
             source,
         };
-        if !takes(&row) {
-            continue;
-        }
         if !rule.loaded {
             out.later.push(row);
             continue;
         }
-        out.total += rule.bytes;
         if owner.is_some() {
             out.repo.push(row);
         } else {
@@ -240,8 +217,8 @@ fn fix(server: &Server) -> Option<Fix> {
     }
 }
 
-pub fn servers(servers: &[Server], muted: &[String], heavy: &[Share], filter: &str) -> Vec<ServerRow> {
-    let rows = servers.iter().filter(|server| lookup::rank(&server.name, filter).is_some()).map(|server| {
+pub fn servers(servers: &[Server], muted: &[String], heavy: &[Share]) -> Vec<ServerRow> {
+    let rows = servers.iter().map(|server| {
         let on = !muted.contains(&server.name);
         let key = format!("mcp_server: {}", server.name);
         let share = heavy.iter().find(|share| share.label == key);
@@ -261,60 +238,54 @@ pub fn servers(servers: &[Server], muted: &[String], heavy: &[Share], filter: &s
     rows.collect()
 }
 
+/// A part of the context, in the order of the bar.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
-    pub label: SharedString,
+    pub name: &'static str,
     pub tokens: u32,
-    pub mark: Mark,
-}
-
-/// The color of a part, the same in the bar and before its name.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mark {
-    /// A source of Claude Code, in one of the five hues. The second part of a source is lighter.
-    Source { hue: usize, light: bool },
-    /// A part that Claude Code does not name, in the hue of its name.
-    Named,
-    /// What the messages take. A new thread removes it.
-    Talk,
-}
-
-impl Part {
-    pub fn is_talk(&self) -> bool {
-        self.mark == Mark::Talk
-    }
+    /// What it holds, with the size of each piece.
+    pub detail: String,
 }
 
 /// What Claude Code calls the messages in its list of weights.
 const MESSAGES: &str = "messages";
+/// The parts of the bar. Only the first one goes away in a new thread.
+const PARTS: [&str; 3] = ["The conversation", "Rules and skills", "Tools"];
 
-/// The parts of the context, then the place that the messages take.
+/// What the messages take, then what Claude reads at each message.
 pub fn parts(equipment: &Equipment, fill: Option<ContextFill>) -> Vec<Part> {
     let (said, fixed): (Vec<_>, Vec<_>) = equipment.weights.iter().partition(|weight| weight.label == MESSAGES);
     let sum: u32 = fixed.iter().map(|weight| weight.tokens).sum();
     let rest = fill.map_or(0, |fill| fill.used.saturating_sub(sum));
     let talk = said.first().map_or(rest, |weight| weight.tokens);
-    let weights = fixed.iter().map(|weight| (part_name(&weight.label), weight.tokens, mark_of(&weight.label)));
-    let all = weights.chain([("Conversation".into(), talk, Mark::Talk)]).filter(|(_, tokens, _)| *tokens > 0);
-    all.map(|(label, tokens, mark)| Part { label, tokens, mark }).collect()
+    let mut parts = PARTS.map(|name| Part { name, tokens: 0, detail: String::new() });
+    (parts[0].tokens, parts[0].detail) = (talk, tokens(talk));
+    for weight in fixed.iter().filter(|weight| weight.tokens > 0) {
+        let part = if is_tool(&weight.label) { &mut parts[2] } else { &mut parts[1] };
+        part.tokens += weight.tokens;
+        let piece = format!("{} {}", part_name(&weight.label), tokens(weight.tokens));
+        part.detail = if part.detail.is_empty() { piece } else { format!("{}, {piece}", part.detail) };
+    }
+    parts.into_iter().filter(|part| part.tokens > 0).collect()
 }
 
-fn mark_of(label: &str) -> Mark {
-    let (hue, light) = match label {
-        "system_tools" | "system_tools_deferred" => (0, false),
-        "system_prompt" => (0, true),
-        "skills" | "slash_commands" => (1, false),
-        "custom_agents" | "agents" => (2, false),
-        "mcp_tools" | "mcp_tools_deferred" => (3, false),
-        "mcp_instructions" => (3, true),
-        "memory_files" => (4, false),
-        _ => return Mark::Named,
-    };
-    Mark::Source { hue, light }
+fn tokens(count: u32) -> String {
+    format!("{} tokens", words::thousands(count.into()))
+}
+
+/// The instructions of Claude Code and of the servers go with the tools.
+fn is_tool(label: &str) -> bool {
+    label.starts_with("system_") || label.starts_with("mcp_")
+}
+
+/// A share of the context in words. A part that Claude reads is never `0%`.
+pub fn share(tokens: u32, size: u32) -> String {
+    let percent = (f64::from(tokens) * 100. / f64::from(size.max(1))).round();
+    if percent < 1. { "<1%".into() } else { format!("{percent:.0}%") }
 }
 
 /// The words for a category of Claude Code. The estimates of the app have their words already.
-fn part_name(label: &str) -> SharedString {
+fn part_name(label: &str) -> String {
     match label {
         "system_prompt" => "Claude Code prompt".into(),
         "system_tools" | "system_tools_deferred" => "Claude Code tools".into(),
@@ -323,7 +294,7 @@ fn part_name(label: &str) -> SharedString {
         "memory_files" => "Rules".into(),
         "skills" | "slash_commands" => "Skills".into(),
         "custom_agents" | "agents" => "Agents".into(),
-        other => other.replace('_', " ").into(),
+        other => other.replace('_', " "),
     }
 }
 
@@ -344,12 +315,8 @@ mod tests {
         }
     }
 
-    fn names(entries: &[Entry]) -> Vec<String> {
-        let name = |entry: &Entry| match entry {
-            Entry::Title { text, .. } => format!("# {text}"),
-            Entry::Skill(row) => row.name.to_string(),
-        };
-        entries.iter().map(name).collect()
+    fn names(rows: &[SkillRow]) -> Vec<&str> {
+        rows.iter().map(|row| row.name.as_ref()).collect()
     }
 
     #[test]
@@ -360,18 +327,17 @@ mod tests {
             skill("here", 2, Some(Cause::Named { by: "a/b.md".into() })),
         ];
         let all = skills(&known, Kind::All, "");
-        assert_eq!(names(&all), ["# Skills loaded in this thread", "here", "# Available", "often", "rare"]);
-        let Entry::Skill(here) = &all[1] else { panic!() };
-        assert_eq!(here.detail.as_ref(), "cited by b.md");
-        assert_eq!(names(&skills(&known, Kind::All, "RAR")), ["# Available", "rare"]);
-        assert_eq!(names(&skills(&known, Kind::All, "ecrire often")), ["# Available", "often"]);
+        assert_eq!(names(&all), ["here", "often", "rare"]);
+        assert_eq!((all[0].why.as_ref(), all[0].loaded, all[1].loaded), ("cited by b.md", true, false));
+        assert_eq!(names(&skills(&known, Kind::All, "RAR")), ["rare"]);
+        assert_eq!(names(&skills(&known, Kind::All, "ecrire often")), ["often"]);
     }
 
     #[test]
     fn the_kinds_separate_what_was_never_used() {
         let known = [skill("new", 0, None), skill("often", 8, None), skill("here", 0, Some(Cause::Claude))];
         assert_eq!(counts(&known), [3, 2, 1]);
-        assert_eq!(names(&skills(&known, Kind::Never, "")), ["# Available", "new"]);
+        assert_eq!(names(&skills(&known, Kind::Never, "")), ["new"]);
     }
 
     fn rule(path: &str, scope: RuleReach, loaded: bool) -> Rule {
@@ -386,12 +352,12 @@ mod tests {
             rule("CLAUDE.md", RuleReach::Repo { name: "shop".into() }, true),
             rule("api/CLAUDE.md", RuleReach::Paths { repo: "shop".into(), globs: vec!["api/**".into()] }, false),
         ];
-        let all = rules(&known, [].into_iter(), repo, "");
-        assert_eq!((all.total, all.mine_bytes), (200, 100));
+        let all = rules(&known, [].into_iter(), repo);
+        assert_eq!((all.mine_bytes, all.mine[0].place.as_str()), (100, "All repos"));
         assert_eq!(all.mine[0].source, Source::Disk("~/.claude/rules/me.md".into()));
         assert_eq!(all.repo[0].name, "shop/CLAUDE.md");
         assert_eq!(all.repo[0].source, Source::Repo { repo: "repo_shop".into(), path: "CLAUDE.md".into() });
-        assert_eq!(all.later[0].detail, "api/**");
+        assert_eq!(all.later[0].place, "api/**");
     }
 
     #[test]
@@ -399,7 +365,7 @@ mod tests {
         let server = |name: &str, status| Server { name: name.into(), status, tools: 1, calls: 1, on: true };
         let known = [server("a", ServerStatus::NeedsAuth), server("b", ServerStatus::Failed { reason: "x".into() })];
         let share = Share { label: "mcp_server: b".into(), percent: 7.2, advice: String::new() };
-        let rows = servers(&known, &["a".into()], &[share], "");
+        let rows = servers(&known, &["a".into()], &[share]);
         assert_eq!((rows[0].on, rows[0].fix.is_some(), rows[0].calls.as_str()), (false, false, "1 call"));
         assert_eq!((rows[1].on, rows[1].share.as_str()), (true, "7%"));
         assert_eq!(rows[1].fix.as_ref().unwrap().command, "claude mcp get b");
@@ -410,24 +376,28 @@ mod tests {
         let equipment =
             Equipment { weights: vec![Weight { label: "Règles".into(), tokens: 300 }], ..Equipment::default() };
         let parts = parts(&equipment, Some(ContextFill { used: 1_000, size: 2_000 }));
-        assert_eq!(
-            parts.iter().map(|part| (part.tokens, part.is_talk())).collect::<Vec<_>>(),
-            [(300, false), (700, true)]
-        );
+        let known: Vec<_> = parts.iter().map(|part| (part.name, part.tokens)).collect();
+        assert_eq!(known, [("The conversation", 700), ("Rules and skills", 300)]);
         assert_eq!(super::parts(&equipment, Some(ContextFill { used: 100, size: 2_000 })).len(), 1);
     }
 
     #[test]
     fn the_weights_of_claude_code_have_words_and_its_messages_are_the_conversation() {
         let weight = |label: &str, tokens| Weight { label: label.into(), tokens };
-        let weights = vec![weight("messages", 500), weight("system_tools", 300), weight("new_thing", 50)];
+        let mut weights = vec![weight("messages", 500), weight("system_tools", 300)];
+        weights.extend([weight("mcp_tools", 40), weight("new_thing", 50)]);
         let equipment = Equipment { weights, ..Equipment::default() };
         let parts = parts(&equipment, Some(ContextFill { used: 900, size: 2_000 }));
-        let names: Vec<_> = parts.iter().map(|part| (part.label.as_ref(), part.tokens, part.mark)).collect();
-        let tools = Mark::Source { hue: 0, light: false };
-        assert_eq!(
-            names,
-            [("Claude Code tools", 300, tools), ("new thing", 50, Mark::Named), ("Conversation", 500, Mark::Talk)]
-        );
+        let names: Vec<_> = parts.iter().map(|part| (part.name, part.tokens, part.detail.as_str())).collect();
+        let tools = "Claude Code tools 300 tokens, MCP tools 40 tokens";
+        let rules = "new thing 50 tokens";
+        let expected =
+            [("The conversation", 500, "500 tokens"), ("Rules and skills", 50, rules), ("Tools", 340, tools)];
+        assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn a_small_part_is_never_nothing() {
+        assert_eq!([share(1, 1_000), share(145, 1_000), share(1_000, 1_000)], ["<1%", "15%", "100%"]);
     }
 }

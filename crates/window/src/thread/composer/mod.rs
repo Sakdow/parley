@@ -1,19 +1,26 @@
 //! The message to write: the text, what goes with it, the mode and the model.
 
 mod draft;
+mod foot;
 mod paste;
 mod recall;
 
-use crate::{client::Ask as _, go::AddSelection, models, words};
+use crate::{
+    client::Ask as _,
+    go::{AddSelection, Close},
+    words,
+};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 pub use paste::Pastes;
 use protocol::{
-    Activity, Attachment, Command, Effort, Equipment, FoundFile, Mode, Query, Reply, SendWhen, ThreadId, ThreadStatus,
+    Attachment, Command, Effort, Equipment, FoundFile, Mode, Query, Reply, RepoId, SendWhen, ThreadId, ThreadStatus,
     WorkspaceId,
 };
 pub use recall::RecallMessage;
 use std::path::PathBuf;
 use ui::prelude::*;
+
+actions!(composer, [QueueMessage]);
 
 const ROWS: (usize, usize) = (1, 12);
 const SUGGESTIONS: usize = 8;
@@ -26,10 +33,15 @@ pub enum ComposerEvent {
     },
     /// A number key on an empty message while a question waits: the choice at this index.
     Pick(u32),
-    /// Escape on an empty message: the user goes back to the choices of the question.
-    Choices,
+    /// The user answers a question in their own words after a click in the message. Escape gives the number keys back
+    /// to the choices.
+    OwnAnswer(bool),
     /// Enter on an empty message while a permission or a plan waits.
     Accept,
+    /// The text changed, or what goes with it.
+    Changed,
+    /// Enter on a text that names something, such as a ticket.
+    OpenNamed,
     Stop,
 }
 
@@ -41,13 +53,17 @@ pub enum Waiting {
     Permission,
     /// The plan of Claude waits. A text goes back to Claude as what to change in it.
     Plan,
-    Question,
-    /// The user answers a question in their own words, so a number key writes a number.
+    /// A question with choices, which the number keys take.
+    Choice,
+    /// The user answers a question with choices in their own words, so a number key writes a number.
     OwnAnswer,
+    /// An answer that only has words.
+    Words,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum MenuOpen {
+    Place,
     Mode,
     Model,
 }
@@ -75,7 +91,7 @@ struct Suggestion {
 }
 
 pub struct Composer {
-    /// `None` on the page of a new thread.
+    /// `None` for a thread that does not exist yet.
     thread: Option<ThreadId>,
     workspace: Option<WorkspaceId>,
     input: Entity<TextareaState>,
@@ -84,6 +100,10 @@ pub struct Composer {
     pub mode: Mode,
     pub model: Option<String>,
     pub effort: Option<Effort>,
+    /// Where it works. Empty for a conversation without a repository.
+    pub repos: Vec<RepoId>,
+    /// The text names something that Enter opens.
+    names: bool,
     waiting: Waiting,
     menu: Option<MenuOpen>,
     suggest: Option<Suggest>,
@@ -92,6 +112,10 @@ pub struct Composer {
     keeping: Option<Task<()>>,
     /// The text came back from the thread, written at this time.
     restored: Option<protocol::Timestamp>,
+    /// The thread draws the edge, around what is above the message too.
+    bare: bool,
+    /// The help text of the part of the conversation where the message goes.
+    hint: Option<SharedString>,
     _input: Subscription,
 }
 
@@ -112,6 +136,8 @@ impl Composer {
                 mode: settings.mode,
                 model: settings.model.clone(),
                 effort: settings.effort,
+                repos: Vec::new(),
+                names: false,
                 workspace,
                 _input: cx.subscribe_in(&input, window, Self::typed),
                 input,
@@ -123,19 +149,51 @@ impl Composer {
                 equipment: None,
                 keeping: None,
                 restored: None,
+                bare: false,
+                hint: None,
             };
             this.restore_draft(window, cx);
+            cx.on_release(Self::leave).detach();
             this
         })
     }
 
-    pub fn set_workspace(&mut self, workspace: WorkspaceId) {
+    /// The next thread of `workspace`. It works where the last one does.
+    pub fn set_workspace(&mut self, workspace: WorkspaceId, cx: &App) {
+        self.repos = cx.replica().last_place(&workspace);
         self.workspace = Some(workspace);
     }
 
-    pub fn set_waiting(&mut self, waiting: Waiting, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.waiting, waiting) != waiting {
-            let text = placeholder(self.thread.is_some(), waiting);
+    /// Enter opens what the text names, or sends the text.
+    pub fn set_names(&mut self, names: bool, cx: &mut Context<Self>) {
+        self.names = names;
+        cx.notify();
+    }
+
+    pub fn text(&self, cx: &App) -> SharedString {
+        self.input.read(cx).value()
+    }
+
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    pub fn set_bare(&mut self) {
+        self.bare = true;
+    }
+
+    /// `hint` is the help text while Claude asks nothing. `None` is the one of the app.
+    pub fn set_waiting(
+        &mut self,
+        waiting: Waiting,
+        hint: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.waiting, &self.hint) != (waiting, &hint) {
+            let text = hint.clone().filter(|_| waiting == Waiting::Nothing);
+            let text = text.unwrap_or_else(|| placeholder(self.thread.is_some(), waiting).into());
+            (self.waiting, self.hint) = (waiting, hint);
             self.input.update(cx, |input, cx| input.set_placeholder(text, window, cx));
         }
     }
@@ -144,15 +202,17 @@ impl Composer {
         self.input.read(cx).value().trim().is_empty()
     }
 
+    /// No text, and nothing that goes with it.
+    pub fn is_blank(&self, cx: &App) -> bool {
+        self.is_empty(cx) && self.attachments.is_empty()
+    }
+
     /// Adds a block after what the message box has, and puts the cursor after it.
     pub fn quote(&mut self, block: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |input, cx| {
-            let typed = input.value().trim_end().to_string();
-            let text = if typed.is_empty() { block.to_string() } else { format!("{typed}\n\n{block}") };
-            input.set_value(text.clone(), window, cx);
-            input.set_selections(vec![(text.len()..text.len(), false)], cx);
-            input.focus(window, cx);
-        });
+        let typed = self.text(cx).trim_end().to_string();
+        let text = if typed.is_empty() { block.to_string() } else { format!("{typed}\n\n{block}") };
+        write_text(&self.input, text, window, cx);
+        self.input.focus_handle(cx).focus(window, cx);
         self.keep_draft(cx);
     }
 
@@ -160,25 +220,55 @@ impl Composer {
         if !self.attachments.contains(&attachment) {
             self.attachments.push(attachment);
         }
+        cx.emit(ComposerEvent::Changed);
         cx.notify();
     }
 
+    /// A turn runs, also while its question or its permission waits.
     fn is_working(&self, cx: &App) -> bool {
-        let thread = self.thread.as_ref().and_then(|id| cx.replica().threads.get(id));
-        thread.is_some_and(|thread| thread.status == ThreadStatus::Working || thread.activity == Activity::Asking)
+        let Some(id) = &self.thread else { return false };
+        let replica = cx.replica();
+        let has_turn = || replica.open.get(id).is_some_and(|open| open.turns.values().any(|turn| turn.state.is_open()));
+        match replica.threads.get(id).map(|thread| &thread.status) {
+            Some(ThreadStatus::Working) => true,
+            Some(ThreadStatus::Waiting) => has_turn(),
+            _ => false,
+        }
+    }
+
+    /// `when` is for a text that leaves. A suggestion or a name takes the key first.
+    fn enter(&mut self, when: SendWhen, window: &mut Window, cx: &mut Context<Self>) {
+        if self.suggest.is_some() {
+            self.accept_suggestion(window, cx);
+        } else if self.names {
+            cx.emit(ComposerEvent::OpenNamed);
+        } else {
+            self.submit(when, window, cx);
+        }
+    }
+
+    /// Without a turn, nothing holds the message back.
+    fn queue(&mut self, _: &QueueMessage, window: &mut Window, cx: &mut Context<Self>) {
+        let when = if self.is_working(cx) { SendWhen::AfterTurn } else { SendWhen::Now };
+        self.enter(when, window, cx);
+    }
+
+    /// Escape closes the list or the menu of the box, before what the box is in.
+    fn close(&mut self, _: &Close, _: &mut Window, cx: &mut Context<Self>) {
+        if self.suggest.take().is_none() && self.menu.take().is_none() {
+            return cx.propagate();
+        }
+        cx.notify();
     }
 
     fn typed(&mut self, _: &Entity<TextareaState>, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             InputEvent::PressEnter { shift: true, .. } => {}
-            InputEvent::PressEnter { .. } if self.suggest.is_some() => self.accept_suggestion(window, cx),
-            InputEvent::PressEnter { .. } => {
-                let when = if window.modifiers().alt { SendWhen::AfterTurn } else { SendWhen::Now };
-                self.submit(when, window, cx);
-            }
+            InputEvent::PressEnter { .. } => self.enter(SendWhen::Now, window, cx),
             InputEvent::Change => {
                 self.look_for_suggestions(cx);
                 self.keep_draft(cx);
+                cx.emit(ComposerEvent::Changed);
             }
             InputEvent::Blur => {
                 self.suggest = None;
@@ -191,7 +281,7 @@ impl Composer {
     pub(super) fn submit(&mut self, when: SendWhen, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_string();
         if text.is_empty() && self.attachments.is_empty() {
-            if matches!(self.waiting, Waiting::Permission | Waiting::Plan) {
+            if when == SendWhen::Now && matches!(self.waiting, Waiting::Permission | Waiting::Plan) {
                 cx.emit(ComposerEvent::Accept);
             }
             return;
@@ -255,7 +345,10 @@ impl Composer {
     }
 
     fn suggest_files(&mut self, word: std::ops::Range<usize>, text: String, cx: &mut Context<Self>) {
-        let Some(workspace) = self.workspace.clone() else { return };
+        // The box of a new thread is there before the window knows the thread.
+        let thread = self.thread.as_ref().and_then(|id| cx.replica().threads.get(id));
+        let known = self.workspace.clone().or_else(|| thread.map(|thread| thread.workspace.clone()));
+        let Some(workspace) = known else { return };
         let files = cx.ask(Query::FindFile { workspace, text });
         cx.spawn(async move |this, cx| {
             let Ok(Reply::Files(files)) = files.await else { return };
@@ -287,12 +380,10 @@ impl Composer {
     fn accept_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(suggest) = self.suggest.take() else { return };
         let Some(item) = suggest.items.get(suggest.selected).cloned() else { return };
-        self.input.update(cx, |input, cx| {
-            let text = input.value();
-            let rest = text[suggest.word.end..].trim_start();
-            let text = format!("{}{rest}", &text[..suggest.word.start]);
-            input.set_value(text, window, cx);
-        });
+        let text = self.text(cx);
+        let rest = text[suggest.word.end..].trim_start();
+        let text = format!("{}{rest}", &text[..suggest.word.start]);
+        write_text_at(&self.input, text, suggest.word.start, window, cx);
         self.attach(item.attachment, cx);
     }
 
@@ -315,14 +406,8 @@ impl Composer {
                 window.prevent_default();
                 cx.stop_propagation();
             }
-            "escape" if self.suggest.is_some() || self.menu.is_some() => {
-                self.suggest = None;
-                self.menu = None;
-                cx.notify();
-                cx.stop_propagation();
-            }
             "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
-                if self.waiting == Waiting::Question && self.input.read(cx).value().is_empty() =>
+                if self.waiting == Waiting::Choice && self.input.read(cx).value().is_empty() =>
             {
                 let index = key.parse::<u32>().unwrap_or(1) - 1;
                 cx.emit(ComposerEvent::Pick(index));
@@ -330,10 +415,13 @@ impl Composer {
                 cx.stop_propagation();
             }
             "escape" if self.waiting == Waiting::OwnAnswer && self.input.read(cx).value().is_empty() => {
-                cx.emit(ComposerEvent::Choices);
+                cx.emit(ComposerEvent::OwnAnswer(false));
                 cx.stop_propagation();
             }
-            "backspace" if self.input.read(cx).value().is_empty() && self.attachments.pop().is_some() => cx.notify(),
+            "backspace" if self.input.read(cx).value().is_empty() && self.attachments.pop().is_some() => {
+                cx.emit(ComposerEvent::Changed);
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -384,72 +472,6 @@ impl Composer {
         }
     }
 
-    fn choices(&self, cx: &App) -> (Mode, Option<String>, Option<Effort>) {
-        match self.thread.as_ref().and_then(|id| cx.replica().threads.get(id)) {
-            Some(thread) => (
-                thread.mode,
-                thread.model.clone().or_else(|| cx.replica().settings.claude.model.clone()),
-                thread.effort,
-            ),
-            None => (self.mode, self.model.clone(), self.effort),
-        }
-    }
-
-    fn toggle_menu(&mut self, menu: MenuOpen, cx: &mut Context<Self>) {
-        self.menu = (self.menu != Some(menu)).then_some(menu);
-        cx.notify();
-    }
-
-    fn mode_menu(&self, selected: Mode, cx: &mut Context<Self>) -> Menu {
-        let mut menu = Menu::new("modes").width(330.);
-        for mode in Mode::ALL {
-            let this = cx.weak_entity();
-            menu = menu
-                .item(words::mode(mode), move |_, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.set_mode(mode, cx));
-                })
-                .detail(words::mode_detail(mode))
-                .checked(mode == selected);
-        }
-        menu
-    }
-
-    fn model_menu(&self, selected: Option<&str>, effort: Option<Effort>, cx: &mut Context<Self>) -> Menu {
-        let this = cx.weak_entity();
-        let mut menu = Menu::new("models")
-            .width(300.)
-            .item(words::model(None), move |_, _, cx| {
-                let _ = this.update(cx, |this, cx| this.set_model(None, cx));
-            })
-            .detail("From Claude Code settings")
-            .checked(selected.is_none());
-        let all = cx.replica().claude.models.clone();
-        for model in models::offered(&all, selected, false) {
-            let this = cx.weak_entity();
-            let value = model.value.clone();
-            menu = menu
-                .item(model.name.clone(), move |_, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.set_model(Some(value.clone()), cx));
-                })
-                .detail(model.text.clone())
-                .checked(selected.is_some_and(|selected| model.is(selected)));
-        }
-        let efforts = std::iter::once(None).chain(models::efforts(selected, &all).into_iter().map(Some));
-        for (at, level) in efforts.enumerate() {
-            let this = cx.weak_entity();
-            menu = menu
-                .item(words::effort(level), move |_, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.set_effort(level, cx));
-                })
-                .detail(words::effort_detail(level))
-                .checked(level == effort);
-            if at == 0 {
-                menu = menu.apart();
-            }
-        }
-        menu
-    }
-
     fn suggestions(&self, suggest: &Suggest, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = *cx.colors();
         let rows = suggest.items.iter().enumerate().map(|(index, item)| {
@@ -477,11 +499,12 @@ impl Composer {
 
 fn placeholder(exists: bool, waiting: Waiting) -> &'static str {
     match (exists, waiting) {
-        (false, _) => "Describe the task",
-        (true, Waiting::Nothing) => "Ask, / for a skill, @ for a file",
-        (true, Waiting::Permission) => "Enter allows, or tell Claude what to do",
+        (false, _) => "Ask, or paste a ticket",
+        (true, Waiting::Nothing) => "Write to Claude, / for a skill, @ for a file",
+        (true, Waiting::Permission) => "Enter allows, or write why not",
         (true, Waiting::Plan) => "Enter runs the plan, or type changes",
-        (true, Waiting::Question | Waiting::OwnAnswer) => "Your answer",
+        (true, Waiting::Choice | Waiting::OwnAnswer) => "Or write your answer",
+        (true, Waiting::Words) => "Your answer",
     }
 }
 
@@ -508,18 +531,7 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = *cx.colors();
         let focused = self.input.focus_handle(cx).is_focused(window);
-        let (mode, model, effort) = self.choices(cx);
-        let working = self.is_working(cx);
-        let is_empty = self.input.read(cx).value().is_empty() && self.attachments.is_empty();
-        let close = {
-            let this = cx.weak_entity();
-            move |_: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    this.menu = None;
-                    cx.notify();
-                });
-            }
-        };
+        let is_new = self.thread.is_none();
         let chips: Vec<AnyElement> = self
             .attachments
             .iter()
@@ -529,84 +541,45 @@ impl Render for Composer {
                 let remove = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                     let _ = this.update(cx, |this, cx| {
                         this.attachments.remove(index);
+                        cx.emit(ComposerEvent::Changed);
                         cx.notify();
                     });
                 };
                 chip(("chip", index), attachment, Some(Box::new(remove)), cx).into_any_element()
             })
             .collect();
-        let send = cx.listener(|this, _: &ClickEvent, window, cx| this.submit(SendWhen::Now, window, cx));
-        let stop = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ComposerEvent::Stop));
-        let mode_toggle = cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(MenuOpen::Mode, cx));
-        let model_toggle = cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(MenuOpen::Model, cx));
-        let mode_menu = (self.menu == Some(MenuOpen::Mode)).then(|| self.mode_menu(mode, cx));
-        let model_menu = (self.menu == Some(MenuOpen::Model)).then(|| self.model_menu(model.as_deref(), effort, cx));
         let suggest = self.suggest.as_ref().map(|suggest| self.suggestions(suggest, cx).into_any_element());
+        // The window that asks draws the foot of a new thread, below what its text names.
+        let foot = (!is_new).then(|| self.foot(cx));
         div()
             .id("composer")
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::recall))
+            .on_action(cx.listener(Self::queue))
+            .on_action(cx.listener(Self::close))
             .relative()
             .capture_key_down(cx.listener(Self::key))
             .capture_action(cx.listener(Self::paste))
             .col()
             .gap(px(8.))
-            .pt(px(10.))
-            .pb(px(8.))
-            .pl(px(12.))
-            .pr(px(10.))
-            .rounded(px(size::RADIUS_CARD))
-            .border_1()
-            .border_color(if focused { c.text_faint } else { c.line_strong })
-            .bg(c.raised)
+            .when(!is_new, |el| el.pt(px(10.)).pb(px(8.)).pl(px(12.)).pr(px(10.)))
+            .when(!self.bare && !is_new, |el| {
+                el.rounded(px(size::RADIUS_CARD))
+                    .border_1()
+                    .border_color(if focused { c.text_faint } else { c.line_strong })
+                    .bg(c.raised)
+            })
             .children(suggest)
             .children(self.draft_note(cx))
             .when(!chips.is_empty(), |el| el.child(div().flex().flex_wrap().gap(px(6.)).children(chips)))
-            .child(text_area(&self.input, "Message"))
-            .child(
-                div()
-                    .row()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .relative()
-                            .ml(px(-6.))
-                            .child(
-                                Button::new("mode", words::mode(mode))
-                                    .quiet()
-                                    .after(Icon::ChevronDown)
-                                    .on_click(mode_toggle),
-                            )
-                            .children(mode_menu.map(|menu| floating(Place::Above, menu, close.clone()))),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .child(
-                                Button::new(
-                                    "model",
-                                    words::model_and_effort(
-                                        models::name(model.as_deref(), &cx.replica().claude.models),
-                                        effort,
-                                    ),
-                                )
-                                .quiet()
-                                .after(Icon::ChevronDown)
-                                .on_click(model_toggle),
-                            )
-                            .children(model_menu.map(|menu| floating(Place::Above, menu, close))),
-                    )
-                    .child(div().fill())
-                    .child(
-                        Button::icon("attach", Icon::Attach, "Attach file")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_files(cx))),
-                    )
-                    .child(if working && is_empty {
-                        Button::round("stop", Icon::Stop, "Stop Claude").on_click(stop)
-                    } else {
-                        Button::round("send", Icon::ArrowUp, "Send").on_click(send)
-                    }),
-            )
+            .child(text_area(&self.input, "Message").id("message").test_support().when(
+                self.waiting == Waiting::Choice,
+                |el| {
+                    let own = cx.listener(|_, _: &MouseDownEvent, _, cx| cx.emit(ComposerEvent::OwnAnswer(true)));
+                    el.capture_any_mouse_down(own)
+                },
+            ))
+            .children(foot)
             .on_action(cx.listener(|_, _: &AddSelection, _, cx| cx.propagate()))
     }
 }
@@ -618,10 +591,11 @@ pub fn chip(id: impl Into<ElementId>, attachment: &Attachment, remove: Option<Re
     let c = *cx.colors();
     let (file, text) = match attachment {
         Attachment::File { path, .. } => (Some(FileIcon::of(path)), words::file_name(path).to_string()),
-        Attachment::Lines { path, from, to, .. } => {
+        Attachment::Lines { path, from, to, comment, .. } => {
             let name = words::file_name(path);
             let lines = if from == to { format!("line {from}") } else { format!("lines {from}–{to}") };
-            (Some(FileIcon::of(name)), format!("{name}, {lines}"))
+            let what = if comment.is_some() { "Comment on " } else { "" };
+            (Some(FileIcon::of(name)), format!("{what}{name}, {lines}"))
         }
         Attachment::Skill { name } => (None, name.clone()),
         Attachment::Image { path } | Attachment::Path { path } => {

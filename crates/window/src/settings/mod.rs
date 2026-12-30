@@ -12,8 +12,8 @@ mod places;
 mod reviews;
 mod row;
 mod sign;
-
-pub(crate) use row::choice;
+mod steps;
+mod tickets;
 
 use crate::{
     client::{Ask as _, News},
@@ -24,7 +24,8 @@ use crate::{
 use fields::{Fields, Slot};
 use gpui_kit::component::input::{InputEvent, InputState};
 use protocol::{
-    Command, EngineStats, Forge, Maintainer, MemoryReport, Query, Reply, Settings, WorkspaceId, replica::Touch,
+    Command, EngineStats, Forge, Maintainer, MemoryReport, Query, Reply, Settings, TrackerSettings, WorkspaceId,
+    replica::Touch,
 };
 use std::time::{Duration, Instant};
 use ui::prelude::*;
@@ -32,34 +33,40 @@ use ui::prelude::*;
 /// The numbers of the engine change all the time.
 const FRESH: Duration = Duration::from_secs(5);
 
-/// The parts of the page, in order.
+/// The sections of the page, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
     Notify,
     Reviews,
+    Tickets,
+    Steps,
     Claude,
     Places,
     Look,
     Keys,
     Faults,
     Engine,
-    Memory,
     About,
 }
 
 impl Part {
-    const ALL: [(Self, &'static str); 10] = [
-        (Self::Notify, "Notify me when"),
-        (Self::Reviews, "Reviews"),
-        (Self::Claude, "Claude"),
-        (Self::Places, "Workspaces and repos"),
-        (Self::Look, "Appearance"),
-        (Self::Keys, "Shortcuts"),
-        (Self::Faults, "App errors"),
-        (Self::Engine, "Engine"),
-        (Self::Memory, "Memory"),
-        (Self::About, "About"),
+    const ALL: [(Self, Icon, &'static str); 11] = [
+        (Self::Notify, Icon::Bell, "Notifications"),
+        (Self::Reviews, Icon::Pull, "Reviews"),
+        (Self::Tickets, Icon::Ticket, "Tickets"),
+        (Self::Steps, Icon::Plan, "Steps and agents"),
+        (Self::Claude, Icon::Message, "Claude"),
+        (Self::Places, Icon::Folder, "Workspaces and repos"),
+        (Self::Look, Icon::Sun, "Appearance"),
+        (Self::Keys, Icon::Rule, "Shortcuts"),
+        (Self::Faults, Icon::Bug, "App errors"),
+        (Self::Engine, Icon::Gauge, "Engine"),
+        (Self::About, Icon::Eye, "About"),
     ];
+
+    fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(part, ..)| *part == self).map_or("", |(.., name)| *name)
+    }
 }
 
 /// The texts have a page of their own, so they have no part.
@@ -67,47 +74,42 @@ fn part_of(section: Section) -> Option<Part> {
     Some(match section {
         Section::Notifications => Part::Notify,
         Section::Reviews => Part::Reviews,
+        Section::Tickets => Part::Tickets,
+        Section::Steps => Part::Steps,
         Section::Claude => Part::Claude,
         Section::Workspaces => Part::Places,
         Section::Appearance => Part::Look,
         Section::Keys => Part::Keys,
         Section::Maintainer => Part::Faults,
-        Section::Engine => Part::Engine,
-        Section::Memory => Part::Memory,
+        Section::Engine | Section::Memory => Part::Engine,
         Section::About => Part::About,
         Section::Texts => return None,
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OpenMenu {
-    Model,
-    Mode,
-}
-
-struct Renaming {
-    workspace: WorkspaceId,
-    input: Entity<InputState>,
-    _typed: Subscription,
-}
-
 pub struct SettingsPage {
-    list: ListState,
-    /// The index in `Part::ALL` of the part at the top.
-    current: usize,
+    part: Part,
+    scroll: ScrollHandle,
+    /// The rows of the memory go to the top of the page when their numbers come.
+    to_memory: bool,
     /// What the user chose and what the engine did not confirm yet. A second change starts from it.
     wanted: Option<Settings>,
-    menu: Option<OpenMenu>,
     fields: Fields,
     /// What is wrong in a field.
     problem: Option<(Slot, &'static str)>,
     /// The form of the token is open.
     token: bool,
-    renaming: Option<Renaming>,
-    /// The workspace that the user wants to remove, before the second click.
-    removing: Option<WorkspaceId>,
-    /// The workspace whose look is open below its line.
-    styling: Option<WorkspaceId>,
+    tracker: tickets::Access,
+    shared: steps::Shared,
+    /// The workspace of the window.
+    here: Option<WorkspaceId>,
+    /// The workspace that the section shows in place of the one of the window.
+    place: Option<WorkspaceId>,
+    naming: Option<places::Naming>,
+    /// The user wants to delete the workspace, before the second click.
+    removing: bool,
+    /// The look of the workspace is open under its row.
+    styling: bool,
     /// The look that the user chose and that the engine did not confirm yet.
     draft: crate::sign::Draft,
     /// The page of the texts. It keeps the drafts when the user goes back to the settings.
@@ -129,7 +131,9 @@ fn merged(wanted: &Settings, now: &Settings) -> Settings {
         (Some(wanted), Some(now)) => Some(Maintainer { on: wanted.on, per_hour: wanted.per_hour, ..now.clone() }),
         (_, now) => now.clone(),
     };
-    Settings { forge: Forge { has_token: now.forge.has_token, ..wanted.forge.clone() }, maintainer, ..wanted.clone() }
+    let forge = Forge { has_token: now.forge.has_token, ..wanted.forge.clone() };
+    let tracker = TrackerSettings { has_token: now.tracker.has_token, ..wanted.tracker.clone() };
+    Settings { forge, tracker, maintainer, ..wanted.clone() }
 }
 
 impl SettingsPage {
@@ -145,28 +149,21 @@ impl SettingsPage {
             watch.push(cx.observe(&health, |_, _, cx| cx.notify()));
             let update = crate::update::entity(cx);
             watch.push(cx.observe(&update, |_, _, cx| cx.notify()));
-            let list = ListState::new(Part::ALL.len(), ListAlignment::Top, px(600.));
-            let this = cx.weak_entity();
-            list.set_scroll_handler(move |event, _, cx| {
-                let top = event.visible_range.start;
-                let _ = this.update(cx, |this, cx| {
-                    if this.current != top {
-                        this.current = top;
-                        cx.notify();
-                    }
-                });
-            });
             let mut this = Self {
-                list,
-                current: 0,
+                part: Part::Notify,
+                scroll: ScrollHandle::new(),
+                to_memory: false,
                 wanted: None,
-                menu: None,
                 fields,
                 problem: None,
                 token: false,
-                renaming: None,
-                removing: None,
-                styling: None,
+                tracker: Default::default(),
+                shared: Default::default(),
+                here: None,
+                place: None,
+                naming: None,
+                removing: false,
+                styling: false,
                 draft: Default::default(),
                 texts: None,
                 in_texts: false,
@@ -185,10 +182,26 @@ impl SettingsPage {
 
     pub fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
         match part_of(section) {
-            Some(part) => self.go_to(part, cx),
+            Some(part) => self.go_to(part, window, cx),
             None => self.open_texts(window, cx),
         }
+        self.to_memory = section == Section::Memory;
+        self.show_memory();
         self.count(cx);
+    }
+
+    /// The workspace of the window. The section of the workspaces starts on it.
+    pub fn set_workspace(&mut self, workspace: Option<WorkspaceId>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.here != workspace {
+            self.here = workspace;
+            self.show_place(None, window, cx);
+        }
+    }
+
+    fn show_memory(&self) {
+        if self.to_memory {
+            self.scroll.scroll_to_top_of_item(engine::MEMORY);
+        }
     }
 
     fn open_texts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -203,17 +216,25 @@ impl SettingsPage {
         cx.notify();
     }
 
-    fn go_to(&mut self, part: Part, cx: &mut Context<Self>) {
+    fn go_to(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         self.in_texts = false;
-        let at = Part::ALL.iter().position(|(known, _)| *known == part).unwrap_or(0);
-        self.current = at;
-        self.list.scroll_to(ListOffset { item_ix: at, offset_in_item: px(0.) });
+        self.to_memory = false;
+        if self.part != part {
+            self.part = part;
+            self.scroll.set_offset(Point::default());
+        }
+        match part {
+            Part::Places => self.show_place(None, window, cx),
+            Part::Tickets => self.read_statuses(cx),
+            _ => {}
+        }
         cx.notify();
     }
 
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.settings(cx);
         self.fields.fill(&settings, window, cx);
+        self.fill_name(window, cx);
         self.count(cx);
     }
 
@@ -234,13 +255,10 @@ impl SettingsPage {
                 };
                 let shown = this.update(cx, |this, cx| {
                     this.stats = Some(stats);
-                    // The memory part grows when the first numbers come. It pushes down the parts under it, so the part
-                    // on the screen goes back to its top.
-                    let grows = this.memory.is_none() && memory.is_some();
+                    let first = this.memory.is_none() && memory.is_some();
                     this.memory = memory;
-                    let memory_at = Part::ALL.iter().position(|(part, _)| *part == Part::Memory).unwrap_or(0);
-                    if grows && !this.in_texts && this.current >= memory_at {
-                        this.go_to(Part::ALL[this.current].0, cx);
+                    if first {
+                        this.show_memory();
                     }
                     cx.notify();
                     this.drawn.elapsed() < FRESH * 2
@@ -256,6 +274,11 @@ impl SettingsPage {
     fn hear(&mut self, news: &News, window: &mut Window, cx: &mut Context<Self>) {
         match news {
             News::Loaded => self.load(window, cx),
+            News::Live(live) => {
+                if !self.tracker.hear(live) {
+                    return;
+                }
+            }
             News::Refused(_) => {
                 self.wanted = None;
                 self.draft.settle(true, cx);
@@ -268,6 +291,7 @@ impl SettingsPage {
                 }
                 let settings = self.settings(cx);
                 self.fields.fill(&settings, window, cx);
+                self.fill_name(window, cx);
             }
             _ => return,
         }
@@ -275,14 +299,15 @@ impl SettingsPage {
     }
 
     fn settings(&self, cx: &App) -> Settings {
-        let now = &cx.replica().settings;
-        self.wanted.as_ref().map_or_else(|| now.clone(), |wanted| merged(wanted, now))
+        match &self.wanted {
+            Some(wanted) => merged(wanted, &cx.replica().settings),
+            None => cx.settings().clone(),
+        }
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let mut settings = self.settings(cx);
         change(&mut settings);
-        self.menu = None;
         cx.command(Command::UpdateSettings(settings.clone().into()));
         self.wanted = Some(settings);
         cx.notify();
@@ -313,6 +338,9 @@ impl SettingsPage {
         if slot == Slot::Token {
             return self.save_token(window, cx);
         }
+        if slot == Slot::TrackerToken {
+            return self.save_tracker_token(window, cx);
+        }
         let mut settings = self.settings(cx);
         let before = settings.clone();
         if let Err(problem) = slot.put(&mut settings, &text) {
@@ -333,33 +361,22 @@ impl SettingsPage {
         if !self.focus.is_focused(window) {
             return;
         }
-        match event.keystroke.key.as_str() {
-            "down" => self.list.scroll_by(px(60.)),
-            "up" => self.list.scroll_by(px(-60.)),
-            "pagedown" | "space" => self.list.scroll_by(window.viewport_size().height * 0.7),
-            "pageup" => self.list.scroll_by(window.viewport_size().height * -0.7),
-            "home" => self.list.scroll_to(ListOffset::default()),
-            "end" => self.list.scroll_to_end(),
+        let page = window.viewport_size().height * 0.7;
+        let most = self.scroll.max_offset().y;
+        let step = match event.keystroke.key.as_str() {
+            "down" => px(60.),
+            "up" => px(-60.),
+            "pagedown" | "space" => page,
+            "pageup" => -page,
+            "home" => -most,
+            "end" => most,
             _ => return,
-        }
-        self.current = self.list.logical_scroll_top().item_ix.min(Part::ALL.len() - 1);
+        };
+        self.to_memory = false;
+        let at = self.scroll.offset();
+        self.scroll.set_offset(point(at.x, (at.y - step).clamp(-most, px(0.))));
         cx.stop_propagation();
         cx.notify();
-    }
-
-    fn toggle_menu(&mut self, menu: OpenMenu, cx: &mut Context<Self>) {
-        self.menu = if self.menu == Some(menu) { None } else { Some(menu) };
-        cx.notify();
-    }
-
-    fn close_menu(cx: &Context<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
-        let this = cx.weak_entity();
-        move |_, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.menu = None;
-                cx.notify();
-            });
-        }
     }
 }
 
@@ -386,16 +403,17 @@ mod tests {
         };
         let mut now = Settings { maintainer: Some(link(true, Some("t"))), ..Settings::default() };
         now.forge.has_token = true;
+        now.tracker.has_token = true;
         let wanted = Settings { text_size: 1.1, maintainer: Some(link(false, None)), ..Settings::default() };
         let merged = merged(&wanted, &now);
-        assert!(merged.forge.has_token);
+        assert!(merged.forge.has_token && merged.tracker.has_token);
         assert_eq!(merged.text_size, 1.1);
         assert_eq!(merged.maintainer, Some(link(false, Some("t"))));
     }
 
     #[test]
     fn each_section_has_a_part() {
-        let sections = [Section::Notifications, Section::Reviews, Section::Workspaces, Section::Maintainer];
-        assert_eq!(sections.map(part_of), [Part::Notify, Part::Reviews, Part::Places, Part::Faults].map(Some));
+        let sections = [Section::Notifications, Section::Reviews, Section::Steps, Section::Memory];
+        assert_eq!(sections.map(part_of), [Part::Notify, Part::Reviews, Part::Steps, Part::Engine].map(Some));
     }
 }

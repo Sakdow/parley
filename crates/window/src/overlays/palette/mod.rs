@@ -13,7 +13,7 @@ use crate::{
 use find::{Act, Entry, Row};
 use gpui_kit::component::input::{InputEvent, InputState};
 use grep::Options;
-use protocol::{Command, FoundFile, Hit, Place, Query, Reply, RepoId, Settings, ThemeChoice};
+use protocol::{Command, Decision, FoundFile, Hit, Place, Query, Reply, RepoId, Settings, ThemeChoice};
 use std::time::Duration;
 use ui::prelude::*;
 
@@ -21,8 +21,12 @@ use ui::prelude::*;
 const SLOW: Duration = Duration::from_millis(300);
 /// The results of each kind when the palette shows all the kinds.
 const EACH: usize = 5;
+/// The rows of each kind before the user types.
+const FIRST: usize = 9;
 const RECENT: usize = 4;
 const PAGE: usize = 8;
+/// A search in the text starts from this many letters.
+const LETTERS: usize = 2;
 
 pub struct Palette {
     mode: PaletteMode,
@@ -41,6 +45,9 @@ pub struct Palette {
     places: Vec<Place>,
     /// The files that Claude changed in the thread. They show before the user types.
     changed: Vec<FoundFile>,
+    /// The questions that the user answered.
+    answers: Vec<Decision>,
+    asked: Task<()>,
     /// The text of the results on the screen.
     answered: Option<String>,
     refused: Option<String>,
@@ -72,6 +79,8 @@ impl Palette {
                 files: Vec::new(),
                 places: Vec::new(),
                 changed: Vec::new(),
+                answers: Vec::new(),
+                asked: Task::ready(()),
                 answered: None,
                 refused: None,
                 slow: false,
@@ -143,6 +152,7 @@ impl Palette {
         // The old results stay until the new ones, but only those that still match.
         self.hits.retain(|hit| !matches!(hit, Hit::File(file) if lookup::rank(&file.path, &text).is_none()));
         self.files.retain(|file| lookup::rank(&file.path, &text).is_some());
+        self.ask_questions(&text, cx);
         let Some(query) = query else {
             self.search = None;
             self.places.clear();
@@ -201,49 +211,85 @@ impl Palette {
 
     fn all(&self, cx: &App) -> Vec<Entry> {
         let text = self.text(cx);
-        let most = if text.is_empty() { RECENT } else { EACH };
-        let mut threads = find::threads(&self.scope, &text, most, cx);
-        let mut works: Vec<Row> = self.hits.iter().filter_map(find::work).collect();
-        let mut sections = Vec::new();
-        if text.is_empty() {
-            works.truncate(RECENT);
-            sections.extend([("Threads", threads), ("Made with Claude", works)]);
-            let actions = find::actions(&self.scope, cx).into_iter().take(find::FIRST_ACTIONS).collect();
-            sections.push(("Actions", actions));
+        let (scope, past) = (&self.scope, &self.answers);
+        let sections = if text.is_empty() {
+            let actions = find::actions(scope, cx).into_iter().take(find::FIRST_ACTIONS).collect();
+            vec![
+                ("Your turn", find::yours(scope, FIRST, cx)),
+                ("Questions", find::questions(scope, past, "", FIRST, cx)),
+                ("Threads", find::threads(scope, "", RECENT, cx)),
+                ("Actions", actions),
+            ]
         } else {
-            // The engine also reads the messages, so it finds threads that the title does not show.
-            for hit in &self.hits {
-                let Hit::Thread { thread, title, excerpt } = hit else { continue };
-                let key = format!("thread {thread}");
-                if !excerpt.is_empty() && threads.len() < most && threads.iter().all(|row| row.key != key) {
-                    let act = Act::Go(Target::Thread(thread.clone()));
-                    threads.push(Row {
-                        detail: excerpt.clone().into(),
-                        ..Row::new(key, Icon::Message, title.clone(), act)
-                    });
-                }
-            }
             let files = self.hits.iter().filter_map(|hit| match hit {
                 Hit::File(file) => Some(find::file(file, None)),
                 _ => None,
             });
-            sections.extend([
-                ("Threads", threads),
-                ("Pull requests", find::pulls(cx.replica(), &text, most)),
-                ("Made with Claude", find::matching(works, &text, most)),
-                ("Files", files.take(most).collect()),
-            ]);
-            let mut actions = find::matching(find::actions(&self.scope, cx), &text, most);
-            let label = format!("Search “{text}” in files");
-            actions.push(Row::new("grep", Icon::Search, label, Act::Switch(PaletteMode::Text)));
-            sections.push(("Actions", actions));
-        }
+            let made = self.hits.iter().filter_map(find::work).collect();
+            let pages = find::matching(find::pages(cx), &text, EACH);
+            let is_page = pages.iter().any(|page| page.label.to_lowercase().starts_with(&text.to_lowercase()));
+            let (first, pages) = if is_page { (pages, Vec::new()) } else { (Vec::new(), pages) };
+            let mut found = vec![
+                ("Pages", first),
+                ("Work", find::tickets(scope, &text, true, EACH, cx)),
+                ("Pull requests", find::pulls(cx.replica(), &text, EACH)),
+                ("Tickets", find::tickets(scope, &text, false, EACH, cx)),
+                ("Threads", find::threads(scope, &text, EACH, cx)),
+                ("Questions", find::questions(scope, past, &text, EACH, cx)),
+                ("Pages", pages),
+                ("Actions", find::matching(find::actions(scope, cx), &text, EACH)),
+                ("In the threads", find::said(&self.hits, EACH)),
+                ("Made with Claude", find::matching(made, &text, EACH)),
+                ("Files", files.take(EACH).collect()),
+            ];
+            if found.iter().any(|(_, rows)| !rows.is_empty()) {
+                let label = format!("Search “{text}” in files");
+                let grep = Row::new("grep", Icon::Search, label, Act::Switch(PaletteMode::Text));
+                found.push(("Text", vec![grep]));
+            }
+            found
+        };
         let sections = sections.into_iter().filter(|(_, rows)| !rows.is_empty());
         sections
             .flat_map(|(title, rows)| {
                 [Entry::Title(title.into())].into_iter().chain(rows.into_iter().map(|row| Entry::Row(Box::new(row))))
             })
             .collect()
+    }
+
+    /// The questions that the user answered, for this text.
+    fn ask_questions(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(workspace) = self.scope.workspace.clone().filter(|_| self.mode == PaletteMode::All) else { return };
+        let query = Query::Questions { workspace, thread: None, text: text.into(), before: None, limit: FIRST as u32 };
+        let answer = cx.ask(query);
+        self.asked = cx.spawn(async move |this, cx| {
+            let Ok(Reply::Questions(page)) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.answers = page.questions;
+                this.build(cx);
+            });
+        });
+    }
+
+    /// Nothing has what the user typed.
+    fn found_nothing(&self, cx: &App) -> bool {
+        let text = self.text(cx);
+        let looks = match self.mode {
+            PaletteMode::All => true,
+            PaletteMode::Files => !text.is_empty(),
+            PaletteMode::Text => text.chars().count() >= LETTERS && !self.repos(cx).is_empty(),
+        };
+        looks
+            && self.entries.is_empty()
+            && self.refused.is_none()
+            && self.scope.workspace.is_some()
+            && self.answered.as_ref() == Some(&text)
+    }
+
+    fn ask_claude(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let ask = Go(Target::Ask(self.text(cx)));
+        window.dispatch_action(Box::new(go::Close), cx);
+        window.dispatch_action(Box::new(ask), cx);
     }
 
     fn found_files(&self, cx: &App) -> Vec<Entry> {
@@ -312,8 +358,10 @@ impl Palette {
     }
 
     fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(at) = self.selected {
-            self.open(at, window, cx);
+        match self.selected {
+            Some(at) => self.open(at, window, cx),
+            None if self.found_nothing(cx) => self.ask_claude(window, cx),
+            None => {}
         }
     }
 
@@ -344,7 +392,7 @@ impl Palette {
 
     /// The palette stays open, so the user can look at the theme and take the other one back.
     fn change_theme(cx: &mut Context<Self>) {
-        let settings = cx.replica().settings.clone();
+        let settings = cx.settings().clone();
         let theme = if settings.theme == ThemeChoice::Light { ThemeChoice::Dark } else { ThemeChoice::Light };
         cx.command(Command::UpdateSettings(Settings { theme, ..settings }.into()));
     }

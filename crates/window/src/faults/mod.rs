@@ -5,14 +5,14 @@ mod detail;
 mod facts;
 pub mod link;
 mod list;
-mod verdict;
 
 use crate::{
     client::{Ask as _, News},
-    go::{Close, Go, Target},
+    go::{self, Go, Target, Then},
 };
 use detail::Detail;
-use facts::{Entry, Group, Watch};
+use facts::{Entry, Watch};
+use gpui_kit::TestSupportExt as _;
 use protocol::{Answer, Command, DecisionKind, Fault, FaultId, RepoId, ThreadId, replica::Touch};
 use std::time::Duration;
 use ui::{Design, prelude::*};
@@ -24,14 +24,12 @@ const COPIED: Duration = Duration::from_secs(2);
 pub struct FaultsPage {
     entries: Vec<Entry>,
     list: ListState,
-    /// The line that the arrows move.
-    picked: Option<FaultId>,
-    /// The error that fills the page. Without it, the page is the list.
+    /// The error that the user reads. The page opens on the first one.
     open: Option<Detail>,
-    /// The closed groups that the user opens.
-    unfolded: Vec<Group>,
     watch: Watch,
     settled: bool,
+    /// The page is on the screen, so the user reads the open error.
+    is_shown: bool,
     copied: bool,
     focus: FocusHandle,
     _watch: [Subscription; 2],
@@ -55,11 +53,10 @@ impl FaultsPage {
             let mut this = Self {
                 entries: Vec::new(),
                 list: ListState::new(0, ListAlignment::Top, px(200.)),
-                picked: None,
                 open: None,
-                unfolded: Vec::new(),
                 watch: Watch::Off,
                 settled: !cx.replica().threads.is_empty(),
+                is_shown: false,
                 copied: false,
                 focus: cx.focus_handle(),
                 _watch: watch,
@@ -77,24 +74,37 @@ impl FaultsPage {
         })
     }
 
-    /// Opens an error, or goes back to the list.
+    /// Shows an error. `None` keeps the one that is open.
     pub fn select(&mut self, fault: Option<FaultId>, cx: &mut Context<Self>) {
+        let Some(open) = fault.and_then(|id| cx.replica().faults.get(&id).map(Detail::new)) else { return };
         self.copied = false;
-        self.open = fault.clone().and_then(|id| cx.replica().faults.get(&id).map(Detail::new));
-        if self.open.is_some() {
-            self.picked = fault;
-            self.seen(cx);
-            self.color(cx);
+        let is_it = |entry: &Entry| matches!(entry, Entry::Fault(id) if *id == open.id);
+        if let Some(at) = self.entries.iter().position(is_it) {
+            // The name of the first group comes back with its first error.
+            self.list.scroll_to_reveal_item(if at == 1 { 0 } else { at });
         }
+        self.open = Some(open);
+        self.seen(cx);
+        self.color(cx);
         cx.notify();
+    }
+
+    /// The page comes on the screen or leaves it.
+    pub fn show(&mut self, is_shown: bool, cx: &mut Context<Self>) {
+        self.is_shown = is_shown;
+        // The error that the page opens for comes after this call.
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |this, cx| this.seen(cx));
+        });
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let replica = cx.replica();
         let faults = replica.faults_by_weight();
-        let entries = facts::entries(&faults, &self.unfolded);
+        let entries = facts::entries(&faults);
         self.watch = Watch::new(replica.settings.maintainer.as_ref(), &faults, cx.now());
-        let open = self.open.as_ref().map(|open| replica.faults.get(&open.id).cloned());
+        let open = self.open.as_ref().and_then(|open| replica.faults.get(&open.id).cloned());
         if self.entries != entries {
             let top = self.list.logical_scroll_top();
             self.list.reset(entries.len());
@@ -102,21 +112,24 @@ impl FaultsPage {
             self.entries = entries;
         }
         match open {
-            Some(Some(fault)) => {
+            Some(fault) => {
                 if self.open.as_mut().is_some_and(|open| open.update(&fault)) {
                     self.color(cx);
                 }
                 self.seen(cx);
             }
-            Some(None) => self.open = None,
-            None => {}
+            None => {
+                self.open = None;
+                let first = self.ids().next().cloned();
+                self.select(first, cx);
+            }
         }
         cx.notify();
     }
 
     /// The user reads the correction, so its notification has nothing more to say.
     fn seen(&self, cx: &mut Context<Self>) {
-        let Some(open) = &self.open else { return };
+        let Some(open) = self.open.as_ref().filter(|_| self.is_shown) else { return };
         let is_it = |kind: &DecisionKind| matches!(kind, DecisionKind::FaultStudied { fault } if *fault == open.id);
         let decisions = cx.replica().decisions.values();
         let ids: Vec<_> =
@@ -150,79 +163,63 @@ impl FaultsPage {
         cx.replica().settings.maintainer.as_ref().and_then(|maintainer| maintainer.repo.clone())
     }
 
-    fn ids(&self) -> Vec<FaultId> {
-        let id = |entry: &Entry| if let Entry::Fault { id, .. } = entry { Some(id.clone()) } else { None };
-        self.entries.iter().filter_map(id).collect()
+    fn ids(&self) -> impl Iterator<Item = &FaultId> {
+        self.entries.iter().filter_map(|entry| if let Entry::Fault(id) = entry { Some(id) } else { None })
     }
 
-    /// The error after or before this one, in the order of the list.
-    fn beside(&self, id: &FaultId, by: isize) -> Option<FaultId> {
-        let ids = self.ids();
-        let at = ids.iter().position(|known| known == id)?;
-        ids.get(at.checked_add_signed(by)?).cloned()
-    }
-
+    /// The error after or before the open one, in the order of the list.
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let next = match &self.picked {
-            Some(picked) => self.beside(picked, by).or_else(|| Some(picked.clone())),
-            None => None,
-        };
-        self.picked = next.filter(|id| self.ids().contains(id)).or_else(|| self.ids().into_iter().next());
-        let is_it = |entry: &Entry| matches!(entry, Entry::Fault { id, .. } if Some(id) == self.picked.as_ref());
-        if let Some(at) = self.entries.iter().position(is_it) {
-            // The head of the first group comes back with its first line.
-            self.list.scroll_to_reveal_item(if at == 1 { 0 } else { at });
-        }
-        cx.notify();
+        let Some(open) = &self.open else { return };
+        let at = self.ids().position(|id| *id == open.id).and_then(|at| at.checked_add_signed(by));
+        let next = at.and_then(|at| self.ids().nth(at)).cloned();
+        self.select(next, cx);
     }
 
-    fn pressed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // With Enter, a button that has the focus does its own work.
-        let is_here = self.focus.is_focused(window);
-        let key = event.keystroke.key.as_str();
-        let alt = event.keystroke.modifiers.alt;
-        if let Some(open) = &self.open {
-            match key {
-                "up" | "down" if alt => {
-                    let next = self.beside(&open.id, if key == "up" { -1 } else { 1 });
-                    if next.is_some() {
-                        self.select(next, cx);
-                    }
-                }
-                "down" => open.scroll_by(60.),
-                "up" => open.scroll_by(-60.),
-                "pagedown" => open.scroll_by(400.),
-                "pageup" => open.scroll_by(-400.),
-                _ => return,
-            }
-        } else {
-            match key {
-                "down" | "up" => {
-                    self.step(if key == "up" { -1 } else { 1 }, cx);
-                    self.focus.focus(window, cx);
-                }
-                "enter" if is_here && self.picked.is_some() => self.select(self.picked.clone(), cx),
-                _ => return,
-            }
+    fn pressed(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "up" => self.step(-1, cx),
+            "down" => self.step(1, cx),
+            "pagedown" => self.scroll_by(400.),
+            "pageup" => self.scroll_by(-400.),
+            _ => return,
         }
         cx.stop_propagation();
         cx.notify();
     }
 
-    fn close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open.is_none() {
-            return cx.propagate();
+    fn scroll_by(&self, by: f32) {
+        if let Some(open) = &self.open {
+            open.scroll_by(by);
         }
-        self.select(None, cx);
-        self.focus.focus(window, cx);
     }
 
     fn study(&self, fault: &FaultId, cx: &mut Context<Self>) {
         cx.command(Command::StudyFault { fault: fault.clone() });
     }
 
-    fn ignore(&self, fault: &FaultId, ignored: bool, cx: &mut Context<Self>) {
-        cx.command(Command::IgnoreFault { fault: fault.clone(), ignored });
+    fn ignore(&self, fault: &Fault, ignored: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.command(Command::IgnoreFault { fault: fault.id.clone(), ignored });
+        let back = Command::IgnoreFault { fault: fault.id.clone(), ignored: !ignored };
+        let said = if ignored { "Error ignored" } else { "Error back in its group" };
+        self.say(said, ignored.then(|| ("Undo", Then::send(back))), window, cx);
+    }
+
+    /// The user says where the error comes from. The next study keeps it.
+    fn sort(&self, fault: &Fault, app: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.command(Command::ClassifyFault { fault: fault.id.clone(), app });
+        let said = if app { "Moved to the errors of the app" } else { "Moved to the closed errors" };
+        self.say(said, None, window, cx);
+    }
+
+    fn refuse(&self, fault: &FaultId, window: &mut Window, cx: &mut Context<Self>) {
+        cx.command(Command::RefuseFix { fault: fault.clone() });
+        self.say("Fix refused. The cause stays.", None, window, cx);
+    }
+
+    /// The button that speaks goes away with its state, and an action without a focus goes nowhere.
+    fn say(&self, text: &'static str, then: Option<(&'static str, Then)>, window: &mut Window, cx: &mut App) {
+        self.focus.focus(window, cx);
+        go::tell(text, then, window, cx);
     }
 
     fn mark_fixed(&self, fault: &FaultId, fixed: bool, cx: &mut Context<Self>) {
@@ -246,7 +243,7 @@ impl FaultsPage {
     }
 
     fn resume(&self, cx: &mut Context<Self>) {
-        let mut settings = cx.replica().settings.clone();
+        let mut settings = cx.settings().clone();
         if let Some(maintainer) = &mut settings.maintainer {
             maintainer.on = true;
             cx.command(Command::UpdateSettings(settings.into()));
@@ -276,20 +273,22 @@ impl Focusable for FaultsPage {
 }
 
 impl Render for FaultsPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.faults").entered();
         let fault = self.open.as_ref().and_then(|open| cx.replica().faults.get(&open.id).cloned());
-        div()
+        let open = match fault {
+            Some(fault) => self.detail(&fault, cx),
+            None => self.settled.then(|| {
+                let detail = "The next error of the app shows here.";
+                let empty = Empty::new(Icon::Check, "No errors", detail);
+                fault_blank(empty).id("no-fault").test_support().into_any_element()
+            }),
+        };
+        fault_page(self.errors(cx), open, cx)
             .id("faults-page")
             .role(accesskit::Role::Main)
             .aria_label("App errors")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::pressed))
-            .on_action(cx.listener(Self::close))
-            .size_full()
-            .child(match fault {
-                Some(fault) => self.detail(&fault, window, cx).into_any_element(),
-                None => self.page(window, cx).into_any_element(),
-            })
     }
 }

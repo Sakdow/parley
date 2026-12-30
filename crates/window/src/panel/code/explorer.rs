@@ -2,6 +2,7 @@
 
 mod draw;
 mod entries;
+mod find;
 mod menu;
 
 use super::{
@@ -13,9 +14,10 @@ use crate::{
     client::{Ask as _, News, about},
     go::Close,
 };
-use entries::{Making, Naming};
+use entries::{Making, Naming, Notice};
+use find::Found;
 use gpui_kit::component::input::{InputEvent, InputState};
-use protocol::{DecisionId, DecisionKind, FoundFile, Live, Query, Reply, RuleMark, StepBody, ToolVerb, WorkspaceId};
+use protocol::{DecisionId, DecisionKind, Live, Query, Reply, RepoCopy, RuleMark, StepBody, ToolVerb, WorkspaceId};
 use std::{collections::HashSet, rc::Rc};
 use ui::prelude::*;
 
@@ -28,12 +30,20 @@ enum Stop {
     Change(Key),
     Node(Key),
     Found(Key),
+    /// A name that a file declares, with its line.
+    Name(Key, u32),
+    /// A line of a file, with the column of its text.
+    Line(Key, u32, u32),
+    /// The other lines of a file.
+    More(Key),
 }
 
 impl Stop {
     fn key(&self) -> &Key {
-        let (Self::Change(key) | Self::Node(key) | Self::Found(key)) = self;
-        key
+        match self {
+            Self::Change(key) | Self::Node(key) | Self::Found(key) | Self::More(key) => key,
+            Self::Name(key, _) | Self::Line(key, ..) => key,
+        }
     }
 }
 
@@ -41,11 +51,6 @@ struct RowMenu {
     stop: Stop,
     /// Where the user clicked. `None` is under the row.
     at: Option<Point<Pixels>>,
-}
-
-struct Found {
-    text: String,
-    files: Vec<(FoundFile, FileIcon)>,
 }
 
 pub struct Explorer {
@@ -63,6 +68,10 @@ pub struct Explorer {
     asking: Task<()>,
     /// The file or the folder on the right.
     shown: Option<Key>,
+    /// The folder that the page of the code shows, as the page read it.
+    pub copy: Option<RepoCopy>,
+    /// The page shows the change of this file.
+    pub changed: Option<Key>,
     cursor: Option<Stop>,
     /// The entry to show when the tree has it.
     sought: Option<Key>,
@@ -70,7 +79,7 @@ pub struct Explorer {
     menu_focus: FocusHandle,
     naming: Option<Naming>,
     /// What the last action did, for some seconds.
-    notice: Option<SharedString>,
+    notice: Option<Notice>,
     telling: Task<()>,
     changes_scroll: UniformListScrollHandle,
     scroll: UniformListScrollHandle,
@@ -106,6 +115,8 @@ impl Explorer {
                 found: None,
                 asking: Task::ready(()),
                 shown: None,
+                copy: None,
+                changed: None,
                 cursor: None,
                 sought: None,
                 menu: None,
@@ -119,9 +130,12 @@ impl Explorer {
                 _subscriptions: subscriptions,
             };
             let repos = this.scope.repos.clone();
-            // Ten open repositories would hide each other.
-            let open = if repos.len() > 3 { 1 } else { repos.len() };
-            for repo in repos.into_iter().take(open) {
+            // Ten open repositories would hide each other. The page of the code shows one.
+            let (open, first) = match &this.scope.copy {
+                Some(copy) => (1, repos.iter().position(|repo| repo == copy).unwrap_or(0)),
+                None => (if repos.len() > 3 { 1 } else { repos.len() }, 0),
+            };
+            for repo in repos.into_iter().skip(first).take(open) {
                 this.open(&(repo, String::new()), cx);
             }
             this.know(cx);
@@ -303,31 +317,6 @@ impl Explorer {
         })
     }
 
-    fn search(&mut self, cx: &mut Context<Self>) {
-        let text = self.filter.read(cx).value().trim().to_string();
-        let (false, Some(workspace)) = (text.is_empty(), self.workspace(cx)) else {
-            self.asking = Task::ready(());
-            self.found = None;
-            return cx.notify();
-        };
-        let answer = cx.ask(Query::FindFile { workspace, text: text.clone() });
-        self.asking = cx.spawn(async move |this, cx| {
-            let Ok(Reply::Files(mut files)) = answer.await else { return };
-            let _ = this.update(cx, |this, cx| {
-                files.retain(|file| this.scope.has(&file.repo));
-                files.iter_mut().for_each(|file| file.repo = this.scope.place(&file.repo));
-                this.cursor = files.first().map(|file| Stop::Found((file.repo.clone(), file.path.clone())));
-                let with_icon = |file: FoundFile| {
-                    let icon = FileIcon::of(&file.path);
-                    (file, icon)
-                };
-                this.found = Some(Found { text, files: files.into_iter().map(with_icon).collect() });
-                this.scroll.scroll_to_item(0, ScrollStrategy::Top);
-                cx.notify();
-            });
-        });
-    }
-
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter.update(cx, |filter, cx| filter.set_value("", window, cx));
         self.asking = Task::ready(());
@@ -338,7 +327,7 @@ impl Explorer {
 
     fn stops(&self, cx: &App) -> Vec<Stop> {
         if let Some(found) = &self.found {
-            return found.files.iter().map(|(file, _)| Stop::Found((file.repo.clone(), file.path.clone()))).collect();
+            return found.stops();
         }
         let changes = self.changes.read(cx).files().map(|(repo, file)| Stop::Change((repo.clone(), file.path.clone())));
         let nodes = self.nodes.iter().filter(|node| node.is_real()).map(|node| Stop::Node(node.key.clone()));
@@ -356,9 +345,8 @@ impl Explorer {
                 let index = self.nodes.iter().position(|node| node.is_real() && node.key == *key);
                 self.scroll.scroll_to_item(index.unwrap_or(0), ScrollStrategy::Nearest);
             }
-            Stop::Found(key) => {
-                let files = self.found.iter().flat_map(|found| &found.files);
-                let index = files.into_iter().position(|(file, _)| (&file.repo, &file.path) == (&key.0, &key.1));
+            Stop::Found(_) | Stop::Name(..) | Stop::Line(..) | Stop::More(_) => {
+                let index = self.found.as_ref().and_then(|found| found.row_of(&stop));
                 self.scroll.scroll_to_item(index.unwrap_or(0), ScrollStrategy::Nearest);
             }
         }
@@ -396,9 +384,8 @@ impl Explorer {
     fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.cursor.clone() {
             Some(Stop::Change((repo, path))) => cx.emit(Wish::Diff { repo, path: Some(path) }),
-            Some(Stop::Found((repo, path))) => {
-                self.clear(window, cx);
-                cx.emit(Wish::File { repo, path, at: None });
+            Some(stop @ (Stop::Found(_) | Stop::Name(..) | Stop::Line(..) | Stop::More(_))) => {
+                self.enter_found(stop, window, cx);
             }
             Some(Stop::Node(key)) => {
                 let is_folder = |node: &Node| matches!(node.kind, Kind::Folder { .. });

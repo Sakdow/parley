@@ -19,7 +19,7 @@ pub struct Payload {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PlanError {
-    #[error("The forge does not let you approve or refuse your own pull request. Send a comment.")]
+    #[error("Gitea does not let you approve or refuse your own pull request. Send a comment.")]
     OwnPull,
     #[error("This pull request is closed. Send a comment.")]
     NotOpen,
@@ -104,10 +104,10 @@ pub enum SendError {
     #[error("{0}")]
     NotSent(ForgeError),
     /// The forge did not confirm the review and the app does not find it. Send it with [`Attempt::Again`].
-    #[error("The forge did not confirm the review ({0}). Nothing shows on the pull request. Try again in a minute.")]
+    #[error("Gitea did not confirm the review ({0}). Nothing shows on the pull request. Try again in a minute.")]
     Unsure(String),
     /// The user started a review on the site of the forge. The next review would publish it.
-    #[error("You have an unfinished review on the forge. Publish it or delete it there, then send again. {url}")]
+    #[error("You have an unfinished review in Gitea. Publish it or delete it there, then send again. {url}")]
     Unfinished { url: String },
 }
 
@@ -397,10 +397,8 @@ mod tests {
             author: "wren".into(),
             body: body.into(),
             at: Timestamp(0),
-            url: String::new(),
-            resolved: false,
             place: Some(("a".into(), DiffSide::New, line)),
-            verdict: None,
+            ..RemoteRemark::default()
         };
         let all = [remote(9, 3, "Why?\r\n"), remote(4, 3, "Why?"), remote(1, 4, "Why?"), remote(2, 3, "Other")];
         assert_eq!(pair(&[wanted.clone(), wanted.clone(), wanted], &all), [Some(4), Some(9), None]);

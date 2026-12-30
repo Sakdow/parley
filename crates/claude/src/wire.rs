@@ -8,6 +8,12 @@ use protocol::{Blob, ClaudeModel, Effort, Server, ServerStatus, Timestamp, ToolS
 use serde_json::Value;
 use std::{path::Path, time::Duration};
 
+/// The name of the hook that Claude Code calls between the results of some calls and the next step of Claude.
+pub(crate) const BETWEEN: &str = "between";
+
+/// The error of a message that Claude Code writes when its login does not work.
+const NO_LOGIN: &str = "authentication_failed";
+
 /// What a line says. A line that the app does not need gives nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Wire {
@@ -21,12 +27,16 @@ pub enum Wire {
     Task { task: String, call: String },
     /// The answer to a request of the app. The error is a sentence.
     Reply { id: String, result: Result<Value, String> },
+    /// Claude has the results of its calls, and waits for the app before it goes on. `agent` is the subagent that calls.
+    Between { id: String, agent: Option<String> },
     /// A request that this crate does not handle.
     Request { id: String, kind: String, json: Value },
     /// The tokens that the last call of the main conversation sent.
     Context { tokens: u32 },
     /// The process stops before the first turn.
     Refused { cause: String, text: String },
+    /// Claude Code has no login that works. Its text gives a command for a terminal.
+    SignedOut { text: String },
     /// A message of Claude in the main conversation. The conversation can start again from its `uuid`.
     Said { uuid: String },
     /// A hook starts, or it ends. `event` is the event of the hook, such as `Stop`.
@@ -44,6 +54,10 @@ pub fn decode(line: &str, cwd: &Path) -> Vec<Wire> {
     let parent = string(&message, "parent_tool_use_id");
     match message["type"].as_str().unwrap_or_default() {
         "stream_event" => partial(&message["event"], parent),
+        "assistant" if parent.is_none() && string(&message, "error").as_deref() == Some(NO_LOGIN) => {
+            let text = message.pointer("/message/content").map(Value::to_string).unwrap_or_default();
+            vec![Wire::SignedOut { text }]
+        }
         "assistant" => {
             let said = string(&message, "uuid").filter(|_| parent.is_none()).map(|uuid| Wire::Said { uuid });
             let mut found = blocks(&message, parent, cwd);
@@ -330,7 +344,9 @@ fn system(message: Value) -> Vec<Wire> {
         | "mirror_error"
         | "elicitation_complete"
         | "worker_shutting_down"
-        | "control_request_progress" => Vec::new(),
+        | "control_request_progress"
+        | "session_metadata"
+        | "vcs_state_changed" => Vec::new(),
         _ => vec![unknown(&format!("system.{kind}"), message)],
     }
 }
@@ -379,6 +395,9 @@ fn request(mut message: Value, cwd: &Path) -> Vec<Wire> {
     let id = text(&message, "request_id");
     let body = message["request"].take();
     let kind = text(&body, "subtype");
+    if kind == "hook_callback" && body.get("callback_id").is_some_and(|callback| callback == BETWEEN) {
+        return vec![Wire::Between { id, agent: body.get("input").and_then(|input| string(input, "agent_id")) }];
+    }
     if kind != "can_use_tool" {
         return vec![Wire::Request { id, kind, json: body }];
     }
@@ -427,7 +446,7 @@ fn reply(response: &Value) -> Option<Wire> {
 fn lifecycle(message: &Value) -> Vec<Wire> {
     let state = match message["state"].as_str().unwrap_or_default() {
         "queued" => MessageState::Queued,
-        "started" => MessageState::Taken,
+        "started" => MessageState::Taken { after: None },
         "completed" => MessageState::Done,
         "cancelled" => MessageState::Cancelled,
         _ => return Vec::new(),

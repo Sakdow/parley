@@ -162,10 +162,19 @@ impl Play {
         self.state.pulls[&"p".into()].review.thread.as_ref().expect("the review has a thread").to_string()
     }
 
+    fn keep(&mut self, message: &MessageId) {
+        self.command(Command::KeepMessages { messages: vec![message.clone()] });
+    }
+
+    /// What the merge or the close of the pull request `p` waits for.
+    fn end_of_pull(&self) -> Option<SendState> {
+        self.state.pulls[&"p".into()].review.end.as_ref().map(|end| end.state.clone())
+    }
+
     fn draft(&mut self, thread: &str, line: u32) -> MessageId {
         let reply = self.tool(thread, "add_point", message_input(line, "let x = row.full_text;"));
         let id = self.state.messages.values().find(|m| m.anchor.line == line).expect("the draft exists").id.clone();
-        assert_eq!(reply, Some(ToolReply::Text(format!("Draft saved. Its id is `{}`.", id.as_str()))));
+        assert_eq!(reply, Some(ToolReply::Text(format!("Draft saved on line {line}. Its id is `{}`.", id.as_str()))));
         id
     }
 }
@@ -208,6 +217,52 @@ fn a_message_starts_claude_and_names_the_thread() {
     assert_eq!(play.thread("a").cwd.as_deref(), Some("/code/repo".as_ref()));
     assert!(play.took(|e| matches!(e, Effect::Checkpoint { .. })), "the checkpoint comes before the work");
     assert!(play.took(|e| matches!(e, Effect::Prompt { .. })));
+}
+
+#[test]
+fn claude_names_the_thread_until_the_user_names_it() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "J'aimerai que tu fasses une visionneuse pour les images.", SendWhen::Now);
+    assert_eq!(
+        play.tool("a", "name_thread", json!({ "title": "Visionneuse d'images." })),
+        Some(ToolReply::Text("Named.".into()))
+    );
+    assert_eq!(play.thread("a").title, "Visionneuse d'images");
+    play.command(Command::Rename { thread: "a".into(), title: "Viewer".into() });
+    let refused = play.tool("a", "name_thread", json!({ "title": "Autre nom" }));
+    assert!(matches!(refused, Some(ToolReply::Error(_))));
+    assert_eq!(play.thread("a").title, "Viewer");
+}
+
+#[test]
+fn a_thread_names_its_agents_and_keeps_the_start_of_its_work() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "Critique the design", SendWhen::Now);
+    let started = play.thread("a").busy_since;
+    assert!(started.is_some());
+    let agent = |call: &str, target: &str| AgentFact::ToolStart {
+        call: call.into(),
+        name: "Agent".into(),
+        verb: ToolVerb::Agent,
+        target: target.into(),
+        input: json!({}),
+        parent: None,
+    };
+    play.agent("a", agent("c1", "Critique as the user"));
+    play.agent("a", agent("c2", "Critique of the information"));
+    for call in ["c1", "c2"] {
+        play.agent("a", AgentFact::Backgrounded { call: call.into() });
+    }
+    play.now = play.now + Duration::from_secs(60);
+    play.end("a");
+    assert_eq!(play.thread("a").agents, ["Critique as the user", "Critique of the information"]);
+    assert_eq!(play.thread("a").busy_since, started, "the agents go on with the work of the turn");
+    play.agent("a", AgentFact::TaskEnd { call: "c1".into(), state: ToolState::Done, summary: Blob::inline("Done") });
+    play.agent("a", AgentFact::TaskEnd { call: "c2".into(), state: ToolState::Done, summary: Blob::inline("Done") });
+    assert!(play.thread("a").agents.is_empty());
+    assert_eq!(play.thread("a").busy_since, None);
 }
 
 #[test]
@@ -281,7 +336,7 @@ fn a_message_that_joins_the_turn_leaves_one_time() {
     assert!(play.took(|e| matches!(e, Effect::Prompt { turn, .. } if turn.as_str() == "t2")));
     assert_eq!(play.turn("t2").state, TurnState::Queued);
 
-    play.agent("a", AgentFact::Took { turn: "t2".into() });
+    play.agent("a", AgentFact::Took { turn: "t2".into(), after: None });
     assert!(!play.state.turns.contains_key(&"t1".into()), "the first turn is finished");
     assert_eq!(play.turn("t2").state, TurnState::Running);
     assert!(play.took(|e| matches!(e, Effect::Measure { turn, .. } if turn.as_str() == "t1")));
@@ -293,13 +348,40 @@ fn a_message_that_joins_the_turn_leaves_one_time() {
 }
 
 #[test]
+fn a_turn_that_another_message_ends_names_the_last_answer_of_claude() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    play.say("a", "t2", "No, the other file", SendWhen::Now);
+    let took = play.agent("a", AgentFact::Took { turn: "t2".into(), after: Some("answer".into()) });
+    let reply = took.changes.iter().find_map(|change| match change {
+        Change::Turn(turn) if turn.id.as_str() == "t1" => Some((turn.state.clone(), turn.reply.clone())),
+        _ => None,
+    });
+    assert_eq!(reply, Some((TurnState::Done, Some("answer".into()))));
+    assert!(play.turn("t2").during && play.turn("t2").reply.is_none());
+}
+
+#[test]
+fn a_stop_before_the_message_left_says_that_claude_did_not_read_it() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    play.command(Command::Stop { thread: "a".into() });
+    let ended = play.agent("a", AgentFact::Unread { turn: "t1".into() });
+    let is_unread = |change: &Change| matches!(change, Change::Turn(turn) if turn.state == TurnState::Stopped && !turn.sent && turn.text == "One");
+    assert!(ended.changes.iter().any(is_unread), "{:?}", ended.changes);
+    assert_eq!(play.thread("a").status, ThreadStatus::Idle);
+}
+
+#[test]
 fn the_session_of_a_thread_cannot_take_the_message_of_another_thread() {
     let mut play = Play::new();
     play.open_thread("a");
     play.open_thread("b");
     play.say("a", "t1", "One", SendWhen::Now);
     play.say("a", "t2", "Two", SendWhen::Now);
-    play.agent("b", AgentFact::Took { turn: "t2".into() });
+    play.agent("b", AgentFact::Took { turn: "t2".into(), after: None });
     play.agent("b", AgentFact::Dropped { turn: "t2".into() });
     assert_eq!((play.turn("t1").state.clone(), play.turn("t2").state.clone()), (TurnState::Running, TurnState::Queued));
 }
@@ -316,7 +398,7 @@ fn a_message_that_came_too_late_for_the_turn_starts_the_next_one() {
     assert_eq!(play.thread("a").status, ThreadStatus::Working, "Claude Code starts with the third message by itself");
     assert!(!play.effects.iter().any(|e| matches!(e, Effect::Prompt { .. })));
 
-    play.agent("a", AgentFact::Took { turn: "t3".into() });
+    play.agent("a", AgentFact::Took { turn: "t3".into(), after: None });
     assert_eq!(play.turn("t3").state, TurnState::Running);
     play.end("a");
     assert!(play.took(|e| matches!(e, Effect::Prompt { turn, .. } if turn.as_str() == "t2")));
@@ -375,19 +457,277 @@ fn a_message_sent_now_joins_the_turn_or_starts_when_none_runs() {
     assert_eq!(play.thread("a").status, ThreadStatus::Working);
 }
 
+/// The turns of the thread in the order of the screen, without the finished ones that the core forgets.
+fn in_order(play: &Play, thread: &str) -> Vec<String> {
+    let mut turns: Vec<&Turn> = play.state.turns.values().filter(|turn| turn.thread.as_str() == thread).collect();
+    turns.sort_by_key(|turn| turn.index);
+    turns.iter().map(|turn| turn.id.to_string()).collect()
+}
+
+#[test]
+fn a_message_that_passes_the_ones_that_wait_takes_its_place_before_them() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    for turn in ["t2", "t3", "t4"] {
+        play.say("a", turn, turn, SendWhen::AfterTurn);
+    }
+    play.command(queued("t4", QueuedAction::SendNow));
+    assert_eq!(in_order(&play, "a"), ["t1", "t4", "t2", "t3"], "Claude reads the fourth one before the two others");
+    play.say("a", "t5", "Now", SendWhen::Now);
+    assert_eq!(in_order(&play, "a"), ["t1", "t4", "t5", "t2", "t3"]);
+    let places = |play: &Play| ["t2", "t3"].map(|turn| play.turn(turn).index);
+    let before = places(&play);
+    play.agent("a", AgentFact::Took { turn: "t4".into(), after: None });
+    play.agent("a", AgentFact::Took { turn: "t5".into(), after: None });
+    play.end("a");
+    assert_eq!(play.turn("t2").state, TurnState::Running);
+    assert_eq!(places(&play), before, "a message at its place keeps it");
+
+    play.agent("a", tool_start("read", None));
+    play.agent("a", AgentFact::Exited { code: Some(1), detail: String::new(), memory: None, stopped: false });
+    play.say("a", "t6", "Six", SendWhen::AfterTurn);
+    play.command(Command::Stop { thread: "a".into() });
+    play.say("a", "t7", "Seven", SendWhen::Now);
+    play.say("a", "t8", "Eight", SendWhen::AfterTurn);
+    play.agent("a", AgentFact::Prompted { text: "From the phone".into() });
+    let order = in_order(&play, "a");
+    assert_eq!(order.last().map(String::as_str), Some("t8"), "a message from the phone passes it too: {order:?}");
+}
+
+#[test]
+fn a_message_that_waits_leaves_after_what_happened_in_the_meantime() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    play.say("a", "t2", "Two", SendWhen::AfterTurn);
+    play.command(Command::JoinReview { pull: "p".into(), thread: "a".into() });
+    let joined = play.state.next_turn[&"a".into()] - 1;
+    play.end("a");
+    assert_eq!(play.turn("t2").state, TurnState::Running);
+    assert!(play.turn("t2").index > joined, "Claude learns the review with this message");
+}
+
 #[test]
 fn a_message_that_claude_never_read_leaves_again_after_a_crash() {
     let mut play = Play::new();
     play.open_thread("a");
     play.say("a", "t1", "One", SendWhen::Now);
     play.say("a", "t2", "Two", SendWhen::Now);
-    play.agent("a", AgentFact::Exited { code: Some(1), detail: String::new(), memory: None });
+    play.agent("a", AgentFact::Exited { code: Some(1), detail: String::new(), memory: None, stopped: false });
     assert!(matches!(play.thread("a").status, ThreadStatus::Failed { .. }));
     assert!(!play.turn("t2").sent);
     play.effects.clear();
     play.command(Command::Resume { thread: "a".into() });
     play.end("a");
     assert!(play.took(|e| matches!(e, Effect::Prompt { turn, .. } if turn.as_str() == "t2")));
+}
+
+#[test]
+fn a_message_that_did_not_leave_goes_before_the_next_one() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    let refusal = Refusal::new(RefusalCode::Offline, "no network");
+    play.agent("a", AgentFact::NotSent { turn: "t1".into(), refusal });
+    play.effects.clear();
+    play.say("a", "t2", "Two", SendWhen::Now);
+    let sent = |effect: &Effect| match effect {
+        Effect::Prompt { turn, .. } => Some(turn.to_string()),
+        _ => None,
+    };
+    assert_eq!(play.effects.iter().filter_map(sent).collect::<Vec<_>>(), ["t1", "t2"]);
+    let first = play.turn("t1");
+    assert_eq!((&first.state, &first.failure, first.ended_at), (&TurnState::Running, &None, None));
+}
+
+#[test]
+fn a_message_that_did_not_leave_goes_before_the_ones_that_wait() {
+    for resumes in [true, false] {
+        let mut play = Play::new();
+        play.open_thread("a");
+        play.say("a", "t1", "One", SendWhen::Now);
+        play.say("a", "t2", "Two", SendWhen::AfterTurn);
+        let refusal = Refusal::new(RefusalCode::ClaudeMissing, "no program");
+        play.agent("a", AgentFact::NotSent { turn: "t1".into(), refusal });
+        assert!(matches!(play.turn("t1").state, TurnState::Failed { .. }), "the thread shows why");
+        if resumes {
+            play.command(Command::Resume { thread: "a".into() });
+        } else {
+            play.say("a", "t3", "Three", SendWhen::Now);
+        }
+        for turn in ["t1", "t2"] {
+            assert_eq!(play.turn(turn).state, TurnState::Running, "{turn} leaves in its place");
+            play.end("a");
+        }
+    }
+}
+
+#[test]
+fn a_message_that_comes_before_the_answer_of_a_stop_leaves() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    play.command(Command::Stop { thread: "a".into() });
+    play.say("a", "t2", "Two", SendWhen::AfterTurn);
+    play.agent("a", AgentFact::Unread { turn: "t1".into() });
+    assert_eq!(play.turn("t2").state, TurnState::Running);
+}
+
+#[test]
+fn a_sign_in_does_not_read_a_merged_pull_request_again() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let review = play.launch();
+    play.agent(&review, signed_out());
+    play.see_pull(Pull { state: PullState::Merged, ..play.state.pulls[&"p".into()].clone() });
+    play.fact(Fact::SignedIn { since: Timestamp(0) });
+    assert!(!play.state.turns.values().any(|turn| turn.state.is_open()));
+}
+
+#[test]
+fn a_waiting_message_that_did_not_leave_says_so_and_frees_the_thread() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    play.say("a", "t2", "Two", SendWhen::Now);
+    play.end("a");
+    assert_eq!(play.thread("a").status, ThreadStatus::Working, "Claude Code has the second message");
+    let refusal = Refusal::new(RefusalCode::Offline, "no network");
+    let ended = play.agent("a", AgentFact::NotSent { turn: "t2".into(), refusal: refusal.clone() });
+    let is_told = |change: &Change| matches!(change, Change::Turn(turn) if !turn.sent && turn.failure == Some(TurnFailure::NotSent(refusal.clone())));
+    assert!(ended.changes.iter().any(is_told), "{:?}", ended.changes);
+    assert_eq!(play.thread("a").status, ThreadStatus::Idle);
+}
+
+#[test]
+fn a_message_that_comes_after_a_stop_leaves_when_the_turn_ends() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    play.say("a", "t2", "Two", SendWhen::AfterTurn);
+    play.command(Command::Stop { thread: "a".into() });
+    play.say("a", "t3", "Three", SendWhen::AfterTurn);
+    stop(&mut play, "a");
+    assert_eq!(play.turn("t3").state, TurnState::Running);
+    assert!(!play.took(prompt_of("t2")), "the stop took the message that waited before it");
+}
+
+fn signed_out() -> AgentFact {
+    let error = Some(SIGNED_OUT.to_owned());
+    AgentFact::TurnEnd { usage: Usage::default(), stopped: false, error, alone: false, reply: None }
+}
+
+#[test]
+fn a_sign_in_starts_again_what_the_login_stopped() {
+    let mut play = Play::new();
+    for thread in ["old", "waits", "fails", "goes"] {
+        play.open_thread(thread);
+        play.say(thread, &format!("{thread}-1"), "Go", SendWhen::Now);
+    }
+    play.agent("old", signed_out());
+    let since = play.now + Duration::from_millis(1);
+    play.say("waits", "waits-2", "Then this", SendWhen::AfterTurn);
+    play.agent("waits", signed_out());
+    let error = Some("API Error: 529".to_owned());
+    let failed = AgentFact::TurnEnd { usage: Usage::default(), stopped: false, error, alone: false, reply: None };
+    play.agent("fails", failed);
+    play.see_pull(pull("p"));
+    let review = play.launch();
+    play.agent(&review, signed_out());
+    assert_eq!(stage(&play), ReviewStage::New);
+
+    play.effects.clear();
+    play.fact(Fact::SignedIn { since });
+    let status = |play: &Play, thread: &str| play.thread(thread).status.clone();
+    assert!(status(&play, "old").is_signed_out(), "it stopped before");
+    assert!(matches!(status(&play, "fails"), ThreadStatus::Failed { .. }));
+    assert_eq!((status(&play, "waits"), status(&play, "goes")), (ThreadStatus::Working, ThreadStatus::Working));
+    let running = |play: &Play, thread: &str| {
+        let is_it = |turn: &&Turn| turn.thread.as_str() == thread && turn.state == TurnState::Running;
+        play.state.turns.values().find(is_it).cloned().expect("a turn runs")
+    };
+    assert_eq!(running(&play, "waits").text, "Continue.");
+    assert_eq!(play.turn("waits-2").state, TurnState::Queued, "it waits for the end of the work");
+    assert!(matches!(running(&play, &review).origin, Origin::Review { .. }), "Claude reads the pull request again");
+    assert_eq!(stage(&play), ReviewStage::Running);
+
+    play.command(Command::Resume { thread: "old".into() });
+    assert_eq!(running(&play, "old").text, "Continue.");
+}
+
+#[test]
+fn a_message_that_claude_never_read_leaves_before_the_ones_that_wait() {
+    let crash = AgentFact::Exited { code: Some(1), detail: "No memory".into(), memory: None, stopped: false };
+    let quiet = AgentFact::Exited { code: Some(0), detail: String::new(), memory: None, stopped: false };
+    let stops = [
+        Fact::EngineStarted,
+        Fact::Agent { thread: "a".into(), fact: crash },
+        Fact::Agent { thread: "a".into(), fact: quiet },
+    ];
+    for stop in stops {
+        for resumes in [true, false] {
+            let mut play = Play::new();
+            play.open_thread("a");
+            play.say("a", "t1", "One", SendWhen::Now);
+            play.say("a", "t2", "Two", SendWhen::AfterTurn);
+            play.fact(stop.clone());
+            assert_eq!((&play.turn("t1").state, &play.turn("t2").state), (&TurnState::Queued, &TurnState::Queued));
+            play.effects.clear();
+            if resumes {
+                play.command(Command::Resume { thread: "a".into() });
+            } else {
+                play.say("a", "t3", "Three", SendWhen::Now);
+            }
+            for turn in ["t1", "t2"] {
+                assert!(play.took(prompt_of(turn)), "{turn} leaves in its turn");
+                assert_eq!((&play.turn(turn).state, &play.turn(turn).failure), (&TurnState::Running, &None));
+                play.effects.clear();
+                play.end("a");
+            }
+            assert!(!play.state.turns.values().any(|turn| turn.text == "Continue."), "Claude has nothing to continue");
+        }
+    }
+}
+
+#[test]
+fn a_message_that_the_process_did_not_read_before_its_end_leaves_again() {
+    for (code, read, sent_again) in [(1, false, true), (0, false, true), (1, true, false), (0, true, false)] {
+        let mut play = Play::new();
+        play.open_thread("a");
+        play.say("a", "t1", "One", SendWhen::Now);
+        if read {
+            play.agent("a", tool_start("read", None));
+        }
+        play.agent("a", AgentFact::Exited { code: Some(code), detail: "Gone".into(), memory: None, stopped: false });
+        let reason = play.turn("t1").failure.as_ref().map(ToString::to_string).unwrap_or_default();
+        assert_eq!(reason.contains("the code 1. Gone"), code == 1, "{reason}");
+        play.effects.clear();
+        play.command(Command::Resume { thread: "a".into() });
+        assert_eq!(play.took(prompt_of("t1")), sent_again, "{code} {read}");
+    }
+}
+
+#[test]
+fn after_a_crash_a_new_message_leaves_behind_the_ones_that_wait() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    for (turn, text) in [("t1", "One"), ("t2", "Two"), ("t3", "Three")] {
+        play.say("a", turn, text, SendWhen::Now);
+    }
+    play.agent("a", tool_start("read", None));
+    play.agent("a", AgentFact::Exited { code: Some(1), detail: String::new(), memory: None, stopped: false });
+    play.effects.clear();
+    play.say("a", "t4", "Four", SendWhen::Now);
+    assert!(!play.took(prompt_of("t4")), "it does not go in front of the third one");
+    for turn in ["t2", "t3", "t4"] {
+        assert!(play.took(prompt_of(turn)), "{turn} leaves in its turn");
+        assert_eq!(play.turn(turn).state, TurnState::Running);
+        play.effects.clear();
+        play.end("a");
+    }
 }
 
 #[test]
@@ -445,11 +785,16 @@ fn remote_control_follows_the_thread_and_a_message_from_the_claude_app_is_a_turn
     let url = "https://claude.ai/code/session_a".to_owned();
     play.agent("a", AgentFact::Remote(Remote::On { url: url.clone() }));
     assert_eq!(play.thread("a").remote, Remote::On { url });
+    let named = |play: &Play| play.effects.iter().filter(|e| matches!(e, Effect::NameRemote { .. })).count();
+    play.command(Command::Rename { thread: "a".into(), title: "Slow import".into() });
+    assert_eq!(named(&play), 1, "the Claude app shows the new title");
+    play.command(Command::Rename { thread: "a".into(), title: "Slow import".into() });
+    assert_eq!(named(&play), 1);
 
     play.agent("a", AgentFact::Prompted { text: "From the phone".into() });
     let turn = play.state.turns.values().find(|t| t.origin == Origin::Remote).expect("a turn").clone();
     assert_eq!((turn.text.as_str(), turn.state.clone(), turn.sent), ("From the phone", TurnState::Queued, true));
-    play.agent("a", AgentFact::Took { turn: turn.id.clone() });
+    play.agent("a", AgentFact::Took { turn: turn.id.clone(), after: None });
     assert_eq!(
         (play.turn(turn.id.as_str()).state.clone(), play.thread("a").status.clone()),
         (TurnState::Running, ThreadStatus::Working)
@@ -462,7 +807,7 @@ fn remote_control_follows_the_thread_and_a_message_from_the_claude_app_is_a_turn
     assert_eq!(play.thread("a").remote, Remote::Off, "a late answer does not turn it back on");
 
     play.command(Command::SetRemote { thread: "a".into(), on: true });
-    play.agent("a", AgentFact::Exited { code: Some(0), detail: String::new(), memory: None });
+    play.agent("a", AgentFact::Exited { code: Some(0), detail: String::new(), memory: None, stopped: false });
     assert!(matches!(play.thread("a").remote, Remote::Failed { .. }), "the link ends with Claude Code");
     play.command(Command::SetRemote { thread: "a".into(), on: true });
     play.fact(Fact::EngineStarted);
@@ -511,7 +856,7 @@ fn a_claude_that_exits_ends_the_calls_in_the_background() {
     play.say("a", "t1", "One", SendWhen::Now);
     play.agent("a", tool_start("sleep", None));
     play.agent("a", AgentFact::Backgrounded { call: "sleep".into() });
-    play.agent("a", AgentFact::Exited { code: Some(0), detail: String::new(), memory: None });
+    play.agent("a", AgentFact::Exited { code: Some(0), detail: String::new(), memory: None, stopped: false });
     assert!(play.state.calls.is_empty());
     assert_eq!(play.thread("a").launched, 0);
 }
@@ -521,7 +866,7 @@ fn stop_all_marks_the_subagents_of_the_background_and_asks_claude_code_to_end_th
     let mut play = Play::new();
     play.open_thread("a");
     play.say("a", "t1", "One", SendWhen::Now);
-    assert_eq!(play.refused(Command::StopAgents { thread: "a".into() }), RefusalCode::WrongState);
+    assert_eq!(play.refused(Command::StopAgents { thread: "a".into(), agent: None }), RefusalCode::WrongState);
     let agent = AgentFact::ToolStart {
         call: "bench".into(),
         name: "Agent".into(),
@@ -532,11 +877,17 @@ fn stop_all_marks_the_subagents_of_the_background_and_asks_claude_code_to_end_th
     };
     play.agent("a", agent);
     play.agent("a", AgentFact::Backgrounded { call: "bench".into() });
-    play.command(Command::StopAgents { thread: "a".into() });
-    assert!(play.took(|effect| matches!(effect, Effect::StopAgents { thread } if thread.as_str() == "a")));
+    let other = Command::StopAgents { thread: "a".into(), agent: Some("other".into()) };
+    assert_eq!(play.refused(other), RefusalCode::WrongState, "no agent has this call");
+    play.command(Command::StopAgents { thread: "a".into(), agent: Some("bench".into()) });
+    assert!(play.took(|effect| matches!(effect, Effect::StopAgents { thread, .. } if thread.as_str() == "a")));
     let stopped = play.state.calls.values().any(|step| matches!(&step.body, StepBody::Tool(tool) if tool.stopped));
     assert!(stopped, "the agent shows as stopped before Claude Code ends it");
-    assert_eq!(play.refused(Command::StopAgents { thread: "a".into() }), RefusalCode::WrongState, "it stops once");
+    assert_eq!(
+        play.refused(Command::StopAgents { thread: "a".into(), agent: None }),
+        RefusalCode::WrongState,
+        "it stops once"
+    );
     let end = AgentFact::TaskEnd { call: "bench".into(), state: ToolState::Failed, summary: Blob::inline("Stopped") };
     play.agent("a", end);
     assert!(play.state.calls.is_empty());
@@ -658,8 +1009,9 @@ fn a_question_in_the_middle_of_a_review_does_not_end_the_review() {
     play.see_pull(pull("p"));
     let thread = play.launch();
     play.say(&thread, "mine", "Look at the tests too", SendWhen::Now);
-    play.agent(&thread, AgentFact::Took { turn: "mine".into() });
+    play.agent(&thread, AgentFact::Took { turn: "mine".into(), after: None });
     assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Running);
+    play.tool(&thread, "finish_review", finish("comment"));
     play.end(&thread);
     assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Ready);
 }
@@ -718,13 +1070,58 @@ fn a_question_answered_after_the_end_of_the_turn_starts_a_new_one() {
     let question = json!({ "question": "Which cache?", "choices": [{ "label": "Redis", "detail": "Shared" }] });
     assert_eq!(play.tool("a", "ask_decision", question), None, "Claude waits");
     assert_eq!(play.thread("a").status, ThreadStatus::Waiting);
-    play.agent("a", AgentFact::Exited { code: None, detail: String::new(), memory: None });
+    play.agent("a", AgentFact::Exited { code: None, detail: String::new(), memory: None, stopped: false });
     assert!(play.state.decisions.contains_key(&"call".into()), "the question survives its turn");
     play.effects.clear();
     play.command(Command::Decide { decision: "call".into(), answer: Answer::Choose { picked: vec![0], text: None } });
     assert!(play.took(|e| matches!(e, Effect::Prompt { .. })));
     let last = play.state.turns.values().max_by_key(|t| t.index).expect("a turn exists");
     assert_eq!(last.text, "Which cache?\n\nRedis");
+}
+
+#[test]
+fn an_archived_thread_comes_back_by_hand_or_with_a_message() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.command(Command::Archive { thread: "a".into() });
+    play.command(Command::Unarchive { thread: "a".into() });
+    assert!(!play.thread("a").archived);
+    play.command(Command::Archive { thread: "a".into() });
+    play.say("a", "t1", "One more thing", SendWhen::Now);
+    assert!(!play.thread("a").archived);
+}
+
+#[test]
+fn a_thread_that_comes_back_takes_its_review_if_no_other_thread_has_it() {
+    let mut play = Play::new();
+    for thread in ["a", "b"] {
+        play.open_thread(thread);
+    }
+    play.see_pull(pull("p"));
+    let joined = |play: &Play| play.state.pulls[&"p".into()].review.joined.clone();
+    play.command(Command::JoinReview { pull: "p".into(), thread: "a".into() });
+    play.command(Command::Archive { thread: "a".into() });
+    assert_eq!(joined(&play), None);
+    play.command(Command::Unarchive { thread: "a".into() });
+    assert_eq!(joined(&play), Some("a".into()));
+    play.command(Command::Archive { thread: "a".into() });
+    play.command(Command::JoinReview { pull: "p".into(), thread: "b".into() });
+    play.say("a", "t1", "One more thing", SendWhen::Now);
+    assert_eq!(joined(&play), Some("b".into()));
+}
+
+#[test]
+fn a_question_that_nobody_waits_for_closes_without_a_new_message() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "Choose", SendWhen::Now);
+    let question = json!({ "question": "Which cache?", "choices": [{ "label": "Redis", "detail": "Shared" }] });
+    play.tool("a", "ask_decision", question);
+    play.agent("a", AgentFact::Exited { code: None, detail: String::new(), memory: None, stopped: false });
+    play.effects.clear();
+    play.command(Command::Decide { decision: "call".into(), answer: Answer::Dismiss });
+    assert!(!play.took(|e| matches!(e, Effect::Prompt { .. } | Effect::AnswerTool { .. })));
+    assert_eq!((play.state.decisions.len(), play.state.turns.values().filter(|t| t.state.is_open()).count()), (0, 0));
 }
 
 #[test]
@@ -825,7 +1222,7 @@ fn the_end_of_the_work_is_told_once_its_files_are_counted() {
     play.fact(Fact::CheckpointMade { checkpoint });
     play.end("a");
     assert!(!told_end(&mut play, "t3"), "the files are not counted yet");
-    play.fact(Fact::Measured { turn: "t3".into(), changed: Vec::new() });
+    play.fact(Fact::Measured { turn: "t3".into(), changed: Vec::new(), left: 0 });
     assert!(told_end(&mut play, "t3"));
 
     play.say("a", "t4", "Four", SendWhen::Now);
@@ -844,8 +1241,8 @@ fn the_files_of_a_turn_make_the_thread_ready_to_ship() {
     play.say("a", "t1", "Fix it", SendWhen::Now);
     play.tool("a", "report_turn", json!({ "items": [{ "kind": "done", "title": "Fixed" }] }));
     play.end("a");
-    let stat = |path: &str| FileStat { repo: "repo".into(), path: path.into(), added: 1, removed: 0 };
-    play.fact(Fact::Measured { turn: "t1".into(), changed: vec![stat("src/db.ts"), stat("src/other.ts")] });
+    let stat = |path: &str| FileStat { repo: "repo".into(), path: path.into(), old_path: None, added: 1, removed: 0 };
+    play.fact(Fact::Measured { turn: "t1".into(), changed: vec![stat("src/db.ts"), stat("src/other.ts")], left: 0 });
     assert_eq!(play.state.turns[&"t1".into()].report, [ReportItem::new(ReportKind::Done, "Fixed", "")]);
     assert_eq!(play.thread("a").activity, Activity::ReadyToShip { files: 2 });
 }
@@ -865,6 +1262,18 @@ fn a_second_writer_gets_a_worktree() {
         .map(|e| matches!(e, Effect::Worktree { .. }))
         .collect();
     assert_eq!(order, [false, true, false], "the worktree comes before the second message");
+}
+
+#[test]
+fn a_plan_beside_a_writer_gets_a_worktree() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.open_thread("b");
+    play.command(Command::SetMode { thread: "b".into(), mode: Mode::Plan });
+    play.say("a", "t1", "Write", SendWhen::Now);
+    play.say("b", "t2", "Plan", SendWhen::Now);
+    assert_eq!(play.thread("b").cwd, None, "the accepted plan writes where it started");
+    assert!(play.took(|e| matches!(e, Effect::Worktree { thread, .. } if thread.as_str() == "b")));
 }
 
 #[test]
@@ -897,6 +1306,7 @@ fn after_a_crash_nothing_is_lost_and_the_user_can_continue() {
     play.open_thread("a");
     play.say("a", "t1", "Work", SendWhen::Now);
     play.say("a", "t2", "And this", SendWhen::AfterTurn);
+    play.agent("a", tool_start("call-1", None));
     play.permission("a", "call-1");
     play.fact(Fact::EngineStarted);
     assert!(matches!(play.thread("a").status, ThreadStatus::Interrupted { .. }));
@@ -1026,7 +1436,79 @@ fn correct_needs_a_joined_thread() {
     });
     assert_eq!(play.thread("new").pulls().count(), 1);
     let last = play.state.turns.values().filter(|t| t.thread.as_str() == "new").max_by_key(|t| t.index);
-    assert_eq!(last.map(|t| &t.origin), Some(&Origin::Fix { message }));
+    assert_eq!(last.map(|t| &t.origin), Some(&Origin::Fix { message: message.clone() }));
+
+    let again = FixTarget::New { workspace: "ws".into(), thread: "other".into() };
+    assert_eq!(play.refused(Command::Fix { message, thread: again }), RefusalCode::WrongState, "a double click");
+    assert_eq!(play.state.pulls[&"p".into()].review.joined, Some("new".into()));
+}
+
+#[test]
+fn the_messages_of_the_user_follow_their_lines_without_a_conversation() {
+    let mut play = Play::new();
+    let first = pull("p");
+    let pushed = |sha: &str| Pull { head: PullRef { sha: sha.into(), ..first.head.clone() }, ..first.clone() };
+    let fetches = |play: &mut Play| play.took(|e| matches!(e, Effect::FetchPull { .. }));
+    play.see_pull(first.clone());
+    play.see_pull(pushed("2"));
+    assert!(!fetches(&mut play), "nothing waits on this pull request");
+    play.command(Command::AddMessage {
+        pull: "p".into(),
+        anchor: Anchor { path: "a".into(), side: DiffSide::New, line: 1, text: "x".into() },
+        kind: MessageKind::Question,
+        text: "Why?".into(),
+    });
+    assert!(fetches(&mut play), "the window can show the lines from before the push");
+    let message = play.state.messages.values().next().unwrap().clone();
+    assert_eq!(message.on, Some((first.base.sha.clone(), "2".into())));
+    play.see_pull(pushed("3"));
+    assert!(fetches(&mut play));
+
+    play.command(Command::Discard { message: message.id.clone() });
+    play.see_pull(pushed("4"));
+    assert!(!fetches(&mut play), "a message that is out of the review waits for nothing");
+    play.command(Command::Recover { message: message.id.clone() });
+    assert!(fetches(&mut play));
+    play.command(Command::Discard { message: message.id.clone() });
+    play.command(Command::KeepMessages { messages: vec![message.id.clone()] });
+    assert!(fetches(&mut play));
+
+    play.command(Command::SendReview { pull: "p".into() });
+    play.see_pull(pushed("5"));
+    assert!(fetches(&mut play), "a review that waits for its delay has not left");
+    let on = (first.base.sha.clone(), "5".to_string());
+    let anchor = Anchor { line: 7, ..message.anchor.clone() };
+    play.fact(Fact::AnchorsMoved { moves: vec![(message.id.clone(), Some(anchor))], on: on.clone() });
+    let held = play.state.messages[&message.id].clone();
+    assert!(matches!(held.state, MessageState::Held { .. }), "{:?}", held.state);
+    assert_eq!((held.anchor.line, held.on), (7, Some(on.clone())));
+    play.now = play.now + Duration::from_secs(6);
+    play.fact(Fact::HoldElapsed { pull: "p".into() });
+    play.fact(Fact::MessagesSent { pull: "p".into(), sent: vec![(message.id.clone(), 9)] });
+    play.see_pull(pushed("6"));
+    assert!(!fetches(&mut play), "the forge has the message");
+    play.fact(Fact::TakenBack { pull: "p".into(), remotes: vec![9] });
+    assert!(fetches(&mut play));
+}
+
+#[test]
+fn a_review_whose_lines_all_leave_during_the_delay_stays() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    play.command(Command::AddMessage {
+        pull: "p".into(),
+        anchor: Anchor { path: "a".into(), side: DiffSide::New, line: 1, text: "x".into() },
+        kind: MessageKind::Question,
+        text: "Why?".into(),
+    });
+    play.command(Command::SendReview { pull: "p".into() });
+    let message = play.state.messages.keys().next().unwrap().clone();
+    play.fact(Fact::AnchorsMoved { moves: vec![(message.clone(), None)], on: ("0".into(), "2".into()) });
+    play.now = play.now + Duration::from_secs(6);
+    play.fact(Fact::HoldElapsed { pull: "p".into() });
+    assert!(!play.took(|e| matches!(e, Effect::SendReview { .. })), "nothing is left to send");
+    assert_eq!(play.state.messages[&message].state, MessageState::Lost);
+    assert_eq!(play.state.pulls[&"p".into()].review.send, SendState::Idle);
 }
 
 #[test]
@@ -1035,6 +1517,7 @@ fn messages_leave_after_the_delay() {
     play.see_pull(pull("p"));
     let thread = play.launch();
     let message = play.draft(&thread, 316);
+    play.keep(&message);
     play.command(Command::SendReview { pull: "p".into() });
     play.fact(Fact::HoldElapsed { pull: "p".into() });
     assert!(!play.took(|e| matches!(e, Effect::SendReview { .. })), "five seconds did not pass");
@@ -1050,6 +1533,14 @@ fn messages_leave_after_the_delay() {
     assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Sent);
     let late = play.refused(Command::EditMessage { message, text: Some("Other".into()), kind: None });
     assert_eq!(late, RefusalCode::WrongState);
+
+    play.see_pull(Pull { requested: true, ..pull("p") });
+    let stage = |play: &Play| play.state.pulls[&"p".into()].review.stage;
+    assert_eq!(stage(&play), ReviewStage::Sent, "the forge says the same request again");
+    play.see_pull(Pull { requested: false, ..pull("p") });
+    assert_eq!(stage(&play), ReviewStage::Sent);
+    play.see_pull(Pull { requested: true, ..pull("p") });
+    assert_eq!(stage(&play), ReviewStage::New, "the author asks for another review");
 }
 
 #[test]
@@ -1058,6 +1549,7 @@ fn a_refused_send_gives_the_draft_back() {
     play.see_pull(pull("p"));
     let thread = play.launch();
     let message = play.draft(&thread, 316);
+    play.keep(&message);
     play.command(Command::SendReview { pull: "p".into() });
     play.now = play.now + Duration::from_secs(6);
     play.fact(Fact::HoldElapsed { pull: "p".into() });
@@ -1092,6 +1584,7 @@ fn a_message_left_out_stays_out_of_the_review() {
     play.see_pull(pull("p"));
     let thread = play.launch();
     let (first, second) = (play.draft(&thread, 316), play.draft(&thread, 320));
+    play.keep(&first);
     play.command(Command::Discard { message: second.clone() });
     play.command(Command::SendReview { pull: "p".into() });
     assert_eq!(play.refused(Command::SendReview { pull: "p".into() }), RefusalCode::WrongState, "one send at a time");
@@ -1099,6 +1592,181 @@ fn a_message_left_out_stays_out_of_the_review() {
     play.fact(Fact::HoldElapsed { pull: "p".into() });
     assert!(play.took(|e| matches!(e, Effect::SendReview { messages, .. } if *messages == [first.clone()])));
     assert_eq!(play.state.messages[&second].state, MessageState::Discarded);
+
+    play.fact(Fact::MessagesSent { pull: "p".into(), sent: vec![(first, 1)] });
+    assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Sent);
+    play.keep(&second);
+    assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Ready, "it leaves in a new round");
+}
+
+#[test]
+fn a_message_that_the_user_did_not_read_does_not_leave() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    let (first, second) = (play.draft(&thread, 316), play.draft(&thread, 320));
+    assert_eq!(play.refused(Command::SendReview { pull: "p".into() }), RefusalCode::Invalid, "nothing is kept");
+    play.keep(&first);
+    play.command(Command::SendReview { pull: "p".into() });
+    play.now = play.now + Duration::from_secs(6);
+    play.fact(Fact::HoldElapsed { pull: "p".into() });
+    assert!(play.took(|e| matches!(e, Effect::SendReview { messages, .. } if *messages == [first.clone()])));
+    assert_eq!(play.state.messages[&second].state, MessageState::Draft, "it still waits for the user");
+
+    play.command(Command::Discard { message: second.clone() });
+    play.keep(&second);
+    assert_eq!(play.state.messages[&second].state, MessageState::Draft, "a kept message comes back");
+    play.fact(Fact::MessagesSent { pull: "p".into(), sent: vec![(first.clone(), 1)] });
+    let late = play.refused(Command::KeepMessages { messages: vec![first] });
+    assert_eq!(late, RefusalCode::WrongState, "it is on the forge");
+    assert_ne!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Sent, "a kept message can leave after");
+}
+
+#[test]
+fn a_question_about_a_pull_request_opens_its_conversation_without_a_pass() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let talk = || Command::TalkReview { pull: "p".into(), workspace: "ws".into() };
+    play.command(talk());
+    let review = &play.state.pulls[&"p".into()].review;
+    let thread = review.thread.clone().expect("a conversation");
+    assert_eq!(review.stage, ReviewStage::New, "no pass started");
+    assert!(play.state.turns.is_empty());
+    assert!(play.took(|e| matches!(e, Effect::FetchPull { .. })), "Claude reads the commits of the pull request");
+    assert!(play.command(talk()).changes.is_empty(), "there is one conversation");
+    assert_eq!(play.launch(), thread.as_str(), "the pass goes in the same conversation");
+}
+
+#[test]
+fn a_merge_leaves_after_the_delay_and_the_user_can_undo_it() {
+    let mut play = Play::new();
+    play.see_pull(Pull { mine: true, ..pull("p") });
+    play.command(Command::MergePull { pull: "p".into() });
+    assert!(play.took(|e| matches!(e, Effect::HoldEnd { .. })));
+    play.fact(Fact::EndElapsed { pull: "p".into() });
+    assert!(!play.took(|e| matches!(e, Effect::EndPull { .. })), "five seconds did not pass");
+    assert_eq!(play.refused(Command::ClosePull { pull: "p".into() }), RefusalCode::WrongState, "one end at a time");
+    play.command(Command::CancelEnd { pull: "p".into() });
+    assert_eq!(play.end_of_pull(), None);
+
+    play.command(Command::MergePull { pull: "p".into() });
+    play.now = play.now + Duration::from_secs(6);
+    play.fact(Fact::EndElapsed { pull: "p".into() });
+    assert!(play.took(|e| matches!(e, Effect::EndPull { how: EndHow::Merge, .. })));
+    assert_eq!(play.refused(Command::CancelEnd { pull: "p".into() }), RefusalCode::Expired);
+    play.fact(Fact::PullEnded { pull: "p".into(), how: EndHow::Merge });
+    assert_eq!(play.state.pulls[&"p".into()].state, PullState::Merged);
+    assert_eq!(play.end_of_pull(), None);
+    assert_eq!(play.refused(Command::MergePull { pull: "p".into() }), RefusalCode::WrongState);
+}
+
+#[test]
+fn not_yet_closes_the_question_of_the_merge_and_leaves_the_merge_possible() {
+    let mut play = Play::new();
+    let waits = |play: &Play| play.state.pulls[&"p".into()].waits_merge();
+    let put_off = || Command::PutOffMerge { pull: "p".into() };
+    play.see_pull(Pull { mine: true, ..pull("p") });
+    assert_eq!(play.refused(put_off()), RefusalCode::WrongState, "nobody approved it");
+    let approved = Reviewer { login: "wren".into(), state: ReviewerState::Approved, at: None, old: false };
+    let ready = Pull { mine: true, checks: None, reviewers: vec![approved], ..pull("p") };
+    play.see_pull(ready.clone());
+    assert!(waits(&play));
+    play.command(put_off());
+    assert!(!waits(&play));
+    play.see_pull(ready.clone());
+    assert!(!waits(&play), "a read of the forge does not ask again");
+
+    play.command(Command::MergePull { pull: "p".into() });
+    assert!(matches!(play.end_of_pull(), Some(SendState::Held { .. })));
+    assert_eq!(play.refused(put_off()), RefusalCode::WrongState, "the merge leaves: the user can undo it");
+    play.command(Command::CancelEnd { pull: "p".into() });
+    play.command(put_off());
+    let head = PullRef { sha: "next".into(), ..ready.head.clone() };
+    play.see_pull(Pull { head, ..ready });
+    assert!(waits(&play), "another commit is another question");
+}
+
+#[test]
+fn a_sent_review_gives_its_answer_to_the_place_of_the_user() {
+    let mut play = Play::new();
+    let asked = |login: &str| Reviewer { login: login.into(), state: ReviewerState::Asked, at: None, old: false };
+    let said = |play: &Play| -> Vec<_> {
+        let pull = &play.state.pulls[&"p".into()];
+        pull.reviewers.iter().map(|one| (one.login.clone(), one.state, one.at.is_some())).collect()
+    };
+    play.see_pull(Pull { mine: true, author: "me".into(), ..pull("own") });
+    play.see_pull(Pull { reviewers: vec![asked("wren"), asked("me")], ..pull("p") });
+    let thread = play.launch();
+    let message = play.draft(&thread, 316);
+    play.keep(&message);
+    play.command(Command::EditReview { pull: "p".into(), general: None, verdict: Some(Verdict::RequestChanges) });
+    play.fact(Fact::MessagesSent { pull: "p".into(), sent: vec![(message, 7)] });
+    let wren = ("wren".to_string(), ReviewerState::Asked, false);
+    assert_eq!(said(&play), [wren.clone(), ("me".into(), ReviewerState::ChangesRequested, true)]);
+    play.fact(Fact::TakenBack { pull: "p".into(), remotes: vec![7] });
+    assert_eq!(said(&play), [wren, ("me".into(), ReviewerState::Asked, false)]);
+}
+
+#[test]
+fn a_draft_or_a_conflict_does_not_merge_and_can_be_closed() {
+    let mut play = Play::new();
+    play.see_pull(Pull { conflict: true, ..pull("p") });
+    assert_eq!(play.refused(Command::MergePull { pull: "p".into() }), RefusalCode::WrongState);
+    play.see_pull(Pull { draft: true, ..pull("p") });
+    assert_eq!(play.refused(Command::MergePull { pull: "p".into() }), RefusalCode::WrongState);
+    play.command(Command::ClosePull { pull: "p".into() });
+    play.now = play.now + Duration::from_secs(6);
+    play.fact(Fact::EndElapsed { pull: "p".into() });
+    play.fact(Fact::PullEnded { pull: "p".into(), how: EndHow::Close });
+    assert_eq!(play.state.pulls[&"p".into()].state, PullState::Closed);
+}
+
+#[test]
+fn a_refused_merge_keeps_its_reason_until_the_user_acts() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    play.command(Command::MergePull { pull: "p".into() });
+    play.now = play.now + Duration::from_secs(6);
+    play.fact(Fact::EndElapsed { pull: "p".into() });
+    play.fact(Fact::EndFailed { pull: "p".into(), reason: "A check fails".into() });
+    assert_eq!(play.end_of_pull(), Some(SendState::Failed { reason: "A check fails".into() }));
+    play.see_pull(pull("p"));
+    assert!(play.end_of_pull().is_some(), "a read of the forge does not remove it");
+    play.command(Command::MergePull { pull: "p".into() });
+    assert!(matches!(play.end_of_pull(), Some(SendState::Held { .. })), "the user can try again");
+    play.command(Command::CancelEnd { pull: "p".into() });
+    assert_eq!(play.end_of_pull(), None);
+}
+
+#[test]
+fn a_restart_gives_back_a_merge_that_waited() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    play.command(Command::MergePull { pull: "p".into() });
+    play.fact(Fact::EngineStarted);
+    assert_eq!(play.end_of_pull(), None, "nobody was there to undo it");
+}
+
+#[test]
+fn a_reviewer_is_another_person() {
+    let mut play = Play::new();
+    let author = pull("p").author;
+    play.see_pull(pull("p"));
+    let ask = |login: &str| Command::AskReviewer { pull: "p".into(), login: login.into() };
+    assert_eq!(play.refused(ask(" ")), RefusalCode::Invalid);
+    assert_eq!(play.refused(ask(&author)), RefusalCode::Invalid);
+    play.command(ask(" wren "));
+    assert!(play.took(|e| matches!(e, Effect::AskReviewer { login, .. } if login == "wren")));
+}
+
+#[test]
+fn only_a_followed_pull_request_leaves_the_list() {
+    let mut play = Play::new();
+    play.see_pull(Pull { requested: true, ..pull("p") });
+    assert_eq!(play.refused(Command::UnwatchPull { pull: "p".into() }), RefusalCode::WrongState);
+    play.see_pull(Pull { requested: false, ..pull("p") });
+    play.command(Command::UnwatchPull { pull: "p".into() });
+    assert!(play.state.pulls.is_empty());
 }
 
 #[test]
@@ -1132,15 +1800,183 @@ fn my_own_pull_request_accepts_only_a_comment() {
 }
 
 #[test]
+fn a_comment_that_the_user_deletes_leaves_nothing_behind() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    play.command(Command::AddMessage {
+        pull: "p".into(),
+        anchor: Anchor { path: "a".into(), side: DiffSide::New, line: 1, text: String::new() },
+        kind: MessageKind::Question,
+        text: "Why?".into(),
+    });
+    assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Ready);
+    let mine = play.state.messages.keys().next().cloned().expect("the comment of the user");
+    play.command(Command::DeleteMessage { message: mine });
+    assert!(play.state.messages.is_empty());
+    assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::New, "the review did not start");
+    let thread = play.launch();
+    let point = play.draft(&thread, 316);
+    assert_eq!(play.refused(Command::DeleteMessage { message: point }), RefusalCode::Invalid);
+}
+
+fn stage(play: &Play) -> ReviewStage {
+    play.state.pulls[&"p".into()].review.stage
+}
+
+fn stop(play: &mut Play, thread: &str) {
+    let end = AgentFact::TurnEnd { usage: Usage::default(), stopped: true, error: None, alone: false, reply: None };
+    play.agent(thread, end);
+}
+
+fn told_ready(play: &Play) -> usize {
+    play.state.decisions.values().filter(|d| matches!(d.kind, DecisionKind::MessagesReady { .. })).count()
+}
+
+#[test]
+fn a_pass_that_stops_before_its_first_point_is_not_a_review_that_is_done() {
+    let own = || Command::AddMessage {
+        pull: "p".into(),
+        anchor: Anchor { path: "a".into(), side: DiffSide::New, line: 1, text: String::new() },
+        kind: MessageKind::Question,
+        text: "Why?".into(),
+    };
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    stop(&mut play, &thread);
+    assert_eq!((stage(&play), told_ready(&play)), (ReviewStage::New, 0));
+    play.launch();
+    play.end(&thread);
+    assert_eq!((stage(&play), told_ready(&play)), (ReviewStage::New, 0), "Claude gave no conclusion");
+
+    play.command(own());
+    play.launch();
+    stop(&mut play, &thread);
+    assert_eq!((stage(&play), told_ready(&play)), (ReviewStage::Ready, 0), "the comment of the user still waits");
+    let mine = play.state.messages.keys().next().cloned().expect("the comment of the user");
+    play.fact(Fact::MessagesSent { pull: "p".into(), sent: vec![(mine, 7)] });
+    play.now = play.now + Duration::from_secs(60);
+    play.launch();
+    stop(&mut play, &thread);
+    assert_eq!((stage(&play), told_ready(&play)), (ReviewStage::Sent, 0), "the review that left is the last word");
+
+    play.now = play.now + Duration::from_secs(60);
+    play.launch();
+    play.draft(&thread, 316);
+    stop(&mut play, &thread);
+    assert_eq!((stage(&play), told_ready(&play)), (ReviewStage::Ready, 1), "Claude wrote a point before the stop");
+}
+
+#[test]
+fn a_review_ends_when_the_agents_that_read_for_it_end() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    let reader = AgentFact::ToolStart {
+        call: "reader".into(),
+        name: "Agent".into(),
+        verb: ToolVerb::Agent,
+        target: "Read the tests".into(),
+        input: json!({}),
+        parent: None,
+    };
+    play.agent(&thread, reader);
+    play.agent(&thread, AgentFact::Backgrounded { call: "reader".into() });
+    play.end(&thread);
+    assert_eq!((stage(&play), told_ready(&play)), (ReviewStage::Running, 0), "an agent still reads");
+    let summary = Blob::inline("One fault");
+    play.agent(&thread, AgentFact::TaskEnd { call: "reader".into(), state: ToolState::Done, summary });
+    play.agent(&thread, AgentFact::Woke);
+    play.draft(&thread, 316);
+    play.tool(&thread, "finish_review", finish("request_changes"));
+    play.end(&thread);
+    assert_eq!((stage(&play), told_ready(&play)), (ReviewStage::Ready, 1));
+}
+
+#[test]
+fn a_stop_ends_a_review_that_has_no_turn_at_work() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    let reader = AgentFact::ToolStart {
+        call: "reader".into(),
+        name: "Agent".into(),
+        verb: ToolVerb::Agent,
+        target: "Read the tests".into(),
+        input: json!({}),
+        parent: None,
+    };
+    play.agent(&thread, reader);
+    play.agent(&thread, AgentFact::Backgrounded { call: "reader".into() });
+    play.end(&thread);
+    play.command(Command::Stop { thread: thread.as_str().into() });
+    assert!(play.took(|effect| matches!(effect, Effect::StopAgents { agent: None, .. })));
+    assert_eq!(stage(&play), ReviewStage::New);
+
+    play.now = play.now + Duration::from_secs(60);
+    play.launch();
+    let id: ThreadId = thread.as_str().into();
+    let open = play.state.turns.values().find(|turn| turn.thread == id && turn.state.is_open()).cloned();
+    let waits = Turn { state: TurnState::Queued, sent: false, ..open.expect("the pass has a turn") };
+    play.state.apply(&Change::Turn(waits));
+    play.command(Command::Stop { thread: id });
+    assert_eq!(stage(&play), ReviewStage::New, "a pass that only waited has no end to wait for");
+}
+
+#[test]
+fn a_second_pass_without_a_word_says_nothing_of_the_points_of_the_first_one() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let thread = play.launch();
+    play.draft(&thread, 316);
+    play.tool(&thread, "finish_review", finish("request_changes"));
+    play.end(&thread);
+    assert_eq!(told_ready(&play), 1);
+    play.now = play.now + Duration::from_secs(60);
+    play.launch();
+    stop(&mut play, &thread);
+    assert_eq!((stage(&play), told_ready(&play)), (ReviewStage::Ready, 0));
+}
+
+#[test]
+fn a_comment_that_the_user_leaves_out_gives_the_pull_request_back() {
+    let mut play = Play::new();
+    play.see_pull(Pull { mine: true, remarks: 2, ..pull("p") });
+    play.command(Command::AddMessage {
+        pull: "p".into(),
+        anchor: Anchor { path: "a".into(), side: DiffSide::New, line: 1, text: String::new() },
+        kind: MessageKind::Question,
+        text: "Why?".into(),
+    });
+    let mine = play.state.messages.keys().next().cloned().expect("the comment of the user");
+    assert_eq!(stage(&play), ReviewStage::Ready);
+    play.command(Command::Discard { message: mine.clone() });
+    assert_eq!(stage(&play), ReviewStage::New, "the comments of the other people wait for an answer");
+    play.command(Command::Recover { message: mine.clone() });
+    assert_eq!(stage(&play), ReviewStage::Ready);
+    play.command(Command::Discard { message: mine.clone() });
+    play.keep(&mine);
+    assert_eq!(stage(&play), ReviewStage::Ready);
+
+    let thread = play.launch();
+    play.tool(&thread, "finish_review", finish("comment"));
+    play.end(&thread);
+    play.command(Command::EditReview { pull: "p".into(), general: Some(String::new()), verdict: None });
+    play.command(Command::Discard { message: mine });
+    assert_eq!(stage(&play), ReviewStage::Ready, "Claude read it, and its verdict waits");
+}
+
+#[test]
 fn a_draft_follows_its_line_or_is_lost() {
     let mut play = Play::new();
     play.see_pull(pull("p"));
     let thread = play.launch();
     let message = play.draft(&thread, 316);
-    play.fact(Fact::AnchorsMoved { moves: vec![(message.clone(), None)] });
+    let on = || ("base".to_string(), "2".to_string());
+    play.fact(Fact::AnchorsMoved { moves: vec![(message.clone(), None)], on: on() });
     assert_eq!(play.state.messages[&message].state, MessageState::Lost);
     let anchor = Anchor { path: "src/store.py".into(), side: DiffSide::Old, line: 320, text: "x".into() };
-    play.fact(Fact::AnchorsMoved { moves: vec![(message.clone(), Some(anchor))] });
+    play.fact(Fact::AnchorsMoved { moves: vec![(message.clone(), Some(anchor))], on: on() });
     assert_eq!(play.state.messages[&message].anchor.line, 320);
     assert_eq!(play.state.messages[&message].state, MessageState::Draft);
 }
@@ -1167,17 +2003,19 @@ fn a_delivery_runs_once_and_marks_the_thread() {
     play.open_thread("a");
     play.say("a", "t1", "Fix", SendWhen::Now);
     play.end("a");
-    let stat = FileStat { repo: "repo".into(), path: "a.ts".into(), added: 1, removed: 0 };
-    play.fact(Fact::Measured { turn: "t1".into(), changed: vec![stat] });
+    let stat = FileStat { repo: "repo".into(), path: "a.ts".into(), old_path: None, added: 1, removed: 0 };
+    play.fact(Fact::Measured { turn: "t1".into(), changed: vec![stat], left: 0 });
     let plan = DeliveryPlan {
         thread: "a".into(),
         follow: false,
         risks: Vec::new(),
+        tested: None,
         repos: vec![RepoDelivery {
             repo: "repo".into(),
             branch: "fix".into(),
             base: "main".into(),
             files: vec!["a.ts".into()],
+            moved: 0,
             commit: Some("fix: a".into()),
             pull: None,
             push: false,
@@ -1203,15 +2041,17 @@ fn the_thread_keeps_the_pull_request_that_its_delivery_opened() {
         branch: "fix".into(),
         base: "main".into(),
         files: vec!["a.ts".into()],
+        moved: 0,
         commit: Some("fix: a".into()),
         pull: Some(PullDraft { title: "fix: a".into(), body: String::new() }),
-        push: true,
+        push: false,
         parent: None,
     };
     play.command(Command::Deliver(DeliveryPlan {
         thread: "a".into(),
         follow: false,
         risks: Vec::new(),
+        tested: None,
         repos: vec![repo],
     }));
     let delivery = play.state.deliveries.values().next().expect("a delivery").clone();
@@ -1225,22 +2065,28 @@ fn the_thread_keeps_the_pull_request_that_its_delivery_opened() {
 #[test]
 fn a_delivery_to_an_open_pull_request_sends_the_branch_only() {
     let mut play = Play::new();
-    play.open_thread("a");
     let repo = RepoDelivery {
         repo: "repo".into(),
         branch: "fix".into(),
         base: "main".into(),
         files: vec!["a.ts".into()],
+        moved: 0,
         commit: Some("fix: a".into()),
         pull: None,
         push: true,
         parent: None,
     };
-    let plan = DeliveryPlan { thread: "a".into(), follow: true, risks: Vec::new(), repos: vec![repo] };
-    play.command(Command::Deliver(plan));
-    let delivery = play.state.deliveries.values().next().expect("a delivery");
-    let kinds: Vec<DeliveryKind> = delivery.steps.iter().map(|step| step.kind).collect();
-    assert_eq!(kinds, [DeliveryKind::Commit, DeliveryKind::Push, DeliveryKind::Follow]);
+    let words = PullDraft { title: "fix: a and b".into(), body: String::new() };
+    for (id, pull) in [("a", None), ("b", Some(words))] {
+        play.open_thread(id);
+        let repos = vec![RepoDelivery { pull, ..repo.clone() }];
+        let plan = DeliveryPlan { thread: id.into(), follow: true, risks: Vec::new(), tested: None, repos };
+        play.command(Command::Deliver(plan));
+        let delivery =
+            play.state.deliveries.values().find(|delivery| delivery.thread == id.into()).expect("a delivery");
+        let kinds: Vec<DeliveryKind> = delivery.steps.iter().map(|step| step.kind).collect();
+        assert_eq!(kinds, [DeliveryKind::Commit, DeliveryKind::Push, DeliveryKind::Follow], "{id}");
+    }
 }
 
 #[test]
@@ -1326,6 +2172,34 @@ mod maintainer {
     }
 
     #[test]
+    fn a_correction_that_the_user_refuses_leaves_its_cause() {
+        let mut play = linked();
+        play.command(Command::ReportFault(fault("a.b")));
+        let watcher = watcher(&play);
+        play.tool(&watcher, "propose_fix", fix());
+        play.end(&watcher);
+        play.command(Command::RefuseFix { fault: fault("a.b").id() });
+        let refused = &play.state.faults[&fault("a.b").id()];
+        assert_eq!((refused.state, refused.cure.is_none()), (FaultState::Studied, true), "no new study starts");
+        assert_eq!(refused.verdict.as_ref().map(|verdict| verdict.cause.as_str()), Some("A lock stays."));
+        assert!(play.state.decisions.is_empty(), "the notice closes");
+    }
+
+    #[test]
+    fn an_ignored_error_comes_back_with_its_correction() {
+        let mut play = linked();
+        play.command(Command::ReportFault(fault("a.b")));
+        let watcher = watcher(&play);
+        play.tool(&watcher, "propose_fix", fix());
+        play.end(&watcher);
+        play.command(Command::IgnoreFault { fault: fault("a.b").id(), ignored: true });
+        assert_eq!(state_of(&play, "a.b"), FaultState::Ignored);
+        play.command(Command::IgnoreFault { fault: fault("a.b").id(), ignored: false });
+        assert_eq!(state_of(&play, "a.b"), FaultState::Studied);
+        assert!(play.state.faults[&fault("a.b").id()].cure.is_some());
+    }
+
+    #[test]
     fn an_error_from_outside_the_app_gets_a_verdict_and_no_correction() {
         let mut play = linked();
         play.command(Command::ReportFault(fault("session.not_sent")));
@@ -1376,6 +2250,39 @@ mod maintainer {
         let verdict = play.state.faults[&fault("a").id()].verdict.clone().expect("a verdict");
         assert!(verdict.app && !verdict.by_user);
         assert_eq!(verdict.cause, "A lock stays.");
+    }
+
+    #[test]
+    fn a_study_goes_on_after_a_command_in_the_background() {
+        let mut play = linked();
+        play.command(Command::ReportFault(fault("a")));
+        let watcher = watcher(&play);
+        play.agent(&watcher, tool_start("build", None));
+        play.agent(&watcher, AgentFact::Backgrounded { call: "build".into() });
+        play.end(&watcher);
+        assert_eq!(state_of(&play, "a"), FaultState::Studying, "the build still works");
+
+        let summary = Blob::inline("Background command completed");
+        play.agent(&watcher, AgentFact::TaskEnd { call: "build".into(), state: ToolState::Done, summary });
+        play.agent(&watcher, AgentFact::Woke);
+        let reply = play.tool(&watcher, "propose_fix", fix());
+        assert!(!matches!(reply, Some(ToolReply::Error(_))), "the turn that Claude starts alone goes on with it");
+        let end = AgentFact::TurnEnd { usage: Usage::default(), stopped: false, error: None, alone: true, reply: None };
+        play.agent(&watcher, end);
+        assert_eq!(state_of(&play, "a"), FaultState::Studied);
+        assert!(play.state.faults[&fault("a").id()].cure.is_some());
+    }
+
+    #[test]
+    fn a_study_ends_with_its_session() {
+        let mut play = linked();
+        play.command(Command::ReportFault(fault("a")));
+        let watcher = watcher(&play);
+        play.agent(&watcher, tool_start("build", None));
+        play.agent(&watcher, AgentFact::Backgrounded { call: "build".into() });
+        play.end(&watcher);
+        play.agent(&watcher, AgentFact::Exited { code: Some(0), detail: String::new(), memory: None, stopped: false });
+        assert_eq!(state_of(&play, "a"), FaultState::Studied);
     }
 
     #[test]
@@ -1554,7 +2461,11 @@ fn the_conversation_goes_back_only_between_two_turns() {
     assert_eq!(play.refused(rewind("t1", Some("  "))), RefusalCode::Invalid);
     play.effects.clear();
     play.command(rewind("t1", None));
-    assert!(play.took(|e| matches!(e, Effect::Rewind { turn, files: false, text: None, .. } if turn.as_str() == "t1")));
+    assert!(
+        play.took(
+            |e| matches!(e, Effect::Rewind { turn, end: 1, files: false, text: None, .. } if turn.as_str() == "t1")
+        )
+    );
 }
 
 #[test]
@@ -1567,13 +2478,37 @@ fn a_rewound_thread_forgets_the_turns_and_resumes_at_the_last_kept_answer() {
     play.say("a", "t2", "Two", SendWhen::Now);
     play.end("a");
     play.effects.clear();
-    play.fact(Fact::Rewound { thread: "a".into(), at: Some("m1".into()), dropped: vec!["t2".into()], text: None });
+    play.fact(Fact::Rewound {
+        thread: "a".into(),
+        at: Some("m1".into()),
+        dropped: vec!["t2".into()],
+        next: None,
+        stay: Vec::new(),
+    });
     assert!(!play.state.turns.contains_key(&"t2".into()));
     assert_eq!(play.thread("a").resume_at, Some(ResumeAt { message: "m1".into(), fork: false }));
     assert_eq!(play.thread("a").session.as_deref(), Some("s1"));
-    assert!(play.took(|e| matches!(e, Effect::Reconfigure { .. })), "the next start takes the new point");
     play.agent("a", AgentFact::Ready(SessionFacts { session: "s1".into(), model: None }));
     assert_eq!(play.thread("a").resume_at, None, "a start uses the point once");
+}
+
+#[test]
+fn the_files_that_stay_changed_wait_for_a_message_that_claude_reads() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    let left = |turn, path: &str| LeftFile { turn, repo: "repo".into(), path: path.into() };
+    let gone = |stay| Fact::Rewound { thread: "a".into(), at: None, dropped: Vec::new(), next: None, stay };
+    play.fact(gone(vec![left(4, "a.rs")]));
+    play.fact(gone(vec![left(2, "a.rs"), left(2, "b.rs")]));
+    assert_eq!(play.thread("a").unseen, ["a.rs", "b.rs"]);
+    play.say("a", "t1", "/compact", SendWhen::Now);
+    play.end("a");
+    assert_eq!(play.thread("a").unseen.len(), 2, "Claude does not read a command of Claude Code");
+    play.say("a", "t2", "Go on", SendWhen::Now);
+    assert_eq!(play.thread("a").unseen.len(), 2, "the message still leaves with them");
+    play.end("a");
+    assert!(play.thread("a").unseen.is_empty());
+    assert_eq!(play.thread("a").left, [left(2, "a.rs"), left(2, "b.rs")], "they stay the work of Claude");
 }
 
 #[test]
@@ -1583,11 +2518,13 @@ fn a_changed_message_replaces_its_turn_and_leaves_at_once() {
     play.say("a", "t1", "One", SendWhen::Now);
     play.end("a");
     play.effects.clear();
-    let text = Some("One, but shorter".to_string());
-    play.fact(Fact::Rewound { thread: "a".into(), at: None, dropped: vec!["t1".into()], text });
+    let attachments = vec![Attachment::Skill { name: "review".into() }];
+    let next =
+        Some(core_logic::Again { text: "One, but shorter".into(), attachments: attachments.clone(), step: None });
+    play.fact(Fact::Rewound { thread: "a".into(), at: None, dropped: vec!["t1".into()], next, stay: Vec::new() });
     assert_eq!(play.thread("a").session, None, "without an answer to keep, a new conversation starts");
     let turn = play.state.turns.values().find(|turn| turn.text == "One, but shorter").unwrap();
-    assert_eq!(turn.state, TurnState::Running);
+    assert_eq!((&turn.state, &turn.attachments), (&TurnState::Running, &attachments));
     assert!(play.took(|e| matches!(e, Effect::Prompt { .. })));
 }
 
@@ -1602,13 +2539,78 @@ fn a_branch_is_a_new_thread_that_continues_the_old_conversation() {
     let branch = || Command::Branch { id: "b".into(), thread: "a".into(), turn: "t1".into() };
     play.command(branch());
     assert!(play.took(|e| matches!(e, Effect::Branch { id, .. } if id.as_str() == "b")));
-    play.fact(Fact::Branched { id: "b".into(), thread: "a".into(), turn: 0, at: "m1".into() });
+    play.fact(Fact::Branched { id: "b".into(), thread: "a".into(), turn: 0, answered: 0, at: "m1".into() });
     let (old, new) = (play.thread("a").clone(), play.thread("b").clone());
     assert_eq!((new.title, new.session, new.cwd), (old.title, old.session, old.cwd));
     assert_eq!(new.resume_at, Some(ResumeAt { message: "m1".into(), fork: true }));
-    assert_eq!(new.branched_from, Some(Branched { thread: "a".into(), turn: 0 }));
+    let from = Branched { thread: "a".into(), turn: 0, answered: Some(0), pull: None, work: None };
+    assert_eq!(new.branched_from, Some(from));
     play.command(branch());
     assert!(!play.took(|e| matches!(e, Effect::Branch { .. })), "the same branch opens once");
+}
+
+fn names(thread: &Thread) -> Vec<String> {
+    core_logic::tools::list(thread).iter().filter_map(|tool| Some(tool["name"].as_str()?.to_string())).collect()
+}
+
+#[test]
+fn a_copy_of_a_review_only_reads_the_pull_request() {
+    let mut play = Play::new();
+    play.see_pull(pull("p"));
+    let review = play.launch();
+    play.end(&review);
+    let from = |id: &str, thread: &str| Fact::Branched {
+        id: id.into(),
+        thread: thread.into(),
+        turn: 0,
+        answered: 0,
+        at: "m1".into(),
+    };
+    play.fact(from("copy", &review));
+    play.fact(from("second", "copy"));
+    for id in ["copy", "second"] {
+        let copy = play.thread(id).clone();
+        assert!(!copy.is_review() && copy.reviewed() == Some(&"p".into()), "{copy:?}");
+        let tools = names(&copy);
+        assert!(tools.contains(&"read_review".into()) && !tools.contains(&"add_point".into()), "{tools:?}");
+        let refused = play.tool(id, "finish_review", finish("approve"));
+        assert!(matches!(refused, Some(ToolReply::Error(_))), "{refused:?}");
+        assert!(matches!(play.tool(id, "read_review", json!({})), Some(ToolReply::Review { .. })));
+    }
+    assert_eq!(play.state.pulls[&"p".into()].review.thread, Some(review.as_str().into()));
+}
+
+#[test]
+fn a_pin_goes_on_each_kind_of_work_and_comes_off() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.state.apply(&Change::Ticket(Box::new(ticket("t"))));
+    play.state.apply(&Change::Pull(Box::new(pull("p"))));
+    let pins = |play: &Play| {
+        let state = &play.state;
+        [state.threads[&"a".into()].pinned, state.tickets[&"t".into()].pinned, state.pulls[&"p".into()].pinned]
+    };
+    for on in [true, false] {
+        for what in [RowOf::Thread("a".into()), RowOf::Ticket("t".into()), RowOf::Review("p".into())] {
+            play.command(Command::Pin { what, on });
+        }
+        assert_eq!(pins(&play), [on; 3]);
+    }
+}
+
+#[test]
+fn a_workspace_takes_its_threads_and_its_works_with_it() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    let ticket = ticket("t");
+    play.state.apply(&Change::Ticket(Box::new(ticket.clone())));
+    play.state.apply(&Change::Work(Box::new(Work {
+        workspace: "ws".into(),
+        ..work("w", &play.state.threads[&"a".into()].clone(), &ticket)
+    })));
+    play.command(Command::RemoveWorkspace { workspace: "ws".into() });
+    assert!(play.state.threads.is_empty() && play.state.works.is_empty());
+    assert_eq!(play.state.tickets.len(), 1, "a ticket belongs to the tracker");
 }
 
 #[test]
@@ -1807,6 +2809,10 @@ fn the_agents_of_a_thread_post_to_each_other_and_each_reply_gives_the_new_posts(
 
     let shared = play.team("a", Some("bench"), "share", json!({ "text": "The reader loads the whole file." }));
     assert_eq!(shared, "Posted.\n\nNo new posts.");
+    let input = json!({ "text": "The limit is 40 MB.", "to": "you" });
+    let refused = play.team("a", None, "share", input.clone());
+    assert!(refused.contains("the user reads the conversation"), "Claude answers the user in its text: {refused}");
+    assert!(play.team("a", Some("bench"), "share", input).starts_with("Posted."), "an agent has no other place");
     play.team("a", Some("bench"), "report", json!({ "text": "Benching 40 MB" }));
     let read = play.team("a", Some("fix"), "read_team", json!({}));
     assert!(read.contains("fact from Bench big files: The reader loads the whole file."), "{read}");
@@ -1820,6 +2826,7 @@ fn the_agents_of_a_thread_post_to_each_other_and_each_reply_gives_the_new_posts(
     assert_eq!(question.to, Some(Member::You), "a question goes to the user unless it names someone");
     let posts: Vec<&Post> = play.state.posts.values().collect();
     assert!(question.asks_you(&posts));
+    assert_eq!(play.thread("a").asks, std::slice::from_ref(&question), "the thread says that its agent waits");
     let main = play.team("a", None, "read_team", json!({}));
     assert!(main.contains("fact from Bench big files") && !main.contains("Stream or map"), "{main}");
 
@@ -1829,6 +2836,13 @@ fn the_agents_of_a_thread_post_to_each_other_and_each_reply_gives_the_new_posts(
     assert!(read.contains("answer from claude to \"Stream or map the file?\": Stream it."), "{read}");
     let posts: Vec<&Post> = play.state.posts.values().collect();
     assert!(!question.asks_you(&posts), "the question has its answer");
+    assert!(play.thread("a").asks.is_empty());
+
+    play.team("a", Some("bench"), "ask", json!({ "text": "Which size?" }));
+    assert_eq!(play.thread("a").asks.len(), 1);
+    let end = AgentFact::ToolEnd { call: "bench".into(), output: Blob::inline("40 MB"), state: ToolState::Done };
+    play.agent("a", end);
+    assert!(play.thread("a").asks.is_empty(), "an agent that ended reads no answer");
 
     play.team("a", Some("fix"), "ask", json!({ "text": "Which test fails?", "to": "claude" }));
     let main = play.team("a", None, "read_team", json!({}));
@@ -1873,4 +2887,112 @@ fn a_post_of_the_user_waits_for_a_working_agent_and_goes_to_claude_otherwise() {
     play.agent("a", AgentFact::ToolEnd { call: "bench".into(), output: Blob::inline("1.9 s"), state: ToolState::Done });
     play.command(post(Some(Member::Agent("bench".into())), "Measure it again."));
     assert_eq!(turns(&play), 2, "an agent that ended reads nothing, so Claude gets the post");
+}
+
+/// A subagent of the turn `t1` works in the background, and the turn ended.
+fn with_background_agent(play: &mut Play) {
+    play.open_thread("a");
+    play.say("a", "t1", "Measure", SendWhen::Now);
+    let AgentFact::ToolStart { call, name, target, input, parent, .. } = tool_start("bench", None) else {
+        unreachable!()
+    };
+    play.agent("a", AgentFact::ToolStart { call, name, verb: ToolVerb::Agent, target, input, parent });
+    play.agent("a", AgentFact::Backgrounded { call: "bench".into() });
+}
+
+#[test]
+fn a_post_that_an_agent_did_not_read_goes_to_claude_when_the_agent_ends() {
+    let mut play = Play::new();
+    with_background_agent(&mut play);
+    let turns = |play: &Play| -> Vec<String> {
+        let posts = play.state.turns.values().filter(|turn| matches!(turn.origin, Origin::Post { .. }));
+        posts.map(|turn| turn.text.clone()).collect()
+    };
+    let post = |text: &str| Command::Post {
+        thread: "a".into(),
+        to: Some(Member::Agent("bench".into())),
+        text: text.into(),
+        answers: None,
+    };
+    play.command(post("Measure 100k lines too."));
+    assert!(play.team("a", Some("bench"), "read_team", json!({})).contains("100k lines"));
+    play.command(post("And the old reader."));
+    assert!(turns(&play).is_empty(), "the agent can still read it");
+    let summary = Blob::inline("1.9 s");
+    play.agent("a", AgentFact::TaskEnd { call: "bench".into(), state: ToolState::Done, summary });
+    assert_eq!(turns(&play), ["And the old reader."], "the agent read the other one");
+    assert_eq!(play.team("a", None, "read_team", json!({})), "No new posts.", "Claude has it once");
+}
+
+#[test]
+fn a_question_of_a_subagent_gets_its_answer_after_the_turn_that_started_it() {
+    let mut play = Play::new();
+    with_background_agent(&mut play);
+    let question = json!({ "question": "Which size?", "choices": [{ "label": "Small", "detail": "" }] });
+    let start = AgentFact::ToolStart {
+        call: "ask".into(),
+        name: "mcp__app__ask_decision".into(),
+        verb: ToolVerb::Other,
+        target: String::new(),
+        input: question.clone(),
+        parent: Some("bench".into()),
+    };
+    play.agent("a", start);
+    play.end("a");
+    assert_eq!(play.tool_from("a", Some("ask"), "ask_decision", question), None, "the subagent waits");
+    play.effects.clear();
+    play.command(Command::Decide { decision: "call".into(), answer: Answer::Choose { picked: vec![0], text: None } });
+    let answer = ToolReply::Text("Small".into());
+    assert!(play.effects.iter().any(|e| matches!(e, Effect::AnswerTool { reply, .. } if *reply == answer)));
+    assert!(!play.took(|e| matches!(e, Effect::Prompt { .. })), "the main conversation gets no message");
+}
+
+#[test]
+fn an_agent_answers_only_the_questions_of_its_thread() {
+    let mut play = Play::new();
+    for thread in ["a", "b"] {
+        play.open_thread(thread);
+        play.say(thread, &format!("t-{thread}"), "Work", SendWhen::Now);
+    }
+    play.team("a", None, "ask", json!({ "text": "Which size?" }));
+    let question = play.state.posts.values().find(|post| post.kind == PostKind::Question).unwrap().id.clone();
+    let answer = json!({ "question": question.as_str(), "text": "Small" });
+    let before = play.state.posts.len();
+    play.team("b", None, "answer", answer);
+    assert_eq!(play.state.posts.len(), before, "the other thread cannot write here");
+}
+
+#[test]
+fn a_message_that_did_not_leave_leaves_again_when_the_user_resumes() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "Look at this", SendWhen::Now);
+    let refusal = Refusal::new(RefusalCode::Failed, "the image is gone");
+    play.agent("a", AgentFact::NotSent { turn: "t1".into(), refusal });
+    play.effects.clear();
+    play.command(Command::Resume { thread: "a".into() });
+    assert!(play.took(|e| matches!(e, Effect::Prompt { turn, .. } if turn.as_str() == "t1")));
+    assert_eq!(play.state.turns.len(), 1, "Claude does not read `Continue.`");
+}
+
+#[test]
+fn an_engine_that_stopped_before_claude_answered_keeps_the_message_to_send() {
+    for (answered, sent_again) in [(false, true), (true, false)] {
+        let mut play = Play::new();
+        play.open_thread("a");
+        play.say("a", "t1", "Look at this", SendWhen::Now);
+        if answered {
+            play.agent("a", tool_start("read", None));
+        }
+        let ended = play.fact(Fact::EngineStarted).changes.into_iter().find_map(|change| match change {
+            Change::Turn(turn) => Some(turn),
+            _ => None,
+        });
+        let ended = ended.expect("the turn ends");
+        assert_eq!(matches!(ended.failure, Some(TurnFailure::NotSent(_))), sent_again, "{ended:?}");
+        play.effects.clear();
+        play.command(Command::Resume { thread: "a".into() });
+        let is_first = |e: &Effect| matches!(e, Effect::Prompt { turn, .. } if turn.as_str() == "t1");
+        assert_eq!(play.took(is_first), sent_again);
+    }
 }

@@ -1,5 +1,5 @@
 use crate::{
-    Effect, Fault, PullSpec, RemarkSpec, Write, diff,
+    Effect, Fault, PullSpec, RemarkSpec, Write,
     paging::{Query, decode},
     routes::{Call, Payload, Reply, answer, review_input},
     state::{self, State},
@@ -111,6 +111,11 @@ impl FakeGitea {
         format!("{}/{slug}/pulls/{number}", self.url)
     }
 
+    /// Every request works again.
+    pub fn heal(&self) {
+        self.store.lock().faults.clear();
+    }
+
     /// The server makes this error for the next requests that match.
     pub fn fail(&self, fault: Fault) {
         self.store.lock().faults.push(fault);
@@ -137,17 +142,13 @@ impl FakeGitea {
     /// New commits arrive on the head branch.
     pub fn push(&self, slug: &str, number: u32, diff: &str) {
         self.store.lock().touch(slug, number, |pull, at| {
-            pull.head_sha = state::sha(&format!("{slug}#{number} {at}"));
-            pull.size = diff::size(diff);
-            pull.spec.diff = diff.into();
-            pull.spec.commits += 1;
+            pull.push(state::sha(&format!("{slug}#{number} {at}")), diff, at);
         });
     }
 
     /// As [`Self::push`], for a test with a real repository.
     pub fn push_commit(&self, slug: &str, number: u32, diff: &str, sha: &str) {
-        self.push(slug, number, diff);
-        self.store.lock().touch(slug, number, |pull, _| pull.head_sha = sha.into());
+        self.store.lock().touch(slug, number, |pull, at| pull.push(sha.into(), diff, at));
     }
 
     pub fn merge(&self, slug: &str, number: u32) {
@@ -177,8 +178,58 @@ impl FakeGitea {
         }
     }
 
-    pub fn say(&self, slug: &str, number: u32, author: &str, body: &str) {
-        self.store.lock().say(slug, number, author, body);
+    /// Returns the id of the comment.
+    pub fn say(&self, slug: &str, number: u32, author: &str, body: &str) -> u64 {
+        self.store.lock().say(slug, number, author, body)
+    }
+
+    /// Someone changes the text of a comment.
+    pub fn edit(&self, slug: &str, number: u32, comment: u64, body: &str) {
+        self.store.lock().edit(slug, number, comment, body);
+    }
+
+    /// Puts a file on a comment of the conversation. Returns its id.
+    pub fn attach(&self, slug: &str, number: u32, comment: u64, name: &str, bytes: &[u8]) -> String {
+        self.store.lock().attach(Some((slug, number, comment)), name, bytes)
+    }
+
+    /// A file that a text can link to. Returns its id.
+    pub fn upload(&self, name: &str, bytes: &[u8]) -> String {
+        self.store.lock().attach(None, name, bytes)
+    }
+
+    /// Someone removes the decision of each review of this person.
+    pub fn dismiss(&self, slug: &str, number: u32, login: &str) {
+        self.store.lock().touch(slug, number, |pull, _| {
+            pull.reviews.iter_mut().filter(|review| review.author == login).for_each(|review| review.dismissed = true);
+        });
+    }
+
+    /// A review of another person, without a remark on the code.
+    pub fn decide(&self, slug: &str, number: u32, login: &str, event: &str, body: &str) {
+        let input = state::ReviewInput {
+            event: state::ReviewState::parse(event),
+            body: body.into(),
+            commit: String::new(),
+            remarks: Vec::new(),
+        };
+        let mut state = self.store.lock();
+        state.add_user(login);
+        let _ = state.review(slug, number, login, &input, None);
+    }
+
+    /// A review that its author did not publish, with one remark on a line.
+    pub fn draft(&self, slug: &str, number: u32, login: &str, body: &str, remark: (&str, i64, &str)) {
+        let (path, line, text) = remark;
+        let input = state::ReviewInput {
+            event: state::ReviewState::Pending,
+            body: body.into(),
+            commit: String::new(),
+            remarks: vec![(path.into(), line, text.into())],
+        };
+        let mut state = self.store.lock();
+        state.add_user(login);
+        let _ = state.review(slug, number, login, &input, None);
     }
 
     pub fn ask(&self, slug: &str, number: u32, login: &str) {
@@ -208,7 +259,8 @@ async fn handle(
 ) -> Response {
     let path = uri.path();
     store.lock().requests.push(format!("{method} {path}"));
-    let Some(api) = path.strip_prefix("/api/v1/") else {
+    let api = path.strip_prefix("/api/v1/");
+    let Some(api) = api.or_else(|| path.strip_prefix('/').filter(|path| path.starts_with("attachments/"))) else {
         return reply(web_page(&store.lock(), path));
     };
     let parts: Vec<String> = api.trim_end_matches('/').split('/').map(decode).collect();
@@ -222,6 +274,8 @@ async fn handle(
     };
     let body: Value = serde_json::from_slice(&body).unwrap_or_default();
     let query = Query::parse(uri.query().unwrap_or_default());
+    let last = headers.get(header::RANGE).and_then(|h| h.to_str().ok()).and_then(|h| h.strip_prefix("bytes=-"));
+    let last: Option<usize> = last.and_then(|bytes| bytes.parse().ok());
 
     let fault = {
         let mut state = store.lock();
@@ -233,6 +287,11 @@ async fn handle(
     };
     let run = |half: Option<usize>, answered: bool| {
         let mut state = store.lock();
+        if let [folder, uuid] = parts.as_slice()
+            && folder == "attachments"
+        {
+            return file(&state, uuid);
+        }
         let call = Call { by: &by, method: method.as_str(), path: &parts, query: &query, body: &body, half };
         let out = answer(&mut state, &call);
         log(&mut state, &call, path, if answered { out.status } else { 0 });
@@ -266,7 +325,22 @@ async fn handle(
             return std::future::pending().await;
         }
     };
-    reply(out)
+    reply(end_of(out, last))
+}
+
+/// The last bytes of a text, when the client asks for a range.
+fn end_of(reply: Reply, last: Option<usize>) -> Reply {
+    let (Payload::Text(text), Some(last)) = (&reply.body, last) else { return reply };
+    let from = text.ceil_char_boundary(text.len().saturating_sub(last));
+    let range = format!("bytes {from}-{}/{}", text.len().saturating_sub(1), text.len());
+    Reply { status: 206, headers: vec![("Content-Range", range)], body: Payload::Text(text[from..].into()) }
+}
+
+/// A file on the site of the forge, outside of its API.
+fn file(state: &State, uuid: &str) -> Reply {
+    let Some(file) = state.files.iter().find(|file| file.uuid == uuid) else { return Reply::error(404, "Not found") };
+    let named = format!("inline; filename=\"{0}\"; filename*=UTF-8''{0}", file.name);
+    Reply { status: 200, headers: vec![("Content-Disposition", named)], body: Payload::File(file.bytes.clone()) }
 }
 
 fn log(state: &mut State, call: &Call, path: &str, status: u16) {
@@ -291,6 +365,7 @@ fn reply(reply: Reply) -> Response {
         Payload::Json(value) => ("application/json;charset=utf-8", Body::from(value.to_string())),
         Payload::Text(text) => ("text/plain;charset=utf-8", Body::from(text)),
         Payload::Html(text) => ("text/html;charset=utf-8", Body::from(text)),
+        Payload::File(bytes) => ("application/octet-stream", Body::from(bytes)),
         Payload::Empty => ("text/plain", Body::empty()),
     };
     let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);

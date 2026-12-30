@@ -6,16 +6,15 @@ use protocol::StepBody;
 use std::time::Duration;
 use ui::prelude::ElementId;
 
-/// The thread of the screen.
 const SHOWN: &str = "Support bot, truncated pages";
 
 /// A text and the ids of the part that shows it and of its copy button, which shows under the mouse.
 type Copyable = (ElementId, ElementId, String);
 
-/// The last message of the user and the last text of Claude, which the screen shows.
-fn texts(stage: &mut stage::Stage) -> (Copyable, Copyable) {
+/// The last message of the user and the last text of Claude, in the thread of this title.
+fn texts(stage: &mut stage::Stage, title: &str) -> (Copyable, Copyable) {
     replica(stage, |replica| {
-        let shown = replica.threads.values().find(|thread| thread.title == SHOWN).unwrap();
+        let shown = replica.threads.values().find(|thread| thread.title == title).unwrap();
         let open = &replica.open[&shown.id];
         let (at, turn) = open.turns.iter().rev().find(|(_, turn)| !turn.text.is_empty()).unwrap();
         let you = (("you", *at as usize).into(), text(format!("copy-{at}-{}", u32::MAX)), turn.text.clone());
@@ -45,7 +44,7 @@ fn into_view(stage: &mut stage::Stage, id: &ElementId) {
 #[test]
 fn a_message_copies_as_it_was_written() {
     let mut stage = open("thread");
-    let ((message, you, typed), (answer, say, written)) = texts(&mut stage);
+    let ((message, you, typed), (answer, say, written)) = texts(&mut stage, SHOWN);
 
     into_view(&mut stage, &message);
     stage.hover(message);
@@ -68,7 +67,10 @@ fn a_message_copies_as_it_was_written() {
 fn a_code_block_copies_its_code() {
     let mut stage = open("chat-code");
     let copy = ElementId::from("copy-code");
-    into_view(&mut stage, &copy);
+    let (_, (answer, ..)) = texts(&mut stage, "App spec");
+    assert!(!stage.find(copy.clone()).unwrap().visible(), "the code has its corner to itself");
+    stage.hover(answer);
+    assert!(stage.find(copy.clone()).unwrap().visible(), "the button shows under the mouse");
     stage.click(copy.clone());
     assert_eq!(clipboard(&mut stage), "type Card = {\n  path: string;\n  added: number;\n  removed: number;\n};");
     assert_eq!(label(&mut stage, copy), "Copied");

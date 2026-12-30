@@ -1,25 +1,69 @@
 use super::{Dot, Tone, icon};
 use crate::{Icon, Layout as _, Tokens as _, Type as _, motion, size};
-use gpui_kit::{AnyElement, App, Div, ElementId, SharedString, Window, div, prelude::*, px};
+use gpui_kit::{
+    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, SharedString, TestSupportExt as _, Window, div,
+    prelude::*, px, relative,
+};
+use std::time::Duration;
 
 /// The title of a group, with a count at the end.
 pub fn section_title(title: impl Into<SharedString>, end: impl IntoElement, cx: &App) -> Div {
     div().row().justify_between().type_small().text_color(cx.colors().text_faint).child(title.into()).child(end)
 }
 
-/// A question above the composer. It never opens over the text that the user reads.
+/// A line at the bottom of its frame that gets shorter until something leaves.
+pub(super) fn drain(after: Duration, cx: &App) -> AnyElement {
+    let line = div().h_full().bg(cx.colors().text_strong);
+    let line = match motion::is_still(cx) {
+        true => line.w_full().into_any_element(),
+        false => line.with_animation("drain", Animation::new(after), |el, t| el.w(relative(1. - t))).into_any_element(),
+    };
+    // It stays between the round corners of the frame.
+    let edge = px(size::RADIUS_CARD);
+    div().absolute().left(edge).right(edge).bottom_0().h(px(2.)).child(line).into_any_element()
+}
+
+/// What the message box says above the message: a question for the user, or what Claude does. It never opens over the
+/// text that the user reads.
 #[derive(IntoElement)]
 pub struct Banner {
     id: ElementId,
+    mark: Option<AnyElement>,
     text: AnyElement,
+    name: SharedString,
     detail: Option<SharedString>,
     actions: Vec<AnyElement>,
     stacked: bool,
+    bare: bool,
+    leaves: Option<Duration>,
 }
 
 impl Banner {
     pub fn new(id: impl Into<ElementId>, text: impl IntoElement) -> Self {
-        Self { id: id.into(), text: text.into_any_element(), detail: None, actions: Vec::new(), stacked: false }
+        let text = text.into_any_element();
+        Self {
+            id: id.into(),
+            mark: None,
+            text,
+            name: SharedString::default(),
+            detail: None,
+            actions: Vec::new(),
+            stacked: false,
+            bare: false,
+            leaves: None,
+        }
+    }
+
+    /// The words of the text, for a screen reader.
+    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    /// What takes the place of the dot that waits for the user.
+    pub fn mark(mut self, mark: impl IntoElement) -> Self {
+        self.mark = Some(mark.into_any_element());
+        self
     }
 
     /// A line under the text, in a quieter color: why the question comes.
@@ -33,6 +77,18 @@ impl Banner {
         self.stacked = true;
         self
     }
+
+    /// Only words, without a mark before them.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
+    /// A line gets shorter until the action leaves.
+    pub fn leaves(mut self, after: Duration) -> Self {
+        self.leaves = Some(after);
+        self
+    }
 }
 
 impl ParentElement for Banner {
@@ -44,40 +100,38 @@ impl ParentElement for Banner {
 impl RenderOnce for Banner {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = *cx.colors();
-        let detail = self.detail.map(|detail| div().type_small().text_color(c.text_soft).child(detail));
-        let text = div().col().gap(px(4.)).child(self.text).children(detail);
-        let frame = div()
-            .pt(px(10.))
-            .pb(px(22.))
-            .pl(px(12.))
-            .pr(px(8.))
-            .mb(px(-12.))
-            .border_1()
-            .border_color(c.line_strong)
-            .rounded_t(px(size::RADIUS_CARD))
-            .bg(c.pane);
+        let detail = self.detail.map(|detail| div().text_color(c.text_soft).child(detail));
+        let is_calm = self.mark.is_some();
+        let words = div().text_color(if is_calm { c.text } else { c.text_strong }).child(self.text);
+        let words = words.when(self.stacked || self.bare, |el| el.type_row().strong());
+        let text = div().col().gap(px(2.)).child(words).children(detail);
+        let mark = div().row().justify_center().flex_none().h(px(20.)).map(|slot| match self.mark {
+            Some(mark) => slot.child(mark),
+            None => slot.w(px(8.)).child(Dot::new(Tone::Signal)),
+        });
+        let mark = (!self.bare).then_some(mark);
+        let frame = div().pl(px(13.)).pr(px(6.)).py(px(6.)).border_b_1().border_color(c.line_strong);
         let banner = if self.stacked {
             frame
                 .col()
                 .gap(px(10.))
-                .child(
-                    div()
-                        .row()
-                        .items_start()
-                        .gap(px(8.))
-                        .child(div().h(px(20.)).flex().items_center().child(Dot::new(Tone::Signal)))
-                        .child(text.flex_1().min_w(px(0.))),
-                )
-                .child(div().row().justify_end().gap(px(8.)).children(self.actions))
+                .py(px(10.))
+                .child(div().flex().items_start().gap(px(9.)).children(mark).child(text.fill().pr(px(6.))))
+                .child(div().row().flex_wrap().gap(px(6.)).children(self.actions))
         } else {
             frame
                 .row()
                 .flex_wrap()
-                .gap(px(8.))
-                .child(Dot::new(Tone::Signal))
-                .child(text.flex_1().min_w(px(120.)))
-                .children(self.actions)
+                .gap(px(9.))
+                .min_h(px(size::BUTTON_TEXT + 13.))
+                .children(mark)
+                .child(text.flex_1().min_w(px(120.)).mr(px(-9.)))
+                .child(div().row().gap(px(6.)).children(self.actions))
         };
+        let banner = banner.relative().children(self.leaves.map(|after| drain(after, cx)));
+        let banner = banner.id(self.id.clone()).test_support();
+        let banner =
+            banner.when(!self.name.is_empty(), |el| el.role(gpui_kit::accesskit::Role::Status).aria_label(self.name));
         motion::fade(banner, self.id, cx)
     }
 }
@@ -135,6 +189,46 @@ impl RenderOnce for Toast {
                 el.child(div().row().justify_end().gap(px(6.)).children(self.actions))
             });
         motion::rise(toast, self.id, cx)
+    }
+}
+
+/// What the user just did, on one line at the bottom right, with the button that takes it back.
+#[derive(IntoElement)]
+pub struct ToastLine {
+    id: ElementId,
+    text: SharedString,
+    actions: Vec<AnyElement>,
+}
+
+impl ToastLine {
+    pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), text: text.into(), actions: Vec::new() }
+    }
+}
+
+impl ParentElement for ToastLine {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.actions.extend(elements);
+    }
+}
+
+impl RenderOnce for ToastLine {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let line = div()
+            .floating(cx)
+            .occlude()
+            .row()
+            .self_end()
+            .max_w(px(470.))
+            .min_h(px(38.))
+            .py(px(3.))
+            .rounded(px(size::RADIUS_CARD))
+            .pl(px(14.))
+            .pr(px(if self.actions.is_empty() { 14. } else { 6. }))
+            .gap(px(8.))
+            .child(div().id("text").role(gpui_kit::accesskit::Role::Status).fill().truncate().child(self.text))
+            .children(self.actions);
+        motion::rise(line, self.id, cx)
     }
 }
 

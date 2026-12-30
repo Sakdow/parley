@@ -237,6 +237,37 @@ fn the_search_finds_names_and_lines() {
 }
 
 #[test]
+fn the_names_of_a_file_and_of_a_repository_have_their_line() {
+    let store = "export interface Row {}\n\nexport class Store {\n  readRow() {}\n}\n";
+    let mut desk = Desk::new(&[("src/store.ts", store), ("src/page.ts", "import { readRow } from './store'\n")]);
+    let names = |desk: &mut Desk, query: Query| -> Vec<(String, u32)> {
+        let Reply::Symbols(symbols) = desk.window.ask(query).unwrap() else { panic!() };
+        symbols.into_iter().map(|symbol| (symbol.name, symbol.line)).collect()
+    };
+    let repo = desk.repo.clone();
+    let find = Query::Names { repo: repo.clone(), text: "row".into(), limit: 10 };
+    assert_eq!(names(&mut desk, find), [("Row".into(), 1), ("readRow".into(), 4)]);
+    let of = |text: Option<&str>| Query::Symbols {
+        repo: repo.clone(),
+        path: "src/store.ts".into(),
+        text: text.map(String::from),
+    };
+    assert_eq!(names(&mut desk, of(None)), [("Row".into(), 1), ("Store".into(), 3), ("readRow".into(), 4)]);
+    assert_eq!(names(&mut desk, of(Some("\nconst draft = 1\n"))), [("draft".into(), 2)]);
+}
+
+#[test]
+fn a_repository_shares_the_profiles_of_its_claude_folder() {
+    let profile = "---\nname: Migrations\ndescription: Writes a migration\n---\nWrite its way back too.\n";
+    let mut desk = Desk::new(&[("a.txt", TEXT), (".claude/agents/migrations.md", profile)]);
+    let query = Query::SharedProfiles { workspace: desk.workspace.clone() };
+    let Reply::Profiles(found) = desk.window.ask(query).unwrap() else { panic!() };
+    let [SharedProfile { repo, profile }] = found.as_slice() else { panic!("{found:?}") };
+    assert_eq!((repo, &profile.name[..]), (&desk.repo, "Migrations"));
+    assert_eq!(profile.workspace.as_ref(), Some(&desk.workspace), "the other workspaces do not get it");
+}
+
+#[test]
 fn a_test_says_if_it_passes() {
     let mut desk = Desk::new(&[("tests/test_sum.py", "def test_good():\n    pass\n\n\ndef test_bad():\n    pass\n")]);
     let runner = desk.app.path("bin/pytest");

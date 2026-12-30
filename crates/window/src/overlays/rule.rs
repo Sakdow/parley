@@ -22,7 +22,7 @@ impl RuleView {
         };
         cx.new(|cx| Self {
             decision,
-            text: cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 16).default_value(text)),
+            text: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 16).default_value(text)),
         })
     }
 
@@ -32,12 +32,16 @@ impl RuleView {
     }
 
     /// The title, the reason, where the text goes, and what the main button says.
-    fn texts(decision: &Decision) -> Option<(String, String, String, &'static str)> {
+    fn texts(decision: &Decision, cx: &App) -> Option<(String, String, String, &'static str)> {
         match &decision.kind {
             DecisionKind::Rule(rule) => {
-                let folder = if rule.folder.is_empty() { "the whole repo" } else { rule.folder.as_str() };
-                let covers = format!("{}, read for {}", rule.path, words::count(rule.covers as usize, "file"));
-                Some((format!("Rule for {folder}"), rule.reason.clone(), covers, "Add rule"))
+                let repo = cx.replica().repos.get(&rule.repo).map(|repo| repo.name.as_str()).unwrap_or_default();
+                let place = [repo, &rule.folder].join("/");
+                let place = place.trim_matches('/');
+                let covers = format!("{}, covers {}", rule.path, words::count(rule.covers as usize, "file"));
+                let when = format!("Claude reads it each time it opens a file of {place}.");
+                let reason = [rule.reason.trim(), &when].join(" ");
+                Some((format!("Remember this for {place}?"), reason.trim().into(), covers, "Add rule"))
             }
             DecisionKind::Stale(line) => {
                 let place = format!("{}, line {}", line.path, line.line);
@@ -61,51 +65,22 @@ impl Focusable for RuleView {
 
 impl Render for RuleView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = *cx.colors();
-        let texts = cx.replica().decisions.get(&self.decision).and_then(Self::texts);
+        let texts = cx.replica().decisions.get(&self.decision).and_then(|decision| Self::texts(decision, cx));
         let (title, reason, place, save) = texts.unwrap_or_default();
-        div()
-            .id("rule-view")
-            .floating(cx)
-            .col()
-            .w(px(600.))
-            .child(
-                div()
-                    .col()
-                    .gap(px(2.))
-                    .px(px(16.))
-                    .pt(px(14.))
-                    .child(div().type_title().child(title))
-                    .child(div().text_color(c.text_soft).child(reason)),
-            )
-            .child(
-                div()
-                    .mx(px(12.))
-                    .mt(px(12.))
-                    .p(px(10.))
-                    .rounded(px(8.))
-                    .bg(c.pane)
-                    .border_1()
-                    .border_color(c.line_strong)
-                    .child(text_area(&self.text, "Rule text")),
-            )
-            .child(div().px(px(16.)).pt(px(6.)).type_small().text_color(c.text_faint).truncate().child(place))
-            .child(
-                div()
-                    .row()
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .py(px(12.))
-                    .child(div().fill())
-                    .child(
-                        Button::new("refuse", "Decline")
-                            .quiet()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.answer(Answer::Dismiss, cx))),
-                    )
-                    .child(Button::new("save", save).primary().on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        let text = this.text.read(cx).value().to_string();
-                        this.answer(Answer::SaveRule { text }, cx);
-                    }))),
-            )
+        let decline = cx.listener(|this, _: &ClickEvent, _, cx| this.answer(Answer::Dismiss, cx));
+        let accept = cx.listener(|this, _: &ClickEvent, _, cx| {
+            let text = this.text.read(cx).value().to_string();
+            this.answer(Answer::SaveRule { text }, cx);
+        });
+        let content = vec![
+            dialog_text(text_area(&self.text, "Rule text"), cx).into_any_element(),
+            dialog_note(reason, cx).into_any_element(),
+            faint_line(place, cx).pt(px(4.)).into_any_element(),
+        ];
+        let acts = vec![
+            Button::new("refuse", "Decline").quiet().on_click(decline).into_any_element(),
+            Button::new("save", save).primary().on_click(accept).into_any_element(),
+        ];
+        dialog("rule-view", title, 480., content, acts, cx)
     }
 }

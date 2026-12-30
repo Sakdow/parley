@@ -68,13 +68,15 @@ pub fn all() -> Vec<Screen> {
             stage.update(|cx| cx.command(saved));
             stage.wait(PAUSE);
         }),
-        screen("texts-tool", |stage| show(stage, "tool.add_point")),
+        screen("texts-tool", |stage| show(stage, "tool.name_thread")),
         Screen { scene: failed, ..screen("texts-failed", |stage| stage.wait(LOAD)) },
     ]
 }
 
 fn show(stage: &mut Stage, key: &str) {
-    stage.click(ElementId::from(ui::prelude::SharedString::from(format!("prompt-{key}"))));
+    let id = ElementId::from(ui::prelude::SharedString::from(format!("prompt-{key}")));
+    stage.reach("prompts", id.clone());
+    stage.click(id);
     stage.wait(PAUSE);
 }
 

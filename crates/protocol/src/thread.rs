@@ -1,7 +1,6 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 /// A conversation and its subjects, bound to one Claude Code session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -23,18 +22,39 @@ pub struct Thread {
     pub session: Option<String>,
     /// Where Claude runs. It is a worktree if another thread already writes in the repository.
     pub cwd: Option<PathBuf>,
+    /// The worktrees of the thread in its other repositories. A repository that is not here uses the folder of the user.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folders: BTreeMap<RepoId, PathBuf>,
     /// MCP servers the user cut for this thread.
     pub muted: Vec<String>,
     pub fill: Option<ContextFill>,
     /// The subagents and the background commands that work now.
     #[serde(default)]
     pub launched: u32,
+    /// The questions of its subagents that wait for the user, the oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<Post>,
+    /// The names of the subagents that work now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<String>,
+    /// Since when Claude, or what it launched, works without a pause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy_since: Option<Timestamp>,
+    /// The user gave the title, so Claude does not name the thread.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub archived: bool,
     /// The next start of Claude Code keeps the conversation only until this point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_at: Option<ResumeAt>,
+    /// The files that messages changed before the user took these messages out. Claude learns them with the next message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unseen: Vec<String>,
+    /// The same files, which stay files of Claude. A delivery of the thread and a restore know them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<LeftFile>,
     /// The thread that this one continues.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branched_from: Option<Branched>,
@@ -47,6 +67,12 @@ pub struct Thread {
     /// The link of the thread to claude.ai and the Claude app. It ends with the process of Claude Code.
     #[serde(default, skip_serializing_if = "Remote::is_off")]
     pub remote: Remote,
+    /// The user keeps it at the top of the sidebar.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// The work on a ticket that this conversation holds. The page of the ticket shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<WorkId>,
 }
 
 /// Remote Control: the user follows and drives the thread from claude.ai or the Claude app.
@@ -93,11 +119,29 @@ pub struct ResumeAt {
     pub fork: bool,
 }
 
+/// A file that stays changed after the message that changed it left the thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftFile {
+    /// The index of the first turn that left.
+    pub turn: u32,
+    pub repo: RepoId,
+    pub path: String,
+}
+
 /// The thread that a thread continues, and its turn where they part.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Branched {
     pub thread: ThreadId,
     pub turn: u32,
+    /// The last turn that Claude answered up to `turn`. The copy knows nothing of a later message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered: Option<u32>,
+    /// The pull request of the review that the copy continues. The copy only reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<PullId>,
+    /// The work that the copy continues. The copy reads its ticket, and gives no result of a step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<WorkId>,
 }
 
 /// How much Claude thinks before it acts. A higher effort is slower and uses more of the plan.
@@ -126,17 +170,6 @@ impl Effort {
     }
 }
 
-impl Step {
-    /// The call of the subagent that made this step. `None` for the main conversation.
-    pub fn parent(&self) -> Option<&str> {
-        match &self.body {
-            StepBody::Say { parent, .. } | StepBody::Think { parent, .. } => parent.as_deref(),
-            StepBody::Tool(tool) => tool.parent.as_deref(),
-            StepBody::Raw { .. } => None,
-        }
-    }
-}
-
 impl Thread {
     pub fn repos(&self) -> impl Iterator<Item = &RepoId> {
         self.subjects.iter().filter_map(|s| match s {
@@ -152,17 +185,45 @@ impl Thread {
         })
     }
 
+    /// The folder that the thread took for this repository. Without one, Claude works in the folder of the user.
+    pub fn folder_of(&self, repo: &RepoId) -> Option<&PathBuf> {
+        if self.repos().next() == Some(repo) { self.cwd.as_ref() } else { self.folders.get(repo) }
+    }
+
     /// The identifier of the folder where Claude works for this repository: the repository or the worktree of the thread.
     pub fn place_of(&self, repo: &Repo) -> RepoId {
-        let first = self.repos().next() == Some(&repo.id);
-        match &self.cwd {
-            Some(cwd) if first && !cwd.starts_with(&repo.path) => repo.id.in_worktree(&self.id),
+        match self.folder_of(&repo.id) {
+            Some(folder) if !folder.starts_with(&repo.path) => repo.id.in_worktree(&self.id),
             _ => repo.id.clone(),
         }
     }
 
+    /// The lists show it. The conversation of a review is on the page of its pull request, and the one of a work on the
+    /// page of its ticket.
+    pub fn has_own_row(&self) -> bool {
+        self.kind == ThreadKind::Work && self.work.is_none()
+    }
+
+    /// The user talks with Claude about anything, without code.
+    pub fn is_talk(&self) -> bool {
+        self.has_own_row() && self.repos().next().is_none()
+    }
+
     pub fn is_review(&self) -> bool {
         matches!(self.kind, ThreadKind::Review { .. })
+    }
+
+    /// The pull request that the conversation is about: the one of a review or of a copy of a review.
+    pub fn reviewed(&self) -> Option<&PullId> {
+        match &self.kind {
+            ThreadKind::Review { pull } => Some(pull),
+            _ => self.branched_from.as_ref()?.pull.as_ref(),
+        }
+    }
+
+    /// The work that the conversation is about: its own, or the one of the conversation that it copies.
+    pub fn worked(&self) -> Option<&WorkId> {
+        self.work.as_ref().or_else(|| self.branched_from.as_ref()?.work.as_ref())
     }
 }
 
@@ -284,6 +345,9 @@ pub struct Turn {
     /// Claude Code has the message. If the turn is still queued, it joins the work at the next step.
     #[serde(default)]
     pub sent: bool,
+    /// Claude read the message in the middle of its work, so its answer can come before the end of the turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub during: bool,
     pub started_at: Timestamp,
     pub ended_at: Option<Timestamp>,
     pub usage: Option<Usage>,
@@ -296,6 +360,9 @@ pub struct Turn {
     /// The last message of Claude in the turn. The conversation can start again from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
+    /// The step of the work that this message starts. The text has only the words of the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,7 +433,7 @@ pub enum Origin {
     },
     /// Claude starts again by itself, because a task in the background ended.
     Background,
-    /// A post of the user in the swarm that no working agent reads, so Claude gets it.
+    /// A post of the user to the agents that no working agent reads, so Claude gets it.
     Post {
         post: PostId,
     },
@@ -404,13 +471,50 @@ pub enum TurnState {
     },
 }
 
+impl Turn {
+    /// The command of Claude Code that the message starts with, or an empty text.
+    pub fn command(&self) -> &str {
+        let picked = self.attachments.iter().find_map(|attachment| match attachment {
+            Attachment::Skill { name } => Some(name.as_str()),
+            _ => None,
+        });
+        picked.or_else(|| self.text.strip_prefix('/')?.split_whitespace().next()).unwrap_or_default()
+    }
+
+    /// Claude read the message of this turn, which is over. A turn that ended before an answer can have a message that
+    /// never left. Claude Code answers itself to a command that it does not know.
+    pub fn has_read(&self, finished: bool) -> bool {
+        self.reply.is_some() || finished && self.command().is_empty()
+    }
+}
+
+impl Turn {
+    /// Claude does not have the message.
+    pub fn is_not_sent(&self) -> bool {
+        matches!(self.failure, Some(TurnFailure::NotSent(_)))
+    }
+}
+
+/// The reason of a turn that failed because Claude Code has no login that works. The user reads it.
+pub const SIGNED_OUT: &str = "Claude is signed out";
+
 impl TurnState {
     pub fn is_open(&self) -> bool {
         matches!(self, Self::Queued | Self::Running)
     }
+
+    pub fn is_signed_out(&self) -> bool {
+        matches!(self, Self::Failed { reason } if reason == SIGNED_OUT)
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+impl ThreadStatus {
+    pub fn is_signed_out(&self) -> bool {
+        matches!(self, Self::Failed { reason } if reason == SIGNED_OUT)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Attachment {
     File {
@@ -423,6 +527,12 @@ pub enum Attachment {
         from: u32,
         to: u32,
         text: String,
+        /// The change removed these lines, so the numbers are the ones of the file before it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        old: bool,
+        /// The comment of a review that the message is about.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        comment: Option<MessageId>,
     },
     Skill {
         name: String,
@@ -437,6 +547,10 @@ pub enum Attachment {
 }
 
 impl Attachment {
+    pub fn lines(repo: RepoId, path: String, (from, to): (u32, u32), text: String) -> Self {
+        Self::Lines { repo, path, from, to, text, old: false, comment: None }
+    }
+
     /// A file of a repository goes with its path in the repository, an image as its pixels, and any other file as
     /// its path.
     pub fn of_path(path: PathBuf, repos: impl IntoIterator<Item = (RepoId, PathBuf)>) -> Self {
@@ -462,6 +576,9 @@ pub struct Usage {
 pub struct FileStat {
     pub repo: RepoId,
     pub path: String,
+    /// The name of the file before the turn, if the turn renamed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
     pub added: u32,
     pub removed: u32,
 }
@@ -499,119 +616,6 @@ pub enum ReportKind {
     Unasked,
 }
 
-/// One finished or running action in a turn.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Step {
-    pub id: StepId,
-    pub thread: ThreadId,
-    pub turn: TurnId,
-    pub index: u32,
-    pub at: Timestamp,
-    pub body: StepBody,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StepBody {
-    Say {
-        text: String,
-        /// The call of the subagent that wrote it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parent: Option<String>,
-    },
-    Think {
-        text: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parent: Option<String>,
-    },
-    Tool(ToolStep),
-    /// A message of Claude Code that the app does not know. It shows as it is.
-    Raw {
-        kind: String,
-        json: Value,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToolStep {
-    pub call: String,
-    pub name: String,
-    pub verb: ToolVerb,
-    /// A path, a command or a pattern. One line.
-    pub target: String,
-    pub input: Value,
-    pub output: Option<Blob>,
-    pub state: ToolState,
-    pub ended_at: Option<Timestamp>,
-    /// The call of the subagent that made this call.
-    pub parent: Option<String>,
-    /// For a skill, the rule or the message that names it.
-    pub cause: Option<String>,
-    /// The call goes on in the background after its result, so it can end after its turn.
-    #[serde(default)]
-    pub background: bool,
-    /// The user stopped it. Claude Code then ends it as failed.
-    #[serde(default)]
-    pub stopped: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolVerb {
-    Read,
-    Edit,
-    Write,
-    Run,
-    Search,
-    Fetch,
-    Skill,
-    Agent,
-    Plan,
-    Server,
-    App,
-    Other,
-}
-
-/// The tool that Claude calls when its plan is ready. To accept the plan is to let Claude do it.
-pub const PLAN_DONE: &str = "ExitPlanMode";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolState {
-    Running,
-    Done,
-    Failed,
-    Refused,
-}
-
-/// What a tool gave back. A short text is in `head`. A long one has only its start there, and all of it is in a file
-/// named by its hash. An image is always in such a file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Blob {
-    pub head: String,
-    pub bytes: u64,
-    pub hash: Option<String>,
-    /// The engine cut the output at the size limit.
-    pub cut: bool,
-    /// The hashes of the images, in their order.
-    #[serde(default, skip_serializing_if = "<[String]>::is_empty")]
-    pub images: Box<[String]>,
-}
-
-impl Blob {
-    /// Stands in the text for an image that the app did not keep.
-    pub const LOST_IMAGE: &str = "[image]";
-
-    pub fn inline(text: impl Into<String>) -> Self {
-        let head = text.into();
-        Self { bytes: head.len() as u64, head, hash: None, cut: false, images: Box::default() }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.images.is_empty() && self.head.trim().is_empty()
-    }
-}
-
 /// The state of the files before a turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Checkpoint {
@@ -625,16 +629,6 @@ pub struct Checkpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_output_without_an_image_keeps_its_form() {
-        let text = r#"{"head":"a","bytes":1,"hash":null,"cut":false}"#;
-        let blob: Blob = serde_json::from_str(text).unwrap();
-        assert_eq!(blob, Blob::inline("a"));
-        assert_eq!(serde_json::to_string(&blob).unwrap(), text);
-        assert!(Blob::inline(" \n").is_empty());
-        assert!(!Blob { images: ["hash".into()].into(), ..Blob::inline("") }.is_empty());
-    }
 
     #[test]
     fn a_path_becomes_a_file_of_its_repository_an_image_or_a_path() {

@@ -1,4 +1,4 @@
-use crate::{Effort, Maintainer, MemoryLimit, Mode};
+use crate::{CrewSettings, Effort, Maintainer, MemoryLimit, Mode};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -23,6 +23,8 @@ pub struct Settings {
     pub notify: Notify,
     pub alerts: Alerts,
     pub forge: Forge,
+    pub tracker: TrackerSettings,
+    pub crew: CrewSettings,
     pub claude: ClaudeSettings,
     pub review: ReviewSettings,
     pub delivery: DeliverySettings,
@@ -60,6 +62,8 @@ impl Default for Settings {
             notify: Notify::default(),
             alerts: Alerts::default(),
             forge: Forge::default(),
+            tracker: TrackerSettings::default(),
+            crew: CrewSettings::default(),
             claude: ClaudeSettings::default(),
             review: ReviewSettings::default(),
             delivery: DeliverySettings::default(),
@@ -90,6 +94,7 @@ impl Settings {
         within(&mut self.alerts.context, 10, 100);
         within(&mut self.alerts.limits, 10, 100);
         within(&mut self.forge.poll_secs, 15, 24 * 3600);
+        within(&mut self.tracker.poll_secs, 30, 24 * 3600);
         within(&mut self.stop_secs, 0, 3600);
         within(&mut self.claude.idle_mins, 1, 24 * 60);
         within(&mut self.claude.limits_mins, 0, 24 * 60);
@@ -209,6 +214,64 @@ impl Default for Forge {
     }
 }
 
+/// The tracker of the tickets, such as Jira. The token is not here. It is in the keyring of the system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrackerSettings {
+    pub url: Option<String>,
+    /// The account that the token belongs to.
+    pub email: String,
+    pub has_token: bool,
+    pub poll_secs: u32,
+    /// The keys of the projects whose tickets show, such as `SHOP`. Empty shows only the tickets of the user.
+    pub projects: Vec<String>,
+    /// A condition in the language of the tracker that a ticket of the projects must meet. Empty adds none.
+    pub query: String,
+    /// The name of the field that says who answers for a ticket. `None` when the tracker has no such field.
+    pub owner_field: Option<String>,
+    /// Claude starts the first step of a ticket that arrives for the user, without a click.
+    pub plan_new: bool,
+    pub moves: WorkMoves,
+}
+
+/// The name of the status that a ticket takes at each moment of the work. Without a name, the ticket stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkMoves {
+    pub start: Option<String>,
+    pub open: Option<String>,
+    pub merged: Option<String>,
+}
+
+impl Default for TrackerSettings {
+    fn default() -> Self {
+        Self {
+            url: None,
+            email: String::new(),
+            has_token: false,
+            poll_secs: 120,
+            projects: Vec::new(),
+            query: String::new(),
+            owner_field: None,
+            plan_new: false,
+            moves: WorkMoves::default(),
+        }
+    }
+}
+
+impl TrackerSettings {
+    /// The tracker gives other tickets with `other`, or other fields, so the app reads them again.
+    pub fn asks_other_tickets(&self, other: &Self) -> bool {
+        let asked =
+            |s: &Self| (s.url.clone(), s.email.clone(), s.projects.clone(), s.query.clone(), s.owner_field.clone());
+        asked(self) != asked(other)
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.has_token && self.url.is_some()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClaudeSettings {
@@ -221,7 +284,7 @@ pub struct ClaudeSettings {
     pub args: Vec<String>,
     /// Variables to add to the environment of `claude`.
     pub env: BTreeMap<String, String>,
-    /// Claude keeps a task list, which the swarm shows. Claude Code gives the task tools only to some models by itself.
+    /// Claude keeps a task list, which the window shows. Claude Code gives the task tools only to some models by itself.
     pub tasks: bool,
     /// A process without work stops after this time. The next message starts it again.
     pub idle_mins: u32,
@@ -258,8 +321,8 @@ pub struct ReviewSettings {
     pub short: bool,
     /// Seconds during which the user can cancel a send.
     pub hold_secs: u32,
-    /// The conversations of the reviews stay out of the list of threads.
-    pub apart: bool,
+    /// The reviews show on the page Work with the tickets and the threads.
+    pub on_work: bool,
     /// Names of folders or ends of file names that the map of a pull request leaves out, with the usual ones.
     pub map_skips: Vec<String>,
 }
@@ -271,7 +334,7 @@ impl Default for ReviewSettings {
             conventional: true,
             short: true,
             hold_secs: 5,
-            apart: true,
+            on_work: true,
             map_skips: Vec::new(),
         }
     }
@@ -420,6 +483,8 @@ impl Default for SlowWatch {
 pub struct UpdateSettings {
     /// The GitHub repository of the releases, as `owner/name`. The build gives the default. Empty turns the updates off.
     pub repo: String,
+    /// The app also takes the experimental versions, before the other users.
+    pub experimental: bool,
     /// Zero turns the updates off.
     pub check_hours: u32,
     /// The program that gives a GitHub token, for a private repository. Empty sends no token.
@@ -430,6 +495,7 @@ impl Default for UpdateSettings {
     fn default() -> Self {
         Self {
             repo: option_env!("APP_UPDATE_REPO").unwrap_or_default().to_string(),
+            experimental: false,
             check_hours: 6,
             token_command: vec!["gh".into(), "auth".into(), "token".into()],
         }
@@ -439,6 +505,18 @@ impl Default for UpdateSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_of_an_app_without_tickets_keep_the_forge() {
+        let mut stored = serde_json::to_value(Settings::default()).unwrap();
+        let fields = stored.as_object_mut().unwrap();
+        assert!(fields.remove("tracker").is_some() && fields.remove("crew").is_some());
+        fields["forge"]["url"] = "https://git.test".into();
+        fields["forge"]["has_token"] = true.into();
+        let read: Settings = serde_json::from_value(stored).unwrap();
+        assert_eq!((read.forge.url.as_deref(), read.forge.has_token), (Some("https://git.test"), true));
+        assert_eq!((read.tracker, read.crew), (TrackerSettings::default(), CrewSettings::default()));
+    }
 
     #[test]
     fn a_number_out_of_range_goes_to_the_nearest_one() {

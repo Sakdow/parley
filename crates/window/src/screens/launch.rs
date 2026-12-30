@@ -1,7 +1,8 @@
-//! The states of the dialog that starts a review: empty, written, after a pass, from scratch, and near a limit of
+//! The states of the card that starts a review: empty, written, after a pass, from scratch, and near a limit of
 //! Claude.
 
 use super::{Page, Screen, reviews::PAUSE};
+use crate::go::LaunchReview;
 use demo::Demo;
 use stage::Stage;
 
@@ -18,16 +19,15 @@ pub fn all() -> Vec<Screen> {
         screen("launch-written", other, Demo::new, |stage| {
             open(stage);
             stage.write("An empty page does not break the import");
-            stage.click("launch-focus");
-            stage.write("pages/split.py");
         }),
         screen("launch-again", review, Demo::new, open),
+        screen("launch-options", other, Demo::new, open_options),
         screen("launch-fresh", review, Demo::new, |stage| {
-            open(stage);
+            open_options(stage);
             stage.click("fresh");
         }),
         screen("launch-fresh-started", review, Demo::new, |stage| {
-            open(stage);
+            open_options(stage);
             stage.click("fresh");
             stage.click("launch");
             stage.wait(PAUSE);
@@ -36,11 +36,15 @@ pub fn all() -> Vec<Screen> {
     ]
 }
 
-/// A review without a conversation starts from its overview, the others from the panel.
 fn open(stage: &mut Stage) {
-    let button = if stage.find("start-review").is_some() { "start-review" } else { "launch-review" };
-    stage.click(button);
+    stage.in_window(|window, cx| window.dispatch_action(Box::new(LaunchReview), cx));
     stage.wait(PAUSE);
+}
+
+/// With all the choices.
+fn open_options(stage: &mut Stage) {
+    open(stage);
+    stage.click("launch-options");
 }
 
 fn near_the_limit() -> Demo {

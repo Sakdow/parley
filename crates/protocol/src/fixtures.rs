@@ -1,6 +1,7 @@
 //! Small valid objects for the tests of this workspace.
 
 use crate::*;
+use std::collections::BTreeMap;
 
 pub fn thread(id: &str) -> Thread {
     Thread {
@@ -19,12 +20,21 @@ pub fn thread(id: &str) -> Thread {
         muted: Vec::new(),
         fill: None,
         launched: 0,
+        asks: Vec::new(),
+        agents: Vec::new(),
+        folders: BTreeMap::new(),
+        busy_since: None,
+        named: false,
         created_at: Timestamp(0),
         updated_at: Timestamp(0),
         archived: false,
+        pinned: false,
         branched_from: None,
+        work: None,
         draft: None,
         resume_at: None,
+        unseen: Vec::new(),
+        left: Vec::new(),
         delivered: None,
         remote: Remote::Off,
     }
@@ -40,6 +50,7 @@ pub fn turn(id: &str, thread: &Thread, index: u32) -> Turn {
         attachments: Vec::new(),
         state: TurnState::Done,
         sent: true,
+        during: false,
         started_at: Timestamp(0),
         ended_at: Some(Timestamp(1000)),
         usage: None,
@@ -48,6 +59,7 @@ pub fn turn(id: &str, thread: &Thread, index: u32) -> Turn {
         checkpoint: None,
         failure: None,
         reply: None,
+        step: None,
     }
 }
 
@@ -62,6 +74,28 @@ pub fn decision(id: &str, thread: &Thread) -> Decision {
         answer: None,
         answered_at: None,
         expired: false,
+        before: Vec::new(),
+        next: None,
+    }
+}
+
+/// A step that ran one time, in the turn `turn-<key>`.
+pub fn work_step(key: &str, state: StepState) -> WorkStep {
+    WorkStep {
+        key: key.into(),
+        model: StepModel { name: key.to_uppercase(), ..StepModel::default() },
+        back: None,
+        max: 0,
+        workers: 0,
+        state,
+        runs: 1,
+        notes: Vec::new(),
+        turns: vec![format!("turn-{key}").into()],
+        result: None,
+        before: None,
+        sent_by: None,
+        started_at: None,
+        ended_at: None,
     }
 }
 
@@ -73,6 +107,29 @@ pub fn repo(id: &str, path: impl Into<std::path::PathBuf>) -> Repo {
         slug: Some(format!("team/{id}")),
         parent: None,
         root: None,
+    }
+}
+
+/// A worktree where nobody works, with nothing to lose.
+pub fn copy(repo: &str, branch: &str) -> RepoCopy {
+    let path = std::path::PathBuf::from(format!("/worktrees/{repo}-{}", branch.replace('/', "-")));
+    RepoCopy {
+        id: RepoId::from(repo).in_folder(&path),
+        path,
+        main: false,
+        branch: Some(branch.into()),
+        base: Some("main".into()),
+        thread: None,
+        review: None,
+        merged: None,
+        ahead: 0,
+        behind: 0,
+        dirty: 0,
+        loose: false,
+        files: 0,
+        added: 0,
+        removed: 0,
+        left: false,
     }
 }
 
@@ -92,6 +149,8 @@ pub fn pull(id: &str) -> Pull {
         state: PullState::Open,
         draft: false,
         conflict: false,
+        conflict_unknown: false,
+        fork: None,
         labels: Vec::new(),
         added: 10,
         removed: 2,
@@ -105,9 +164,47 @@ pub fn pull(id: &str) -> Pull {
         assignees: Vec::new(),
         milestone: None,
         reviewers: Vec::new(),
+        teams: Vec::new(),
+        dismissed: Vec::new(),
         checks: None,
+        checks_at: None,
+        checks_failed: None,
         repo: None,
+        pinned: false,
         review: Review::default(),
+    }
+}
+
+pub fn ticket(id: &str) -> Ticket {
+    Ticket {
+        id: id.into(),
+        key: "SHOP-1".into(),
+        url: "https://tracker.test/browse/SHOP-1".into(),
+        title: "A ticket".into(),
+        body: String::new(),
+        kind: "Task".into(),
+        status: TicketStatus { id: "1".into(), name: "To do".into(), stage: TicketStage::Todo },
+        priority: None,
+        owner: None,
+        assignee: None,
+        reporter: None,
+        mine: false,
+        labels: Vec::new(),
+        versions: Vec::new(),
+        points: None,
+        sprint: None,
+        due: None,
+        resolution: None,
+        parent: None,
+        children: Vec::new(),
+        links: Vec::new(),
+        files: Vec::new(),
+        comments: 0,
+        created_at: Timestamp(0),
+        updated_at: Timestamp(0),
+        later: false,
+        pinned: false,
+        outbox: None,
     }
 }
 
@@ -141,5 +238,46 @@ pub fn page(thread: Thread) -> ThreadPage {
         messages: Vec::new(),
         live: String::new(),
         more: false,
+    }
+}
+
+/// A work that did not start its only step.
+pub fn work(id: &str, thread: &Thread, ticket: &Ticket) -> Work {
+    let model = StepModel { id: "plan".into(), name: "Plan".into(), ..StepModel::default() };
+    let step = WorkStep { model, runs: 0, turns: Vec::new(), ..work_step("plan", StepState::Waiting) };
+    Work {
+        id: id.into(),
+        workspace: thread.workspace.clone(),
+        ticket: ticket.id.clone(),
+        thread: thread.id.clone(),
+        note: String::new(),
+        steps: vec![step],
+        paused: false,
+        model: None,
+        effort: None,
+        then: None,
+        started_at: Timestamp(0),
+        archived: false,
+        ended_at: None,
+        log: Vec::new(),
+    }
+}
+
+/// A point of Claude on a line, that the user did not read.
+pub fn message(id: &str, pull: &str) -> ReviewMessage {
+    ReviewMessage {
+        id: id.into(),
+        pull: pull.into(),
+        anchor: Anchor { path: "a.rs".into(), side: DiffSide::New, line: 1, text: String::new() },
+        kind: MessageKind::Issue,
+        title: id.into(),
+        text: "text".into(),
+        original: Some("text".into()),
+        wrote: None,
+        on: None,
+        proof: None,
+        state: MessageState::Draft,
+        kept: false,
+        at: Timestamp(0),
     }
 }

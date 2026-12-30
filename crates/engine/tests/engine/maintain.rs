@@ -1,6 +1,6 @@
 //! The session that watches the errors of the app.
 
-use crate::app::{App, Window};
+use crate::app::{App, Window, until};
 use fake_claude::{Scenario, Turn as Plays};
 use protocol::*;
 use serde_json::json;
@@ -18,7 +18,7 @@ fn report(code: &str) -> FaultReport {
         build: "1.0.0-test".into(),
         spans: vec!["commit".into()],
         trail: vec!["send".into()],
-        backtrace: Vec::new(),
+        backtrace: (0..200).map(|frame| format!("store::frame_{frame}")).collect(),
         thread: None,
         count: 1,
         at: Timestamp::now(),
@@ -62,6 +62,9 @@ fn an_error_is_studied_and_its_correction_waits_for_the_user() {
     });
     let watcher = window.replica.threads[decision.thread.as_ref().unwrap()].clone();
     assert_eq!(watcher.kind, ThreadKind::Maintain);
+    let asked = app.asked().remove(0);
+    let whole = report("store.commit").backtrace.iter().all(|frame| asked.contains(&format!("\n  {frame}\n")));
+    assert!(whole && asked.contains("The commit failed"), "{asked}");
     let args = app.claude.starts().remove(0);
     assert!(
         args.windows(3).any(|tools| tools == ["Edit", "Write", "NotebookEdit"]),
@@ -83,6 +86,10 @@ fn an_error_is_studied_and_its_correction_waits_for_the_user() {
     assert_eq!((fixing.state, fixing.thread), (FaultState::Fixing, Some(thread.clone())));
     assert!(!window.replica.decisions[&decision.id].is_open());
     assert_eq!(window.replica.threads[&thread].title, "Keep 10 MB for the commit");
+    let asked = until("the correction", || app.asked().into_iter().find(|text| text.starts_with("Correct the error")));
+    let parts =
+        ["The disk is full.", "Keep 10 MB for the commit", "a_full_disk_keeps_the_commit", "+fn commit() { room(); }"];
+    assert!(parts.iter().all(|part| asked.contains(part)), "{asked}");
 }
 
 #[test]

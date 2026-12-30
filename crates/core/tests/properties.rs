@@ -106,7 +106,7 @@ impl Story {
                 let outgoing = Outgoing { thread: THREADS[thread].into(), turn, text, attachments: Vec::new(), when };
                 self.input(Input::Command(Command::Send(outgoing)));
             }
-            Act::Took { thread, turn } => self.agent(thread, AgentFact::Took { turn: self.turn(turn) }),
+            Act::Took { thread, turn } => self.agent(thread, AgentFact::Took { turn: self.turn(turn), after: None }),
             Act::Tool { thread, call } => self.agent(thread, tool(call)),
             Act::ToolEnd { thread, call } => {
                 let (call, output, state) = (format!("c{call}"), Blob::inline("done"), ToolState::Done);

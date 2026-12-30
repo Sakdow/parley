@@ -6,7 +6,7 @@ impl Draft<'_> {
         if self.running_turn(&thread.id).is_some() {
             return Err(wrong_state("wait for the end of the turn"));
         }
-        if self.state.deliveries.values().any(|d| d.thread == thread.id && d.is_open()) {
+        if self.state.deliveries.values().any(|d| d.thread == thread.id && d.is_sending()) {
             return Err(wrong_state("a delivery runs already"));
         }
         let mut steps = Vec::new();
@@ -25,7 +25,7 @@ impl Draft<'_> {
             add(DeliveryKind::Commit, repo.commit.is_some());
             let sends = repo.push || repo.pull.is_some();
             add(DeliveryKind::Push, sends);
-            add(DeliveryKind::Pull, repo.pull.is_some());
+            add(DeliveryKind::Pull, repo.pull.is_some() && !repo.push);
             add(DeliveryKind::Parent, repo.parent.is_some());
             add(DeliveryKind::Follow, plan.follow && sends);
         }
@@ -51,6 +51,8 @@ impl Draft<'_> {
             .get(id)
             .cloned()
             .ok_or_else(|| Refusal::new(RefusalCode::NotFound, "the delivery does not exist"))?;
+        // The end of the checks says nothing about the files, and the user can have shipped again since.
+        let is_follow = delivery.steps.get(step as usize).is_some_and(|s| s.kind == DeliveryKind::Follow);
         if let Some(step) = delivery.steps.get_mut(step as usize) {
             step.state = state;
             step.failure = failure;
@@ -68,17 +70,20 @@ impl Draft<'_> {
             .and_then(|s| self.state.pulls.values().find(|pull| pull.url == s.detail))
             .map(|pull| pull.id.clone());
         if let Ok(mut thread) = self.thread(&delivery.thread) {
-            let shipped = sent && matches!(thread.activity, Activity::ReadyToShip { .. });
+            let shipped = sent && !is_follow && matches!(thread.activity, Activity::ReadyToShip { .. });
             if shipped {
                 (thread.activity, thread.updated_at) = (Activity::Shipped, self.now);
             }
             if shipped || opened.is_some() {
-                thread.delivered = opened.or(thread.delivered);
+                thread.delivered = opened.clone().or(thread.delivered);
                 self.put(Change::Thread(thread));
             }
         }
-        self.put(Change::Delivery(delivery));
-        Ok(())
+        self.put(Change::Delivery(delivery.clone()));
+        if is_follow {
+            return Ok(());
+        }
+        self.work_shipped(&delivery, opened)
     }
 
     /// The engine stopped in the middle of a step. A second run of a push or of a commit is for the user.

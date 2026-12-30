@@ -1,47 +1,72 @@
-//! A block of code: a line with its language and the button that copies it, then the code.
+//! A block of code. Under the pointer, its corner has the language and the button that copies the code.
 
 use crate::{CopyButton, Icon, Layout as _, Palette, Tokens as _, Type as _, parts::icon, size, style};
 use gpui_kit::{
-    App, AvailableSpace, Div, Overflow, SharedString, StyleRefinement, Window, base::text::CodeBlock, canvas, div,
-    point, prelude::*, px, size as area,
+    App, AvailableSpace, DispatchPhase, Div, HitboxBehavior, MouseMoveEvent, Overflow, SharedString, StyleRefinement,
+    Window, base::text::CodeBlock, canvas, div, point, prelude::*, px, size as area,
 };
 
-/// The height of the line above the code.
+/// The height of the line above a code that has actions.
 const HEAD: f32 = 30.;
-/// The toolkit puts the actions of a block at this distance from its top and from its right.
+/// The toolkit puts the actions of a block at this distance from its top.
 const ACTIONS_INSET: f32 = 8.;
+/// Around the corner of a block.
+const CORNER: f32 = 6.;
 
 pub fn block(c: &Palette) -> StyleRefinement {
     let mut style = StyleRefinement::default()
-        .bg(c.raised)
-        .border_1()
-        .border_color(c.line)
+        .bg(c.window)
+        .border_0()
         .rounded(px(8.))
-        .px(px(12.))
-        .pt(px(HEAD + 9.))
-        .pb(px(10.))
+        .px(px(14.))
+        .py(px(10.))
         .font_family(style::mono())
         .text_size(style::text(12.5))
         .line_height(px(size::CODE_LINE));
-    // The line above the code takes the width of the area that this cut gives.
+    // The corner finds the width of the block in the area that this cut gives.
     style.overflow.x = Some(Overflow::Hidden);
     style
 }
 
-/// The line above the code. The toolkit has a place for actions in the corner only, so the line finds the width of
-/// the block in the area where it can draw.
-pub fn head(block: &CodeBlock, _: &mut Window, _: &mut App) -> impl IntoElement + use<> {
-    let (lang, code) = (block.lang().unwrap_or_default(), block.code());
+/// The toolkit has a place for actions, but it does not say when the pointer is over the block.
+pub fn corner(block: &CodeBlock, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+    let (lang, code) = (block.lang().filter(|lang| !lang.is_empty()), block.code());
+    let focus = window.use_keyed_state("copy-focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    let shows = focus.clone();
     canvas(
         move |bounds, window, cx| {
             let place = window.content_mask().bounds;
-            let mut line = line(lang, cx).child(CopyButton::new("copy-code", code, "Copy code")).into_any_element();
-            let space = area(place.size.width, px(HEAD)).map(AvailableSpace::Definite);
-            line.layout_as_root(space, window, cx);
-            line.prepaint_at(point(place.left(), bounds.top() - px(ACTIONS_INSET)), window, cx);
-            line
+            let hitbox = window.insert_hitbox(place, HitboxBehavior::Normal);
+            let c = cx.colors();
+            let mut corner = div()
+                .row()
+                .gap(px(6.))
+                .rounded(px(size::RADIUS))
+                .bg(c.window)
+                .track_focus(&focus)
+                .children(lang.map(|lang| {
+                    div().pl(px(8.)).font_family(style::sans()).type_small().text_color(c.text_faint).child(lang)
+                }))
+                .child(CopyButton::new("copy-code", code, "Copy code"))
+                .into_any_element();
+            let space = area(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+            let taken = corner.layout_as_root(space, window, cx);
+            let at = point(place.right() - taken.width - px(CORNER), bounds.top() - px(ACTIONS_INSET - CORNER));
+            corner.prepaint_at(at, window, cx);
+            (hitbox, corner)
         },
-        |_, mut line, window, cx| line.paint(window, cx),
+        move |_, (hitbox, mut corner), window, cx| {
+            let is_over = hitbox.is_hovered(window);
+            if is_over || shows.contains_focused(window, cx) {
+                corner.paint(window, cx);
+            }
+            let view = window.current_view();
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && hitbox.is_hovered(window) != is_over {
+                    cx.notify(view);
+                }
+            });
+        },
     )
     .size_0()
 }

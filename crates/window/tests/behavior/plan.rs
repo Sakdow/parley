@@ -34,4 +34,5 @@ fn a_text_in_the_message_box_corrects_the_plan() {
     stage.wait(EFFECT);
     let reason = Some("Garde la carte d’échec telle quelle.".to_string());
     assert_eq!(answer(&mut stage), Some(Answer::Deny { reason }));
+    assert_eq!(label(&mut stage, "plan-words"), "You wrote: Garde la carte d’échec telle quelle.");
 }

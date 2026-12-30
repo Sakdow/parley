@@ -14,6 +14,7 @@ workspace = true
 diagram.workspace = true
 gpui-kit.workspace = true
 anyhow.workspace = true
+arboard.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 async-channel = "2"

@@ -1,9 +1,9 @@
-//! The bar at the bottom: what the review takes, the way to check it, and the one button that sends it.
+//! The bar at the bottom: where the review is, the next step, and the one button that sends it.
 
-use super::{PullPanel, View, is_ready, review::verdict_label};
+use super::{PullPanel, View, tabs::can_leave};
 use crate::{client::Ask as _, keys, words};
-use protocol::{Command, MessageId, MessageKind, MessageState, Pull, ReviewMessage, SendState, Timestamp, Verdict};
-use std::collections::BTreeSet;
+use protocol::{Command, Pull, ReviewPhase, ReviewStand, SendState};
+use std::time::Duration;
 use ui::prelude::*;
 
 gpui_kit::actions!(pull, [SendReview]);
@@ -11,41 +11,33 @@ gpui_kit::actions!(pull, [SendReview]);
 /// The name that the panel gives to `key_context`.
 pub const CONTEXT: &str = "Pull";
 
-/// What the messages of the review are now.
-struct Tally {
-    ready: usize,
-    left_out: usize,
-    blocking: bool,
-    /// The messages of the last send.
-    last: Vec<MessageId>,
-    /// How many sends the forge has.
-    rounds: usize,
-}
-
-impl Tally {
-    fn of(messages: &[&ReviewMessage], sent_at: Option<Timestamp>) -> Self {
-        let sent_at_of = |message: &ReviewMessage| match message.state {
-            MessageState::Sent { at, .. } => Some(at),
-            _ => None,
-        };
-        let rounds: BTreeSet<Timestamp> = messages.iter().filter_map(|m| sent_at_of(m)).collect();
-        Self {
-            ready: messages.iter().filter(|m| is_ready(m)).count(),
-            left_out: messages.iter().filter(|m| m.state == MessageState::Discarded).count(),
-            blocking: messages.iter().any(|m| is_ready(m) && m.kind == MessageKind::Blocking),
-            last: messages
-                .iter()
-                .filter(|m| sent_at.is_some() && sent_at_of(m) == sent_at)
-                .map(|m| m.id.clone())
-                .collect(),
-            rounds: rounds.len().max(usize::from(sent_at.is_some())),
-        }
-    }
+/// What the main button of the bar does.
+#[derive(Clone, Copy, PartialEq)]
+enum Next {
+    /// The user still chooses some comments.
+    Read,
+    Check,
+    Send,
 }
 
 impl PullPanel {
-    /// Sends what the user wrote and did not leave yet, then holds the whole review. The check ends there.
+    /// Puts the open boxes of the files in the review. True when one of them has a text.
+    pub(super) fn add_written(&self, cx: &mut Context<Self>) -> bool {
+        let written = self.writing.iter().map(|(_, writing)| writing).filter(|writing| !writing.read(cx).is_empty(cx));
+        let written: Vec<_> = written.cloned().collect();
+        for writing in &written {
+            writing.update(cx, |writing, cx| writing.add(cx));
+        }
+        !written.is_empty()
+    }
+
+    /// Sends what the user wrote and did not leave yet, then holds the whole review. It waits for the comments of the
+    /// open boxes, and stays here if the engine refuses one.
     pub(super) fn send_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sends = self.add_written(cx);
+        if self.sends {
+            return;
+        }
         for card in self.cards.values() {
             card.update(cx, |card, cx| card.save(cx));
         }
@@ -54,154 +46,138 @@ impl PullPanel {
             cx.command(Command::EditReview { pull: pull.clone(), general: Some(general), verdict: None });
         }
         cx.command(Command::SendReview { pull });
-        if self.view == View::Review {
-            self.leave_check(window, cx);
-        }
+        self.open(View::Send, window, cx);
     }
 
-    /// Shows the review as it leaves. Back goes to where the user was.
-    pub(super) fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.visit(View::Review, window, cx);
-    }
-
-    /// Goes back to where the user was before the check.
-    fn leave_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.step(true, window, cx) {
-            self.visit(View::Sections, window, cx);
-        }
-    }
-
-    /// The key checks the review first, then sends it.
+    /// The key does what the main button of the bar does.
     pub(super) fn send_key(&mut self, _: &SendReview, window: &mut Window, cx: &mut Context<Self>) {
-        let send = cx.replica().pulls.get(&self.pull).map(|pull| pull.review.send.clone());
-        if !matches!(send, Some(SendState::Idle | SendState::Failed { .. })) {
-            return;
-        }
-        if self.view == View::Review { self.send_review(window, cx) } else { self.check(window, cx) }
+        self.check_or_send(window, cx);
     }
 
-    pub(super) fn send_bar(&self, pull: &Pull, cx: &mut Context<Self>) -> Div {
-        let c = *cx.colors();
-        let bar =
-            div().row().flex_none().gap(px(8.)).h(px(48.)).pl(px(14.)).pr(px(12.)).border_t_1().border_color(c.line);
-        match &pull.review.send {
-            SendState::Held { .. } => bar.children(self.held(cx)),
-            SendState::Sending => {
-                bar.child(Waves::new()).child(div().text_color(c.text_soft).child("Sending review to Gitea…"))
-            }
-            SendState::Failed { reason } => {
-                let reason = format!("Gitea refused the review. {reason}");
-                bar.child(icon(Icon::Warning).size(px(size::ICON_SMALL)).flex_none().text_color(c.signal_text))
-                    .child(
-                        div()
-                            .id("send-failed")
-                            .fill()
-                            .truncate()
-                            .text_color(c.signal_text)
-                            .tooltip(tip(reason.clone()))
-                            .child(reason),
-                    )
-                    .child(self.send_button("Retry", true, cx))
-            }
-            SendState::Idle if self.view == View::Review => bar.children(self.checking(pull, cx)),
-            SendState::Idle => bar.children(self.idle(pull, cx)),
+    pub fn check_or_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(stand) = self.stand(cx).filter(ReviewStand::is_open) else { return };
+        let next = if self.view == View::Send { self.next(&stand, cx) } else { Some(Next::Check) };
+        if let Some(next) = next {
+            self.go_next(next, window, cx);
         }
     }
 
-    fn held(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
-        let left = self.leaves.map(|at| at.saturating_duration_since(cx.background_executor().now()));
-        let secs = left.map_or(0, |left| left.as_secs_f32().ceil() as u32).max(1);
-        let cancel = {
-            let pull = self.pull.clone();
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| cx.command(Command::CancelSend { pull: pull.clone() })
+    fn go_next(&mut self, next: Next, window: &mut Window, cx: &mut Context<Self>) {
+        match next {
+            Next::Read => self.read_comments(window, cx),
+            Next::Check => self.visit(View::Send, window, cx),
+            Next::Send => self.send_review(window, cx),
+        }
+    }
+
+    /// The step after the one on the screen. A comment that the user did not read comes before the send.
+    fn next(&self, stand: &ReviewStand, cx: &App) -> Option<Next> {
+        let reads = stand.round.unread > 0 && stand.again().is_none();
+        let ready = stand.phase == ReviewPhase::Choosing;
+        match self.view {
+            View::Pull => None,
+            // The form of the next pass has its own button.
+            View::Read if self.again => None,
+            View::Read if ready && reads => Some(Next::Read),
+            View::Read => ready.then_some(Next::Check),
+            View::Comments if self.messages(cx).is_empty() => None,
+            View::Comments | View::Files | View::Map => ready.then_some(Next::Check),
+            View::Send => {
+                let general = self.general.read(cx).value(cx);
+                let verdict = self.shown(cx)?.review.verdict;
+                can_leave(stand, &general, verdict).then_some(if reads { Next::Read } else { Next::Send })
+            }
+        }
+    }
+
+    /// The bar covers the last lines of the page. It comes only with something to do.
+    pub(super) fn bar(&self, pull: &Pull, cx: &mut Context<Self>) -> Option<RoundBar> {
+        let stand = self.stand(cx).filter(|_| self.view != View::Pull)?;
+        match stand.phase {
+            ReviewPhase::Leaving => {
+                let held = matches!(pull.review.send, SendState::Held { .. });
+                let hold = Duration::from_secs(cx.replica().settings.review.hold_secs.into());
+                let bar = RoundBar::new("Leaves for Gitea").leaves(held.then_some(hold));
+                let undo = Command::CancelSend { pull: pull.id.clone() };
+                let undo = Button::new("cancel-send", "Undo")
+                    .tip("The review stays here")
+                    .on_click(move |_, _, cx| cx.command(undo.clone()));
+                Some(bar.children(held.then_some(undo)))
+            }
+            ReviewPhase::Reading if matches!(self.view, View::Files | View::Map) => {
+                let stop = pull.review.thread.clone().map(|thread| {
+                    Button::new("stop-review", "Stop Claude")
+                        .on_click(move |_, _, cx| cx.command(Command::Stop { thread: thread.clone() }))
+                });
+                Some(RoundBar::new("Claude reads it").children(stop))
+            }
+            ReviewPhase::Reading | ReviewPhase::Sent => None,
+            ReviewPhase::New | ReviewPhase::Choosing => {
+                let actions = match self.next(&stand, cx) {
+                    Some(next) => self.actions_of(next, &stand, cx),
+                    None if self.view == View::Send => vec![self.back_button(cx)],
+                    None => return None,
+                };
+                Some(RoundBar::new(self.says(&stand)).tight(self.narrow).children(actions))
+            }
+        }
+    }
+
+    fn says(&self, stand: &ReviewStand) -> String {
+        let round = &stand.round;
+        match (stand.again(), stand.held()) {
+            (Some(again), _) => format!("{}, round {again}", words::count(round.ready(), "new comment")),
+            _ if round.unread > 0 && self.view.in_review() => "Nothing goes to Gitea before you send".into(),
+            (None, held) if round.unread > 0 => format!("{} of {held} read", stand.chosen()),
+            (None, 0) if stand.is_read => "Claude found nothing to say".into(),
+            (None, 0) => "No comment yet".into(),
+            _ => format!("{} to send", words::count(round.goes, "comment")),
+        }
+    }
+
+    fn actions_of(&self, next: Next, stand: &ReviewStand, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let round = &stand.round;
+        let key = keys::of::<SendReview>(cx);
+        let go = cx.listener(move |this, _: &ClickEvent, window, cx| this.go_next(next, window, cx));
+        let main = match next {
+            Next::Read => {
+                let count = if self.view == View::Send { round.unread } else { stand.held() };
+                let read = Button::new("read-comments", format!("Read {}", words::count(count, "comment"))).primary();
+                // Before the check, the key goes to it.
+                if self.view == View::Send { read.key(key) } else { read }
+            }
+            // The comments come first while the user did not read them all.
+            Next::Check if round.unread > 0 => Button::new("check-review", "Check and send").key(key),
+            Next::Check => Button::new("check-review", "Check and send").primary().key(key),
+            Next::Send if round.goes > 0 => {
+                Button::new("send-review", format!("Send {}", words::count(round.goes, "comment"))).primary().key(key)
+            }
+            Next::Send => Button::new("send-review", "Send review").primary().key(key),
         };
-        [
-            say("review-held", format!("Sending review in {secs} s"), false, cx).into_any_element(),
-            Button::new("cancel-send", "Undo").tip("The review stays here").on_click(cancel).into_any_element(),
-        ]
-    }
-
-    /// Outside the check: what the review takes, or what the last send took.
-    fn idle(&self, pull: &Pull, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let tally = Tally::of(&self.messages(cx), pull.review.sent_at);
-        let has_general = !self.general.read(cx).value(cx).trim().is_empty();
-        if let Some(at) = pull.review.sent_at.filter(|_| tally.ready == 0 && !has_general) {
-            return self.sent(pull, at, &tally, cx);
-        }
-        let warns = pull.review.verdict == Verdict::Approve && tally.blocking;
-        let mut parts = vec![match (tally.ready, pull.review.sent_at) {
-            (0, _) => "No comments in the review".to_string(),
-            (ready, Some(_)) => format!("{} · round {}", words::count(ready, "new comment"), tally.rounds + 1),
-            (ready, None) => format!("{} in the review", words::count(ready, "comment")),
-        }];
-        if tally.left_out > 0 {
-            parts.push(format!("{} left out", tally.left_out));
-        }
-        let text = if warns { "A blocking comment goes with an approval".to_string() } else { parts.join(" · ") };
-        let check = Button::new("check-review", "Check and send")
-            .primary()
-            .key(keys::of::<SendReview>(cx))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.check(window, cx)));
-        vec![say("review-tally", text, warns, cx).into_any_element(), check.into_any_element()]
-    }
-
-    /// The last send, with the way to take it back.
-    fn sent(&self, pull: &Pull, at: Timestamp, tally: &Tally, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let when = format!("Sent at {}", words::time(at, cx.zone()));
-        let mut parts = vec![when, verdict_label(pull.review.verdict).to_string()];
-        if !tally.last.is_empty() {
-            parts.push(words::count(tally.last.len(), "comment"));
-        }
-        let take_back = tally.last.first().map(|message| {
-            let command = Command::TakeBack { message: message.clone() };
-            Button::new("take-back", "Take back")
-                .quiet()
-                .tip("Deletes this review on Gitea. Its comments become drafts again.")
-                .on_click(move |_, _, cx| cx.command(command.clone()))
+        let main = main.on_click(go).into_any_element();
+        let back = (self.view == View::Send).then(|| match next {
+            Next::Read => {
+                let name = if round.unread == 1 { "Send without it" } else { "Send without them" };
+                let send = cx.listener(|this, _: &ClickEvent, window, cx| this.send_review(window, cx));
+                Button::new("send-rest", name).quiet().on_click(send).into_any_element()
+            }
+            _ => self.back_button(cx),
         });
-        let url = pull.url.clone();
-        let see = Button::new("see-forge", "View on Gitea").quiet().after(Icon::External);
-        let mut all = vec![say("review-sent", parts.join(" · "), false, cx).into_any_element()];
-        all.extend(take_back.map(IntoElement::into_any_element));
-        all.push(see.on_click(move |_, _, cx| cx.open_url(&url)).into_any_element());
-        all
+        back.into_iter().chain([main]).collect()
     }
 
-    /// In the check: what leaves in one review, and the send.
-    fn checking(&self, pull: &Pull, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let tally = Tally::of(&self.messages(cx), pull.review.sent_at);
-        let has_general = !self.general.read(cx).value(cx).trim().is_empty();
-        let mut goes = Vec::new();
-        if tally.ready > 0 {
-            goes.push(words::count(tally.ready, "comment"));
-        }
-        if has_general {
-            goes.push("the general message".to_string());
-        }
-        let text = match (goes.is_empty(), pull.review.verdict) {
-            (true, Verdict::Comment) => "Nothing to send yet".to_string(),
-            (true, verdict) => format!("{} without a comment", verdict_label(verdict)),
-            (false, _) => format!("{} in one review", words::and(goes)),
-        };
-        let back = cx.listener(|this, _: &ClickEvent, window, cx| this.leave_check(window, cx));
-        let can_send = tally.ready > 0 || has_general || pull.review.verdict != Verdict::Comment;
-        vec![
-            say("review-goes", text, false, cx).into_any_element(),
-            Button::new("review-back", "Back").quiet().on_click(back).into_any_element(),
-            self.send_button("Send review", can_send, cx).into_any_element(),
-        ]
+    fn back_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let view = if self.messages(cx).is_empty() { View::Read } else { View::Comments };
+        self.go_button("review-back", "Back", view, cx).quiet().into_any_element()
     }
 
-    fn send_button(&self, label: &'static str, can_send: bool, cx: &mut Context<Self>) -> Button {
-        let button = Button::new("send-review", label)
-            .key(keys::of::<SendReview>(cx))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send_review(window, cx)));
-        if can_send { button.primary() } else { button.disabled(true) }
+    /// A button that opens a tab.
+    pub(super) fn go_button(&self, id: &'static str, name: &'static str, view: View, cx: &mut Context<Self>) -> Button {
+        let open = cx.listener(move |this, _: &ClickEvent, window, cx| this.visit(view, window, cx));
+        Button::new(id, name).on_click(open)
     }
-}
 
-/// The words of the bar, on one line that the buttons cut. A warning is in the color of the signal.
-fn say(id: &'static str, text: impl Into<SharedString>, warns: bool, cx: &App) -> impl IntoElement {
-    let color = if warns { cx.colors().signal_text } else { cx.colors().text };
-    div().id(id).test_support().fill().truncate().text_color(color).child(text.into())
+    pub(super) fn check_button(&self, cx: &mut Context<Self>) -> Button {
+        self.go_button("check-review", "Check and send", View::Send, cx).primary()
+    }
 }

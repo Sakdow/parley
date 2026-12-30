@@ -54,6 +54,8 @@ pub(crate) struct State {
     /// From the settings. `apply_flag_settings` replaces them.
     pub denied: Vec<String>,
     pub servers_off: HashSet<String>,
+    /// The callback of the client between two steps.
+    pub between: Option<String>,
     pub limits: [f64; 2],
     pub tokens: u64,
 }

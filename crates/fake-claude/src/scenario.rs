@@ -13,6 +13,20 @@ pub struct Scenario {
     pub stubborn: bool,
     /// What the user types in the Claude app once Remote Control is on.
     pub phone: Option<String>,
+    pub sign_in: SignIn,
+}
+
+/// What `claude auth login` does.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignIn {
+    #[default]
+    Works,
+    Fails {
+        text: String,
+    },
+    /// The user does nothing in the browser.
+    Waits,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -109,6 +123,8 @@ pub enum Action {
     },
     /// Waits for the stop.
     Hang,
+    /// Ends the turn because the login does not work any more.
+    SignedOut,
     /// Ends the turn with an error of the service.
     Fail {
         text: String,
@@ -166,6 +182,11 @@ impl Scenario {
 
     pub fn phone(mut self, text: &str) -> Self {
         self.phone = Some(text.to_owned());
+        self
+    }
+
+    pub fn sign_in(mut self, sign_in: SignIn) -> Self {
+        self.sign_in = sign_in;
         self
     }
 
@@ -289,6 +310,10 @@ impl Turn {
 
     pub fn hang(self) -> Self {
         self.then(Action::Hang)
+    }
+
+    pub fn signed_out(self) -> Self {
+        self.then(Action::SignedOut)
     }
 
     pub fn fail(self, text: &str) -> Self {

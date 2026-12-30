@@ -19,8 +19,6 @@ fn server(stage: &mut Stage, name: &str) -> usize {
 fn a_server_stops_for_this_thread_only() {
     let mut stage = open("tray");
     let before = muted(&mut stage);
-    stage.write("logs");
-    stage.wait(ANSWER);
     let logs = server(&mut stage, "logs");
     stage.click(("server", logs));
     stage.wait(ANSWER);
@@ -37,13 +35,11 @@ fn a_server_stops_for_this_thread_only() {
 
 #[test]
 fn a_skill_goes_in_the_message() {
-    let mut stage = open("tray");
-    stage.write("writ");
-    stage.wait(ANSWER);
-    let first = label(&mut stage, ("skill", 1usize));
+    let mut stage = open("tray-skills");
+    let first = label(&mut stage, ("skill", 0usize));
     stage.press("enter");
     stage.wait(ANSWER);
-    assert!(!is_there(&mut stage, ("skill", 1usize)), "the tray closes");
+    assert!(!is_there(&mut stage, ("skill", 0usize)), "the tray closes");
     stage.press("enter");
     stage.wait(ANSWER);
     let sent = replica(&mut stage, |replica| replica.open[&"th_bug".into()].last_turn().unwrap().attachments.clone());
@@ -53,7 +49,7 @@ fn a_skill_goes_in_the_message() {
 
 #[test]
 fn a_broken_server_gives_the_command_that_repairs_it() {
-    let mut stage = open("tray");
+    let mut stage = open("tray-broken");
     let broken = (0..12usize)
         .find(|at| {
             stage.find(("broken", *at)).is_some_and(|row| row.label().is_some_and(|l| l.contains("Failed to start")))
@@ -65,11 +61,11 @@ fn a_broken_server_gives_the_command_that_repairs_it() {
 }
 
 #[test]
-fn a_filter_without_result_keeps_the_tray() {
+fn a_filter_without_result_keeps_the_rest_of_the_panel() {
     let mut stage = open("tray-none");
-    assert!(!is_there(&mut stage, ("skill", 1usize)) && !is_there(&mut stage, ("server", 0usize)));
+    assert!(!is_there(&mut stage, ("skill", 0usize)) && is_there(&mut stage, ("server", 0usize)));
     stage.press("ctrl-a");
     stage.press("backspace");
     stage.wait(ANSWER);
-    assert!(is_there(&mut stage, ("skill", 1usize)) && is_there(&mut stage, ("server", 0usize)));
+    assert!(is_there(&mut stage, ("skill", 0usize)));
 }

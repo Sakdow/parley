@@ -17,6 +17,8 @@ pub struct State {
     pub decisions: BTreeMap<DecisionId, Decision>,
     pub checkpoints: BTreeMap<CheckpointId, Checkpoint>,
     pub pulls: BTreeMap<PullId, Pull>,
+    pub tickets: BTreeMap<TicketId, Ticket>,
+    pub works: BTreeMap<WorkId, Work>,
     pub messages: BTreeMap<MessageId, ReviewMessage>,
     pub deliveries: BTreeMap<DeliveryId, Delivery>,
     pub posts: BTreeMap<PostId, Post>,
@@ -48,7 +50,7 @@ impl State {
                     _ => drop(self.calls.remove(&step.id)),
                 }
             }
-            Change::Decision(d) if d.is_open() => drop(self.decisions.insert(d.id.clone(), d)),
+            Change::Decision(d) if d.is_live() => drop(self.decisions.insert(d.id.clone(), d)),
             Change::Decision(d) => drop(self.decisions.remove(&d.id)),
             Change::Checkpoint(c) => drop(self.checkpoints.insert(c.id.clone(), c)),
             Change::CheckpointGone(id) => drop(self.checkpoints.remove(&id)),
@@ -57,6 +59,10 @@ impl State {
                 self.messages.retain(|_, m| m.pull != id);
                 self.pulls.remove(&id);
             }
+            Change::Ticket(t) => drop(self.tickets.insert(t.id.clone(), *t)),
+            Change::TicketGone(id) => drop(self.tickets.remove(&id)),
+            Change::Work(work) => drop(self.works.insert(work.id.clone(), *work)),
+            Change::WorkGone(id) => drop(self.works.remove(&id)),
             Change::Message(m) => drop(self.messages.insert(m.id.clone(), m)),
             Change::MessageGone(_, id) => drop(self.messages.remove(&id)),
             Change::Delivery(d) => drop(self.deliveries.insert(d.id.clone(), d)),
@@ -72,11 +78,14 @@ impl State {
         let last = *next - 1;
         let thread = turn.thread.clone();
         self.turns.insert(turn.id.clone(), turn);
+        // The next message leaves after the one that did not.
+        let ended = self.turns.values().filter(|t| t.thread == thread && !t.state.is_open());
+        let not_sent = ended.max_by_key(|t| t.index).filter(|t| t.is_not_sent()).map(|t| t.index);
         let forgotten: Vec<TurnId> = self
             .turns
             .values()
             .filter(|t| t.thread == thread && !t.state.is_open() && t.index < last)
-            .filter(|t| !self.calls.values().any(|step| step.turn == t.id))
+            .filter(|t| Some(t.index) != not_sent && !self.calls.values().any(|step| step.turn == t.id))
             .map(|t| t.id.clone())
             .collect();
         for id in forgotten {

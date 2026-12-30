@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, BufRead, Write};
 
 /// The engine refuses a window that speaks another version.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// One JSON object for each line, from a window or from the bridge to the engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

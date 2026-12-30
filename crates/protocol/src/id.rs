@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::{fmt, sync::Arc};
+use std::{fmt, path::Path, sync::Arc};
 
 /// Makes identifiers. The engine uses `random`, a test uses `sequence` to get the same ids on each run.
 #[derive(Debug)]
@@ -110,6 +110,8 @@ ids! {
     FaultId "fault",
     RequestId "rq",
     PostId "post",
+    TicketId "tk",
+    WorkId "wk",
 }
 
 /// A repository can have a second folder: the worktree of one thread. The two have different files, so each one has its
@@ -130,7 +132,16 @@ impl RepoId {
     }
 
     pub fn worktree(&self) -> Option<ThreadId> {
-        self.0.split_once(WORKTREE).map(|(_, thread)| thread.into())
+        self.0.split_once(WORKTREE).filter(|(_, thread)| !thread.starts_with('/')).map(|(_, thread)| thread.into())
+    }
+
+    /// A worktree where no thread works has its folder in place of a thread.
+    pub fn in_folder(&self, folder: &Path) -> Self {
+        format!("{}{WORKTREE}{}", self.base(), folder.display()).into()
+    }
+
+    pub fn folder(&self) -> Option<&Path> {
+        self.0.split_once(WORKTREE).map(|(_, folder)| Path::new(folder)).filter(|folder| folder.is_absolute())
     }
 }
 
@@ -145,5 +156,13 @@ mod tests {
         assert_eq!((worktree.base(), worktree.worktree()), (repo.clone(), Some("th_2".into())));
         assert_eq!((repo.base(), repo.worktree()), (repo.clone(), None));
         assert_eq!(worktree.in_worktree(&"th_3".into()).base(), repo);
+        assert_eq!(worktree.folder(), None);
+    }
+
+    #[test]
+    fn a_worktree_without_a_thread_knows_its_folder() {
+        let repo = RepoId::from("repo_1");
+        let copy = repo.in_folder(Path::new("/work/~nodes"));
+        assert_eq!((copy.base(), copy.folder(), copy.worktree()), (repo, Some(Path::new("/work/~nodes")), None));
     }
 }

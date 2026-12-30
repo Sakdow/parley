@@ -2,9 +2,9 @@
 //! reaches the method that waits for it.
 
 use super::link::{Link, Next, Waiting, context_request};
-use crate::{Event, Exited, coalesce::Coalescer, track::Step, track::Tracker, wire};
+use crate::{Event, Exited, MessageState, coalesce::Coalescer, track::Step, track::Tracker, wire};
 use group::Group;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     os::unix::process::ExitStatusExt as _,
@@ -28,6 +28,9 @@ const SIGKILL: i32 = 9;
 /// A command that outlives the process can hold its pipes open.
 const DRAIN_WAIT: Duration = Duration::from_secs(1);
 
+/// Claude Code sends this event one time for all the calls of a step, before the next step.
+pub(super) const BETWEEN_EVENT: &str = "PostToolBatch";
+
 /// Why the process did not start.
 type Refusal = Option<(String, String)>;
 
@@ -45,7 +48,8 @@ pub(super) async fn write(mut stdin: ChildStdin, link: Arc<Link>) {
     }
 }
 
-pub(super) async fn read(stdout: ChildStdout, cwd: PathBuf, link: Arc<Link>) -> Refusal {
+/// `unanswered` is what Claude reads between two steps while a message of the user has no answer.
+pub(super) async fn read(stdout: ChildStdout, cwd: PathBuf, link: Arc<Link>, unanswered: Option<String>) -> Refusal {
     let mut reader = BufReader::with_capacity(READ_BUFFER, stdout);
     let (mut tracker, mut line, mut refusal) = (Tracker::default(), Vec::new(), None);
     loop {
@@ -60,6 +64,11 @@ pub(super) async fn read(stdout: ChildStdout, cwd: PathBuf, link: Arc<Link>) -> 
             match step {
                 Step::Show(Event::Prompted { id, .. }) if link.is_mine(&id) => {}
                 Step::Show(event) => {
+                    match &event {
+                        Event::Prompted { id, .. } => tracker.reads(id),
+                        Event::Message { id, state: MessageState::Taken { .. } } if link.asks(id) => tracker.reads(id),
+                        _ => {}
+                    }
                     let measure = matches!(event, Event::Ready(_) | Event::TurnEnd(_));
                     link.show(event);
                     if measure {
@@ -81,6 +90,10 @@ pub(super) async fn read(stdout: ChildStdout, cwd: PathBuf, link: Arc<Link>) -> 
                     }
                     (None, _) => {}
                 },
+                Step::Between { id, unanswered: is_unanswered } => {
+                    let note = unanswered.as_ref().filter(|_| is_unanswered);
+                    let _ = link.reply(&id, note.map_or_else(|| json!({}), |note| between(note)));
+                }
                 Step::Refuse { id, kind } => {
                     let _ = match kind.as_str() {
                         // The program says that an unknown dialog must have no answer.
@@ -93,6 +106,10 @@ pub(super) async fn read(stdout: ChildStdout, cwd: PathBuf, link: Arc<Link>) -> 
             }
         }
     }
+}
+
+fn between(note: &str) -> Value {
+    json!({"hookSpecificOutput": {"hookEventName": BETWEEN_EVENT, "additionalContext": note}})
 }
 
 pub(super) async fn supervise(

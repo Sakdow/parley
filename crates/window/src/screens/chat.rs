@@ -10,7 +10,7 @@ const EFFECT: Duration = Duration::from_millis(400);
 
 pub fn all() -> Vec<Screen> {
     let mut all = talk();
-    all.extend(swarm());
+    all.extend(team());
     all
 }
 
@@ -18,7 +18,7 @@ fn screen(name: &'static str, scene: fn() -> Demo, page: fn() -> Page) -> Screen
     Screen { scene, ..Screen::new(name, page, Vec::new()) }
 }
 
-fn swarm() -> Vec<Screen> {
+fn team() -> Vec<Screen> {
     vec![
         Screen {
             steps: |stage| {
@@ -31,45 +31,35 @@ fn swarm() -> Vec<Screen> {
             steps: |stage| {
                 stage.click(("team", 0usize));
                 stage.wait(EFFECT);
-                stage.click("agent-call_bench");
-                stage.wait(EFFECT);
-            },
-            ..screen("chat-team-open", Demo::team, || Page::Thread("th_team".into()))
-        },
-        Screen {
-            steps: |stage| {
-                stage.click(("team", 0usize));
-                stage.wait(EFFECT);
-                stage.click(("swarm-view", 1usize));
-                stage.wait(EFFECT);
-            },
-            ..screen("chat-team-tasks", Demo::team, || Page::Thread("th_team".into()))
-        },
-        Screen {
-            steps: |stage| {
-                stage.click(("team", 0usize));
-                stage.wait(EFFECT);
-                stage.click(("swarm-view", 2usize));
-                stage.wait(EFFECT);
-            },
-            ..screen("chat-team-posts", Demo::team, || Page::Thread("th_team".into()))
-        },
-        Screen {
-            steps: |stage| {
-                stage.click(("team", 0usize));
-                stage.wait(EFFECT);
-                stage.click("agent-call_bench");
-                stage.wait(EFFECT);
-                stage.click("agent-open-call_bench");
+                stage.click("agent-call_tests");
                 stage.wait(EFFECT);
             },
             ..screen("chat-agent", Demo::team, || Page::Thread("th_team".into()))
+        },
+        Screen {
+            steps: |stage| {
+                stage.click(("team", 0usize));
+                stage.wait(EFFECT);
+                stage.click("agent-call_map");
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-agent-ended", Demo::team, || Page::Thread("th_team".into()))
         },
     ]
 }
 
 fn talk() -> Vec<Screen> {
     vec![
+        screen("chat-letter", Demo::letter, || Page::Thread("th_letter".into())),
+        screen("chat-signed-out", Demo::signed_out, || Page::Thread("th_chairs".into())),
+        screen("chat-question", Demo::trip, || Page::Thread("th_trip".into())),
+        Screen {
+            steps: |stage| {
+                stage.right_click("thread-th_readme");
+                stage.wait(PAUSE);
+            },
+            ..screen("chat-row-menu", Demo::new, || Page::Thread("th_bug".into()))
+        },
         screen("chat-moved", Demo::moved, || Page::Thread("th_moved".into())),
         screen("chat-live", Demo::live, || Page::Thread("th_live".into())),
         screen("chat-queued", Demo::queued, || Page::Thread("th_live".into())),
@@ -130,6 +120,7 @@ fn talk() -> Vec<Screen> {
             steps: |stage| {
                 stage.click("review-turn");
                 stage.wait(EFFECT);
+                stage.hover(("line", 10usize));
                 stage.click(("revert-block", 104usize));
                 stage.wait(EFFECT);
             },

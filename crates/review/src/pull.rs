@@ -9,11 +9,12 @@ pub fn pull_id(base: &str, at: &PullAt) -> PullId {
     format!("pr_{hash:016x}").into()
 }
 
-/// The new state of the forge, with what only the app knows: the id, the local clone and the review.
+/// The new state of the forge, with what only the app knows: the id, the local clone, the pin and the review.
 pub fn merge_remote(old: Option<&Pull>, remote: Pull) -> Pull {
     match old {
         Some(old) => {
-            Pull { id: old.id.clone(), repo: old.repo.clone().or(remote.repo), review: old.review.clone(), ..remote }
+            let (id, repo) = (old.id.clone(), old.repo.clone().or(remote.repo));
+            Pull { id, repo, pinned: old.pinned, review: old.review.clone(), ..remote }
         }
         None => remote,
     }
@@ -36,12 +37,13 @@ mod tests {
     #[test]
     fn a_merge_keeps_what_only_the_app_knows() {
         let mut old = fixtures::pull("pr_1");
-        old.repo = Some("repo_1".into());
+        (old.repo, old.pinned) = (Some("repo_1".into()), true);
         old.review = Review { stage: ReviewStage::Ready, general: "Thanks".into(), ..Review::default() };
         let mut remote = fixtures::pull("pr_2");
         (remote.title, remote.remarks) = ("Another title".into(), 3);
 
         let merged = merge_remote(Some(&old), remote.clone());
+        assert!(merged.pinned);
         assert_eq!((merged.id, merged.repo, merged.review), (old.id, old.repo, old.review));
         assert_eq!((merged.title.as_str(), merged.remarks), ("Another title", 3));
         assert_eq!(merge_remote(None, remote.clone()), remote);

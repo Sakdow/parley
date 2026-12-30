@@ -1,0 +1,30 @@
+--- a/README.md
++++ b/README.md
+@@ -2,14 +2,25 @@
+ 
+ Nodes that search, list and play.
+ 
+ ## Search
+ 
+ The node reads a table of pages and gives the pages that answer a question.
+ 
+-1. It embeds the question with the model of the table.
+-2. It finds the nearest parts.
+-3. It builds each page again from its parts.
++| Operation | What it gives |
++|---|---|
++| Search | The pages that answer a question |
++| Read | The whole text of one page |
++| Ingest | The number of parts that it wrote |
++| Remove | Nothing, the page is gone |
++
++### Find a page
++
++```json
++{ "operation": "search", "question": "How do I add a table?", "limit": 5 }
++```
+ 
+ ```bash
+ npm install
+ npm test
+ ```

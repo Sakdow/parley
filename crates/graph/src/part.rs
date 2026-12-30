@@ -168,6 +168,22 @@ pub fn lang(path: &str) -> Option<Lang> {
     }
 }
 
+/// The language of a file with code that the map reads, a test too.
+pub fn by_name(path: &str) -> Option<Lang> {
+    match (part(path), by_extension(extension(&path.to_ascii_lowercase()))) {
+        (Part::Source(_) | Part::Test, Part::Source(lang)) => Some(lang),
+        _ => None,
+    }
+}
+
+/// The language of a file by its extension alone, for a file that the user opens.
+pub fn by_extension_of(path: &str) -> Option<Lang> {
+    match by_extension(extension(&path.to_ascii_lowercase())) {
+        Part::Source(lang) => Some(lang),
+        _ => None,
+    }
+}
+
 /// A text file that can contain the name of something from another repository.
 pub fn is_searchable(path: &str) -> bool {
     const BINARY: &[&str] = &[

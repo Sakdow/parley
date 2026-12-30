@@ -5,7 +5,7 @@ use crate::{
     merge_remote,
 };
 use futures_util::{StreamExt, stream};
-use protocol::{Pull, PullId, PullState, ReviewStage, Reviewer, ReviewerState, Timestamp};
+use protocol::{Checks, Pull, PullId, PullState, ReviewStage, Reviewer, ReviewerState, Timestamp};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
@@ -152,16 +152,64 @@ pub async fn fetch(forge: &dyn Forge, at: &PullAt, old: Option<&Pull>) -> Result
     let (reviews, checks) = tokio::join!(forge.reviews(at), forge.checks(&at.slug, &pull.head.sha));
     let reviews = reviews?;
     pull.reviewers = reviewers(&pull, &reviews);
-    // The checks only inform. Without them, the ones of the same commit stay.
-    pull.checks = checks
-        .inspect_err(|error| tracing::debug!(%error, "the checks did not come"))
-        .ok()
-        .or_else(|| old.filter(|old| old.head.sha == pull.head.sha).and_then(|old| old.checks.clone()));
+    pull.dismissed = dismissed(&pull, &reviews);
+    let same = old.filter(|old| old.head.sha == pull.head.sha);
+    know_checks(&mut pull, same, checks, Timestamp::now());
+    // No commit came, so a conflict that the app knows is still there.
+    if pull.conflict_unknown && same.is_some_and(|old| old.conflict && old.base == pull.base) {
+        (pull.conflict, pull.conflict_unknown) = (true, false);
+    }
     if pull.state == PullState::Open {
-        pull.remarks = discussion_with(forge, at, pull.mine, reviews).await?.waiting();
+        let discussion = discussion_with(forge, at, pull.mine, reviews).await?;
+        pull.remarks = discussion.waiting();
+        if let Some(old) = old.filter(|_| !discussion.unread.is_empty()) {
+            tracing::debug!(parts = discussion.unread.len(), "a part of the remarks did not come");
+            pull.remarks = pull.remarks.max(old.remarks);
+        }
         pull.requested |= old.is_some_and(|o| o.requested);
     }
     Ok(merge_remote(old, pull))
+}
+
+/// Puts the checks that came on the pull request. The checks only inform: without them, the ones that `old` has for the
+/// same commit stay, with the date of their read and the reason.
+pub fn know_checks(pull: &mut Pull, old: Option<&Pull>, read: Result<Checks>, now: Timestamp) {
+    let (known, known_at) = old.map(|old| (old.checks.clone(), old.checks_at)).unwrap_or_default();
+    match read {
+        Ok(checks) => {
+            let is_same = known.as_ref() == Some(&checks) && known_at.is_some();
+            pull.checks_at = if is_same { known_at } else { Some(now) };
+            (pull.checks, pull.checks_failed) = (Some(checks), None);
+        }
+        Err(error) => {
+            tracing::debug!(%error, "the checks did not come");
+            (pull.checks, pull.checks_at, pull.checks_failed) = (known, known_at, Some(error.to_string()));
+        }
+    }
+}
+
+/// The people whose last decision someone dismissed. Their new decision takes its place.
+fn dismissed(pull: &Pull, reviews: &[RemoteReview]) -> Vec<Reviewer> {
+    let mut decided: Vec<_> = reviews
+        .iter()
+        .filter(|r| matches!(r.state, RemoteState::Published(Event::Approve | Event::RequestChanges)))
+        .collect();
+    decided.sort_by_key(|r| (r.at, r.id));
+    let is_last = |at: usize, one: &RemoteReview| {
+        !decided[at + 1..].iter().any(|later| later.author.eq_ignore_ascii_case(&one.author))
+    };
+    let last = decided.iter().enumerate().filter(|(at, one)| one.dismissed && is_last(*at, one));
+    last.map(|(_, one)| Reviewer {
+        login: one.author.clone(),
+        state: if one.state == RemoteState::Published(Event::Approve) {
+            ReviewerState::Approved
+        } else {
+            ReviewerState::ChangesRequested
+        },
+        at: Some(one.at),
+        old: one.commit != pull.head.sha,
+    })
+    .collect()
 }
 
 /// Where each person stands. An approval or a request of changes stays until the next one of the same person, and a
@@ -222,7 +270,10 @@ fn plan(known: &[Pull], asked: Vec<Listed>, mine: Vec<Listed>, options: PollOpti
         }
         seen.push(at.clone());
         let old = known.iter().find(|p| at.is(p));
-        match old.filter(|p| !options.full && p.updated_at == updated_at && !p.conflict && p.state == PullState::Open) {
+        match old.filter(|p| {
+            let is_settled = !p.conflict && !p.conflict_unknown && p.state == PullState::Open;
+            !options.full && p.updated_at == updated_at && is_settled
+        }) {
             Some(same) => plan.same.push(Pull { requested, ..same.clone() }),
             None => plan.reads.push(Read { at, old: old.cloned(), requested }),
         }
@@ -343,12 +394,14 @@ mod tests {
     fn only_what_moved_is_read() {
         let moved = Listed { updated_at: Timestamp(5), ..listed(&pull(2)) };
         let conflict = Pull { conflict: true, ..mine(3) };
-        let known = [pull(1), pull(2), conflict.clone(), pull(5), Pull { state: PullState::Closed, ..pull(6) }];
+        let unknown = Pull { conflict_unknown: true, ..mine(8) };
+        let closed = Pull { state: PullState::Closed, ..pull(6) };
+        let known = [pull(1), pull(2), conflict.clone(), pull(5), closed, unknown.clone()];
         let asked = vec![listed(&pull(1)), moved, listed(&pull(4))];
-        let plan = plan(&known, asked, vec![listed(&conflict)], PollOptions::default());
+        let plan = plan(&known, asked, vec![listed(&conflict), listed(&unknown)], PollOptions::default());
         assert_eq!(plan.same.iter().map(|p| p.number).collect::<Vec<_>>(), [1]);
         let reads: Vec<_> = plan.reads.iter().map(|r| (r.at.number, r.old.is_some(), r.requested)).collect();
-        assert_eq!(reads, [(2, true, true), (4, false, true), (3, true, false), (5, true, false)]);
+        assert_eq!(reads, [(2, true, true), (4, false, true), (3, true, false), (8, true, false), (5, true, false)]);
     }
 
     #[test]
@@ -375,6 +428,7 @@ mod tests {
             remarks: 0,
             at: Timestamp(at),
             url,
+            files: Vec::new(),
         }
     }
 
@@ -395,5 +449,32 @@ mod tests {
         let wren = Reviewer { login: "wren".into(), state: ReviewerState::Approved, at: Some(Timestamp(1)), old: true };
         let owl = Reviewer { login: "Owl".into(), state: ReviewerState::Commented, at: Some(Timestamp(4)), old: false };
         assert_eq!(reviewers(&pull, &reviews), [asked, owl, wren]);
+        let lark = Reviewer {
+            login: "lark".into(),
+            state: ReviewerState::ChangesRequested,
+            at: Some(Timestamp(7)),
+            old: false,
+        };
+        assert_eq!(dismissed(&pull, &reviews), [lark]);
+        let again = review("Lark", RemoteState::Published(Event::Approve), 8, &head);
+        assert!(dismissed(&pull, &[reviews[6].clone(), again]).is_empty(), "the new decision counts");
+    }
+
+    #[test]
+    fn checks_that_do_not_come_leave_the_ones_of_before_with_their_date() {
+        let checks = Checks { state: None, all: Vec::new() };
+        let mut first = pull(1);
+        know_checks(&mut first, None, Ok(checks.clone()), Timestamp(5));
+        assert_eq!((first.checks_at, first.checks_failed.clone()), (Some(Timestamp(5)), None));
+        let mut second = pull(1);
+        know_checks(&mut second, Some(&first), Ok(checks.clone()), Timestamp(9));
+        assert_eq!(second, first, "the same checks change nothing");
+        let mut third = pull(1);
+        know_checks(&mut third, Some(&second), Err(ForgeError::Broken(502)), Timestamp(12));
+        assert_eq!((third.checks.clone(), third.checks_at), (Some(checks), Some(Timestamp(5))));
+        assert!(third.checks_failed.as_ref().unwrap().contains("502"));
+        let mut other = pull(1);
+        know_checks(&mut other, None, Err(ForgeError::Broken(502)), Timestamp(12));
+        assert_eq!((other.checks, other.checks_at), (None, None));
     }
 }

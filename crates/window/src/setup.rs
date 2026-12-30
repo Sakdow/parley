@@ -14,8 +14,6 @@ use protocol::{
 use std::collections::BTreeSet;
 use ui::prelude::*;
 
-const WIDTH: f32 = 680.;
-
 /// The needs that the app asks for at start: the required ones, and the others that the user did not put off.
 pub fn to_ask(replica: &Replica) -> Vec<&SetupItem> {
     let later = &replica.settings.setup_later;
@@ -73,18 +71,32 @@ pub fn seen(cx: &mut App) {
     cx.set_global(Asked);
 }
 
-/// The title of the line of a need, and what works with it.
+/// The name of a need, and what does not work without it.
 fn title(need: &Need, replica: &Replica) -> (String, &'static str) {
     match need {
-        Need::Claude => ("Claude Code".into(), "No threads without it."),
-        Need::Git => ("Git".into(), "No repos, changes or shipping without it."),
-        Need::Workspace => ("A workspace".into(), "Groups the repos Claude works in."),
-        Need::Identity => ("Your name and email for commits".into(), "“Ship” can’t commit without them."),
-        Need::Forge => ("The forge".into(), "No reviews, PRs or CI without it."),
+        Need::Claude => ("Claude Code".into(), "No conversation starts without it."),
+        Need::Git => ("Git".into(), "No change and no PR without it."),
+        Need::Workspace => ("A workspace".into(), "It has the repos where Claude works."),
+        Need::Identity => ("Your name for the commits".into(), "Ship cannot commit without it."),
+        Need::Forge => ("Gitea".into(), "No review and no PR without it."),
         Need::Language { language, repo } => {
-            let repo = replica.repos.get(repo).map(|repo| format!(" · {}", repo.name)).unwrap_or_default();
-            (format!("{language}{repo}"), "No definitions or code errors without it.")
+            let repo = replica.repos.get(repo).map(|repo| format!(", {}", repo.name)).unwrap_or_default();
+            (format!("{language}{repo}"), "Code cannot show the errors without it.")
         }
+    }
+}
+
+/// Where the setup is, in one or two sentences.
+fn status(missing: usize, asked: usize) -> String {
+    let parts = |count: usize| if count == 1 { "One part".to_string() } else { format!("{count} parts") };
+    let is = |count: usize| if count == 1 { "is" } else { "are" };
+    let waits = |count: usize| if count == 1 { "waits" } else { "wait" };
+    let later = missing - asked;
+    match (asked, later) {
+        (0, 0) => "All the parts are ready.".into(),
+        (0, _) => format!("{} {} for later. The rest is ready.", parts(later), waits(later)),
+        (_, 0) => format!("{} {} missing. The rest is ready.", parts(asked), is(asked)),
+        _ => format!("{} {} missing. {} {} for later.", parts(asked), is(asked), parts(later), waits(later)),
     }
 }
 
@@ -95,6 +107,8 @@ pub struct SetupPage {
     /// The engine refused the name or the email.
     refused: bool,
     checking: Option<Task<()>>,
+    /// The rows of the parts that are ready show too.
+    unfolded: bool,
     health: Entity<Health>,
     focus: FocusHandle,
     _news: Subscription,
@@ -110,6 +124,7 @@ impl SetupPage {
                 saving: None,
                 refused: false,
                 checking: None,
+                unfolded: false,
                 health: Health::new(cx),
                 focus: cx.focus_handle(),
                 _news: cx.subscribe(&client, |_, _, news, cx| {
@@ -151,86 +166,43 @@ impl SetupPage {
     }
 
     fn head(&self, cx: &mut Context<Self>) -> Div {
-        let c = *cx.colors();
         let replica = cx.replica();
-        let (missing, asked) = (not_ready(replica), to_ask(replica).len());
-        let status = match (missing, asked) {
-            (0, _) => "All ready.".to_string(),
-            (_, 0) => format!("{} deferred. The rest is ready.", words::count(missing, "item")),
-            (_, asked) if asked == missing => format!("{} to set up.", words::count(missing, "item")),
-            (_, asked) => format!("{} to set up, {} deferred.", words::count(asked, "item"), missing - asked),
+        let say = match replica.setup.is_empty() {
+            true => "The app looks at what it uses on this computer.".into(),
+            false => status(not_ready(replica), to_ask(replica).len()),
         };
+        if self.checking.is_some() || replica.setup.is_empty() {
+            return setup_head("Setup", say, setup_wait("Looks at the computer", cx), cx);
+        }
         let check = cx.listener(|this, _: &ClickEvent, _, cx| this.check(cx));
-        let again = Button::new("setup-check", "Check again")
-            .quiet()
-            .before(Icon::Refresh)
-            .busy(self.checking.is_some())
-            .on_click(check);
-        let tone = if asked > 0 { c.signal_text } else { c.text };
-        div()
-            .col()
-            .gap(px(4.))
-            .pt(px(28.))
-            .child(div().row().justify_between().child(div().type_page().child("Setup")).child(again))
-            .child(
-                div().text_color(c.text_soft).child("What the app uses on this computer. Only required items block."),
-            )
-            .child(
-                div()
-                    .id("setup-status")
-                    .test_support()
-                    .aria_label(status.clone())
-                    .pt(px(8.))
-                    .strong()
-                    .text_color(tone)
-                    .child(status),
-            )
+        setup_head("Setup", say, Button::new("setup-check", "Check again").on_click(check), cx)
     }
 
-    fn line(&mut self, item: &SetupItem, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let c = *cx.colors();
+    fn line(&mut self, item: &SetupItem, cx: &mut Context<Self>) -> AnyElement {
         let replica = cx.replica();
         let (key, index) = (item.need.key(), item_index(item, replica));
         let later = !item.need.is_required() && replica.settings.setup_later.contains(&key);
         let (title, effect) = title(&item.need, replica);
-        let sign = match &item.state {
-            SetupState::Ready { .. } => icon(Icon::Check).text_color(c.added).into_any_element(),
-            _ if item.need.is_required() => icon(Icon::Warning).text_color(c.removed).into_any_element(),
-            _ if later => div().pt(px(6.)).child(Dot::new(Tone::Faint).hollow()).into_any_element(),
-            _ => div().pt(px(6.)).child(Dot::new(Tone::Signal)).into_any_element(),
+        let mark = match &item.state {
+            SetupState::Ready { .. } => SetupMark::Ready,
+            _ if item.need.is_required() => SetupMark::Needed,
+            _ if later => SetupMark::Later,
+            _ => SetupMark::Asks,
         };
-        let detail = self.detail(item, effect, later, replica);
-        let mut actions = div().row().gap(px(8.)).flex_none();
-        let mut below: Vec<AnyElement> = Vec::new();
-        if !item.is_ready() {
-            if !item.need.is_required() && !later {
-                let put_off = move |_: &ClickEvent, _: &mut Window, cx: &mut App| put_off(key.clone(), cx);
-                actions = actions.child(Button::new(("setup-later", index), "Later").quiet().on_click(put_off));
-            }
-            let (action, more) = self.fix(item, index, cx);
-            actions = actions.children(action);
-            below.extend(more);
+        let detail = self.detail(item, effect, replica);
+        let row = SetupRow::new(SharedString::from(format!("need-{key}")), mark, title, detail);
+        if item.is_ready() {
+            return row.into_any_element();
         }
-        let text = div()
-            .col()
-            .fill()
-            .min_w_0()
-            .child(div().child(title))
-            .child(div().type_small().text_color(if later { c.text_faint } else { c.text_soft }).child(detail));
-        let head = div().flex().items_start().gap(px(12.)).child(div().w(px(size::ICON)).pt(px(2.)).child(sign));
-        div()
-            .id(SharedString::from(format!("need-{}", item.need.key())))
-            .test_support()
-            .col()
-            .gap(px(10.))
-            .py(px(12.))
-            .border_t_1()
-            .border_color(c.line)
-            .child(head.child(text).child(actions))
-            .when(!below.is_empty(), |el| el.child(div().pl(px(size::ICON + 12.)).col().gap(px(8.)).children(below)))
+        let put_off = (mark == SetupMark::Asks).then(|| {
+            let put_off = move |_: &ClickEvent, _: &mut Window, cx: &mut App| put_off(key.clone(), cx);
+            Button::new(("setup-later", index), "Later").quiet().on_click(put_off)
+        });
+        let (action, below) = self.fix(item, index, cx);
+        row.actions(put_off.into_iter().chain(action)).children(below).into_any_element()
     }
 
-    fn detail(&self, item: &SetupItem, effect: &str, later: bool, replica: &Replica) -> String {
+    fn detail(&self, item: &SetupItem, effect: &str, replica: &Replica) -> String {
         let found = match &item.state {
             SetupState::Ready { found } => found.as_str(),
             _ => "",
@@ -239,25 +211,29 @@ impl SetupPage {
             Need::Claude | Need::Git => format!("Version {found}"),
             Need::Workspace => format!("{} with repos", words::count(found.parse().unwrap_or(1), "workspace")),
             Need::Identity => match found.rsplit_once(" <") {
-                Some((name, email)) => format!("{name} · {}", email.trim_end_matches('>')),
+                Some((name, email)) => format!("{name}, {}", email.trim_end_matches('>')),
                 None => found.to_string(),
             },
-            Need::Forge if found.starts_with("http") => format!("{found} not responding"),
+            Need::Forge if found.starts_with("http") => format!("{found} does not answer"),
             Need::Forge => format!("Signed in as {found}"),
-            Need::Language { .. } => "Definitions, hover and code errors.".into(),
+            Need::Language { .. } => "Code shows the errors and the definitions".into(),
         };
         let wrong = match (&item.need, &item.state) {
             (_, SetupState::Ready { .. }) => return ready,
-            (Need::Claude, _) => health::need(&replica.claude).map(|need| need.title).unwrap_or_default(),
-            (Need::Forge, SetupState::Broken { .. }) => "Forge returns an error. Check the URL and token.".into(),
-            (Need::Forge, _) if replica.settings.forge.url.is_some() => "Token missing.".into(),
-            (Need::Language { .. }, SetupState::Installable { tool, .. }) => format!("{tool} not installed."),
+            (Need::Claude, _) => health::need(&replica.claude)
+                .map(|need| need.title)
+                .map(|title| format!("{title}."))
+                .unwrap_or_default(),
+            (Need::Forge, SetupState::Broken { .. }) => {
+                "Gitea answers with an error. Look at the address and the token.".into()
+            }
+            (Need::Forge, _) if replica.settings.forge.url.is_some() => "The token is missing.".into(),
+            (Need::Language { .. }, SetupState::Installable { tool, .. }) => format!("{tool} is not installed."),
             (Need::Workspace, _) => "No workspace has a repo.".into(),
-            (Need::Identity, _) => "Git doesn’t know your name.".into(),
-            (_, SetupState::Broken { .. }) => "Not working.".into(),
+            (Need::Identity, _) => "Git does not know it.".into(),
+            (_, SetupState::Broken { .. }) => "It does not work.".into(),
             _ => "Not found.".into(),
         };
-        let wrong = if later { format!("Deferred. {wrong}") } else { wrong };
         format!("{wrong} {effect}").trim().to_string()
     }
 
@@ -274,18 +250,15 @@ impl SetupPage {
                 (Some(create.on_click(go::go(Target::Workspace(None)))), Vec::new())
             }
             (Need::Forge, _) => {
-                let open = Button::new("setup-forge", "Set up forge");
+                let open = Button::new("setup-forge", "Set up Gitea");
                 (Some(open.on_click(go::go(Target::Settings(Section::Reviews)))), Vec::new())
             }
             (Need::Identity, _) => (None, vec![self.identity_form(cx).into_any_element()]),
             (Need::Language { language, repo }, SetupState::Installable { command, megabytes, private: true, .. }) => {
                 let install = Command::InstallLanguage { repo: repo.clone(), language: language.clone() };
-                let label = format!("Install ({megabytes} MB)");
-                let id = ("setup-install", index);
-                let button = Button::new(id, label).on_click(move |_, _, cx| cx.command(install.clone()));
-                let note = format!("Runs {command} in the app’s own folder.");
-                let note = div().type_small().text_color(cx.colors().text_faint).child(note);
-                (Some(button), vec![note.into_any_element()])
+                let tip = format!("{megabytes} MB. Runs {command} in the folder of the app.");
+                let button = Button::new(("setup-install", index), "Install").tip(tip);
+                (Some(button.on_click(move |_, _, cx| cx.command(install.clone()))), Vec::new())
             }
             (Need::Language { .. }, SetupState::Installable { command, .. }) => {
                 let line = command_line(("setup-command", index), command.clone(), cx);
@@ -297,48 +270,44 @@ impl SetupPage {
 
     fn again(&self, index: usize, cx: &mut Context<Self>) -> Button {
         let check = cx.listener(|this, _: &ClickEvent, _, cx| this.check(cx));
-        Button::new(("setup-again", index), "Check").busy(self.checking.is_some()).on_click(check)
+        Button::new(("setup-again", index), "Check again").busy(self.checking.is_some()).on_click(check)
     }
 
     fn identity_form(&self, cx: &mut Context<Self>) -> Div {
         let save = cx.listener(|this, _: &ClickEvent, _, cx| this.save_identity(cx));
-        let button = Button::new("identity-save", "Save").primary().busy(self.saving.is_some()).on_click(save);
-        let refused = self.refused.then(|| {
-            let text = "Enter a name and a full email, like name@example.com.";
-            div().id("identity-refused").test_support().type_small().text_color(cx.colors().signal_text).child(text)
-        });
-        div()
-            .col()
-            .gap(px(6.))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_end()
-                    .gap(px(8.))
-                    .child(div().id("identity-name").test_support().w(px(200.)).child(Field::new(&self.name, "Name")))
-                    .child(
-                        div().id("identity-email").test_support().w(px(240.)).child(Field::new(&self.email, "Email")),
-                    )
-                    .child(button),
-            )
-            .children(refused)
-            .child(
-                div()
-                    .type_small()
-                    .text_color(cx.colors().text_faint)
-                    .child("Git uses them for all repos. A repo with its own keeps them."),
-            )
+        let button = Button::new("identity-save", "Save").busy(self.saving.is_some()).on_click(save);
+        let refused = self.refused.then_some("Write a name and a full email, like name@example.com.");
+        let fields = [("identity-name", &self.name, "Name"), ("identity-email", &self.email, "Email")];
+        setup_form(
+            fields.map(|(id, input, name)| (id, Field::new(input, name).into_any_element())),
+            button,
+            "Git uses them for all the repos. A repo with its own name keeps it.",
+            refused.map(|text| ("identity-refused", text)),
+            cx,
+        )
     }
 
-    fn group(&mut self, title: &str, required: bool, cx: &mut Context<Self>) -> Option<Div> {
-        let items: Vec<SetupItem> =
-            cx.replica().setup.iter().filter(|item| item.need.is_required() == required).cloned().collect();
-        if items.is_empty() {
-            return None;
+    /// The rows of the parts that wait, then the ones that are ready behind one button.
+    fn rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut items = cx.replica().setup.clone();
+        items.sort_by_key(|item| !item.need.is_required());
+        let (ready, waits): (Vec<_>, Vec<_>) = items.into_iter().partition(SetupItem::is_ready);
+        let mut rows: Vec<_> = waits.iter().map(|item| self.line(item, cx)).collect();
+        if ready.is_empty() {
+            return rows;
         }
-        let lines: Vec<_> = items.iter().map(|item| self.line(item, cx)).collect();
-        Some(div().col().child(div().strong().pt(px(25.)).pb(px(7.)).child(title.to_string())).children(lines))
+        let unfold = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.unfolded = !this.unfolded;
+            cx.notify();
+        });
+        let chevron = if self.unfolded { Icon::ChevronDown } else { Icon::ChevronRight };
+        let name = format!("{} ready", words::count(ready.len(), "part"));
+        let button = Button::new("setup-ready", name).quiet().before(chevron).on_click(unfold);
+        rows.push(setup_more(button).into_any_element());
+        if self.unfolded {
+            rows.extend(ready.iter().map(|item| self.line(item, cx)));
+        }
+        rows
     }
 }
 
@@ -348,7 +317,7 @@ fn item_index(item: &SetupItem, replica: &Replica) -> usize {
 }
 
 fn put_off(key: String, cx: &mut App) {
-    let mut settings = cx.replica().settings.clone();
+    let mut settings = cx.settings().clone();
     if !settings.setup_later.contains(&key) {
         settings.setup_later.push(key);
         cx.command(Command::UpdateSettings(settings.into()));
@@ -364,35 +333,25 @@ impl Focusable for SetupPage {
 impl Render for SetupPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let looking = cx.replica().setup.is_empty();
-        let required = self.group("Required", true, cx);
-        let more = self.group("Optional", false, cx);
-        let wait = looking.then(|| div().pt(px(24.)).text_color(cx.colors().text_faint).child("Checking…"));
-        let ready = cx.replica().setup.iter().filter(|item| item.need.is_required()).all(SetupItem::is_ready);
-        let start = (!looking && ready).then(|| {
+        let works = !looking && cx.replica().setup.iter().all(|item| !item.need.is_required() || item.is_ready());
+        let start = works.then(|| {
             let start = Button::new("setup-start", "New thread").on_click(go::run(NewThread));
-            div()
-                .row()
-                .justify_between()
-                .gap(px(16.))
-                .mt(px(24.))
-                .pt(px(16.))
-                .border_t_1()
-                .border_color(cx.colors().line)
-                .child(div().text_color(cx.colors().text_soft).child("Required items ready. Claude can work."))
-                .child(start)
+            setup_end("Claude can work.", start, cx).into_any_element()
         });
-        div().id("setup-page").track_focus(&self.focus).size_full().overflow_y_scroll().child(
-            div().w_full().px(px(40.)).pb(px(48.)).row().justify_center().child(
-                div()
-                    .col()
-                    .w_full()
-                    .max_w(px(WIDTH))
-                    .child(self.head(cx))
-                    .children(wait)
-                    .children(required)
-                    .children(more)
-                    .children(start),
-            ),
-        )
+        let parts = std::iter::once(self.head(cx).into_any_element()).chain(self.rows(cx)).chain(start);
+        setup_page("setup-page", parts.collect::<Vec<_>>()).track_focus(&self.focus)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_status_counts_what_is_missing_and_what_waits() {
+        assert_eq!(status(0, 0), "All the parts are ready.");
+        assert_eq!(status(1, 1), "One part is missing. The rest is ready.");
+        assert_eq!(status(4, 3), "3 parts are missing. One part waits for later.");
+        assert_eq!(status(2, 0), "2 parts wait for later. The rest is ready.");
     }
 }

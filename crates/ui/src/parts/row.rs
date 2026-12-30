@@ -96,7 +96,7 @@ impl RenderOnce for Row {
             .when_some(self.on_click, |el, action| {
                 el.cursor_pointer()
                     .tab_index(0)
-                    .focus_visible(move |s| s.border_color(c.link))
+                    .focus_visible(move |s| s.border_color(c.text_strong))
                     .when(!self.selected, |el| el.hover(move |s| s.bg(c.hover)))
                     .on_click(move |event, window, cx| action(event, window, cx))
             });

@@ -3,20 +3,28 @@
 
 mod chat;
 mod context;
+mod crew;
 mod faults;
+mod map;
 mod reviews;
 mod setup;
 mod talks;
 mod threads;
+mod tickets;
+mod work;
 
 use crate::{Demo, NOW};
 use protocol::*;
 
-pub use chat::{drafted, failed_command, live, moved, proposed_plan, queued, read_files, remote, team};
+pub use chat::{drafted, failed_command, live, moved, proposed_plan, queued, read_files, remote, team, trip};
 pub use context::{equipment, folder, limits, models};
-pub use reviews::{found, map, ran};
+pub use crew::{asks, at_work};
+pub use map::map;
+pub use reviews::{found, ran};
 pub use setup::{first_start, setup, unset};
 pub use threads::long;
+pub use tickets::{page as ticket_page, people, statuses};
+pub use work::{Moment, at_work as on_ticket, finished, held, others};
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -56,6 +64,7 @@ pub fn fill(demo: &mut Demo) {
     let settings = Settings {
         roots: vec!["/home/you/dev".into()],
         forge: Forge { url: Some("https://git.atelier.test".into()), has_token: true, ..Forge::default() },
+        tracker: tickets::tracker(),
         maintainer: Some(Maintainer {
             on: true,
             workspace: "ws_perso".into(),
@@ -71,6 +80,8 @@ pub fn fill(demo: &mut Demo) {
     reviews::fill(demo);
     talks::fill(demo);
     faults::fill(demo);
+    tickets::fill(demo);
+    crew::fill(demo);
     change(demo, "th_bug", |thread| thread.muted = vec!["tickets".into()]);
 }
 
@@ -106,6 +117,7 @@ pub fn plan(thread: ThreadId) -> DeliveryPlan {
             branch: "fix/whole-page".into(),
             base: "main".into(),
             files: ["search/db.ts", "search/page.ts", "search/operations.ts"].map(String::from).into(),
+            moved: 0,
             commit: Some("fix(search): build the whole page from its parts".into()),
             pull: Some(PullDraft {
                 title: "fix(search): build the whole page from its parts".into(),
@@ -116,5 +128,6 @@ pub fn plan(thread: ThreadId) -> DeliveryPlan {
         }],
         follow: true,
         risks: Vec::new(),
+        tested: None,
     }
 }

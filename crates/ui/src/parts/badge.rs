@@ -47,7 +47,7 @@ impl RenderOnce for Avatar {
         match self.claude {
             true => disc.child(svg().path("brand/claude_small.svg").size(px(self.size * 0.62)).text_color(hue)),
             false => disc
-                .text_size(text(self.size * 0.56))
+                .text_size(text((self.size * 0.42).max(9.)))
                 .font_weight(FontWeight::SEMIBOLD)
                 .line_height(px(self.size))
                 .child(initial(&self.name)),

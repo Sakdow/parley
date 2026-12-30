@@ -15,6 +15,7 @@ context = ["protocol"]
 git = ["protocol"]
 graph = ["protocol"]
 review = ["protocol", "prompts"]
+tracker = ["protocol"]
 secrets = []
 editor = ["protocol", "group"]
 search = ["protocol"]
@@ -23,7 +24,7 @@ link = ["protocol"]
 update = ["link"]
 engine = [
     "protocol", "core-logic", "store", "claude", "context", "git", "graph", "review", "secrets", "editor",
-    "search", "trace", "link", "prompts", "group", "update",
+    "search", "trace", "link", "prompts", "group", "update", "tracker",
 ]
 diagram = []
 ui = ["diagram"]
@@ -34,10 +35,11 @@ window = ["protocol", "ui", "trace", "stage", "demo", "link", "prompts"]
 evals = ["protocol", "prompts", "claude"]
 fake-claude = []
 fake-gitea = []
+fake-jira = []
 rules = []
 
 [tests]
-can_use = ["fake-claude", "fake-gitea", "stage", "protocol", "engine", "core-logic"]
+can_use = ["fake-claude", "fake-gitea", "fake-jira", "stage", "protocol", "engine", "core-logic"]
 
 [size]
 # Lines of one source file, without its tests.
@@ -107,7 +109,7 @@ why = "A poisoned lock stops the app. Use `.lock().unwrap_or_else(PoisonError::i
 [[ban]]
 name = "print"
 code = ["println!(", "eprintln!(", "print!(", "eprint!("]
-except = ["fake-claude", "fake-gitea", "rules", "gallery", "evals"]
+except = ["fake-claude", "fake-gitea", "fake-jira", "rules", "gallery", "evals"]
 why = "Nobody reads the output of the app. Use `tracing`, so the line goes to the log."
 
 [[ban]]

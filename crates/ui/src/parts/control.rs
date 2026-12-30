@@ -1,8 +1,9 @@
 use super::On;
-use crate::{Icon, Layout as _, Tokens as _, Type as _, size, style::text};
+use crate::{Design, Icon, Layout as _, Tokens as _, Type as _, size};
 use gpui_kit::{
     App, Bounds, Div, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Refineable as _,
-    SharedString, Style, StyleRefinement, TestSupportExt as _, TransformationMatrix, Window, div, prelude::*, px,
+    SharedString, Stateful, Style, StyleRefinement, TestSupportExt as _, TransformationMatrix, Window, div, prelude::*,
+    px,
 };
 use std::rc::Rc;
 
@@ -75,6 +76,12 @@ impl Element for Glyph {
     }
 }
 
+/// The edge that the mouse drags to change the width of a column. The caller places it on its side.
+pub fn edge_grip(id: &'static str, cx: &App) -> Stateful<Div> {
+    let line = cx.colors().line_strong;
+    div().id(id).absolute().top_0().bottom_0().w(px(6.)).cursor_col_resize().hover(move |s| s.bg(line))
+}
+
 pub fn key_hint(keys: impl Into<SharedString>, cx: &App) -> Div {
     div().type_key().text_color(cx.colors().text_faint).whitespace_nowrap().child(keys.into())
 }
@@ -116,6 +123,13 @@ pub fn whole_label(text: impl Into<SharedString>) -> Div {
     div().type_small().flex().flex_wrap().min_w_0().h(px(SMALL_LINE)).overflow_hidden().child(first_line).child(label)
 }
 
+/// A key at the end of a field that shows whole or not at all, so the text of the field keeps its place.
+pub(super) fn whole_hint(key: impl Into<SharedString>, cx: &App) -> Div {
+    let line = div().h(px(SMALL_LINE));
+    let hint = div().flex_none().child(key_hint(key, cx));
+    div().fill().flex().flex_wrap().justify_end().h(px(SMALL_LINE)).overflow_hidden().child(line).child(hint)
+}
+
 #[derive(IntoElement)]
 pub struct Dot {
     tone: Tone,
@@ -142,7 +156,7 @@ impl Dot {
 impl RenderOnce for Dot {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let color = self.hue.unwrap_or_else(|| self.tone.color(cx));
-        div().size(px(7.)).flex_none().rounded_full().when_else(
+        div().size(px(8.)).flex_none().rounded_full().when_else(
             self.hollow,
             |el| el.border(px(1.5)).border_color(color),
             |el| el.bg(color),
@@ -241,29 +255,65 @@ impl RenderOnce for Meter {
     }
 }
 
+struct SegmentedOption {
+    label: SharedString,
+    count: Option<SharedString>,
+    icon: Option<Icon>,
+}
+
 /// Choices where one is always on.
 #[derive(IntoElement)]
 pub struct Segmented {
     id: SharedString,
-    options: Vec<(SharedString, Option<SharedString>)>,
+    options: Vec<SegmentedOption>,
     /// The options that the user cannot pick, with the reason.
     off: Vec<(usize, SharedString)>,
     selected: usize,
+    slim: bool,
+    framed: bool,
     on_pick: Option<On<usize>>,
 }
 
 impl Segmented {
     pub fn new(id: impl Into<SharedString>, selected: usize) -> Self {
-        Self { id: id.into(), options: Vec::new(), off: Vec::new(), selected, on_pick: None }
+        Self {
+            id: id.into(),
+            options: Vec::new(),
+            off: Vec::new(),
+            selected,
+            slim: false,
+            framed: false,
+            on_pick: None,
+        }
+    }
+
+    /// Smaller, for the bar of a file and for a column.
+    pub fn slim(mut self) -> Self {
+        self.slim = true;
+        self
+    }
+
+    /// With an edge, over a drawing.
+    pub fn framed(mut self) -> Self {
+        self.framed = true;
+        self
     }
 
     pub fn option(mut self, label: impl Into<SharedString>) -> Self {
-        self.options.push((label.into(), None));
+        self.options.push(SegmentedOption { label: label.into(), count: None, icon: None });
         self
     }
 
     pub fn counted(mut self, label: impl Into<SharedString>, count: usize) -> Self {
-        self.options.push((label.into(), Some(count.to_string().into())));
+        self.options.push(SegmentedOption { label: label.into(), count: Some(count.to_string().into()), icon: None });
+        self
+    }
+
+    /// Before the label of the last option.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        if let Some(option) = self.options.last_mut() {
+            option.icon = Some(icon);
+        }
         self
     }
 
@@ -282,16 +332,19 @@ impl Segmented {
 impl RenderOnce for Segmented {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = *cx.colors();
+        // On a light window the chosen option is a white card, and on a dark one a lighter surface.
+        let dark = Design::global(cx).look.dark;
+        let slim = self.slim;
         div()
             .row()
             .flex_none()
             .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(7.))
-            .bg(c.raised)
-            .border_1()
-            .border_color(c.line)
-            .children(self.options.into_iter().enumerate().map(|(index, (label, count))| {
+            .p(px(if slim { 1. } else { 2. }))
+            .rounded(px(size::RADIUS_FIELD))
+            .bg(c.window)
+            .when(self.framed, |el| el.p(px(1.)).bg(c.raised).border_1().border_color(c.line_strong))
+            .children(self.options.into_iter().enumerate().map(|(index, option)| {
+                let SegmentedOption { label, count, icon: glyph } = option;
                 let on = index == self.selected;
                 let why = self.off.iter().find(|(off, _)| *off == index).map(|(_, why)| why.clone());
                 let is_off = why.is_some();
@@ -304,19 +357,22 @@ impl RenderOnce for Segmented {
                     .aria_selected(on)
                     .tab_index(0)
                     .row()
-                    .gap(px(5.))
-                    .h(px(22.))
-                    .px(px(9.))
-                    .rounded(px(size::RADIUS_SMALL))
+                    .gap(px(7.))
+                    .when_else(
+                        slim,
+                        |el| el.h(px(22.)).px(px(6.)).type_small(),
+                        |el| el.h(px(size::BUTTON_SMALL)).px(px(9.)),
+                    )
+                    .rounded(px(size::RADIUS))
                     .border_1()
                     .border_color(c.line.opacity(0.))
-                    .focus_visible(move |s| s.border_color(c.link))
-                    .text_size(text(12.5))
-                    .text_color(if on { c.text } else { c.text_soft })
+                    .focus_visible(move |s| s.border_color(c.text_strong))
+                    .text_color(if on { c.text_strong } else { c.text_soft })
                     .whitespace_nowrap()
-                    .when(on, |el| el.bg(c.active))
-                    .when(!on && !is_off, |el| el.cursor_pointer().hover(move |s| s.text_color(c.text)))
+                    .when(on, |el| el.strong().bg(if dark { c.active } else { c.raised }))
+                    .when(!on && !is_off, |el| el.cursor_pointer().hover(move |s| s.text_color(c.text_strong)))
                     .when_some(why, |el, why| el.opacity(0.45).tooltip(super::tip(why)))
+                    .children(glyph.map(|glyph| icon(glyph).size(px(size::ICON_SMALL))))
                     .child(label)
                     .children(count.map(|n| div().text_color(c.text_faint).child(n)))
                     .when_some(action, |el, action| el.on_click(move |_, window, cx| action(index, window, cx)))
@@ -356,16 +412,16 @@ impl RenderOnce for Switch {
             .tab_index(0)
             .flex()
             .flex_none()
-            .w(px(28.))
+            .w(px(32.))
             .h(px(18.))
-            .p(px(2.))
+            .p(px(1.))
             .rounded_full()
             .border_1()
-            .border_color(if on { c.inverse } else { c.line_strong })
-            .focus_visible(move |s| s.border_color(c.link))
-            // On is full and bright, off is an empty outline: the two read apart without the knob.
-            .when(on, |el| el.bg(c.inverse).justify_end())
-            .child(div().size(px(12.)).rounded_full().bg(if on { c.on_inverse } else { c.text_faint }))
+            .border_color(c.line.opacity(0.))
+            .focus_visible(move |s| s.border_color(c.text_strong))
+            .bg(if on { c.switch_on() } else { c.line_strong })
+            .when(on, |el| el.justify_end())
+            .child(div().size(px(14.)).rounded_full().bg(c.knob(on)))
             .cursor_pointer()
             .when_some(self.on_toggle, |el, action| {
                 el.on_click(move |_, window, cx| {

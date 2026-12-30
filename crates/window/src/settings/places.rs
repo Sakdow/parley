@@ -1,165 +1,197 @@
-//! The workspaces, their repositories and the folders where the app looks for them.
+//! The workspace of the window, its repositories, the other workspaces and the folders where the app looks for repos.
 
-use super::{Renaming, SettingsPage, row::Line};
-use crate::{client::Ask as _, go, words};
+use super::{
+    SettingsPage,
+    row::{Group, Line, group},
+};
+use crate::{
+    client::Ask as _,
+    go::{self, Then},
+    words,
+};
 use gpui_kit::component::input::{InputEvent, InputState};
-use protocol::{Command, Workspace, WorkspaceId};
-use std::path::PathBuf;
+use protocol::{Command, Repo, Workspace, WorkspaceId};
+use std::path::{Path, PathBuf};
 use ui::prelude::*;
 
+/// The field of the name, for one workspace.
+pub struct Naming {
+    workspace: WorkspaceId,
+    input: Entity<InputState>,
+    _typed: Subscription,
+}
+
 impl SettingsPage {
-    pub(super) fn places(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut workspaces: Vec<_> = cx.replica().workspaces.values().cloned().collect();
-        workspaces.sort_by_key(|workspace| workspace.name.to_lowercase());
-        let roots = self.settings(cx).roots;
-        let add = cx.listener(|this, _: &ClickEvent, _, cx| this.add_root(cx));
-        let mut rows: Vec<_> =
-            workspaces.iter().enumerate().map(|(at, known)| self.workspace(at, known, cx).into_any_element()).collect();
-        rows.push(
-            Line::new("Another workspace", "Groups repos and their threads. One per window.")
-                .control(Button::new("new-workspace", "New workspace").on_click(go::go(go::Target::Workspace(None))))
-                .into_any_element(),
-        );
-        rows.push(
-            Line::new("Repo folders", "Where the app finds repos to suggest.")
-                .control(Button::new("add-root", "Add folder").on_click(add))
-                .when(!roots.is_empty(), |line| {
-                    line.child(div().row().flex_wrap().gap(px(6.)).children(roots.iter().enumerate().map(
-                        |(at, root)| {
-                            let gone = root.clone();
-                            let remove = cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.change(|settings| settings.roots.retain(|root| *root != gone), cx);
-                            });
-                            super::row::chip(("root", at), words::path(root), remove, cx)
-                        },
-                    )))
-                })
-                .into_any_element(),
-        );
-        rows
+    /// The workspace that the section shows: the one that the user picked, else the one of the window.
+    fn shown_place(&self, cx: &App) -> Option<Workspace> {
+        let known = &cx.replica().workspaces;
+        let picked = self.place.iter().chain(&self.here).find_map(|id| known.get(id));
+        picked.or_else(|| known.values().min_by_key(|known| known.name.to_lowercase())).cloned()
     }
 
-    fn workspace(&self, at: usize, known: &Workspace, cx: &mut Context<Self>) -> Line {
-        let c = *cx.colors();
-        let replica = cx.replica();
-        let threads = replica.threads.values().filter(|thread| thread.workspace == known.id).count();
-        let repos: Vec<_> = known.repos.iter().filter_map(|repo| replica.repos.get(repo)).cloned().collect();
-        let detail = words::join([words::count(repos.len(), "repo"), words::count(threads, "thread")]);
-        let id = known.id.clone();
-        let rename = {
-            let id = id.clone();
-            cx.listener(move |this, _: &ClickEvent, window, cx| this.rename(id.clone(), window, cx))
+    pub(super) fn show_place(&mut self, place: Option<WorkspaceId>, window: &mut Window, cx: &mut Context<Self>) {
+        (self.place, self.removing, self.styling) = (place, false, false);
+        self.fill_name(window, cx);
+        cx.notify();
+    }
+
+    /// Writes the name of the workspace in its field, except while the user writes there.
+    pub(super) fn fill_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(known) = self.shown_place(cx) else {
+            self.naming = None;
+            return;
         };
-        let add = {
-            let id = id.clone();
-            cx.listener(move |this, _: &ClickEvent, _, cx| this.add_repo(id.clone(), cx))
-        };
-        let style = {
-            let id = id.clone();
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.styling = (this.styling.as_ref() != Some(&id)).then(|| id.clone());
-                cx.notify();
-            })
-        };
-        let ask = {
-            let id = id.clone();
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.removing = Some(id.clone());
-                cx.notify();
-            })
-        };
-        let renaming = self.renaming.as_ref().filter(|renaming| renaming.workspace == id);
-        let line = match renaming {
-            Some(renaming) => {
-                Line::new("", "").child(div().w(px(320.)).child(Field::new(&renaming.input, "Workspace name")))
+        if let Some(naming) = self.naming.as_ref().filter(|naming| naming.workspace == known.id) {
+            if !naming.input.focus_handle(cx).is_focused(window) && naming.input.read(cx).value() != known.name {
+                naming.input.update(cx, |input, cx| input.set_value(known.name, window, cx));
             }
-            None => Line::new(known.name.clone(), detail)
-                .lead(Emblem::new(&crate::sign::of(known)).size(size::EMBLEM))
-                .control(
-                    div()
-                        .row()
-                        .gap(px(2.))
-                        .child(
-                            Button::new(("look", at), "Look")
-                                .quiet()
-                                .selected(self.styling.as_ref() == Some(&id))
-                                .on_click(style),
-                        )
-                        .child(Button::new(("add-repo", at), "Add repo").quiet().on_click(add))
-                        .child(Button::icon(("rename", at), Icon::Edit, "Rename workspace").on_click(rename))
-                        .child(Button::icon(("remove", at), Icon::Trash, "Delete workspace").on_click(ask)),
-                ),
-        };
-        let repos = repos.into_iter().enumerate().map(|(index, repo)| {
-            let (workspace, id) = (known.id.clone(), repo.id.clone());
-            let remove = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                cx.command(Command::RemoveRepo { workspace: workspace.clone(), repo: id.clone() });
-            };
-            div()
-                .row()
-                .gap(px(8.))
-                .h(px(size::NAV_ROW))
-                .child(icon(Icon::Repo).size(px(size::ICON_SMALL)).text_color(c.text_faint))
-                .child(div().flex_none().max_w(px(220.)).truncate().child(repo.name.clone()))
-                .child(
-                    div()
-                        .fill()
-                        .truncate()
-                        .text_ellipsis_start()
-                        .text_color(c.text_faint)
-                        .child(words::path(&repo.path)),
-                )
-                .child(
-                    Button::icon(("remove-repo", at * 1_000 + index), Icon::Close, format!("Remove {}", repo.name))
-                        .small()
-                        .tip("Remove from the workspace. The folder stays on disk")
-                        .on_click(remove),
-                )
+            return;
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(known.name));
+        let typed = cx.subscribe_in(&input, window, |this: &mut Self, input, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.rename(&input.clone(), window, cx);
+            }
         });
-        let look = (self.styling.as_ref() == Some(&id)).then(|| self.sign_editor(known, cx));
-        line.children(look).child(div().col().children(repos)).when(self.removing.as_ref() == Some(&id), |line| {
-            let keep = cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.removing = None;
-                cx.notify();
-            });
-            let remove = cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.removing = None;
-                cx.command(Command::RemoveWorkspace { workspace: id.clone() });
-                cx.notify();
-            });
-            let what = match threads {
-                0 => "No threads.".to_string(),
-                count => format!("Deletes {}.", words::count(count, "thread")),
-            };
-            line.child(
-                div()
-                    .row()
-                    .gap(px(8.))
-                    .child(div().fill().text_color(c.text_soft).child(format!("{what} Folders stay on disk.")))
-                    .child(Button::new("keep", "Keep").quiet().on_click(keep))
-                    .child(Button::new("remove-now", "Delete").on_click(remove)),
-            )
-        })
+        self.naming = Some(Naming { workspace: known.id, input, _typed: typed });
     }
 
-    fn rename(&mut self, workspace: WorkspaceId, window: &mut Window, cx: &mut Context<Self>) {
-        let name = cx.replica().workspaces.get(&workspace).map(|known| known.name.clone()).unwrap_or_default();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
-        input.update(cx, |input, cx| input.focus(window, cx));
-        let typed = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
-            if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                return;
-            }
-            let Some(Renaming { workspace, .. }) = this.renaming.take() else { return };
-            let name = input.read(cx).value().trim().to_string();
-            let old = cx.replica().workspaces.get(&workspace).map(|known| known.name.clone());
-            if !name.is_empty() && old.as_ref() != Some(&name) {
-                cx.command(Command::RenameWorkspace { workspace, name });
-            }
+    fn rename(&mut self, input: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.naming.as_ref().map(|naming| naming.workspace.clone()) else { return };
+        let Some(old) = cx.replica().workspaces.get(&workspace).map(|known| known.name.clone()) else { return };
+        let name = input.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            input.update(cx, |input, cx| input.set_value(old, window, cx));
+        } else if name != old {
+            cx.command(Command::RenameWorkspace { workspace, name });
+        }
+    }
+
+    pub(super) fn places(&self, cx: &mut Context<Self>) -> Vec<Group> {
+        let mut groups = Vec::new();
+        let shown = self.shown_place(cx);
+        if let Some(known) = &shown {
+            groups.push(self.workspace(known, cx));
+            groups.push(group("Repos", self.repos(known, cx)));
+        }
+        groups.push(self.add(shown.as_ref(), cx));
+        let mut others: Vec<_> = cx.replica().workspaces.values().cloned().collect();
+        others.retain(|other| shown.as_ref().is_none_or(|shown| shown.id != other.id));
+        others.sort_by_key(|other| other.name.to_lowercase());
+        if !others.is_empty() {
+            let rows = others.iter().enumerate().map(|(at, other)| {
+                let id = other.id.clone();
+                let show = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.scroll.set_offset(Point::default());
+                    this.show_place(Some(id.clone()), window, cx);
+                });
+                Line::new(other.name.clone(), self.size_of(other, cx))
+                    .lead(Emblem::new(&crate::sign::of(other)).size(size::EMBLEM_SMALL))
+                    .control(Button::new(("place", at), "Change").on_click(show))
+            });
+            groups.push(group("Other workspaces", rows.collect::<Vec<_>>()));
+        }
+        groups
+    }
+
+    fn size_of(&self, known: &Workspace, cx: &App) -> String {
+        let threads = cx.replica().threads.values().filter(|thread| thread.workspace == known.id).count();
+        format!("{}, {}", words::count(known.repos.len(), "repo"), words::count(threads, "conversation"))
+    }
+
+    fn workspace(&self, known: &Workspace, cx: &mut Context<Self>) -> Group {
+        let is_here = self.here.as_ref() == Some(&known.id);
+        let field = self.naming.as_ref().filter(|naming| naming.workspace == known.id);
+        let name = Line::new("Name", if is_here { "" } else { "Not the workspace of this window" });
+        let name = match field {
+            Some(naming) => name.control(setting_field(Field::new(&naming.input, "Workspace name"))),
+            None => name,
+        };
+        let style = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.styling = !this.styling;
             cx.notify();
         });
-        self.renaming = Some(Renaming { workspace, input, _typed: typed });
-        cx.notify();
+        let look = Line::new("Look", "The band and the emblem at the top of the window")
+            .control(Button::new("look", if self.styling { "Close" } else { "Change" }).on_click(style))
+            .children(self.styling.then(|| self.sign_editor(known, cx)));
+        group(if is_here { "This workspace" } else { "Another workspace" }, [name, look, self.delete(known, cx)])
+    }
+
+    /// A workspace goes away with a second click, under the text that says what goes with it.
+    fn delete(&self, known: &Workspace, cx: &mut Context<Self>) -> Line {
+        let ask = |removing: bool| {
+            cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                this.removing = removing;
+                cx.notify();
+            })
+        };
+        let threads = cx.replica().threads.values().filter(|thread| thread.workspace == known.id).count();
+        let what = match threads {
+            0 => "Its folders stay on your disk".to_string(),
+            count => format!("Its {} go too. The folders stay on your disk.", words::count(count, "conversation")),
+        };
+        let line = Line::new("Delete the workspace", what);
+        if !self.removing {
+            return line.control(Button::new("remove", "Delete").on_click(ask(true)));
+        }
+        let id = known.id.clone();
+        let remove = cx.listener(move |this, _: &ClickEvent, window, cx| {
+            cx.command(Command::RemoveWorkspace { workspace: id.clone() });
+            this.show_place(None, window, cx);
+        });
+        line.control(setting_buttons([
+            Button::new("keep", "Keep").quiet().on_click(ask(false)),
+            Button::new("remove-now", "Delete now").on_click(remove),
+        ]))
+    }
+
+    fn repos(&self, known: &Workspace, cx: &mut Context<Self>) -> Vec<Line> {
+        let repos: Vec<Repo> = known.repos.iter().filter_map(|id| cx.replica().repos.get(id)).cloned().collect();
+        let row = |(at, repo): (usize, Repo)| {
+            let branch = cx.replica().status.get(&repo.id).and_then(|status| status.default_branch.clone());
+            let place = words::path(&repo.path);
+            let detail = branch.map_or_else(|| place.clone(), |branch| format!("{place}, main branch {branch}"));
+            let workspace = known.id.clone();
+            let name = repo.name.clone();
+            let remove = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                cx.command(Command::RemoveRepo { workspace: workspace.clone(), repo: repo.id.clone() });
+                let back = Command::AddRepo { workspace: workspace.clone(), path: repo.path.clone() };
+                let said = format!("{} leaves the workspace. Its files stay.", repo.name);
+                go::tell(said, Some(("Undo", Then::send(back))), window, cx);
+            };
+            Line::new(name, detail).control(Button::new(("remove-repo", at), "Remove").on_click(remove))
+        };
+        repos.into_iter().enumerate().map(row).collect()
+    }
+
+    fn add(&self, known: Option<&Workspace>, cx: &mut Context<Self>) -> Group {
+        let repo = known.map(|known| {
+            let id = known.id.clone();
+            let add = cx.listener(move |this, _: &ClickEvent, _, cx| this.add_repo(id.clone(), cx));
+            Line::new("Another repo", "A folder on your disk")
+                .control(Button::new("add-repo", "Add repo").on_click(add))
+        });
+        let new = Button::new("new-workspace", "Create").on_click(go::go(go::Target::Workspace(None)));
+        let new = Line::new("Another workspace", "With its own repos and conversations").control(new);
+        let roots = self.settings(cx).roots;
+        let add = cx.listener(|this, _: &ClickEvent, _, cx| this.add_root(cx));
+        let chips: Vec<Div> = roots.iter().enumerate().map(|(at, root)| self.root(at, root, cx)).collect();
+        let folders = Line::new("Repo folders", "Where the app finds repos to suggest")
+            .control(Button::new("add-root", "Add folder").on_click(add))
+            .children((!chips.is_empty()).then(|| setting_words(chips)));
+        group("Add", repo.into_iter().chain([new, folders]))
+    }
+
+    fn root(&self, at: usize, root: &Path, cx: &mut Context<Self>) -> Div {
+        let (gone, name) = (root.to_path_buf(), words::path(root));
+        let remove = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.change(|settings| settings.roots.retain(|root| *root != gone), cx);
+        });
+        setting_chip(
+            name.clone(),
+            Button::icon(("root", at), Icon::Close, format!("Remove {name}")).on_click(remove),
+            cx,
+        )
     }
 
     fn pick(cx: &mut Context<Self>, then: impl Fn(&mut Self, Vec<PathBuf>, &mut Context<Self>) + 'static) {

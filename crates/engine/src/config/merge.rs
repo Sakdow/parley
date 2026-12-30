@@ -4,8 +4,9 @@ use protocol::Settings;
 use serde_json::{Map, Value};
 
 /// The parts of the settings that the app sets for itself. They never go in the file.
-const OWN: [&[&str]; 5] = [
+const OWN: [&[&str]; 6] = [
     &["forge", "has_token"],
+    &["tracker", "has_token"],
     &["maintainer", "workspace"],
     &["maintainer", "source"],
     &["maintainer", "repo"],
@@ -191,7 +192,7 @@ mod tests {
         let guide = include_str!("../../../../docs/configuration.md");
         let mut all = Vec::new();
         names(&value(&Settings::default()), "", &mut all);
-        all.retain(|name| name != "forge.has_token" && name != "maintainer");
+        all.retain(|name| !name.ends_with(".has_token") && name != "maintainer");
         all.extend(prompts::ALL.iter().map(|original| original.key.to_string()));
         let absent: Vec<_> = all.iter().filter(|name| !guide.contains(&format!("`{name}`"))).collect();
         assert!(absent.is_empty(), "docs/configuration.md does not have {absent:?}");

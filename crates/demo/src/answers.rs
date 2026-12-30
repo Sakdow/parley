@@ -1,14 +1,14 @@
 use crate::{
     CONFIG, Demo, NOW, diff,
     disk::{self, Disk},
-    scene,
+    names, scene,
 };
 use protocol::*;
 
-const CHANGES: &str = include_str!("../assets/changes.diff");
-const PULL: &str = include_str!("../assets/pull.diff");
+pub(crate) const CHANGES: &str = include_str!("../assets/changes.diff");
+pub(crate) const PULL: &str = include_str!("../assets/pull.diff");
 /// The test that a turn of the bug committed.
-const COMMITTED: &str = "--- a/search/db.test.ts\n+++ b/search/db.test.ts\n@@ -12,3 +12,8 @@ describe('fetchPages', () => {\n   it('reads the pages', async () => {\n     expect(await fetchPages(client, ['a'])).toHaveLength(1);\n   });\n+\n+  it('keeps the whole text of a page', async () => {\n+    const pages = await fetchPages(client, ['long']);\n+    expect(pages.get('long')).toHaveLength(4200);\n+  });\n });\n";
+pub(crate) const COMMITTED: &str = "--- a/search/db.test.ts\n+++ b/search/db.test.ts\n@@ -12,3 +12,8 @@ describe('fetchPages', () => {\n   it('reads the pages', async () => {\n     expect(await fetchPages(client, ['a'])).toHaveLength(1);\n   });\n+\n+  it('keeps the whole text of a page', async () => {\n+    const pages = await fetchPages(client, ['long']);\n+    expect(pages.get('long')).toHaveLength(4200);\n+  });\n });\n";
 
 impl Demo {
     /// A saved proposal is a rule. A refused one is gone.
@@ -29,11 +29,10 @@ impl Demo {
         context
     }
 
-    /// The changes of the demo, without the blocks that the user took out.
     /// Claude changed two files of the bug, and the user one. A commit of the thread holds its first test.
     fn thread_changes(&self, thread: &ThreadId, all: bool) -> Vec<RepoChanges> {
         let repo = self.state.threads.get(thread).and_then(|t| t.repos().next()).cloned();
-        let Some(repo) = repo.filter(|_| thread.as_str() == "th_bug") else { return Vec::new() };
+        let Some(repo) = repo.filter(|_| matches!(thread.as_str(), "th_bug" | "th_work")) else { return Vec::new() };
         let mut files = diff::parse(CHANGES);
         let mut by_claude = vec!["search/db.ts".to_string(), "search/page.ts".to_string()];
         if all {
@@ -43,6 +42,7 @@ impl Demo {
         vec![RepoChanges { repo, branch: Some("feat/whole-page".into()), files, by_claude }]
     }
 
+    /// The changes of the demo, without the blocks that the user took out. A correction has only its files.
     fn changes_since(&self, id: &CheckpointId) -> Vec<RepoChanges> {
         let Some(thread) = self.state.checkpoints.get(id).map(|checkpoint| &checkpoint.thread) else {
             return Vec::new();
@@ -66,6 +66,10 @@ impl Demo {
             file.removed = count(lines().filter(|line| line.new.is_none()).count());
         }
         files.retain(|file| !file.hunks.is_empty());
+        let turn = self.state.turns.values().find(|turn| turn.checkpoint.as_ref() == Some(id));
+        if let Some(turn) = turn.filter(|turn| turn.step.is_some()) {
+            files.retain(|file| turn.changed.iter().any(|changed| changed.path == file.path));
+        }
         vec![RepoChanges { repo: "repo_nodes".into(), branch: None, files, by_claude: Vec::new() }]
     }
 
@@ -78,8 +82,8 @@ impl Demo {
                 let page =
                     page.ok_or_else(|| Refusal::new(RefusalCode::NotFound, format!("thread {thread} does not exist")));
                 let mut page = turns_before(page?, before, limit);
-                page.decisions =
-                    self.state.decisions.values().filter(|d| d.thread.as_ref() == Some(&thread)).cloned().collect();
+                let decisions = self.state.decisions.values().chain(self.closed.values());
+                page.decisions = decisions.filter(|d| d.thread.as_ref() == Some(&thread)).cloned().collect();
                 let pulls: Vec<_> = page.thread.pulls().cloned().collect();
                 page.messages = self.state.messages.values().filter(|m| pulls.contains(&m.pull)).cloned().collect();
                 Reply::Thread(Box::new(page))
@@ -94,9 +98,25 @@ impl Demo {
             Query::Changes { thread } => Reply::Changes(self.thread_changes(&thread, false)),
             Query::AllChanges { thread } => Reply::Changes(self.thread_changes(&thread, true)),
             Query::ChangesSince { checkpoint } => Reply::Changes(self.changes_since(&checkpoint)),
+            Query::Copies { workspace } => Reply::Copies(self.copies_of(&workspace)),
+            Query::CopyChanges { copy, all } => Reply::Changes(self.copy_changes(&copy, all)?),
+            Query::CopySize { copy } => Reply::Size(self.copy_size(&copy)?),
             Query::PullDiff { .. } => match &self.twist.no_diff {
                 Some(refusal) => return Err(refusal.clone()),
                 None => Reply::Diff(self.twist.diff.clone().unwrap_or_else(|| diff::parse(PULL))),
+            },
+            Query::Ticket { ticket } => match self.state.tickets.get(&ticket) {
+                Some(ticket) => Reply::Ticket(Box::new(scene::ticket_page(ticket))),
+                None => return Err(Refusal::new(RefusalCode::NotFound, "no such ticket")),
+            },
+            Query::People { text, .. } => {
+                let text = text.to_lowercase();
+                let people = scene::people().into_iter();
+                Reply::People(people.filter(|one| one.name.to_lowercase().contains(&text)).collect())
+            }
+            Query::Statuses => match &self.twist.tracker_fails {
+                Some(refusal) => return Err(refusal.clone()),
+                None => Reply::Statuses(scene::statuses()),
             },
             Query::Talks { pull } => match self.twist.no_talks.clone() {
                 Some(refusal) => return Err(refusal),
@@ -113,7 +133,13 @@ impl Demo {
                 Reply::RestorePlan(
                     repo.map(|repo| RestorePlan {
                         files: files
-                            .map(|f| FileStat { repo: repo.clone(), path: f.path, added: f.added, removed: f.removed })
+                            .map(|f| FileStat {
+                                repo: repo.clone(),
+                                path: f.path,
+                                old_path: None,
+                                added: f.added,
+                                removed: f.removed,
+                            })
                             .collect(),
                         repo,
                         skipped: Vec::new(),
@@ -128,9 +154,15 @@ impl Demo {
                 None => Reply::Prompts(self.prompts()),
             },
             Query::Tree { folder, .. } => Reply::Tree(self.disk.tree(&folder)),
-            Query::File { repo, path, .. } => Reply::File(self.disk.file(repo, path)?),
+            Query::File { repo, path, rev } => Reply::File(match rev.as_deref() {
+                Some("HEAD") => self.disk.committed(repo, path)?,
+                _ => self.disk.file(repo, path)?,
+            }),
             Query::FindFile { text, .. } => Reply::Files(self.disk.find(&text)),
             Query::Grep(grep) => Reply::Places(self.grep(&grep)?),
+            Query::Names { text, limit, .. } => Reply::Symbols(self.disk.names(&text, limit as usize)),
+            Query::Symbols { path, text, .. } => Reply::Symbols(self.disk.symbols(&path, text.as_deref())),
+            Query::SharedProfiles { workspace } => Reply::Profiles(names::shared_profiles(&workspace)),
             Query::References { at, .. } => Reply::Places(self.disk.references(&at)),
             Query::Definition { at, .. } => Reply::Places(self.disk.definition(&at)),
             Query::Hover { at, .. } => Reply::Hover(self.disk.hover(&at)),
@@ -142,7 +174,11 @@ impl Demo {
             Query::Tests { path, .. } => Reply::Tests(self.disk.tests(&path)),
             Query::Equipment { thread } => {
                 let muted = self.state.threads.get(&thread).map(|thread| thread.muted.clone()).unwrap_or_default();
-                let mut equipment = scene::equipment(&muted);
+                let charts = match self.twist.no_charts {
+                    true => ServerStatus::Failed { reason: "connection refused".into() },
+                    false => ServerStatus::Connected,
+                };
+                let mut equipment = scene::equipment(&muted, charts);
                 self.start_servers(&thread, &mut equipment.servers);
                 Reply::Equipment(Box::new(equipment))
             }
@@ -150,6 +186,9 @@ impl Demo {
             Query::LimitsDetail => Reply::Limits(self.limits.clone()),
             Query::Plan { thread } => Reply::Plan(self.plan(thread)),
             Query::Search { text, .. } => Reply::Hits(self.search(&text)),
+            Query::Questions { workspace, thread, text, before, limit } => {
+                Reply::Questions(self.questions((&workspace, thread.as_ref()), &text, before, limit as usize))
+            }
             Query::Discover { .. } => Reply::Repos(
                 ["nodes", "pages", "stack", "notes"]
                     .map(|name| FoundRepo {
@@ -221,6 +260,8 @@ impl Demo {
             threads: self.state.threads.values().cloned().collect(),
             decisions: self.state.decisions.values().cloned().collect(),
             pulls: self.state.pulls.values().cloned().collect(),
+            tickets: self.state.tickets.values().cloned().collect(),
+            works: self.state.works.values().cloned().collect(),
             faults: self.state.faults.values().cloned().collect(),
             settings: self.state.settings.clone(),
             settings_file: SettingsFile { path: format!("{CONFIG}/settings.json").into(), problem: None },
@@ -229,10 +270,32 @@ impl Demo {
         }
     }
 
+    fn questions(
+        &self,
+        (workspace, thread): (&WorkspaceId, Option<&ThreadId>),
+        text: &str,
+        before: Option<Timestamp>,
+        limit: usize,
+    ) -> QuestionPage {
+        let words = search_words(text);
+        let title = |thread: &ThreadId| self.state.threads.get(thread).map_or("", |thread| &thread.title);
+        let wanted = |decision: &&Decision| {
+            decision.workspace == *workspace
+                && (thread.is_none() || decision.thread.as_ref() == thread)
+                && decision.answered_at.is_some_and(|at| before.is_none_or(|before| at < before))
+                && decision.holds(&words, decision.thread.as_ref().map_or("", title))
+        };
+        let mut questions: Vec<Decision> = self.closed.values().filter(wanted).cloned().collect();
+        questions.sort_by_key(|decision| std::cmp::Reverse(decision.answered_at));
+        let more = questions.len() > limit;
+        questions.truncate(limit);
+        QuestionPage { questions, more }
+    }
+
     fn search(&self, text: &str) -> Vec<Hit> {
         let wanted = text.to_lowercase();
         let has = |title: &str| title.to_lowercase().contains(&wanted);
-        let threads = self.state.threads.values().filter(|t| t.kind == ThreadKind::Work && has(&t.title));
+        let threads = self.state.threads.values().filter(|t| t.has_own_row() && has(&t.title));
         let pulls = self.state.pulls.values().filter(|p| has(&p.title) || format!("#{}", p.number) == wanted);
         let threads =
             threads.map(|t| Hit::Thread { thread: t.id.clone(), title: t.title.clone(), excerpt: String::new() });
@@ -346,5 +409,30 @@ fn turns_before(page: &ThreadPage, before: Option<u32>, limit: u32) -> ThreadPag
         messages: page.messages.clone(),
         live: page.live.clone(),
         more,
+    }
+}
+
+/// The message of the app when the user changes an answer, with its original text.
+pub(crate) fn answer_changed(decision: &Decision) -> String {
+    let said = |answer: Option<&Answer>| answer.map(|answer| decision.words(answer)).unwrap_or_default();
+    let values = prompts::Values::default()
+        .with("question", decision.question().map_or("", |(text, _, _)| text))
+        .with("before", said(decision.answer.as_ref()))
+        .with("after", said(decision.next.as_ref().map(|next| &next.answer)));
+    prompts::template::render(prompts::ANSWER_CHANGED.text, &values).unwrap_or_default()
+}
+
+pub(crate) fn empty_page(thread: Thread) -> ThreadPage {
+    ThreadPage {
+        thread,
+        turns: Vec::new(),
+        steps: Vec::new(),
+        decisions: Vec::new(),
+        checkpoints: Vec::new(),
+        deliveries: Vec::new(),
+        posts: Vec::new(),
+        messages: Vec::new(),
+        live: String::new(),
+        more: false,
     }
 }

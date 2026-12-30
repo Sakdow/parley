@@ -3,15 +3,240 @@
 A release starts by hand and takes the number `vYYYY.MM.DD.HHMM` from the UTC time of its build. The entries of a
 day ship in the first release after them. The newest day comes first.
 
+## 2026-12-30
+
+### Added
+
+- **Experimental versions.** A switch in Settings, About gives you the new versions before the other users. An
+  experimental version that is good goes to everyone with the same number.
+- **Sign in from the app.** When the login of Claude Code ends, a card says "Claude is signed out", with a button that
+  opens the browser. After the sign-in, the threads and the reviews that stopped for it go on.
+
+### Development
+
+- The workflow `release` has the input `experimental`, and the workflow `promote` gives an experimental release to
+  everyone.
+
+## 2026-12-29
+
+### Added
+
+- **The page Work** opens first. It shows the tickets, the reviews and the threads in one list: what waits for you, what
+  Claude does, what waits for others, and what comes later. The mark of a row tells its kind, and a switch keeps one
+  kind. Merge, Close, Start and Answer are on the row.
+- **Tickets of Jira.** Give your address and your token in Settings > Tickets. The page Tickets lists your tickets and
+  the ones of your projects. A ticket shows its text, its comments, its fields and its history. You change its status,
+  its owner and its assignee, and you add a comment, without Jira. A comment leaves after 5 seconds, so you can take it
+  back, and "@ Mention" calls a person.
+- **Claude plans the new tickets alone**, if you turn it on in Settings > Tickets. It writes the plan of each ticket
+  that arrives for you, at most three at a time, then waits.
+- **The ticket moves in Jira** when the work starts, when the pull request opens and when it is merged. Choose the
+  statuses in Settings > Tickets. By default the ticket does not move.
+- **What the ticket does not say.** Its questions show before the start, and Claude gets your answers with Start. If the
+  ticket has no criteria, the page shows the ones that Claude works with, under "It is done when".
+- **A ticket goes through steps.** "Start" shows the steps before Claude begins. Each step has a tab with its own
+  conversation on the left and its result on the right. The tab is orange when the agent asks you something. You can
+  write to a step that ended, run it again, or add a step. "Do it again" waits some seconds, with "Undo". The step PR
+  can run again and change the title and the description of the pull request.
+- **Your own steps and agent profiles.** In the page Agents, a profile has a face, a prompt, a model and its rights. A
+  step has a prompt, a profile and what it gives. You put steps in lists, and a ticket starts with one of them.
+- **The page Questions** keeps each question of Claude with your answer. You can answer there, and change an answer
+  later. An answered question also shows at its place in the thread.
+- **The page Agents** lists the agents at work in all your threads. An agent opens on its conversation, with a box to
+  write to it.
+- **Merge or close a pull request** from its page or from a list. If the forge refuses, the reason shows. The "+" of the
+  reviewers asks someone to review.
+- **Pin a ticket, a review or a thread** in the sidebar, with a right click on a row or with the button "Pin" of its
+  page.
+- **Claude gets all that the app knows of a pull request**: the description, the people and their verdict, each comment
+  with its files, the checks with the log of the ones that failed, the commits, the changed files, the map and the
+  tickets that it names. If the app cannot read a part, the message names it and says why.
+- **Claude and each agent of a ticket get the whole ticket**, with its comments, its files and its pull requests. They
+  read it again at any time, with the result of each step and what you said in its conversation.
+- **The review of a ticket judges the code alone.** Its agent reads the ticket and the plan, but not what the agent of
+  the code says of its own work.
+- **"Refuse" on a fix of App errors** drops the fix of Claude and keeps the cause that it found.
+- **Create, update and remove a worktree** in Code > Worktrees. The app asks before it removes work that no branch has.
+- **Undo after an action.** A line at the bottom right says what you just did, with "Undo" when it is possible.
+- **"Ask Claude" on a comment or on a line** of a pull request puts it in the box of the review. Claude gets the
+  comment as it is now, and its line, also when the change removed the line.
+- **Alt+Enter holds a message** until the end of the turn of Claude.
+
+### Changed
+
+- **A new look for the whole app**, dark and light. The mark of the app is an owl made of the two waves.
+- **The sidebar** starts with the pages and the count of what waits. Under them, it keeps only the threads that you
+  started. The conversation of a review or of a ticket stays on its page.
+- **"New thread" opens a window over the page.** Ask a question, or paste the key of a ticket to open it. The thread
+  goes in the repositories of your last thread, and a menu changes them.
+- **Reviews have a new list and a new page.** The list has five groups: comments to read, to review, yours, waiting for
+  others, done. The page of a pull request has four tabs: Pull request for its facts, Claude’s review, Files and Map.
+  The conversation opens beside them.
+- **The map of a pull request has three levels**: Modules, Files and Functions. Click the count of comments of a
+  function to see the way through the code that leads to the comment. You can also find a part, move the map, and open
+  the files that have no place on it.
+- **Code opens on the tree, the tabs and the editor.** Changes shows what is not committed, and Worktrees lists the
+  copies of your repositories with what each one holds.
+- **The palette** shows what waits for you before you type. It finds the tickets, the pull requests and the questions
+  too.
+- **"Claude’s context" is a panel on the right** with the context, the rules, the skills and the tools in one list.
+- **A notice shows at the bottom of the sidebar**, one at a time: a new pull request, a review to read, a question of
+  another thread or a new version.
+- **Swarm is now Agents**, in the subjects and the texts of a thread.
+- **Remote Control uses the title of the thread.** claude.ai and the Claude app list the thread under its title, and a
+  new title shows there too.
+- **A question on a pull request starts from the state of now.** The app reads the forge before each question, and
+  Claude gets only what changed: commits, comments, checks, description and your points.
+- **A correction works on the branch of the pull request**, in a worktree at its last commit. If the folder cannot have
+  this commit, Claude knows it and asks you before a change.
+- **A question of Claude shows its choices as a list.** Press the number of a choice, or click the message box and write
+  your own answer.
+- **App errors has two columns**: the list on the left, the open error on the right.
+- **Settings and Setup have the new look.** Notifications, Steps and Agents have their own section.
+- **A review leaves 5 seconds after "Send"**, with "Undo" in this time.
+- **Words in the message box answer a permission.** Enter and "Decline" refuse it, and Claude gets the words. Without
+  words, Enter allows it.
+- **"Ship again" is there while the checks run**, and your texts of Ship stay until they leave.
+
+### Fixed
+
+- **Escape closes the open menu first**, then the panel. Escape in a comment with a text no longer loses the text, and
+  Escape in the title of a thread keeps the old title.
+- **The keys work in every menu.** Tab passes over a disabled button, and the shortcuts work beside an empty panel.
+- **Ctrl+Shift+Enter and F7** work while you write in the message box.
+- **A question that you ask during the work gets its answer.** Claude could read it and go on for minutes without a word.
+  Now the app reminds Claude at each step until the conversation has an answer. This answer never folds with the work.
+- **You can stop Claude while it waits for a permission.**
+- **The cursor stays after the name** that you choose in a list of files or of people.
+- **"Address" no longer opens an empty thread**, and a second click on "Start review" no longer makes a second review.
+- **Claude reads the rules of each repository of a thread**: `CLAUDE.md` and `.claude/rules` of all of them, not only of
+  the first one.
+- **Claude gets your whole texts back** when Claude Code loses the conversation. If they are too long for one message,
+  the message says what is missing. A message sent at that moment goes to the new conversation, without an error.
+- **"Resume" sends the message that did not leave**, with its files and its images. "Edit and rerun" keeps them too.
+- **A subagent gets your answer after the end of the turn.** If a subagent ends before it reads your post, Claude gets
+  the post.
+- **A command such as `/code-review` always runs as a command**, also when the app adds a note about a review that you
+  joined or about files that you put back. The note no longer gets lost when a message does not leave.
+- **A change of the Claude Code settings applies at the next message** of each open thread.
+- **No long text goes to Claude cut.** A long comment, a long description or an old answer now goes to its last line.
+- **A question in a thread that has your pull request** no longer tells Claude to change the code. Claude gets the state
+  of the pull request, and your message decides.
+- **A pull request of a fork** never moves a branch of yours that has the same name, and Claude knows whose branch it
+  is.
+- **Two reads of the same pull request at the same time** no longer stop the review.
+- **What you wrote stays.** A message with its files, a comment or an answer that you did not send comes back when you
+  change the page, the step or the agent. If the engine refuses it, it stays in its box.
+- **The files and the map of a pull request** say when they come from an older commit, with "Retry".
+- **An ignored error comes back** with the fix that Claude proposed.
+- **A server that you turn off in a thread stays off** when its name has a space or a point.
+- **A push that stopped before its pull request** can be sent again. The app still proposes the pull request.
+- **The thread says why a commit or a push failed**, with all the words of Git.
+- **A message does not leave without its folder.** If the app cannot make the worktree of a thread, the message fails
+  and says why.
+- **"Free some room" on a review** makes a summary and keeps the conversation of the review.
+- **A parent repository moves its submodule in the folder of the thread**, not in your clone.
+- **"Edit and rerun" and "Restore" touch only the files of the messages that go.** The other files stay as they are.
+  The switch names the files that go back, because your own changes in them go too. When you keep the files, Claude
+  learns which ones are still changed, and Ship still sends them.
+- **You can change a message that you sent during the work.** "Edit and rerun", "Resume from here" and "New thread from
+  here" refused it. If the app cannot rerun a message, your new text goes to the message box.
+- **A message that did not leave goes with your next one.** Claude got only the last message. A message to a step that
+  Claude did not read starts this step with its task.
+- **A message that you put in the queue just after a stop leaves.** It stayed above the message box.
+- **A message after an early stop has its folder.** If you stopped a thread while the app made its folder, the next
+  message failed with "a branch already exists".
+- **A stop before your message left says "Not sent. Claude did not read it."**
+- **A thread keeps its folder after a question.** Two threads no longer work in the same folder. A plan that starts
+  beside the work of another thread gets its own worktree too.
+- **Ship says that it pushes to the open pull request**, and you can turn the push off. The button is "Commit and push",
+  and "Follow the checks" works there too.
+- **Messages keep their order after a crash of Claude.** A message that Claude did not read leaves first, then the ones
+  that wait, then a new one.
+- **"Send now" puts the message at its place in the thread**, before the ones that still wait. "Edit and rerun" after it
+  now goes back to the right answer of Claude.
+- **A message shows one time after "Resume from here"**, and the menus of the thread work again.
+- **A review that you stop is not done.** If Claude wrote no point and gave no conclusion, the pull request goes back to
+  where it was. "Claude found nothing" shows only when Claude read it to its end.
+- **A comment that you leave out gives your pull request back.** "Address" shows also beside a comment that you did not
+  send.
+- **The comments of a pull request load again** when the forge answers again. A double click on "Take back" shows no
+  error.
+- **`@` finds the files in a thread that just started.**
+- **A change of a waiting message is not lost** when the message leaves at the same time, or when you edit another one.
+  After a stop, a message that did not leave says that Claude did not read it. "Do it again" on a step keeps it for the
+  next run.
+- **What Claude wrote before a crash stays in the thread.**
+- **"Skip" on a question that nobody waits for** closes it, without a new message to Claude.
+- **An archived thread comes back** when you write in it, with "Undo", or with "Restore" in the search. It takes back
+  the review that it had joined.
+- **All the changed files of the worktree of a thread leave with its pull request**, also the ones that you changed by
+  hand.
+- **A comment on a line follows this line after a push**, also when Claude did not review the pull request. If the line
+  is gone, the comment says it.
+- **A point of Claude goes on the line that has its text.** The app refuses a point on a file that the pull request
+  does not change.
+- **Claude knows each change of its points**: the ones that you put back, the ones whose kind you changed, and the ones
+  that a push moved. A second pass starts with the list of what changed.
+- **An answer to your remark gives the review back to you**, also when the author wrote it from another app.
+- **A double click on "Address" or "Fix"** asks Claude one time.
+- **The notice of a review goes away** when you open the review. The next question stays in the workspace of the window.
+- **A file with a new name** counts one time in Ship.
+
+### Development
+
+- `zbus` and `zvariant` have the corrections of `RUSTSEC-2026-0740` and `RUSTSEC-2026-0741`: a message on D-Bus could stop
+  a program.
+- New screens for `./dev shot`: `ask`, `works`, `tickets`, `questions`, `agents`, the steps of a ticket and their
+  states.
+- The crates `tracker` and `fake-jira` hold the client of the tickets and the false Jira of the tests.
+
+## 2026-12-28
+
+### Added
+
+- **An image of a tool opens at the size of the window.** Click the image in the thread. The wheel zooms around the
+  pointer, the mouse moves the image, and a double click goes between "Fit" and "100 %". "Copy" puts the image on the
+  clipboard, "Open" opens it in the image app of the system, and Escape goes back to the thread.
+- **A new list of threads.** The sidebar groups the threads in "Your turn", "Working" and "Recent". A thread at work
+  shows the faces of its agents, what they do and for how long. A recent thread takes one line, with its pull request
+  and its age. Claude gives each new thread a short name in its first turn, and a name from you stays. "New thread"
+  and "Search" are on top, the errors, the setup and the settings share the bottom row, and you drag the right edge to
+  make the list wider.
+- **The questions of Claude stay in the thread with your answer.** After you answer, the thread shows the question, its
+  choices with a check on those you picked, and your own words.
+
+### Fixed
+
+- **A thread stays in "Working" while its agents work.** After the turn, a thread whose subagents or background
+  commands still ran went to the recent threads as if it waited for you. It now stays with the threads at work and
+  counts its agents and its background commands.
+
+- **The notes of Claude Code stay out of the thread.** After an artifact or a push, the thread showed "Unknown Claude
+  Code message" for `session_metadata` or `vcs_state_changed`. The app does not need these notes.
+- **A study of the maintainer waits for its work in the background.** The study ended with the turn, so the app refused
+  the correction that Claude found after a build in the background. A study now lasts until its session stops working.
+- **A wrong D-Bus message cannot cut the app off from the desktop.** zbus moves to 5.19.1 and 6.9.0, which skip an
+  unknown header field (RUSTSEC-2026-0724).
+
+### Development
+
+- **Screenshots go to a subagent.** `CLAUDE.md` asks an agent to read a screenshot through a subagent, which gives back
+  only the faults. An image in the main conversation fills its context sooner.
+
 ## 2026-12-23
 
 ### Added
 
+- **Claude can make artifacts from a thread.** Ask for a page or for a design canvas, and Claude publishes it on
+  claude.ai and gives you the link. To turn this off, set `CLAUDE_CODE_ARTIFACT` to `0` in `claude.env`.
 - **A thread says which hook it waits for.** While a `Stop` or `UserPromptSubmit` hook runs, the thread and the list of
   threads say "Running the Stop hook" in place of "Thinking".
 
 ### Fixed
 
+- **The connectors of claude.ai are there from the first message.** After a pause, Claude starts again and waits up to
+  10 seconds for the MCP servers. Before, a message could go first, and Claude answered that the tools did not exist.
 - **A link to a page opens the browser.** In a message, a link to an `.html`, `.htm` or `.pdf` file opens it in the app
   of the system, such as the browser. The other files open in the Code panel. The setting `code.open_with_system` lists
   these extensions.

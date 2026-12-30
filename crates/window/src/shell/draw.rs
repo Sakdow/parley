@@ -1,9 +1,9 @@
 //! What the shell draws: the top bar, the sidebar, the page and what is above it.
 
-use super::{Page, Shell, Side, THREAD_MIN, open_window};
+use super::{Grip, Page, Shell, Side, THREAD_MIN, open_window, open_with};
 use crate::{client::Ask as _, go::*, keys, startup, top_bar, words};
 use gpui_kit::TestSupportExt as _;
-use protocol::ThreadStatus;
+use protocol::{ThreadId, ThreadStatus};
 use std::time::Instant;
 use ui::prelude::*;
 
@@ -11,7 +11,7 @@ const RAIL: f32 = 44.;
 
 impl Shell {
     pub(super) fn sidebar_width(&self) -> f32 {
-        if self.side() == Side::Beside { size::SIDEBAR + 8. } else { 0. }
+        if self.side() == Side::Beside { self.sidebar_px } else { 0. }
     }
 
     /// The list of threads above the page. A click beside it closes it.
@@ -22,7 +22,7 @@ impl Shell {
             cx.stop_propagation();
             cx.notify();
         });
-        let width = StyleRefinement::default().w(px(size::SIDEBAR + 8.)).h_full().flex_none();
+        let width = StyleRefinement::default().w(px(self.sidebar_px)).h_full().flex_none();
         div()
             .id("sidebar-over")
             .test_support()
@@ -37,7 +37,7 @@ impl Shell {
             .child(
                 div()
                     .h_full()
-                    .w(px(size::SIDEBAR + 8.))
+                    .w(px(self.sidebar_px))
                     .bg(c.window)
                     .border_r_1()
                     .border_color(c.line)
@@ -51,10 +51,15 @@ impl Shell {
     fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let full = || StyleRefinement::default().size_full();
         let view = match &self.page {
-            Page::Thread(_) | Page::Review(_) => return self.work(window, cx),
+            Page::Thread(thread) => return self.work(&thread.clone(), window, cx),
+            Page::Review(_) => self.review().map(AnyView::from),
             Page::Files => Some(self.pane(window, cx).panel.clone().into()),
+            Page::Work => self.works.clone().map(AnyView::from),
+            Page::Tickets => self.tickets.clone().map(AnyView::from),
+            Page::Ticket(_) => self.ticket.clone().map(AnyView::from),
+            Page::Questions => self.questions.clone().map(AnyView::from),
+            Page::Agents => self.agents.clone().map(AnyView::from),
             Page::Reviews => self.reviews.clone().map(AnyView::from),
-            Page::New => self.new.clone().map(AnyView::from),
             Page::Settings(_) => self.settings.clone().map(AnyView::from),
             Page::Faults => self.faults.clone().map(AnyView::from),
             Page::Setup => self.setup.clone().map(AnyView::from),
@@ -63,18 +68,21 @@ impl Shell {
         div().size_full().children(view.map(|view| view.cached(full()))).into_any_element()
     }
 
+    /// The head of the thread, over the conversation and what the user opened beside it.
+    fn work(&mut self, thread: &ThreadId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let head = self.thread_head(thread, window, cx);
+        let split = div().flex_1().min_h_0().child(self.split(window, cx));
+        div().col().size_full().children(head).child(split).into_any_element()
+    }
+
     /// The conversation on the left, its subjects on the right.
-    fn work(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn split(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = *cx.colors();
         let split = self.split;
         let status = self.thread(cx).and_then(|thread| cx.replica().threads.get(&thread).map(|t| t.status.clone()));
         let pane = self.pane(window, cx);
         let open = pane.open;
-        let left: AnyView = match (&pane.thread, &pane.overview) {
-            (Some(thread), _) => thread.clone().into(),
-            (None, Some(overview)) => overview.clone().into(),
-            (None, None) => return div().into_any_element(),
-        };
+        let Some(left) = pane.thread.clone().map(AnyView::from) else { return div().into_any_element() };
         let panel = pane.panel.clone();
         let full = || StyleRefinement::default().size_full();
         if open && pane.folded {
@@ -83,23 +91,14 @@ impl Shell {
             return div().flex().size_full().child(rail(status, cx)).child(panel).into_any_element();
         }
         let left = div().flex_1().min_h_0().child(left.cached(full()));
-        let grip = div()
-            .id("grip")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(px(-3.))
-            .w(px(6.))
-            .cursor_col_resize()
-            .hover(move |s| s.bg(c.line_strong))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    this.resizing = true;
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }),
-            );
+        let grip = edge_grip("grip", cx).left(px(-3.)).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                this.resizing = Some(Grip::Split);
+                window.prevent_default();
+                cx.stop_propagation();
+            }),
+        );
         div()
             .flex()
             .size_full()
@@ -129,78 +128,46 @@ impl Shell {
     /// What is above the page. A click outside closes it.
     fn overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let opened = self.overlay.as_ref()?;
-        let c = *cx.colors();
-        let left = self.sidebar_width();
-        let place = div().absolute();
-        let (place, dim) = match &opened.overlay {
-            Overlay::Limits => (place.left(px(8.)).top(px(size::TOP_BAR)), false),
-            // The right edge bounds a dialog that is wider than a narrow window.
-            Overlay::Tray | Overlay::Launch(_) => (place.left(px(left + 24.)).right(px(16.)).bottom(px(46.)), false),
-            Overlay::Deliver => (place.right(px(16.)).top(px(size::TOP_BAR + size::TAB_BAR - 1.)), false),
-            Overlay::Palette(_) | Overlay::Rule(_) | Overlay::Unsaved => {
-                (place.left_0().right_0().top(px(120.)).flex().justify_center(), true)
-            }
+        let stand = match &opened.overlay {
+            Overlay::Limits => Stand::UnderLimits,
+            Overlay::Tray => Stand::Side,
+            Overlay::Palette(_) => Stand::Middle(0.11),
+            Overlay::Deliver => Stand::Middle(0.13),
+            Overlay::Ask => Stand::Middle(0.14),
+            Overlay::Rule(_) | Overlay::Unsaved => Stand::Middle(0.2),
+            Overlay::Image(_) => Stand::Whole,
         };
-        let close = cx.listener(|this, _: &MouseDownEvent, window, cx| {
-            this.close_overlay(window, cx);
-            cx.stop_propagation();
-        });
-        let view = div()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(opened.view.clone());
-        Some(
-            deferred(
-                div()
-                    .id("overlay")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .occlude()
-                    .when(dim, |el| el.bg(c.veil()))
-                    .on_mouse_down(MouseButton::Left, close)
-                    .child(place.child(view)),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
+        let this = cx.weak_entity();
+        let close = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.close_overlay(window, cx));
+        };
+        Some(over_page(stand, opened.view.clone(), close, cx))
     }
 
-    /// The title of the page and what it is about. The subjects of a thread are in the band beside its title.
-    pub(crate) fn heading(&self, cx: &App) -> (String, String) {
+    /// The title of the page.
+    pub(crate) fn heading(&self, cx: &App) -> String {
         let replica = cx.replica();
         match &self.page {
-            Page::Thread(thread) => match replica.threads.get(thread) {
-                Some(thread) => (words::thread_title(thread), String::new()),
-                None => Default::default(),
-            },
-            Page::Review(pull) => match replica.pulls.get(pull) {
-                Some(pull) => (format!("PR #{}", pull.number), pull.title.clone()),
-                None => Default::default(),
-            },
-            Page::Reviews => ("Reviews".into(), String::new()),
-            Page::New => ("New thread".into(), String::new()),
-            Page::Settings(_) => ("Settings".into(), String::new()),
-            Page::Faults => ("App errors".into(), String::new()),
-            Page::Setup => ("Setup".into(), String::new()),
-            Page::Files => ("Files".into(), String::new()),
-            Page::Welcome => ("New workspace".into(), String::new()),
+            Page::Thread(thread) => replica.threads.get(thread).map(words::thread_title).unwrap_or_default(),
+            Page::Review(pull) => {
+                replica.pulls.get(pull).map(|pull| format!("PR #{}", pull.number)).unwrap_or_default()
+            }
+            Page::Ticket(ticket) => replica.tickets.get(ticket).map(|ticket| ticket.key.clone()).unwrap_or_default(),
+            Page::Work => "Work".into(),
+            Page::Tickets => "Tickets".into(),
+            Page::Reviews => "Reviews".into(),
+            Page::Questions => "Questions".into(),
+            Page::Agents => "Agents".into(),
+            Page::Settings(_) => "Settings".into(),
+            Page::Faults => "App errors".into(),
+            Page::Setup => "Setup".into(),
+            Page::Files => "Code".into(),
+            Page::Welcome => "New workspace".into(),
         }
-    }
-
-    /// The subjects of the page, in the top bar. They open the panel.
-    fn band(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.has_panel() {
-            return None;
-        }
-        let pane = self.pane(window, cx);
-        let (shown, panel) = (pane.open, pane.panel.clone());
-        Some(panel.update(cx, |panel, cx| panel.band(shown, cx)))
     }
 
     fn update_title(&mut self, window: &mut Window, cx: &App) {
-        let title = self.heading(cx).0;
+        let title = self.heading(cx);
         if title != self.title {
             window.set_window_title(&format!("{title}, {}", Edition::of(cx).product()));
             self.title = title;
@@ -218,7 +185,6 @@ impl Render for Shell {
         self.place_sidebar(window);
         let side = self.side();
         let content = self.content(window, cx);
-        let band = self.band(window, cx);
         let overlay = self.overlay(cx);
         let here = crate::sign::here(self.workspace.as_ref(), cx);
         let top_line = here.filter(|(workspace, _)| workspace.look.top_line).map(|(_, sign)| sign);
@@ -237,16 +203,25 @@ impl Render for Shell {
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::close))
             .on_action(cx.listener(Self::go_back))
+            .on_action(cx.listener(Self::go_forward))
             .on_action(cx.listener(Self::launch_review))
             .on_action(cx.listener(Self::next_decision))
             .on_action(cx.listener(Self::next_detail))
             .on_action(cx.listener(Self::focus_message))
             .on_action(cx.listener(Self::attach))
+            .on_action(cx.listener(Self::find_reviews))
+            .on_action(cx.listener(|this, tell: &Tell, _, cx| {
+                this.toasts.update(cx, |toasts, cx| toasts.tell(tell.clone(), cx));
+            }))
             .on_action(cx.listener(Self::open_path))
             .on_action(cx.listener(|this, ui::ExpandDiagram(text): &ui::ExpandDiagram, window, cx| {
                 this.show_in_panel(Target::Diagram(text.clone()), true, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &NewThread, window, cx| this.show(Page::New, window, cx)))
+            .on_action(cx.listener(|this, _: &NewThread, window, cx| this.open(&Open(Overlay::Ask), window, cx)))
+            .on_action(cx.listener(|this, _: &OpenWork, window, cx| this.show(Page::Work, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenTickets, window, cx| this.show(Page::Tickets, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenQuestions, window, cx| this.show(Page::Questions, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenAgents, window, cx| this.show(Page::Agents, window, cx)))
             .on_action(cx.listener(|this, _: &OpenReviews, window, cx| this.show(Page::Reviews, window, cx)))
             .on_action(cx.listener(|this, _: &OpenCode, window, cx| this.show(Page::Files, window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
@@ -270,7 +245,7 @@ impl Render for Shell {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &NewWindow, _, cx| {
-                open_window(this.workspace.clone(), Some(Page::New), cx);
+                open_with(this.workspace.clone(), None, Some(Overlay::Ask), cx);
             }))
             .on_action(|OpenWorkspace(workspace): &OpenWorkspace, _: &mut Window, cx: &mut App| {
                 open_window(Some(workspace.clone()), None, cx);
@@ -282,12 +257,12 @@ impl Render for Shell {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    if std::mem::take(&mut this.resizing) {
+                    if this.resizing.take().is_some() {
                         cx.notify();
                     }
                 }),
             )
-            .child(top_bar::top_bar(self, band, window, cx))
+            .child(top_bar::top_bar(self, window, cx))
             .child(
                 div()
                     .flex()
@@ -312,6 +287,7 @@ impl Render for Shell {
             .when(side == Side::Over, |el| el.child(self.sidebar_over(cx)))
             .when_some(top_line, |el, sign| el.child(ui::top_line(&sign, if dev { 2. } else { 0. }, cx)))
             .children(super::elsewhere::cover(cx))
+            .when(side == Side::Hidden, |el| el.child(side_notice_over(self.notices.clone())))
             .child(self.toasts.clone())
             .when(dev, |el| el.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(c.dev_build)))
             .children(overlay)
@@ -326,6 +302,7 @@ fn rail(status: Option<ThreadStatus>, cx: &App) -> impl IntoElement + use<> {
     let mark = match status {
         Some(ThreadStatus::Working) => Some((Waves::new().into_any_element(), "Claude working")),
         Some(ThreadStatus::Waiting) => Some((Dot::new(Tone::Signal).into_any_element(), "Question waiting")),
+        Some(status) if status.is_signed_out() => Some((Dot::new(Tone::Signal).into_any_element(), "Signed out")),
         Some(ThreadStatus::Failed { .. }) => Some((Dot::new(Tone::Bad).into_any_element(), "Turn failed")),
         _ => None,
     };

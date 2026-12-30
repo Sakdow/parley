@@ -3,14 +3,14 @@
 
 mod risks;
 
-use crate::{Engine, Shared, blocking, failed, forge, prompt::scope_of};
+use crate::{Engine, Shared, blocking, checkpoints, failed, forge, prompt::scope_of};
 use core_logic::Fact;
 use prompts::{Original, Values};
 use protocol::*;
 use review::{CheckState, NewPull};
 use std::{
     collections::HashSet,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -24,6 +24,8 @@ struct Work {
     folder: PathBuf,
     status: RepoStatus,
     files: Vec<FileDiff>,
+    /// The forge has the branch with commits of its own.
+    waits: bool,
 }
 
 pub async fn plan(engine: &Shared, id: &ThreadId) -> Result<DeliveryPlan, Refusal> {
@@ -36,16 +38,19 @@ pub async fn plan(engine: &Shared, id: &ThreadId) -> Result<DeliveryPlan, Refusa
     let work = blocking(move || {
         let read = |(repo, folder): (Repo, PathBuf)| {
             let git = git.repo(&folder);
-            Ok(Work { status: git.status()?, files: git.working_diff(None, None)?, repo, folder })
+            let (status, files) = (git.status()?, git.working_diff(None, None)?);
+            let is_sent = files.is_empty() && status.ahead == 0 && status.branch != status.default_branch;
+            Ok(Work { waits: is_sent && git.ahead_of_base()? > 0, status, files, repo, folder })
         };
         folders.into_iter().map(read).collect::<git::Result<Vec<_>>>().map_err(failed)
     });
-    let touched: HashSet<(RepoId, String)> =
-        page.turns.iter().flat_map(|turn| &turn.changed).map(|file| (file.repo.base(), file.path.clone())).collect();
+    let touched = checkpoints::touched(engine, id, 0)?;
+    let touched = touched.into_iter().map(|(repo, path)| (repo.base(), path)).collect();
     let work = work.await?;
     let proposed = work.iter().filter_map(|work| propose(engine, &thread, &page.turns, work, &touched).transpose());
     let mut repos: Vec<RepoDelivery> = proposed.collect::<Result<_, Refusal>>()?;
     let ran = |repo: &RepoId| engine.code.last_test(repo);
+    let tested = repos.iter().filter_map(|plan| ran(&plan.repo)).chain(risks::last_test(&page.steps)).max();
     let mut risks: Vec<DeliveryRisk> =
         repos.iter().filter_map(|plan| risks::not_tested(&plan.repo, &page, ran(&plan.repo))).collect();
     for (work, plan) in work.iter().filter_map(|w| Some((w, repos.iter().find(|plan| plan.repo == w.repo.id)?))) {
@@ -68,7 +73,7 @@ pub async fn plan(engine: &Shared, id: &ThreadId) -> Result<DeliveryPlan, Refusa
     // A parent can point only to a commit that exists, so the submodules go first.
     repos.sort_by_key(|repo| engine.repo(&repo.repo).is_ok_and(|known| known.parent.is_none()));
     let follow = engine.state().settings.delivery.follow;
-    Ok(DeliveryPlan { thread: thread.id, repos, follow, risks })
+    Ok(DeliveryPlan { thread: thread.id, repos, follow, risks, tested })
 }
 
 /// `None` if nothing is to send in this repository.
@@ -82,14 +87,23 @@ fn propose(
     let Work { repo, status, files, .. } = work;
     let mine: Vec<&FileDiff> =
         files.iter().filter(|file| touched.contains(&(repo.id.clone(), file.path.clone()))).collect();
-    let chosen = if mine.is_empty() { files.iter().collect() } else { mine };
-    if chosen.is_empty() && status.ahead == 0 {
+    // Nobody else works in the own folder of a thread, so all that is there belongs to its work.
+    let is_own = work.folder != repo.path;
+    let chosen = if mine.is_empty() || is_own { files.iter().collect() } else { mine };
+    // A push that stopped before its pull request leaves a branch that no pull request knows.
+    let has_pull = || {
+        let state = engine.state();
+        let mut pulls = state.pulls.values().filter(|pull| repo.slug.as_ref() == Some(&pull.slug));
+        pulls.any(|pull| status.branch.as_ref() == Some(&pull.head.branch))
+    };
+    if chosen.is_empty() && status.ahead == 0 && (!work.waits || has_pull()) {
         return Ok(None);
     }
     let mut paths: Vec<String> =
         chosen.iter().flat_map(|file| file.old_path.iter().chain([&file.path])).cloned().collect();
     paths.sort();
     paths.dedup();
+    let moved = paths.iter().filter(|path| !chosen.iter().any(|file| file.path == **path)).count();
     let base = status.default_branch.clone().unwrap_or_else(|| "main".into());
     let branch = match status.branch.clone() {
         Some(branch) if branch != base => branch,
@@ -125,7 +139,7 @@ fn propose(
         false => Some(write(&prompts::COMMIT, &facts().with("done", &done))?),
     };
     let parent = repo.parent.clone().filter(|parent| engine.repo(parent).is_ok());
-    Ok(Some(RepoDelivery { repo: repo.id.clone(), branch, base, commit, files: paths, pull, push, parent }))
+    Ok(Some(RepoDelivery { repo: repo.id.clone(), branch, base, commit, files: paths, moved, pull, push, parent }))
 }
 
 /// The first line, cut after a word.
@@ -218,18 +232,25 @@ impl Run<'_> {
     async fn all(&mut self, plan: DeliveryPlan) -> Result<(), Stopped> {
         let thread = self.engine.thread(&plan.thread)?;
         let folders = self.engine.folders(&thread);
+        let engine = self.engine;
+        let place = |id: &RepoId| match folders.iter().find(|(known, _)| known.id == *id) {
+            Some(place) => Ok(place.clone()),
+            None => engine.repo(id).map(|known| (known.clone(), known.path)),
+        };
         for repo in plan.repos {
-            let place = folders.iter().find(|(known, _)| known.id == repo.repo);
-            let (known, folder) = match place {
-                Some((known, folder)) => (known.clone(), folder.clone()),
-                None => self.engine.repo(&repo.repo).map(|known| (known.clone(), known.path))?,
-            };
-            self.one(&known, &folder, repo, plan.follow).await?;
+            let parent = repo.parent.as_ref().map(place).transpose()?;
+            self.one(&place(&repo.repo)?, parent, repo, plan.follow).await?;
         }
         Ok(())
     }
 
-    async fn one(&mut self, known: &Repo, folder: &Path, plan: RepoDelivery, follow: bool) -> Result<(), Stopped> {
+    async fn one(
+        &mut self,
+        (known, folder): &(Repo, PathBuf),
+        parent: Option<(Repo, PathBuf)>,
+        plan: RepoDelivery,
+        follow: bool,
+    ) -> Result<(), Stopped> {
         let git = self.engine.git.repo(folder);
         if let Some(message) = plan.commit {
             self.starts().await;
@@ -253,9 +274,12 @@ impl Run<'_> {
                 git.push(&branch)
             });
             push.await?;
+            if let (true, Some(words), Some(slug)) = (plan.push, &plan.pull, &known.slug) {
+                forge::edit(self.engine, slug, &plan.branch, words).await?;
+            }
             self.done(plan.branch.clone()).await;
         }
-        if let Some(draft) = &plan.pull {
+        if let Some(draft) = plan.pull.as_ref().filter(|_| !plan.push) {
             self.starts().await;
             let slug = known.slug.as_deref().ok_or_else(|| Stopped {
                 reason: "the remote of this repository is not on the forge".into(),
@@ -266,15 +290,14 @@ impl Run<'_> {
             let pull = forge::open(self.engine, slug, &new).await?;
             self.done(pull.url).await;
         }
-        if let Some(parent) = &plan.parent {
+        if let Some((parent, folder)) = parent {
             self.starts().await;
-            let parent = self.engine.repo(parent)?;
             let path = known.path.strip_prefix(&parent.path).map_err(failed)?.display().to_string();
-            let (git, head) = (self.engine.git.repo(&parent.path), head.clone());
+            let (git, module, head) = (self.engine.git.repo(folder), git.clone(), head.clone());
             let short: String = head.chars().take(10).collect();
             let values = Values::default().with("name", &known.name).with("commit", short);
             let message = self.engine.write(&prompts::SUBMODULE_COMMIT, Some(&scope_of(&parent)), &values)?;
-            let commit = blocking(move || git.bump_submodule(&path, &head, &message)).await?;
+            let commit = blocking(move || git.bump_submodule(&path, &module, &head, &message)).await?;
             self.done(commit.chars().take(10).collect()).await;
         }
         if follow

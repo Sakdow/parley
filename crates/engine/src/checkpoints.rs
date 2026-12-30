@@ -82,11 +82,85 @@ pub async fn measure(engine: &Shared, turn: &TurnId) -> Result<(), Refusal> {
         changed.extend(files.into_iter().map(|file| FileStat {
             repo: place.clone(),
             path: file.path,
+            old_path: file.old_path,
             added: file.added,
             removed: file.removed,
         }));
     }
-    engine.brain.told(Fact::Measured { turn: turn.id, changed }).await
+    let left = if changed.is_empty() { left_over(engine, &thread).await? } else { 0 };
+    engine.brain.told(Fact::Measured { turn: turn.id, changed, left }).await
+}
+
+/// The repository and the path of a file that Claude changed.
+pub type Touched = HashSet<(RepoId, String)>;
+
+/// The files that the turns of a thread changed, from the turn `from` on. The files of a turn that the user took out
+/// of the thread are there too.
+pub fn touched(engine: &Engine, thread: &ThreadId, from: u32) -> Result<Touched, Refusal> {
+    let turns = {
+        let thread = thread.clone();
+        engine.readers.with(move |reader| reader.turns_from(&thread, from))?
+    };
+    let mut written = Touched::new();
+    for turn in turns.iter().filter(|turn| turn.state == TurnState::Interrupted && turn.changed.is_empty()) {
+        written.extend(written_in(engine, thread, turn.index)?);
+    }
+    let names = |file: FileStat| {
+        let repo = file.repo;
+        file.old_path.into_iter().chain([file.path]).map(move |path| (repo.clone(), path))
+    };
+    let left = engine.thread(thread)?.left.into_iter().filter(|file| file.turn >= from);
+    let left = left.map(|file| (file.repo, file.path));
+    Ok(turns.into_iter().flat_map(|turn| turn.changed).flat_map(names).chain(written).chain(left).collect())
+}
+
+/// The files that Claude wrote with its tools. The app stopped in the middle of this turn, so no measure tells more, and
+/// a measure at the next start would count what the user wrote since.
+fn written_in(engine: &Engine, thread: &ThreadId, turn: u32) -> Result<Touched, Refusal> {
+    let thread = engine.thread(thread)?;
+    let places: Vec<(RepoId, PathBuf)> = {
+        let state = engine.state();
+        let repos = thread.repos().filter_map(|id| state.repos.get(id));
+        repos.filter_map(|repo| Some((thread.place_of(repo), thread.folder_of(&repo.id)?.clone()))).collect()
+    };
+    let page = engine.readers.with(move |reader| reader.thread_page(thread, Some(turn + 1), 1))?;
+    let file = |step: Step| match step.body {
+        StepBody::Tool(tool) if matches!(tool.verb, ToolVerb::Edit | ToolVerb::Write) => {
+            Some(PathBuf::from(tool.target))
+        }
+        _ => None,
+    };
+    // The target is relative to the first folder, or absolute.
+    let placed = |file: PathBuf| {
+        let first = places.first()?;
+        let file = first.1.join(file);
+        let (place, folder) = places.iter().find(|(_, folder)| file.starts_with(folder))?;
+        Some((place.clone(), file.strip_prefix(folder).ok()?.to_string_lossy().into_owned()))
+    };
+    Ok(page.steps.into_iter().filter_map(file).filter_map(placed).collect())
+}
+
+/// The count of the files that an earlier turn changed and that no commit has.
+async fn left_over(engine: &Shared, thread: &Thread) -> Result<u32, Refusal> {
+    if touched(engine, &thread.id, 0)?.is_empty() {
+        return Ok(0);
+    }
+    let repos = changes(engine, &thread.id).await?;
+    Ok(repos.iter().map(|repo| repo.by_claude.len() as u32).sum())
+}
+
+/// The files that the turns changed from the one of the checkpoint on, and that are not as in the checkpoint now.
+pub async fn still_changed(engine: &Shared, id: &CheckpointId, touched: Touched) -> Result<Touched, Refusal> {
+    let checkpoint = find(engine, id)?;
+    let thread = engine.thread(&checkpoint.thread)?;
+    let diffs = diffs(engine, &checkpoint).await?;
+    let changed = diffs.into_iter().flat_map(|(repo, files)| {
+        let place = thread.place_of(&repo);
+        let paths = files.into_iter().flat_map(|file| file.old_path.into_iter().chain([file.path]));
+        paths.map(move |path| (place.clone(), path)).collect::<Vec<_>>()
+    });
+    let changed: Touched = changed.collect();
+    Ok(touched.intersection(&changed).cloned().collect())
 }
 
 /// Whether a file changed since the checkpoint of the turn.
@@ -112,15 +186,27 @@ pub async fn restore(engine: &Shared, id: &CheckpointId) -> Result<(), Refusal> 
     engine.brain.told(Fact::Restored { checkpoint: id.clone(), files, block: None }).await
 }
 
+/// The files that a restore changes in each repository: the ones that the turns changed from the checkpoint on. What the
+/// user or another thread wrote in the same folder stays.
+fn scope(engine: &Engine, checkpoint: &Checkpoint) -> Result<impl Fn(&Repo) -> HashSet<String> + use<>, Refusal> {
+    let (thread, turn) = (engine.thread(&checkpoint.thread)?, engine.turn(&checkpoint.turn)?);
+    let touched = touched(engine, &thread.id, turn.index)?;
+    Ok(move |repo: &Repo| {
+        let place = thread.place_of(repo);
+        touched.iter().filter(|(of, _)| *of == place).map(|(_, path)| path.clone()).collect()
+    })
+}
+
 /// Puts back the files of the checkpoint and keeps the current files under an undo reference. Gives the count of files.
 pub async fn put_back(engine: &Shared, id: &CheckpointId) -> Result<u32, Refusal> {
     let checkpoint = find(engine, id)?;
+    let scope = scope(engine, &checkpoint)?;
     let (git, name, places) = (engine.git.clone(), id.to_string(), places(engine, &checkpoint)?);
     let files = blocking(move || {
         let mut files = 0;
-        for (_, folder) in places {
+        for (known, folder) in places {
             let repo = git.repo(folder);
-            let checkpoints = repo.checkpoints(REFERENCES);
+            let checkpoints = repo.checkpoints(REFERENCES).only(scope(&known));
             checkpoints.save(&format!("{UNDO}{name}_{}", Timestamp::now().0))?;
             files += checkpoints.restore(&name)?.len();
         }
@@ -201,14 +287,15 @@ pub async fn plan(engine: &Shared, id: &CheckpointId) -> Result<Vec<RestorePlan>
         })
         .collect();
     let (git, name, places) = (engine.git.clone(), id.to_string(), places(engine, &checkpoint)?);
+    let scope = scope(engine, &checkpoint)?;
     blocking(move || {
         let plan = |(repo, folder): (Repo, PathBuf)| {
-            let preview = git.repo(folder).checkpoints(REFERENCES).preview(&name)?;
+            let preview = git.repo(folder).checkpoints(REFERENCES).only(scope(&repo)).preview(&name)?;
             let place = thread.place_of(&repo);
             let stat = |path: String| {
                 // The restore does the opposite of the change.
                 let (added, removed) = counts.get(&(repo.id.clone(), path.clone())).copied().unwrap_or_default();
-                FileStat { repo: place.clone(), path, added: removed, removed: added }
+                FileStat { repo: place.clone(), path, old_path: None, added: removed, removed: added }
             };
             Ok(RestorePlan {
                 repo: place.clone(),
@@ -256,16 +343,10 @@ pub async fn all_changes(engine: &Shared, thread: &ThreadId) -> Result<Vec<RepoC
     Ok(mark_claude(engine, thread, repos))
 }
 
-fn mark_claude(engine: &Engine, thread: &ThreadId, mut repos: Vec<RepoChanges>) -> Vec<RepoChanges> {
-    let state = engine.state();
-    let changed: HashSet<(&RepoId, &str)> = state
-        .turns
-        .values()
-        .filter(|turn| &turn.thread == thread)
-        .flat_map(|turn| turn.changed.iter().map(|file| (&file.repo, file.path.as_str())))
-        .collect();
+pub fn mark_claude(engine: &Engine, thread: &ThreadId, mut repos: Vec<RepoChanges>) -> Vec<RepoChanges> {
+    let changed = touched(engine, thread, 0).unwrap_or_default();
     for repo in &mut repos {
-        let of_claude = repo.files.iter().filter(|file| changed.contains(&(&repo.repo, file.path.as_str())));
+        let of_claude = repo.files.iter().filter(|file| changed.contains(&(repo.repo.clone(), file.path.clone())));
         repo.by_claude = of_claude.map(|file| file.path.clone()).collect();
     }
     repos

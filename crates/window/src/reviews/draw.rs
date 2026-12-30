@@ -1,102 +1,82 @@
-use super::{Line, Pasted, ReviewsPage, Step, say};
+//! What the page of the reviews draws: its head, the cards of a link and of the forge, the groups and the rows.
+
+use super::{Line, Pasted, ReviewsPage, Step, act, say};
 use crate::{
     client::Ask as _,
     go::{Section, Target, go},
-    panel::pull::lines,
     words,
 };
-use gpui_kit::accesskit::Role;
-use protocol::{Pull, PullId, replica::PullGroup};
+use protocol::{Command, PullId, RefusalCode};
 use ui::prelude::*;
 
-const ROW: f32 = 54.;
-const DOT: f32 = 40.;
-const SIZE: f32 = 132.;
-const AGE: f32 = 100.;
-const STATE: f32 = 200.;
-const ACTION: f32 = 90.;
-/// Under this width the age leaves its place to the title.
-const NARROW: f32 = 820.;
-/// With more repositories, or longer names, a menu takes the place of the segments.
-const SEGMENTS: usize = 6;
-const SEGMENTS_TEXT: usize = 72;
-
-fn name(group: PullGroup) -> &'static str {
-    match group {
-        PullGroup::ToRead => "Messages to review",
-        PullGroup::NotReviewed => "Not reviewed yet",
-        PullGroup::Mine => "Your PRs",
-        PullGroup::Sent => "Sent",
-    }
-}
-
-fn action(group: PullGroup) -> (&'static str, &'static str) {
-    match group {
-        PullGroup::ToRead => ("Review", "Read Claude’s messages, then send them"),
-        PullGroup::NotReviewed => ("Start", "Pick what Claude must prove"),
-        PullGroup::Mine => ("Address", "Open a thread where Claude addresses the comments and the conflict"),
-        PullGroup::Sent => ("Open", "See the PR and its review"),
-    }
-}
-
 impl ReviewsPage {
-    pub(super) fn page(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let c = *cx.colors();
-        let has_token = cx.replica().settings.forge.has_token;
-        let title = div().fill().child(div().type_page().child("Reviews")).child(
-            div().mt(px(2.)).truncate().text_color(c.text_faint).child("PRs to review and yours, across all repos"),
-        );
-        let search = Field::new(&self.search, "Search PRs or paste a Gitea link").icon(Icon::Search);
-        div()
-            .id("reviews")
-            .role(Role::Main)
-            .aria_label("Reviews")
+    pub(super) fn page(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let notices = self.notices(cx);
+        let body = self.body(cx);
+        let head = board_head("Reviews", [] as [Div; 0]).child(board_tools([
+            self.repo_filter(cx),
+            board_search(Field::new(&self.search, "Search, or paste a Gitea link").icon(Icon::Search))
+                .into_any_element(),
+        ]));
+        let head = board_heads(head, notices);
+        board_page("reviews", "Reviews", &self.focus, board_under(head, body))
             .capture_key_down(cx.listener(Self::key_down))
-            .col()
-            .size_full()
-            .child(
-                page_column()
-                    .flex_none()
-                    .pt(px(30.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_end()
-                            .gap(px(16.))
-                            .child(title)
-                            .child(div().w(px(320.)).flex_none().child(search)),
-                    )
-                    .children((self.repos.len() > 1).then(|| div().mt(px(16.)).child(self.repo_filter(cx))))
-                    .when(self.settled && !has_token, |el| el.child(no_token(cx))),
-            )
-            .child(div().flex_1().min_h_0().child(self.body(has_token, cx)))
     }
 
-    fn body(&mut self, has_token: bool, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(pasted) = self.pasted.clone() {
-            return page_column().pt(px(20.)).child(self.pasted_row(&pasted, cx)).into_any_element();
+    /// What the forge or a pasted link says, over the rows.
+    fn notices(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut notices = Vec::new();
+        let read = &cx.replica().forge;
+        let is_away = read.refusal.as_ref().is_some_and(|refusal| refusal.code == RefusalCode::Offline);
+        if is_away {
+            let at = read.at.map(|at| format!(" The list is from {}.", words::time(at, cx.zone()))).unwrap_or_default();
+            let retry = |_: &ClickEvent, _: &mut Window, cx: &mut App| cx.command(Command::CheckPulls);
+            let card = NowCard::new("offline", format!("Gitea does not answer.{at}")).quiet();
+            notices.push(card.child(Button::new("retry-forge", "Retry").on_click(retry)).into_any_element());
         }
+        let forge = &cx.replica().settings.forge;
+        if !self.lines.is_empty() && !(forge.has_token && forge.url.is_some()) {
+            let open = Button::new("no-forge", "Open Settings").on_click(go(Target::Settings(Section::Reviews)));
+            let card = NowCard::new("forge-off", "Gitea is not connected. This list is old.").quiet();
+            notices.push(card.child(open).into_any_element());
+        }
+        if let Some(pasted) = &self.pasted {
+            notices.push(Self::pasted_card(pasted, cx));
+        }
+        if say::is_foreign(&self.search.read(cx).value()) {
+            let card = NowCard::new("foreign", "This link is not on the Gitea of your settings.").small().fails();
+            notices.push(card.into_any_element());
+        }
+        notices
+    }
+
+    fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let has_token = cx.replica().settings.forge.has_token;
         if !self.lines.is_empty() {
-            let item = cx.processor(|this: &mut Self, index: usize, window, cx| this.line(index, window, cx));
+            let item = cx.processor(|this: &mut Self, index: usize, _, cx| this.line(index, cx));
             return div()
                 .id("pulls")
                 .test_support()
-                .role(Role::List)
+                .role(gpui_kit::accesskit::Role::List)
                 .aria_label("PRs")
                 .size_full()
-                .child(list(self.list.clone(), item).size_full().pb(px(32.)))
+                .child(list(self.list.clone(), item).size_full())
                 .into_any_element();
         }
-        if !self.settled {
-            return div().into_any_element();
-        }
         let text = self.search.read(cx).value();
-        if text.trim().is_empty() && self.repo.is_none() {
-            if !has_token {
-                return div().into_any_element();
-            }
-            let detail = "A PR shows up here when your review is requested or you open it. Or paste its link.";
-            return Empty::new(Icon::Pull, "No PRs yet", detail).into_any_element();
+        let text = text.trim();
+        if !self.settled || self.pasted.is_some() || say::is_foreign(text) {
+            return board_end().into_any_element();
+        }
+        if !has_token {
+            let open = go(Target::Settings(Section::Reviews));
+            let open = Button::new("no-token", "Open Settings").primary().on_click(open);
+            return board_nothing("Gitea token missing", "No PR arrives without it.", Some(open), cx)
+                .into_any_element();
+        }
+        if text.is_empty() && self.repo.is_none() {
+            let detail = "A PR shows up here when someone asks for your review, or when you open one.";
+            return board_nothing("No PR yet", detail, None::<Button>, cx).into_any_element();
         }
         let clear = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.search.update(cx, |search, cx| search.set_value("", window, cx));
@@ -104,248 +84,123 @@ impl ReviewsPage {
             this.search.focus_handle(cx).focus(window, cx);
         });
         let detail = match &self.repo {
-            Some(repo) => format!("Nothing matches “{}” in {}.", text.trim(), say::repo_name(repo)),
-            None => format!("Nothing matches “{}”.", text.trim()),
+            _ if text.is_empty() => "No PR in this repo.".to_string(),
+            Some(repo) => format!("Nothing matches “{text}” in {}.", say::repo_name(repo)),
+            None => format!("Nothing matches “{text}”."),
         };
-        Empty::new(Icon::Search, "No PRs found", detail)
-            .child(Button::new("show-all", "Show all").on_click(clear))
-            .into_any_element()
+        board_nothing("", detail, Some(Button::new("show-all", "Show all").on_click(clear)), cx).into_any_element()
     }
 
     fn repo_filter(&self, cx: &mut Context<Self>) -> AnyElement {
-        let this = cx.weak_entity();
-        let filter = move |repo: Option<String>, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.filter(repo, cx));
-        };
-        let text: usize = self.repos.iter().map(|(slug, _)| say::repo_name(slug).len() + 2).sum();
-        if self.repos.len() <= SEGMENTS && text <= SEGMENTS_TEXT {
-            let slugs: Vec<_> = self.repos.iter().map(|(slug, _)| slug.clone()).collect();
-            let current = slugs.iter().position(|slug| Some(slug) == self.repo.as_ref()).map_or(0, |at| at + 1);
-            let all = Segmented::new("repo", current).option("All");
-            let choice = slugs.iter().fold(all, |all, slug| all.option(say::repo_name(slug).to_string()));
-            let pick = move |index: usize, _: &mut Window, cx: &mut App| {
-                filter(index.checked_sub(1).and_then(|at| slugs.get(at).cloned()), cx);
-            };
-            return div().flex().child(choice.on_pick(pick)).into_any_element();
-        }
         let label = self.repo.as_ref().map_or("All repos".to_string(), |slug| say::repo_name(slug).to_string());
-        let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
+        let toggle = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.choosing = !this.choosing;
+            if this.choosing {
+                this.menu.focus(window, cx);
+            }
             cx.notify();
         });
-        let menu = self.choosing.then(|| {
-            let pick = |repo: Option<String>| {
-                let filter = filter.clone();
-                move |_: &ClickEvent, _: &mut Window, cx: &mut App| filter(repo.clone(), cx)
-            };
-            let menu = Menu::new("repos").width(280.).item("All repos", pick(None)).checked(self.repo.is_none());
-            let menu = self.repos.iter().fold(menu, |menu, (slug, count)| {
-                menu.item(say::repo_name(slug).to_string(), pick(Some(slug.clone())))
-                    .detail(words::count(*count, "PR"))
-                    .checked(self.repo.as_ref() == Some(slug))
-            });
-            let this = cx.weak_entity();
-            floating(Place::Below, menu, move |_, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.choosing = false;
-                    cx.notify();
-                });
-            })
-        });
+        let menu = self.choosing.then(|| self.repo_menu(cx));
         let button =
-            Button::new("choose-repo", label).after(Icon::ChevronDown).selected(self.choosing).on_click(toggle);
-        div().flex().child(div().relative().child(button).children(menu)).into_any_element()
+            Button::new("choose-repo", label).quiet().after(Icon::ChevronDown).selected(self.choosing).on_click(toggle);
+        with_menu(button, menu).into_any_element()
+    }
+
+    fn repo_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.weak_entity();
+        let pick = |repo: Option<String>| {
+            let this = this.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| {
+                    this.filter(repo.clone(), cx);
+                    this.search.focus_handle(cx).focus(window, cx);
+                });
+            }
+        };
+        let hues = cx.colors().hues;
+        let menu = Menu::new("repos")
+            .width(240.)
+            .keyboard(&self.menu)
+            .item("All repos", pick(None))
+            .checked(self.repo.is_none());
+        let menu = self.repos.iter().fold(menu, |menu, (slug, count)| {
+            let name = say::repo_name(slug).to_string();
+            menu.item(name.clone(), pick(Some(slug.clone())))
+                .lead(Dot::hue(hues.of(&name)))
+                .detail(words::count(*count, "PR"))
+                .checked(self.repo.as_ref() == Some(slug))
+        });
+        let close = cx.weak_entity();
+        floating(Place::BelowRight, menu, move |window, cx| {
+            let _ = close.update(cx, |this, cx| {
+                this.choosing = false;
+                this.search.focus_handle(cx).focus(window, cx);
+                cx.notify();
+            });
+        })
     }
 
     /// The pull request of a link that is not in the list.
-    fn pasted_row(&self, pasted: &Pasted, cx: &mut Context<Self>) -> AnyElement {
-        let c = *cx.colors();
-        let (number, repo) = (pasted.number, say::repo_name(&pasted.slug));
-        let (title, detail) = match &pasted.step {
-            Step::Offered => (
-                format!("{repo} #{number} isn’t in your list"),
-                "Follow adds it and opens it. No review starts on its own.".to_string(),
-            ),
-            Step::Asked => (format!("Looking up {repo} #{number}…"), pasted.slug.clone()),
-            Step::Failed(reason) => (format!("{repo} #{number} didn’t load"), reason.clone()),
+    fn pasted_card(pasted: &Pasted, cx: &mut Context<Self>) -> AnyElement {
+        let place = format!("{} #{}", say::repo_name(&pasted.slug), pasted.number);
+        let follow = cx.listener(|this, _: &ClickEvent, _, cx| this.follow(cx));
+        let button = |label: &'static str| Button::new("watch", label).primary().key("Enter").on_click(follow);
+        match &pasted.step {
+            Step::Offered => NowCard::new("pasted", format!("{place} isn’t in your list"))
+                .detail("Follow adds it here and opens it. No review starts on its own.")
+                .child(button("Follow")),
+            Step::Asked => {
+                NowCard::new("pasted", format!("Looking up {place}")).detail("Gitea answers in a moment.").works()
+            }
+            Step::Failed(reason) => {
+                NowCard::new("pasted", format!("{place} didn’t load")).detail(reason.clone()).child(button("Retry"))
+            }
+        }
+        .small()
+        .into_any_element()
+    }
+
+    fn line(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let line = match self.lines.get(index).cloned() {
+            Some(Line::Group { name, count }) => board_title(name, Some(count), cx).into_any_element(),
+            Some(Line::Pull(pull)) => self.pull(&pull, cx),
+            Some(Line::Done { count }) => self.done(count, cx),
+            Some(Line::End) | None => board_end().into_any_element(),
         };
-        let is_asked = pasted.step == Step::Asked;
-        let label = if matches!(pasted.step, Step::Failed(_)) { "Retry" } else { "Follow" };
-        div()
-            .id("pasted")
-            .test_support()
-            .role(Role::Status)
-            .aria_label(format!("{title}. {detail}"))
-            .row()
-            .gap(px(12.))
-            .min_h(px(64.))
-            .pl(px(14.))
-            .pr(px(12.))
-            .border_1()
-            .border_color(c.line_strong)
-            .rounded(px(size::RADIUS_CARD))
-            .bg(c.raised)
-            .child(if is_asked {
-                Waves::new().into_any_element()
-            } else {
-                icon(Icon::Pull).text_color(c.text_faint).into_any_element()
-            })
-            .child(two_lines(title, detail, cx))
-            .when(!is_asked, |el| {
-                let follow = cx.listener(|this, _: &ClickEvent, _, cx| this.follow(cx));
-                el.child(Button::new("watch", label).primary().key("Enter").on_click(follow))
-            })
+        board_line(line).into_any_element()
+    }
+
+    fn done(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
+        // A search opens the finished ones, so the title has nothing to fold.
+        if !self.search.read(cx).value().trim().is_empty() {
+            return board_title("Done", Some(count), cx).into_any_element();
+        }
+        let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.shows_done = !this.shows_done;
+            this.refresh(cx);
+        });
+        let arrow = if self.shows_done { Icon::ChevronDown } else { Icon::ChevronRight };
+        let count = words::thousands(count as u64);
+        board_more(Button::new("done", format!("{count} done")).quiet().before(arrow).on_click(toggle))
             .into_any_element()
     }
 
-    fn line(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        match self.lines.get(index).cloned() {
-            Some(Line::Group { group, count, is_first }) => group_head(group, count, is_first, is_wide(window), cx),
-            Some(Line::Pull { pull, group, is_last }) => self.pull(&pull, group, is_last, window, cx),
-            None => div().into_any_element(),
-        }
-    }
-
-    fn pull(
-        &self,
-        id: &PullId,
-        group: PullGroup,
-        is_last: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let c = *cx.colors();
+    fn pull(&self, id: &PullId, cx: &mut Context<Self>) -> AnyElement {
         let replica = cx.replica();
-        let Some(pull) = replica.pulls.get(id) else { return div().into_any_element() };
-        let state = say::state(pull, Self::ready(id, cx), cx.now());
-        let joined = pull.review.joined.as_ref().and_then(|thread| replica.threads.get(thread));
-        let joined = joined.map(|thread| format!("added to “{}”", thread.title));
-        // The page has one main action: the first review that waits.
-        let is_main = group == PullGroup::ToRead && self.pulls().next() == Some(id);
-        let on = self.picked.as_ref() == Some(id);
-        let about = format!("{}, {} #{}, {}", pull.title, say::repo_name(&pull.slug), pull.number, state.text);
-        let (label, help) = action(group);
-        let button = {
-            let pull = id.clone();
-            let button = Button::new(SharedString::from(format!("act-{id}")), label)
-                .small()
-                .tip(help)
-                .on_click(move |_, window, cx| Self::act(&pull, group, window, cx));
-            if is_main { button.primary() } else { button }
-        };
-        let mark = match (state.runs, state.waits) {
-            (true, _) => Waves::new().into_any_element(),
-            (false, true) => Dot::new(Tone::Signal).into_any_element(),
-            (false, false) => Dot::new(Tone::Plain).hollow().into_any_element(),
-        };
-        let age = is_wide(window).then(|| say::age(cx.now(), pull.created_at));
-        let row = div()
-            .id(SharedString::from(format!("pull-{id}")))
-            .test_support()
-            .role(Role::ListItem)
-            .aria_label(about)
-            .aria_selected(on)
-            .row()
-            .h(px(ROW))
-            .border_b_1()
-            .border_color(if is_last { c.line.opacity(0.) } else { c.line })
-            .when(on, |el| el.bg(c.active))
-            .when(!on, |el| el.hover(move |s| s.bg(c.hover.opacity(0.5))))
-            .cursor_pointer()
-            .child(div().w(px(DOT)).flex_none().pl(px(14.)).child(mark))
-            .child(two_lines(pull.title.clone(), where_from(pull), cx).pr(px(16.)))
-            .child(
-                div()
-                    .w(px(SIZE))
-                    .flex_none()
-                    .child(lines(pull.added, pull.removed, cx).type_body())
-                    .child(small(words::count(pull.files as usize, "file"), cx)),
-            )
-            .children(age.map(|age| div().w(px(AGE)).flex_none().text_color(c.text_soft).child(age)))
-            .child(
-                div()
-                    .w(px(STATE))
-                    .flex_none()
-                    .pr(px(12.))
-                    .text_color(if state.waits { c.text } else { c.text_soft })
-                    .child(div().truncate().child(state.text))
-                    .children(joined.map(|joined| small(joined, cx))),
-            )
-            .child(div().w(px(ACTION)).flex_none().row().justify_end().pr(px(12.)).child(button))
-            .on_click(go(Target::Review(id.clone())));
-        page_line(row).into_any_element()
+        let Some(pull) = replica.pulls.get(id) else { return board_end().into_any_element() };
+        let said = act::says(pull, cx);
+        let joined = pull.review.joined.as_ref().filter(|_| !pull.mine);
+        let inside = joined.and_then(|thread| replica.threads.get(thread)).map(words::thread_title);
+        PullRow::new(format!("pull-{id}"), pull.author.clone(), pull.title.clone(), said.text)
+            .asks(said.asks)
+            .works(said.works)
+            .place(format!("{} #{}", say::repo_name(&pull.slug), pull.number))
+            .inside(inside.unwrap_or_default())
+            .size(change_size(words::count(pull.files as usize, "file"), pull.added, pull.removed, cx))
+            .age(say::age(cx.now(), pull.listed_at()))
+            .selected(self.picked.as_ref() == Some(id))
+            .on_click(go(Target::Review(id.clone())))
+            .children(act::button(pull, cx))
+            .into_any_element()
     }
-}
-
-fn is_wide(window: &Window) -> bool {
-    f32::from(window.viewport_size().width) - size::SIDEBAR - 2. * size::PAGE_MARGIN >= NARROW
-}
-
-/// Where the pull request is, and who wrote it. The mark gives each repository its hue.
-fn where_from(pull: &Pull) -> Div {
-    let repo = say::repo_name(&pull.slug);
-    let place = format!("{repo} #{}", pull.number);
-    let text = if pull.mine { place } else { words::join([place, pull.author.clone()]) };
-    div().row().gap(px(6.)).child(RepoMark::new(repo.to_string()).size(14.)).child(text)
-}
-
-fn small(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().type_small().truncate().text_color(cx.colors().text_faint).child(text.into())
-}
-
-fn group_head(group: PullGroup, count: usize, is_first: bool, shows_age: bool, cx: &App) -> AnyElement {
-    let c = *cx.colors();
-    let waits = group == PullGroup::ToRead;
-    let column =
-        |width: f32, name: &'static str| div().row().h(px(20.)).w(px(width)).flex_none().type_small().child(name);
-    let name = div()
-        .fill()
-        .row()
-        .gap(px(6.))
-        .child(div().strong().text_color(c.text).child(name(group)))
-        .child(div().when(waits, |el| el.text_color(c.signal_text)).child(count.to_string()));
-    let head = div()
-        .flex()
-        .items_end()
-        .h(px(52.))
-        .mb(px(2.))
-        .pb(px(7.))
-        .border_b_1()
-        .border_color(c.line)
-        .text_color(c.text_faint)
-        .child(div().w(px(DOT)).flex_none())
-        .child(name)
-        .when(is_first, |el| {
-            el.child(column(SIZE, "Size"))
-                .when(shows_age, |el| el.child(column(AGE, "Opened")))
-                .child(column(STATE, "Status"))
-                .child(div().w(px(ACTION)).flex_none())
-        });
-    page_line(head).into_any_element()
-}
-
-fn no_token(cx: &App) -> impl IntoElement + use<> {
-    let c = *cx.colors();
-    div()
-        .id("no-token")
-        .test_support()
-        .role(Role::Link)
-        .aria_label("Add the Gitea token in Settings")
-        .tab_index(0)
-        .row()
-        .gap(px(8.))
-        .mt(px(16.))
-        .h(px(40.))
-        .px(px(12.))
-        .rounded(px(size::RADIUS))
-        .border_1()
-        .border_color(c.line_strong)
-        .cursor_pointer()
-        .hover(move |s| s.bg(c.hover))
-        .focus_visible(move |s| s.border_color(c.link))
-        .child(Dot::new(Tone::Signal))
-        .child(div().fill().truncate().child("Gitea token missing. No PRs arrive without it."))
-        .child(div().flex_none().text_color(c.text_soft).child("Open Settings"))
-        .child(icon(Icon::ChevronRight).size(px(13.)).text_color(c.text_faint))
-        .on_click(go(Target::Settings(Section::Reviews)))
 }

@@ -21,6 +21,10 @@ pub enum Change {
     CheckpointGone(CheckpointId),
     Pull(Box<Pull>),
     PullGone(PullId),
+    Ticket(Box<Ticket>),
+    TicketGone(TicketId),
+    Work(Box<Work>),
+    WorkGone(WorkId),
     Message(ReviewMessage),
     MessageGone(PullId, MessageId),
     Delivery(Delivery),
@@ -47,6 +51,10 @@ impl Change {
             Self::CheckpointGone(_) => "checkpoint_gone",
             Self::Pull(_) => "pull",
             Self::PullGone(_) => "pull_gone",
+            Self::Ticket(_) => "ticket",
+            Self::TicketGone(_) => "ticket_gone",
+            Self::Work(_) => "work",
+            Self::WorkGone(_) => "work_gone",
             Self::Message(_) => "message",
             Self::MessageGone(..) => "message_gone",
             Self::Delivery(_) => "delivery",
@@ -124,6 +132,10 @@ pub enum Live {
     },
     /// The texts that the app writes are not the same on the disk. A page that shows them asks again.
     PromptsChanged,
+    /// A folder of a repository came, went or took the commits of another branch.
+    CopiesChanged {
+        repo: RepoId,
+    },
     /// A window of the build `to` takes the data after the turns that run. Then this engine stops.
     Handover {
         to: String,
@@ -135,10 +147,23 @@ pub enum Live {
         place: Option<TalkPlace>,
         result: Result<(), Refusal>,
     },
+    /// The forge answers again, or it stopped. The engine sends it only when this changes.
+    Forge(ServiceRead),
     /// The answer to the link of a pull request that the user pasted.
     LinkRead {
         url: String,
         found: Result<PullId, Refusal>,
+    },
+    /// The answer to `Command::WatchTicket`.
+    TicketFound {
+        text: String,
+        found: Result<TicketId, Refusal>,
+    },
+    /// The engine asked the tracker for its tickets. `tickets` is how many it gave.
+    TrackerRead {
+        at: Timestamp,
+        tickets: u32,
+        refusal: Option<Refusal>,
     },
     /// A program reached its limit of memory, or the memory of the computer was full. The turn of a thread that stopped
     /// has it too, in `Turn::failure`.
@@ -148,6 +173,15 @@ pub enum Live {
         thread: Option<ThreadId>,
         refusal: Refusal,
     },
+}
+
+/// The last time that the engine read a service.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceRead {
+    /// The last answer. `None` before the first one.
+    pub at: Option<Timestamp>,
+    /// Why the last read failed.
+    pub refusal: Option<Refusal>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

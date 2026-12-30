@@ -214,8 +214,8 @@ fn write(tx: &Connection, build: &str, change: &Change) -> Result<()> {
             }
         }
         Change::Decision(d) => {
-            let kind = if d.is_open() { "decision" } else { "decision_closed" };
-            gone(if d.is_open() { "decision_closed" } else { "decision" }, d.id.as_str())?;
+            let kind = if d.is_live() { "decision" } else { "decision_closed" };
+            gone(if d.is_live() { "decision_closed" } else { "decision" }, d.id.as_str())?;
             object(kind, d.id.as_str(), d.thread.as_ref().map_or("", ThreadId::as_str), d)
         }
         Change::Checkpoint(c) => object("checkpoint", c.id.as_str(), c.thread.as_str(), c),
@@ -225,6 +225,10 @@ fn write(tx: &Connection, build: &str, change: &Change) -> Result<()> {
             tx.prepare_cached("DELETE FROM object WHERE parent = ?1")?.execute([id.as_str()])?;
             gone("pull", id.as_str())
         }
+        Change::Ticket(t) => object("ticket", t.id.as_str(), "", t),
+        Change::TicketGone(id) => gone("ticket", id.as_str()),
+        Change::Work(work) => object("work", work.id.as_str(), "", work),
+        Change::WorkGone(id) => gone("work", id.as_str()),
         Change::Message(m) => object("message", m.id.as_str(), m.pull.as_str(), m),
         Change::MessageGone(_, id) => gone("message", id.as_str()),
         Change::Fault(f) => object("fault", f.id.as_str(), "", f),

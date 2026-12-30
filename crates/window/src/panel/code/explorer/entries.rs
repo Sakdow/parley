@@ -55,6 +55,15 @@ impl Naming {
     }
 }
 
+/// An entry that went to the trash.
+pub(super) struct Notice {
+    pub(super) text: SharedString,
+    key: Key,
+}
+
+/// The trash of macOS does not say where a file comes from, so only the Finder puts it back.
+pub(super) const TAKES_BACK: bool = cfg!(not(target_os = "macos"));
+
 /// The name without its end, so the user keeps the type of the file.
 fn stem(name: &str) -> usize {
     name.rfind('.').filter(|at| *at > 0).unwrap_or(name.len())
@@ -234,7 +243,7 @@ impl Explorer {
         self.scroll_to_sought();
     }
 
-    /// Moves an entry to the trash of the system. The user takes it back there.
+    /// Moves an entry to the trash of the system. The notice takes it back.
     pub(super) fn remove(&mut self, stop: &Stop, window: &mut Window, cx: &mut Context<Self>) {
         let (repo, path) = stop.key().clone();
         if path.is_empty() {
@@ -244,14 +253,15 @@ impl Explorer {
         let at = stops.iter().position(|other| other == stop).unwrap_or(0);
         let stays = |other: &&Stop| other.key().0 != repo || moved(&other.key().1, &path, "").is_none();
         let next = stops[at..].iter().find(stays).or_else(|| stops[..at].iter().rev().find(stays)).cloned();
-        let done = cx.command_result(Command::RemoveEntry { repo, path: path.clone() });
+        let done = cx.command_result(Command::RemoveEntry { repo: repo.clone(), path: path.clone() });
         self.telling = cx.spawn_in(window, async move |this, cx| {
             if done.await.is_err() {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
                 this.cursor = next;
-                this.notice = Some(format!("{} moved to trash", words::file_name(&path)).into());
+                let text = format!("{} moved to trash", words::file_name(&path)).into();
+                this.notice = Some(Notice { text, key: (repo, path) });
                 this.search_again(cx);
                 cx.notify();
             });
@@ -261,6 +271,22 @@ impl Explorer {
                 cx.notify();
             });
         });
+    }
+
+    /// Takes the entry of the notice out of the trash.
+    pub(super) fn take_back(&mut self, cx: &mut Context<Self>) {
+        let Some(Notice { key: (repo, path), .. }) = self.notice.take() else { return };
+        let done = cx.command_result(Command::RestoreEntry { repo: repo.clone(), path: path.clone() });
+        self.telling = cx.spawn(async move |this, cx| {
+            if done.await.is_ok() {
+                let _ = this.update(cx, |this, cx| {
+                    this.seek((repo, path), cx);
+                    this.search_again(cx);
+                    cx.notify();
+                });
+            }
+        });
+        cx.notify();
     }
 
     fn search_again(&mut self, cx: &mut Context<Self>) {

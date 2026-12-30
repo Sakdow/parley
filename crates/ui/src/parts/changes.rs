@@ -121,22 +121,25 @@ impl RenderOnce for TurnFiles {
             .id(self.id)
             .test_support()
             .col()
-            .gap(px(10.))
-            .pt(px(12.))
-            .border_t_1()
-            .border_color(c.line)
+            .gap(px(6.))
             .child(
                 div()
                     .row()
-                    .gap(px(8.))
-                    .text_color(c.text_soft)
-                    .child(icon(Icon::Changes).size(px(size::ICON_SMALL)).text_color(c.text_faint))
-                    .child(div().min_w_0().truncate().child(count))
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .w(px(20.))
+                            .flex()
+                            .flex_none()
+                            .justify_center()
+                            .child(icon(Icon::Changes).size(px(size::ICON)).text_color(c.text_soft)),
+                    )
+                    .child(div().min_w_0().truncate().type_row().text_color(c.text).child(count))
                     .child(line_counts(self.added, self.removed, cx))
                     .child(div().fill())
                     .children(review),
             )
-            .child(div().row().flex_wrap().gap(px(6.)).children(self.chips))
+            .child(div().row().flex_wrap().gap(px(6.)).pl(px(32.)).children(self.chips))
     }
 }
 

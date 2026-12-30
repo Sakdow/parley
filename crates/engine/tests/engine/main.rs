@@ -6,8 +6,12 @@
 mod app;
 mod code;
 mod config;
+mod context;
+mod copies;
 mod delivery;
 mod failures;
+mod harness;
+mod login;
 mod maintain;
 mod memory;
 mod process;
@@ -17,3 +21,5 @@ mod reviews;
 mod rewind;
 mod setup;
 mod threads;
+mod tracker;
+mod works;

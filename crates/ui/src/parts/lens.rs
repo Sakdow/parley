@@ -1,4 +1,4 @@
-use super::{Button, Chip, On, icon};
+use super::{Button, On, icon};
 use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
 use gpui_kit::{
     AnyElement, App, Div, ElementId, FocusHandle, ScrollHandle, SharedString, Stateful, TestSupportExt as _, Window,
@@ -70,38 +70,6 @@ pub fn lens_section(title: impl Into<SharedString>, cx: &App) -> Div {
 /// A section with something at the end of its title, such as filters.
 pub fn lens_section_with(title: impl Into<SharedString>, end: impl IntoElement, cx: &App) -> Div {
     div().col().gap(px(6.)).child(super::section_title(title, end, cx))
-}
-
-/// The subjects of a thread in the top bar, then the button that adds one with its menu.
-#[derive(IntoElement)]
-pub struct ChipBand {
-    chips: Vec<Chip>,
-    add: Option<(Button, Option<AnyElement>)>,
-}
-
-impl ChipBand {
-    pub fn new(chips: Vec<Chip>) -> Self {
-        Self { chips, add: None }
-    }
-
-    /// The button that adds a subject, and its menu while it is open.
-    pub fn add(mut self, button: Button, menu: Option<AnyElement>) -> Self {
-        self.add = Some((button, menu));
-        self
-    }
-}
-
-impl RenderOnce for ChipBand {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        div()
-            .row()
-            .min_w_0()
-            .overflow_hidden()
-            .ml(px(4.))
-            .gap(px(4.))
-            .children(self.chips)
-            .children(self.add.map(|(button, menu)| div().relative().flex_none().child(button).children(menu)))
-    }
 }
 
 /// The header of the panel: back and forward, what the panel shows, its actions, then the buttons of the panel itself.
@@ -180,13 +148,20 @@ pub struct Pager {
     name: SharedString,
     at: Option<usize>,
     count: usize,
+    plain: bool,
     keys: [SharedString; 2],
     on_step: Option<On<bool>>,
 }
 
 impl Pager {
     pub fn new(id: impl Into<SharedString>, name: impl Into<SharedString>, at: Option<usize>, count: usize) -> Self {
-        Self { id: id.into(), name: name.into(), at, count, keys: Default::default(), on_step: None }
+        Self { id: id.into(), name: name.into(), at, count, plain: false, keys: Default::default(), on_step: None }
+    }
+
+    /// Only the arrows, where the place shows elsewhere.
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
     }
 
     /// The keys that go back and on.
@@ -212,7 +187,6 @@ impl RenderOnce for Pager {
                 false => (Icon::ChevronRight, "next", "Next", self.at.is_some_and(|at| at + 1 >= self.count)),
             };
             Button::icon(SharedString::from(format!("{}-{end}", self.id)), glyph, format!("{verb} {}", self.name))
-                .small()
                 .quiet()
                 .key(key)
                 .disabled(edge)
@@ -226,20 +200,13 @@ impl RenderOnce for Pager {
             Some(at) => format!("{} of {}", at + 1, self.count),
             None => format!("{} {}s", self.count, self.name),
         };
-        div()
-            .row()
-            .flex_none()
-            .gap(px(2.))
-            .child(button(true, back_key))
-            .child(
-                div()
-                    .id(SharedString::from(format!("{}-place", self.id)))
-                    .test_support()
-                    .aria_label(place.clone())
-                    .type_small()
-                    .text_color(cx.colors().text_faint)
-                    .child(place),
-            )
-            .child(button(false, on_key))
+        let words = div()
+            .id(SharedString::from(format!("{}-place", self.id)))
+            .test_support()
+            .aria_label(place.clone())
+            .type_small()
+            .text_color(cx.colors().text_faint)
+            .when(!self.plain, |el| el.child(place));
+        div().row().flex_none().gap(px(2.)).child(button(true, back_key)).child(words).child(button(false, on_key))
     }
 }

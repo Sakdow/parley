@@ -56,3 +56,16 @@ pub fn dispatch(stage: &mut Stage, action: impl Action) {
     stage.in_window(|window, cx| window.dispatch_action(Box::new(action), cx));
     stage.wait(ANSWER);
 }
+
+/// The item of a menu, by its name.
+pub fn item(stage: &mut Stage, menu: &str, name: &str) -> ElementId {
+    let id = |index: u64| ElementId::NamedInteger(menu.to_string().into(), index);
+    let found = (0..20).map(id).find(|id| stage.find(id.clone()).is_some_and(|item| item.label() == Some(name)));
+    found.unwrap_or_else(|| panic!("{name} is not in {menu}"))
+}
+
+/// The button of the message at the bottom right.
+pub fn act(stage: &mut Stage) -> Option<ElementId> {
+    let mut ids = (0..4_usize).map(|id| ElementId::from(("told-act", id)));
+    ids.find(|id| stage.find(id.clone()).is_some())
+}

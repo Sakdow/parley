@@ -1,7 +1,7 @@
 //! The settings: each change goes to the engine at once, and a value that is wrong never does.
 
 use crate::common::*;
-use protocol::{Settings, ThemeChoice};
+use protocol::{Command, Settings, ThemeChoice};
 use stage::Stage;
 use window::{
     go::{FindAll, NewThread},
@@ -27,17 +27,94 @@ fn a_switch_changes_the_setting() {
 }
 
 #[test]
+fn a_short_delay_of_the_file_is_not_none() {
+    let mut stage = open("settings-reviews");
+    let mut written = settings(&mut stage);
+    written.review.hold_secs = 1;
+    command(&mut stage, Command::UpdateSettings(written.into()));
+    let shown = label(&mut stage, "hold");
+    assert!(shown.contains("5 seconds"), "{shown}");
+}
+
+#[test]
 fn the_look_changes_in_the_window() {
     let mut stage = open("settings-appearance");
     let dark = stage.image().unwrap();
-    stage.click(("theme", 1usize));
+    stage.click("theme");
+    stage.click(("theme-menu", 1usize));
     stage.wait(ANSWER);
     assert_eq!(settings(&mut stage).theme, ThemeChoice::Light);
     let light = stage.image().unwrap();
+    assert!(!is_there(&mut stage, ("theme-menu", 1usize)), "the menu closes after the choice");
     assert!(light.get_pixel(700, 60)[0] > dark.get_pixel(700, 60)[0], "the page is light");
-    stage.click(("text-size", 3usize));
+    stage.click("text-size");
+    stage.press("escape");
+    assert!(!is_there(&mut stage, ("text-size-menu", 0usize)), "Escape closes the menu");
+    stage.click("text-size");
+    stage.press("end");
+    stage.press("enter");
     stage.wait(ANSWER);
-    assert!(settings(&mut stage).text_size > 1.);
+    assert!(settings(&mut stage).text_size > 1.1, "the keyboard picks the last size");
+}
+
+#[test]
+fn a_repo_that_the_user_hides_leaves_the_list_of_the_reviews() {
+    let mut stage = open("settings-reviews");
+    assert!(settings(&mut stage).forge.muted.is_empty());
+    stage.click("hidden");
+    let slug = label(&mut stage, ("hidden-menu", 0usize));
+    stage.click(("hidden-menu", 0usize));
+    stage.wait(ANSWER);
+    assert_eq!(settings(&mut stage).forge.muted, [slug.as_str()]);
+    stage.click("hidden");
+    stage.click(("hidden-menu", 0usize));
+    stage.wait(ANSWER);
+    assert!(settings(&mut stage).forge.muted.is_empty(), "the same choice shows it again");
+}
+
+#[test]
+fn the_steps_of_a_new_ticket_are_a_choice() {
+    let mut stage = open("settings-steps");
+    let before = settings(&mut stage).crew.first_list().id;
+    stage.click("first-list");
+    let other = replica(&mut stage, |replica| replica.settings.crew.lists().into_iter().find(|one| one.id != before));
+    let other = item(&mut stage, "first-list-menu", &other.unwrap().name);
+    stage.click(other);
+    stage.wait(ANSWER);
+    assert_ne!(settings(&mut stage).crew.first_list().id, before);
+    stage.click("see-profiles");
+    stage.wait(ANSWER);
+    assert!(!is_there(&mut stage, "first-list"), "the page of the agents opens");
+}
+
+#[test]
+fn a_profile_that_a_repo_shares_joins_the_ones_of_the_user() {
+    let mut stage = open("settings-steps");
+    let added = |stage: &mut Stage| settings(stage).crew.profile("nodes-migrations").is_some();
+    assert!(!is_there(&mut stage, ("add-shared", 0usize)), "the page looks only on request");
+    stage.click("look-profiles");
+    stage.wait(ANSWER);
+    assert!(!added(&mut stage));
+    stage.click(("add-shared", 0usize));
+    stage.wait(ANSWER);
+    assert!(added(&mut stage));
+    stage.click(("open-shared", 0usize));
+    stage.wait(ANSWER);
+    assert!(!is_there(&mut stage, "look-profiles"), "the page of the profile opens");
+}
+
+#[test]
+fn a_repo_that_leaves_the_workspace_comes_back() {
+    let mut stage = open("settings-workspaces");
+    let repos = |stage: &mut Stage| replica(stage, |replica| replica.last_workspace().unwrap().repos.clone());
+    let before = repos(&mut stage);
+    stage.click(("remove-repo", 0usize));
+    stage.wait(ANSWER);
+    assert_eq!(repos(&mut stage), before[1..]);
+    let undo = act(&mut stage).expect("the message has a button");
+    stage.click(undo);
+    stage.wait(EFFECT);
+    assert_eq!(repos(&mut stage).len(), before.len());
 }
 
 #[test]
@@ -65,7 +142,7 @@ fn a_workspace_goes_away_after_a_second_click() {
     stage.click("keep");
     assert!(!is_there(&mut stage, "remove-now"));
     assert_eq!(count(&mut stage), before);
-    stage.click(("remove", 0usize));
+    stage.click("remove");
     stage.click("remove-now");
     stage.wait(ANSWER);
     assert_eq!(count(&mut stage), before - 1);
@@ -74,11 +151,11 @@ fn a_workspace_goes_away_after_a_second_click() {
 #[test]
 fn the_index_goes_to_a_part() {
     let mut stage = open("settings");
-    assert!(!stage.find("maintain").is_some_and(|switch| switch.visible()));
-    stage.click(("part", 6usize));
+    assert!(!is_there(&mut stage, "maintain"));
+    stage.click(("part", 8usize));
     stage.wait(ANSWER);
-    assert!(stage.find("maintain").is_some_and(|switch| switch.visible()));
-    assert_eq!(stage.find(("part", 6usize)).unwrap().selected(), Some(true));
+    assert!(is_there(&mut stage, "maintain") && !is_there(&mut stage, "remarks"), "one section at a time");
+    assert_eq!(stage.find(("part", 8usize)).unwrap().selected(), Some(true));
 }
 
 #[test]
@@ -123,14 +200,33 @@ fn check_now_asks_the_engine_and_says_that_the_app_is_up_to_date() {
     assert!(stage.find("update-latest").is_some(), "the engine found no newer version");
 }
 
+#[test]
+fn the_experimental_versions_are_a_choice_that_the_app_follows_at_once() {
+    let mut stage = open("settings-about");
+    let is_on = |stage: &mut Stage| settings(stage).update.experimental;
+    assert!(!is_on(&mut stage), "nobody gets them without a choice");
+    stage.click("experimental");
+    stage.wait(ANSWER);
+    stage.wait(ANSWER);
+    assert!(is_on(&mut stage));
+    assert!(stage.find("update-latest").is_some(), "the engine looked for one");
+    stage.click("experimental");
+    stage.wait(ANSWER);
+    assert!(!is_on(&mut stage));
+    assert!(open("settings-about-dev").find("experimental").is_none(), "a local build has no updates");
+}
+
 fn look(stage: &mut Stage) -> protocol::WorkspaceLook {
-    replica(stage, |replica| replica.workspaces[&"ws_perso".into()].look.clone())
+    replica(stage, |replica| replica.last_workspace().expect("a workspace").look.clone())
 }
 
 #[test]
 fn the_look_of_a_workspace_changes_from_its_line() {
     let mut stage = open("settings-workspace-look");
     assert!(is_there(&mut stage, "look-band"), "the band shows as in the sidebar");
+    let middle = |stage: &mut Stage, id: ui::prelude::ElementId| stage.find(id).unwrap().bounds().center().y;
+    let (image, art) = ("look-band-image".into(), ("look-art", 0usize).into());
+    assert_eq!(middle(&mut stage, image), middle(&mut stage, art), "one line for the band");
     stage.click(("look-hue", 2usize));
     stage.wait(ANSWER);
     assert_eq!(look(&mut stage).hue, Some(2));
@@ -151,10 +247,10 @@ fn the_models_come_from_claude_code_and_the_older_ones_stand_last() {
     let mut stage = open("settings-claude");
     stage.click("model");
     let labels: Vec<String> =
-        (0..10_usize).filter_map(|at| stage.find(("models", at))?.label().map(str::to_string)).collect();
+        (0..10_usize).filter_map(|at| stage.find(("model-menu", at))?.label().map(str::to_string)).collect();
     let newest = ["Default model", "Opus 5.6", "Opus 5.5", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5"];
     assert_eq!(labels, [&newest[..], &["Fable 5.1", "Opus 4.8"]].concat());
-    stage.click(("models", 3_usize));
+    stage.click(("model-menu", 3_usize));
     stage.wait(ANSWER);
     assert_eq!(settings(&mut stage).claude.model.as_deref(), Some("fable"), "an alias follows the newest version");
 }

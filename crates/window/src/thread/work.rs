@@ -6,6 +6,7 @@ use super::{
 use crate::{
     client::Ask as _,
     go::{self, Target},
+    questions::say,
     words,
 };
 use protocol::*;
@@ -28,7 +29,7 @@ impl ThreadView {
         running: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(turn) = self.turn(at, cx).cloned() else { return div().into_any_element() };
+        let Some(turn) = self.turn(at, cx).cloned() else { return gpui_kit::Empty.into_any_element() };
         let c = *cx.colors();
         let steps: Vec<Step> = cx.replica().open[&self.id]
             .steps
@@ -43,7 +44,17 @@ impl ThreadView {
         let toggle_key = if Self::is_detailed(cx) { (at, range.start | 1 << 31) } else { key };
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle(toggle_key, index, cx));
 
-        let (lead, text) = if running && steps.is_empty() {
+        let waits = self.thread(cx).is_some_and(|thread| thread.status == ThreadStatus::Waiting);
+        // The message box already says what Claude does now in this part, or what it waits for.
+        let told = running && (waits || self.part.as_ref().is_some_and(|part| part.here));
+        let running = running && !waits;
+        if told && steps.is_empty() {
+            return gpui_kit::Empty.into_any_element();
+        }
+        let tally = Tally::of(steps.iter());
+        let (spent, text) = if told {
+            (None, capital(&sentence(&tally, 3)))
+        } else if running && steps.is_empty() {
             let hook = self
                 .thread(cx)
                 .map(|thread| &thread.activity)
@@ -61,15 +72,20 @@ impl ThreadView {
                 .and_then(|steps| steps.values().find(|step| step.parent().is_none()))
                 .is_some_and(|step| step.index == range.start);
             let spent = turn.ended_at.unwrap_or_else(|| cx.now()).since(turn.started_at);
-            let lead = (first && !Self::is_detailed(cx)).then(|| format!("Worked for {}", words::elapsed(spent)));
-            let tally = Tally::of(steps.iter());
-            match lead {
-                Some(lead) => (Some(lead), sentence(&tally, 3)),
-                None => (None, capital(&sentence(&tally, 2))),
-            }
+            let spent = (first && !Self::is_detailed(cx)).then(|| words::elapsed(spent));
+            let kinds = if spent.is_some() { 3 } else { 2 };
+            (spent, capital(&sentence(&tally, kinds)))
         };
-        let text = if text.is_empty() && lead.is_none() { "Thought".to_string() } else { text };
-        let head = WorkHead::new(("work", index), text).lead(lead).open(opened).running(running);
+        let text = if text.is_empty() { "Thought".to_string() } else { text };
+        let name = spent.as_ref().map(|spent| format!("Worked for {spent}, {text}"));
+        let at = spent.as_ref().map(|_| say::moment(turn.started_at, cx));
+        let glyph = match tally {
+            Tally { changed: 1.., .. } => Icon::Code,
+            Tally { read: 0, searches: 0, commands: 1.., .. } => Icon::Terminal,
+            _ => Icon::Search,
+        };
+        let head = EventLine::new(("work", index), glyph, text).name(name).who(spent).at(at);
+        let head = head.folds(opened).running(running);
         let head = if steps.is_empty() { head } else { head.on_click(toggle) };
         if !opened || steps.is_empty() {
             return head.into_any_element();
@@ -86,7 +102,7 @@ impl ThreadView {
                     .col()
                     .gap(px(2.))
                     .ml(px(7.5))
-                    .pl(px(16.))
+                    .pl(px(18.))
                     .border_l_1()
                     .border_color(c.line)
                     .when(hidden > 0, |el| {
@@ -99,8 +115,8 @@ impl ThreadView {
 
     /// A tool on its own line, when the tools do not group.
     pub(super) fn tool(&mut self, index: usize, at: u32, step: u32, cx: &mut Context<Self>) -> AnyElement {
-        let Some(step) = self.step(at, step, cx).cloned() else { return div().into_any_element() };
-        let StepBody::Tool(tool) = &step.body else { return div().into_any_element() };
+        let Some(step) = self.step(at, step, cx).cloned() else { return gpui_kit::Empty.into_any_element() };
+        let StepBody::Tool(tool) = &step.body else { return gpui_kit::Empty.into_any_element() };
         self.tool_line(index, &step, tool, cx)
     }
 
@@ -183,19 +199,21 @@ pub(crate) fn place_of(thread: &ThreadId, target: &str, cx: &App) -> Option<(Rep
     if !target.starts_with('/') {
         return Some((thread.repos().next()?.clone(), target.into()));
     }
-    let own = || {
-        let repo = replica.repos.get(thread.repos().next()?)?;
-        thread.place_of(repo).worktree()?;
-        let path = Path::new(target).strip_prefix(thread.cwd.as_ref()?).ok()?;
-        Some((repo.id.clone(), path.to_string_lossy().into_owned()))
+    let own = |repo: &RepoId| {
+        thread.place_of(replica.repos.get(repo)?).worktree()?;
+        let path = Path::new(target).strip_prefix(thread.folder_of(repo)?).ok()?;
+        Some((repo.clone(), path.to_string_lossy().into_owned()))
     };
-    own().or_else(|| repo_of(target, cx))
+    thread.repos().find_map(own).or_else(|| repo_of(target, cx))
 }
 
 /// The folder of a repository on the disk. A worktree has its own.
 pub(crate) fn folder_of(repo: &RepoId, cx: &App) -> Option<PathBuf> {
+    if let Some(folder) = repo.folder() {
+        return Some(folder.into());
+    }
     let replica = cx.replica();
-    let worktree = repo.worktree().and_then(|thread| replica.threads.get(&thread)?.cwd.clone());
+    let worktree = repo.worktree().and_then(|thread| replica.threads.get(&thread)?.folder_of(&repo.base()).cloned());
     worktree.or_else(|| replica.repos.get(&repo.base()).map(|repo| repo.path.clone()))
 }
 
@@ -244,6 +262,11 @@ pub(crate) fn tool_row(step: &Step, tool: &ToolStep, place: Option<&(RepoId, Str
         row = row.end(words::elapsed(ended.since(step.at)));
     }
     row
+}
+
+/// What a group of steps did, for the line that opens it.
+pub(crate) fn sum_of<'a>(steps: impl Iterator<Item = &'a Step>) -> String {
+    capital(&sentence(&Tally::of(steps), 2))
 }
 
 fn first_line(text: &str) -> String {
@@ -362,8 +385,11 @@ fn own_tool(name: &str) -> Option<(&'static str, &'static str)> {
     Some(match name.rsplit("__").next()? {
         "open_in_face" => ("Showing code", "Showed code"),
         "ask_decision" => ("Asking a question", "Asked a question"),
+        "finish_step" => ("Writing the result", "Wrote the result"),
+        "read_ticket" => ("Reading the ticket", "Read the ticket"),
         "propose_rule" => ("Proposing a rule", "Proposed a rule"),
         "report_turn" => ("Writing the PR notes", "Wrote the PR notes"),
+        "name_thread" => ("Naming the thread", "Named the thread"),
         "add_point" => ("Writing a review point", "Wrote a review point"),
         "withdraw_point" => ("Asking to remove a point", "Asked to remove a point"),
         "update_point" => ("Changing a point", "Changed a point"),
@@ -376,7 +402,7 @@ fn own_tool(name: &str) -> Option<(&'static str, &'static str)> {
         "ask" => ("Asking a question", "Asked a question"),
         "answer" => ("Answering", "Answered"),
         "hand_off" => ("Handing off a task", "Handed off a task"),
-        "read_team" => ("Reading the swarm", "Read the swarm"),
+        "read_team" => ("Reading the posts", "Read the posts"),
         "finish" => ("Ending its work", "Ended its work"),
         _ => return None,
     })

@@ -6,9 +6,12 @@ mod ci;
 mod command;
 pub mod composer;
 mod decision;
+mod did;
 mod draw;
 pub(crate) mod find;
+mod login;
 mod moved;
+pub mod part;
 mod pieces;
 mod plan;
 pub(crate) mod progress;
@@ -21,7 +24,6 @@ mod texts;
 pub(crate) mod work;
 
 pub use decision::finding;
-pub use review::{proposal as verdict_proposal, state as message_state, tone as message_tone};
 
 use crate::{
     client::{Ask as _, News, THREAD_PAGE, about},
@@ -31,9 +33,9 @@ use crate::{
 };
 use composer::{Composer, ComposerEvent};
 use gpui_kit::component::{scroll::Scrollbar, text::TextViewState};
-use pieces::Piece;
+use pieces::{Piece, Shows};
 use protocol::{
-    Answer, Command, Decision, DecisionKind, Detail, Live, Outgoing, Query, Reply, StepId, Thread, ThreadId,
+    Answer, Command, Decision, DecisionKind, Detail, Live, Outgoing, Query, Reply, SendWhen, StepId, Thread, ThreadId,
     ThreadStatus, TurnId,
 };
 use result::ResultView;
@@ -46,6 +48,15 @@ const OVERDRAW: f32 = 600.;
 /// The results that a thread keeps before it drops those of the far pieces, and how near the others are.
 const KEPT_RESULTS: usize = 200;
 const NEAR_PIECES: usize = 40;
+
+/// What a conversation says beside the page of its review.
+#[derive(Debug, Clone, Copy)]
+pub struct BesideReview {
+    /// The empty message box.
+    pub hint: &'static str,
+    /// The conversation where the user asked nothing yet.
+    pub silent: &'static str,
+}
 
 pub struct ThreadView {
     id: ThreadId,
@@ -67,6 +78,8 @@ pub struct ThreadView {
     menu_focus: FocusHandle,
     remote_menu: bool,
     back: Option<rewind::Back>,
+    /// The new text of a message on its way to the engine, with the turn that it replaces.
+    rerun: Option<(TurnId, String)>,
     back_focus: FocusHandle,
     /// The thread that the engine makes from a message of this one. It opens once it exists.
     branch: Option<ThreadId>,
@@ -78,9 +91,16 @@ pub struct ThreadView {
     /// The user answers the question in their own words.
     own_answer: bool,
     asked: Option<protocol::DecisionId>,
-    knows: Option<Knows>,
+    /// A server of tools that Claude uses failed.
+    broken_tool: bool,
     loading: bool,
     find: Option<find::Find>,
+    /// The page of a work shows one step of the conversation at a time.
+    part: Option<part::Part>,
+    /// The part that was open at the first word of the message, while another one is open.
+    addressed: Option<Shows>,
+    /// The conversation is beside the page of its review.
+    review: Option<BesideReview>,
     _news: Subscription,
     _composer: Subscription,
     _shown: Subscription,
@@ -93,15 +113,6 @@ struct Shown {
     index: usize,
 }
 
-/// The line under the message: what Claude reads with each message.
-#[derive(Clone, Copy, Default, PartialEq)]
-struct Knows {
-    skills: usize,
-    rules: usize,
-    servers: usize,
-    broken: bool,
-}
-
 impl ThreadView {
     pub fn id(&self) -> &ThreadId {
         &self.id
@@ -110,6 +121,7 @@ impl ThreadView {
     pub fn new(id: ThreadId, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let composer = Composer::new(Some(id.clone()), window, cx);
+            composer.update(cx, |composer, _| composer.set_bare());
             let client = cx.client();
             client.update(cx, |client, _| client.show(&id));
             let shown = cx.on_release({
@@ -132,6 +144,7 @@ impl ThreadView {
                 menu_focus: cx.focus_handle(),
                 remote_menu: false,
                 back: None,
+                rerun: None,
                 back_focus: cx.focus_handle(),
                 branch: None,
                 moved: HashMap::new(),
@@ -139,9 +152,12 @@ impl ThreadView {
                 picked: Vec::new(),
                 own_answer: false,
                 asked: None,
-                knows: None,
+                broken_tool: false,
                 loading: false,
                 find: None,
+                part: None,
+                addressed: None,
+                review: None,
                 _news: cx
                     .subscribe_in(&client, window, |this: &mut Self, _, news, window, cx| this.hear(news, window, cx)),
                 _composer: cx
@@ -180,20 +196,11 @@ impl ThreadView {
         let equipment = cx.ask(Query::Equipment { thread: self.id.clone() });
         cx.spawn(async move |this, cx| {
             let Ok(Reply::Equipment(equipment)) = equipment.await else { return };
-            // A server that waits for a sign-in gives nothing to Claude, and it is not a fault of this thread.
-            let servers = equipment
-                .servers
-                .iter()
-                .filter(|server| server.on && server.status != protocol::ServerStatus::NeedsAuth);
-            let knows = Knows {
-                skills: equipment.skills.iter().filter(|skill| skill.cause.is_some()).count(),
-                rules: equipment.rules.iter().filter(|rule| rule.loaded).count(),
-                servers: servers.clone().count(),
-                broken: servers.clone().any(|s| matches!(s.status, protocol::ServerStatus::Failed { .. })),
-            };
+            let failed = |server: &protocol::Server| matches!(server.status, protocol::ServerStatus::Failed { .. });
+            let broken = equipment.servers.iter().any(|server| server.on && failed(server));
             let _ = this.update(cx, |this, cx| {
-                if this.knows != Some(knows) {
-                    this.knows = Some(knows);
+                if this.broken_tool != broken {
+                    this.broken_tool = broken;
                     cx.notify();
                 }
             });
@@ -206,19 +213,21 @@ impl ThreadView {
             self.open_branch(window, cx);
         }
         match news {
-            News::Live(live) => {
-                if let Live::Text { thread, turn, text } = &**live
-                    && *thread == self.id
-                {
-                    self.hear_text(turn, text, cx);
-                }
-            }
+            News::Live(live) => match &**live {
+                Live::Text { thread, turn, text } if *thread == self.id => self.hear_text(turn, text, cx),
+                Live::Trouble { thread: Some(thread), .. } if *thread == self.id => self.not_rerun(window, cx),
+                _ => {}
+            },
             News::Loaded => {
                 self.loading = false;
                 self.load(None, cx);
             }
             News::Touch(protocol::replica::Touch::Pull(pull)) => self.pull_moved(pull, cx),
-            news if about(news, &self.id) => self.refresh(cx),
+            news if about(news, &self.id) => {
+                self.refresh(cx);
+                self.keep_edit(window, cx);
+                self.forget_rerun(cx);
+            }
             _ => {}
         }
     }
@@ -240,7 +249,15 @@ impl ThreadView {
         };
         let pull = thread.pulls().next();
         let concluded = pull.and_then(|pull| replica.pulls.get(pull)?.review.conclusion.as_ref().map(|end| end.at));
-        let around = pieces::Around { concluded, opened: ci::opened_by(open, replica) };
+        let steps = self.part.as_ref().and_then(|part| {
+            Some(pieces::Steps { work: replica.works.get(thread.work.as_ref()?)?, shows: &part.shows })
+        });
+        let closed =
+            |one: &&Decision| one.thread.as_ref() == Some(&self.id) && !one.is_open() && one.question().is_some();
+        let mut asked: Vec<&Decision> = replica.decisions.values().filter(closed).collect();
+        asked.sort_by_key(|one| one.created_at);
+        let hides_passes = self.review.is_some();
+        let around = pieces::Around { concluded, opened: ci::opened_by(open, replica), asked, steps, hides_passes };
         let show = pieces::Show { detail: replica.settings.detail, group_tools: replica.settings.group_tools };
         let new = pieces::build(thread, open, show, &around);
         let ended = open.last_turn().is_some_and(|turn| !turn.state.is_open());
@@ -298,37 +315,25 @@ impl ThreadView {
     }
 
     fn decision<'a>(&self, cx: &'a App) -> Option<&'a Decision> {
-        cx.replica().next_decision(&self.id)
+        cx.replica().next_decision(&self.id).filter(|_| self.part.as_ref().is_none_or(|part| part.here))
     }
 
     fn send(&mut self, event: &ComposerEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             ComposerEvent::Send { text, attachments, when } => {
-                let answer = match self.decision(cx).map(|decision| &decision.kind) {
-                    Some(DecisionKind::Question { .. }) => {
-                        Some(Answer::Choose { picked: std::mem::take(&mut self.picked), text: Some(text.clone()) })
-                    }
-                    Some(DecisionKind::Permission { tool, .. }) if tool == protocol::PLAN_DONE => {
-                        Some(Answer::Deny { reason: Some(text.clone()) })
-                    }
-                    Some(DecisionKind::Withdraw { .. } | DecisionKind::Rewrite { .. }) => {
-                        Some(Answer::Deny { reason: Some(text.clone()) })
-                    }
-                    _ => None,
-                };
-                if let (Some(answer), Some(decision)) = (answer, self.decision(cx)) {
-                    let decision = decision.id.clone();
-                    return cx.command(Command::Decide { decision, answer });
+                if *when == SendWhen::AfterTurn || !self.answer(text, attachments, window, cx) {
+                    self.say(text.clone(), attachments.clone(), *when, cx);
                 }
-                self.say(text.clone(), attachments.clone(), *when, cx);
             }
-            ComposerEvent::Pick(index) => self.pick(*index, window, cx),
-            ComposerEvent::Choices => {
-                self.own_answer = false;
+            ComposerEvent::Pick(index) => self.pick(*index, cx),
+            ComposerEvent::OwnAnswer(on) => {
+                self.own_answer = *on;
                 cx.notify();
             }
             ComposerEvent::Accept => self.accept_permission(cx),
             ComposerEvent::Stop => cx.command(Command::Stop { thread: self.id.clone() }),
+            ComposerEvent::Changed => self.message_changed(cx),
+            ComposerEvent::OpenNamed => {}
         }
     }
 
@@ -339,7 +344,13 @@ impl ThreadView {
         when: protocol::SendWhen,
         cx: &mut Context<Self>,
     ) {
-        cx.command(Command::Send(Outgoing { thread: self.id.clone(), turn: TurnId::new(), text, attachments, when }));
+        let message = Outgoing { thread: self.id.clone(), turn: TurnId::new(), text, attachments, when };
+        let command = match self.elsewhere(cx).or(self.part.as_ref().map(|part| &part.shows)) {
+            Some(Shows::Step(step)) => Command::AskStep { step: step.clone(), message },
+            _ => Command::Send(message),
+        };
+        cx.command(command);
+        self.addressed = None;
         self.list.set_follow_mode(FollowMode::Tail);
         self.list.scroll_to_end();
     }
@@ -394,16 +405,29 @@ impl ThreadView {
         cx.notify();
     }
 
+    pub fn set_review(&mut self, review: BesideReview, cx: &mut Context<Self>) {
+        self.review = Some(review);
+        self.refresh(cx);
+    }
+
+    fn is_beside(&self) -> bool {
+        self.part.is_some() || self.review.is_some()
+    }
+
     fn is_detailed(cx: &App) -> bool {
         cx.replica().settings.detail != Detail::Normal
     }
 
     fn log(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        if self.pieces.is_empty() {
-            return div().flex_1().into_any_element();
-        }
         self.read_older(cx);
+        if self.pieces.is_empty() {
+            let is_here = !self.loading && cx.replica().open.contains_key(&self.id);
+            let silent =
+                self.review.as_ref().filter(|_| is_here).map(|review| talk_silent("log-silent", review.silent, cx));
+            return div().flex_1().children(silent).into_any_element();
+        }
         let last = self.pieces.len() - 1;
+        let margin = if self.is_beside() { 20. } else { 24. };
         let item = cx.processor(move |this: &mut Self, index: usize, _, cx| {
             let Some(piece) = this.pieces.get(index).cloned() else { return div().into_any_element() };
             let close = piece.is_line() && this.pieces.get(index + 1).is_some_and(Piece::is_line);
@@ -419,10 +443,10 @@ impl ThreadView {
                 .w_full()
                 .flex()
                 .justify_center()
-                .px(px(24.))
+                .px(px(margin))
                 .when(index == 0, |el| el.pt(px(20.)))
                 .pb(px(below))
-                .child(div().w_full().max_w(px(size::READING)).child(this.piece(index, &piece, cx)))
+                .child(div().w_full().max_w(px(size::TALK)).child(this.piece(index, &piece, cx)))
                 .into_any_element()
         });
         div()
@@ -475,13 +499,20 @@ impl ThreadView {
         let waiting = match decision.as_ref().map(|d| &d.kind) {
             Some(DecisionKind::Permission { tool, .. }) if tool == protocol::PLAN_DONE => composer::Waiting::Plan,
             Some(DecisionKind::Permission { .. }) => composer::Waiting::Permission,
-            Some(DecisionKind::Question { .. }) if self.own_answer => composer::Waiting::OwnAnswer,
+            Some(DecisionKind::Question { choices, .. }) if !choices.is_empty() => match self.own_answer {
+                true => composer::Waiting::OwnAnswer,
+                false => composer::Waiting::Choice,
+            },
             Some(DecisionKind::Question { .. } | DecisionKind::Withdraw { .. } | DecisionKind::Rewrite { .. }) => {
-                composer::Waiting::Question
+                composer::Waiting::Words
             }
             _ => composer::Waiting::Nothing,
         };
-        self.composer.update(cx, |composer, cx| composer.set_waiting(waiting, window, cx));
+        let is_talk = self.thread(cx).is_some_and(Thread::is_talk);
+        let hint = self.part.as_ref().map(|part| part.hint.clone());
+        let hint = hint.or_else(|| Some(self.review.as_ref()?.hint.into()));
+        let hint = hint.or_else(|| is_talk.then(|| "Write to Claude".into()));
+        self.composer.update(cx, |composer, cx| composer.set_waiting(waiting, hint, window, cx));
         let waits = decision.is_some();
         // The card of the plan in the thread has its own buttons.
         let banner = decision.filter(|_| waiting != composer::Waiting::Plan).map(|decision| self.banner(&decision, cx));
@@ -489,7 +520,7 @@ impl ThreadView {
         let plan = if waits { None } else { self.plan_card(cx) };
         let queue = self.queue(cx);
         let interrupted = self.thread(cx).and_then(|thread| match &thread.status {
-            ThreadStatus::Interrupted { at } => {
+            ThreadStatus::Interrupted { at } if self.part.is_none() => {
                 Some(format!("Interrupted at {}. Engine restarted mid-turn.", words::time(*at, cx.zone())))
             }
             _ => None,
@@ -502,29 +533,39 @@ impl ThreadView {
                     .on_click(move |_, _, cx| cx.command(Command::Resume { thread: thread.clone() })),
             )
         });
-        div().w_full().flex().justify_center().px(px(24.)).pt(px(4.)).pb(px(12.)).child(
+        let archived = self.thread(cx).is_some_and(|thread| thread.archived && self.part.is_none()).then(|| {
+            let restore = Command::Unarchive { thread: self.id.clone() };
+            let restore = move |_: &ClickEvent, _: &mut Window, cx: &mut App| cx.command(restore.clone());
+            Banner::new("archived", "Archived. A message brings it back.")
+                .bare()
+                .child(Button::new("restore", "Restore").small().on_click(restore))
+        });
+        let lead = if waits { None } else { self.part.as_ref().and_then(|part| (part.lead)(cx)) };
+        let focused = self.composer.focus_handle(cx).contains_focused(window, cx);
+        let card = message_card(focused, cx)
+            .children(archived)
+            .children(resume)
+            .children(banner)
+            .children(team_ask)
+            .children(lead)
+            .children(self.address(cx))
+            .child(self.composer.clone());
+        let margin = if self.is_beside() { 14. } else { 24. };
+        div().w_full().flex().justify_center().px(px(margin)).pt(px(4.)).pb(px(8.)).child(
             div()
                 .w_full()
-                .max_w(px(size::READING))
+                .max_w(px(size::WRITE))
                 .col()
                 .child(self.health.clone())
-                .children(resume)
-                .children(banner)
-                .children(team_ask)
                 .children(plan)
                 .children(queue)
-                .child(self.composer.clone())
+                .child(card)
                 .child(self.knows(c, cx)),
         )
     }
 
     fn knows(&self, c: ui::Palette, cx: &mut Context<Self>) -> Div {
-        let knows = self.knows.unwrap_or_default();
-        let text = words::join([
-            if knows.skills > 0 { words::count(knows.skills, "skill") } else { String::new() },
-            if knows.rules > 0 { words::count(knows.rules, "rule") } else { String::new() },
-            if knows.servers > 0 { format!("{} MCP", knows.servers) } else { String::new() },
-        ]);
+        let is_broken = self.broken_tool;
         let fill = self.thread(cx).and_then(|thread| thread.fill).map(|fill| fill.percent());
         let agents = self.agents_now(cx);
         let plan = self.plan_count(cx);
@@ -539,7 +580,7 @@ impl ThreadView {
                 .px(px(5.))
                 .rounded(px(size::RADIUS))
                 .type_small()
-                .text_color(c.text_soft)
+                .text_color(c.text_faint)
                 .tab_index(0)
                 .cursor_pointer()
                 .hover(move |s| s.bg(c.raised).text_color(c.text))
@@ -553,30 +594,23 @@ impl ThreadView {
             .child(
                 line("knows")
                     .role(gpui_kit::accesskit::Role::Button)
-                    .aria_label("Claude’s context")
+                    .aria_label(if is_broken { "Claude’s context, a tool failed" } else { "Claude’s context" })
                     .min_w_0()
                     .child(icon(Icon::Layers).size(px(size::ICON_SMALL)))
-                    .child(match agents {
-                        Some(_) => whole_label("Claude’s context"),
-                        None => div().flex_none().child("Claude’s context"),
-                    })
-                    // The chip of the subagents takes the room of the detail.
-                    .when(agents.is_none(), |el| {
-                        el.child(div().min_w_0().truncate().text_color(c.text_faint).child(text))
-                    })
-                    .when(knows.broken, |el| el.child(ui::Dot::new(Tone::Signal)))
+                    .when(is_broken, |el| el.text_color(c.removed))
+                    .child(whole_label(if is_broken { "A tool failed" } else { "Claude’s context" }))
                     .on_click(go::open(Overlay::Tray)),
             )
             .children(agents.map(|text| {
                 line("agents")
                     .role(gpui_kit::accesskit::Role::Button)
-                    .aria_label(format!("{text} working, show the swarm"))
+                    .aria_label(format!("{text} working, show the agents"))
                     .flex_none()
                     .child(Waves::new())
                     .child(text)
                     .on_click(go::go(Target::Team))
             }))
-            // Remote Control, the plan and the context sit on the right, wherever the chip of the subagents is.
+            // Remote Control, the plan and the context sit on the right, wherever the chip of the agents is.
             .children(
                 self.remote_item(line("remote").ml_auto().role(gpui_kit::accesskit::Role::Button).flex_none(), cx),
             )

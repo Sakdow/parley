@@ -1,15 +1,19 @@
 //! What people wrote on a pull request, as the forge gives it. The user answers each discussion here.
 
+use super::act;
 use crate::{
-    client::{Ask as _, News},
+    client::{Ask as _, Connection, News},
     go::{self, Target},
     keys, words,
 };
-use gpui_kit::{TestSupportExt as _, accesskit::Role, component::input::TextareaState};
+use gpui_kit::component::input::TextareaState;
 use protocol::{
     Command, Live, PullId, Query, Refusal, Remark, Reply, Talk, TalkPlace, Timestamp, Verdict, replica::Touch,
 };
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 use ui::prelude::*;
 
 /// A shorter wait shows nothing, so the list does not blink.
@@ -55,6 +59,8 @@ pub struct Talks {
     replies: Vec<Answer>,
     /// The resolved discussions that the user opened.
     unfolded: HashSet<TalkPlace>,
+    /// The code of each place, once the diff is here. `None` for a line that the diff does not have.
+    code: HashMap<TalkPlace, Option<ExcerptLine>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -67,6 +73,7 @@ impl Talks {
             let subscriptions =
                 vec![cx.subscribe_in(&client, window, |this: &mut Self, _, news, window, cx| match news {
                     News::Loaded => this.read(cx),
+                    News::Connection if cx.client().read(cx).connection == Connection::Lost => this.cut(cx),
                     News::Touch(Touch::Pull(pull)) if *pull == this.pull => this.moved(cx),
                     News::Live(live) => {
                         if let Live::Answered { pull, place, result } = &**live
@@ -85,6 +92,7 @@ impl Talks {
                 comment,
                 replies: Vec::new(),
                 unfolded: HashSet::new(),
+                code: HashMap::new(),
                 _subscriptions: subscriptions,
             };
             this.moved(cx);
@@ -97,7 +105,8 @@ impl Talks {
     fn moved(&mut self, cx: &mut Context<Self>) {
         let pulls = &cx.replica().pulls;
         let seen = pulls.get(&self.pull).map(|pull| (pull.updated_at, pull.remarks, pull.review.sent_at));
-        if seen.is_some() && seen != self.seen {
+        // The forge answers again, so a reading that failed can pass.
+        if seen.is_some() && (seen != self.seen || matches!(self.load, Load::Failed(_))) {
             self.seen = seen;
             self.read(cx);
         }
@@ -138,6 +147,11 @@ impl Talks {
         cx.notify();
     }
 
+    /// The user wrote an answer that is not on the forge.
+    pub fn is_written(&self, cx: &App) -> bool {
+        self.replies.iter().chain([&self.comment]).any(|answer| answer.sending || !answer.text(cx).is_empty())
+    }
+
     /// The discussions, once the forge gave them.
     pub fn all(&self) -> &[Talk] {
         match &self.load {
@@ -146,19 +160,20 @@ impl Talks {
         }
     }
 
-    /// One discussion, by the id of its first remark, for a list that shows its place another way.
-    pub fn note(&mut self, id: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let at = |talk: &Talk| talk.remarks.first().is_some_and(|remark| remark.id == id);
-        let (index, talk) = self.all().iter().enumerate().find(|(_, talk)| at(talk)).map(|(i, t)| (i, t.clone()))?;
-        Some(match &talk.place {
-            Some(place) => self.line(index, place, &talk, false, cx),
-            None => self.talk(index, &talk, cx),
-        })
+    /// The discussions that the user did not answer.
+    pub fn waiting(&self) -> usize {
+        self.all().iter().filter(|talk| talk.waits).count()
     }
 
-    /// Where the user writes on the pull request, outside the code.
-    pub fn composer(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        self.writer(None, cx).into_any_element()
+    pub fn set_code(&mut self, code: HashMap<TalkPlace, Option<ExcerptLine>>) {
+        self.code = code;
+    }
+
+    /// One discussion, by the id of its first remark, under its line in the diff.
+    pub fn note(&self, id: u64, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = |talk: &Talk| talk.remarks.first().is_some_and(|remark| remark.id == id);
+        let (index, talk) = self.all().iter().enumerate().find(|(_, talk)| at(talk))?;
+        Some(self.talk(index, talk, false, window, cx))
     }
 
     fn answer(&mut self, place: &Option<TalkPlace>) -> Option<&mut Answer> {
@@ -180,7 +195,7 @@ impl Talks {
         cx.spawn(async move |this, cx| {
             if let Err(refusal) = sent.await {
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(answer) = this.answer(&place) {
+                    if let Some(answer) = this.answer(&place).filter(|answer| answer.sending) {
                         (answer.sending, answer.error) = (false, Some(words::refusal_line(&refusal)));
                     }
                     cx.notify();
@@ -205,13 +220,41 @@ impl Talks {
             answer.sending = false;
             match result {
                 Ok(()) => {
+                    let text = answer.text(cx);
                     answer.input.update(cx, |input, cx| input.set_value("", window, cx));
                     self.replies.retain(|answer| answer.place != *place || place.is_none());
+                    self.note_answer(place, text, cx);
                 }
                 Err(refusal) => answer.error = Some(words::refusal_line(refusal)),
             }
         }
         self.read(cx);
+    }
+
+    /// The answer is on the forge, so it shows before the next reading, which can fail.
+    fn note_answer(&mut self, place: &Option<TalkPlace>, body: String, cx: &mut Context<Self>) {
+        let at = cx.now();
+        let Load::Ready(talks) = &mut self.load else { return };
+        let author = talks.iter().flat_map(|talk| &talk.remarks).find(|remark| remark.mine);
+        let author = author.map_or_else(|| "you".into(), |remark| remark.author.clone());
+        let id = at.0.unsigned_abs();
+        let remark = Remark { id, author, body, at, url: String::new(), verdict: None, mine: true };
+        for talk in talks.iter_mut().filter(|talk| talk.place == *place) {
+            talk.waits = false;
+        }
+        match talks.iter_mut().find(|talk| place.is_some() && talk.place == *place) {
+            Some(talk) => talk.remarks.push(remark),
+            None => talks.push(Talk { place: place.clone(), remarks: vec![remark], resolved: false, waits: false }),
+        }
+        cx.emit(Heard);
+    }
+
+    /// The engine stopped before it said where the answers are. They can be on the forge already.
+    fn cut(&mut self, cx: &mut Context<Self>) {
+        for answer in self.replies.iter_mut().chain([&mut self.comment]).filter(|answer| answer.sending) {
+            (answer.sending, answer.error) = (false, Some("No answer from Gitea. Look for it above first.".into()));
+        }
+        cx.notify();
     }
 
     fn open_reply(&mut self, place: TalkPlace, window: &mut Window, cx: &mut Context<Self>) {
@@ -231,10 +274,7 @@ impl Talks {
         let text = self.comment.input.read(cx).value();
         let mention = format!("@{author} ");
         let text = if text.starts_with(&mention) { text.to_string() } else { format!("{mention}{text}") };
-        self.comment.input.update(cx, |input, cx| {
-            input.set_value(text.clone(), window, cx);
-            input.set_selected_range(text.len()..text.len(), cx);
-        });
+        write_text(&self.comment.input, text, window, cx);
         self.comment.input.focus_handle(cx).focus(window, cx);
         cx.notify();
     }
@@ -254,187 +294,118 @@ impl Talks {
 }
 
 impl Render for Talks {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.talks").entered();
-        let c = *cx.colors();
-        let waiting = match &self.load {
-            Load::Ready(talks) => talks.iter().filter(|talk| talk.waits).count(),
-            _ => 0,
-        };
+        let waiting = self.waiting();
         let waiting = (waiting > 0).then(|| {
-            let text = match waiting {
-                1 => "1 awaits your reply".to_string(),
-                count => format!("{count} await your reply"),
-            };
-            div().row().gap(px(6.)).text_color(c.text_soft).child(Dot::new(Tone::Signal)).child(text)
+            let text = format!("{waiting} to answer");
+            waits_label(text.clone(), cx).id("talks-waiting").test_support().aria_label(text)
         });
-        let title = page_section("Discussion", cx).children(waiting);
-        let body = match &self.load {
-            Load::Started => div().into_any_element(),
-            Load::Slow => skeleton(cx),
-            Load::Failed(reason) => self.failed(reason, cx),
-            Load::Ready(talks) if talks.is_empty() => {
-                div().text_color(c.text_faint).child("No comments yet.").into_any_element()
-            }
-            Load::Ready(talks) => div()
-                .col()
-                .gap(px(20.))
-                .children(talks.iter().enumerate().map(|(index, talk)| self.talk(index, talk, cx)))
-                .into_any_element(),
-        };
+        let title = subject_section("Discussion", waiting, cx);
         let ready = matches!(self.load, Load::Ready(_));
-        div()
-            .id("talks")
-            .test_support()
-            .col()
-            .child(title)
-            .child(div().col().gap(px(16.)).child(body).when(ready, |el| el.child(self.writer(None, cx))))
+        let body: Vec<AnyElement> = match &self.load {
+            Load::Started => Vec::new(),
+            Load::Slow => vec![discussion_waits(cx).into_any_element()],
+            Load::Failed(reason) => {
+                let again = Button::new("talks-retry", "Retry")
+                    .before(Icon::Refresh)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.read(cx)));
+                let card = NowCard::new("talks-failed", "The discussion did not load").detail(reason.clone());
+                vec![round_space().into_any_element(), card.small().child(again).into_any_element()]
+            }
+            Load::Ready(talks) => {
+                talks.iter().enumerate().map(|(index, talk)| self.talk(index, talk, true, window, cx)).collect()
+            }
+        };
+        let writer = ready.then(|| action_line(self.writer(None, window, cx)));
+        div().id("talks").test_support().col().child(title).children(body).children(writer)
     }
 }
 
 impl Talks {
-    fn failed(&self, reason: &str, cx: &mut Context<Self>) -> AnyElement {
-        let c = *cx.colors();
-        div()
-            .col()
-            .gap(px(8.))
-            .items_start()
-            .child(div().child("Couldn’t load the discussion."))
-            .child(div().type_small().text_color(c.text_faint).child(reason.to_string()))
-            .child(
-                Button::new("talks-retry", "Retry")
+    /// `with_place` is false under the line itself.
+    fn talk(&self, index: usize, talk: &Talk, with_place: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some((first, answers)) = talk.remarks.split_first() else { return gpui_kit::Empty.into_any_element() };
+        let folded = talk.resolved && talk.place.as_ref().is_some_and(|place| !self.unfolded.contains(place));
+        let head = said(("talk", index), first, cx).waits(talk.waits);
+        let head = match talk.place.clone().filter(|_| with_place) {
+            Some(place) => {
+                let name = format!("{}:{}", words::file_name(&place.path), place.line);
+                let target = Target::Pull { pull: self.pull.clone(), path: Some(place.path), line: Some(place.line) };
+                head.place(name, go::go(target))
+            }
+            None => head,
+        };
+        let head = match self.fold(index, talk, folded, cx) {
+            Some(fold) => head.action(fold),
+            None => head,
+        };
+        let url = first.url.clone();
+        let head = match url.is_empty() {
+            true => head,
+            false => head.action(
+                Button::icon(("talk-open", index), Icon::External, "Open in Gitea")
                     .small()
-                    .before(Icon::Refresh)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.read(cx))),
-            )
+                    .quiet()
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            ),
+        };
+        if folded {
+            return head.into_any_element();
+        }
+        let line = talk.place.as_ref().filter(|_| with_place).and_then(|place| self.code.get(place));
+        let line = line.and_then(|line| match line {
+            Some(line) if line.text.trim().is_empty() => None,
+            Some(line) => Some(discussion_code(line, cx)),
+            None => Some(discussion_note("This line changed since", cx)),
+        });
+        let answers = answers.iter().map(|remark| said(("answer", remark.id as usize), remark, cx).answer());
+        head.children(line)
+            .children(body(first, cx))
+            .children(answers.zip(&talk.remarks[1..]).map(|(head, remark)| head.children(body(remark, cx))))
+            .children(self.reply(index, talk, first, window, cx))
             .into_any_element()
     }
 
-    fn talk(&self, index: usize, talk: &Talk, cx: &mut Context<Self>) -> AnyElement {
-        match (&talk.place, talk.remarks.first()) {
-            (Some(place), _) => self.line(index, place, talk, true, cx),
-            (None, Some(remark)) => {
-                let author = remark.author.clone();
-                let reply = Button::new(("talk-reply", index), "Reply")
-                    .small()
-                    .quiet()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.reply_to(&author, window, cx)));
-                div()
-                    .id(("talk", index))
-                    .test_support()
-                    .col()
-                    .gap(px(4.))
-                    .child(
-                        said(remark, talk.waits, cx).children(open(("remark-open", index), &remark.url)).child(reply),
-                    )
-                    .child(body(remark, cx))
-                    .into_any_element()
+    /// A resolved discussion stays on one line until the user opens it.
+    fn fold(&self, index: usize, talk: &Talk, folded: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let place = talk.place.clone().filter(|_| talk.resolved)?;
+        let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if !this.unfolded.remove(&place) {
+                this.unfolded.insert(place.clone());
             }
-            (None, None) => div().into_any_element(),
-        }
+            cx.notify();
+        });
+        let name = if folded { "Resolved, show" } else { "Resolved, hide" };
+        Some(text_action(("talk-fold", index), name, toggle, cx).into_any_element())
     }
 
-    /// A discussion on one line of the diff. A resolved one stays folded until the user opens it. Under its line,
-    /// the discussion leaves out its place.
-    fn line(
+    /// The conversation has no threads, so an answer there names the person in the comment on the pull request.
+    fn reply(
         &self,
         index: usize,
-        place: &TalkPlace,
         talk: &Talk,
-        with_place: bool,
+        first: &Remark,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let c = *cx.colors();
-        let folded = talk.resolved && !self.unfolded.contains(place);
-        let target = Target::Pull { pull: self.pull.clone(), path: Some(place.path.clone()), line: Some(place.line) };
-        let spot = div()
-            .id(("talk-place", index))
-            .test_support()
-            .role(Role::Link)
-            .aria_label(format!("{} line {}", place.path, place.line))
-            .row()
-            .gap(px(8.))
-            .min_w_0()
-            .mx(px(-6.))
-            .px(px(6.))
-            .h(px(size::BUTTON_SMALL))
-            .rounded(px(size::RADIUS))
-            .cursor_pointer()
-            .hover(move |s| s.bg(c.hover))
-            .child(icon(Icon::File).size(px(size::ICON_SMALL)).flex_none().text_color(c.text_faint))
-            .child(div().min_w_0().truncate().type_code().child(place.path.clone()))
-            .child(div().flex_none().text_color(c.text_faint).child(format!("line {}", place.line)))
-            .on_click(go::go(target));
-        let state = match (talk.resolved, talk.waits) {
-            (true, _) => Some(div().text_color(c.text_faint).child("Resolved").into_any_element()),
-            (false, true) => Some(waits(cx).into_any_element()),
-            (false, false) => None,
+    ) -> Option<AnyElement> {
+        let Some(place) = talk.place.clone() else {
+            let author = first.author.clone();
+            let reply = cx.listener(move |this, _: &ClickEvent, window, cx| this.reply_to(&author, window, cx));
+            let link = (!first.mine).then(|| action_line(text_action(("talk-reply", index), "Reply", reply, cx)));
+            return link.map(IntoElement::into_any_element);
         };
-        let fold = talk.resolved.then(|| {
-            let place = place.clone();
-            let label =
-                if folded { format!("Show {}", words::count(talk.remarks.len(), "message")) } else { "Hide".into() };
-            Button::new(("talk-fold", index), label).small().quiet().on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    if !this.unfolded.remove(&place) {
-                        this.unfolded.insert(place.clone());
-                    }
-                    cx.notify();
-                },
-            ))
-        });
-        let head = div()
-            .row()
-            .gap(px(10.))
-            .px(px(12.))
-            .py(px(4.))
-            .child(div().fill().min_w_0().row().when(with_place, |el| el.child(spot)))
-            .children(state)
-            .children(fold)
-            .children(talk.remarks.first().and_then(|first| open(("talk-open", index), &first.url)));
         let open = Some(place.clone());
-        let replying = self.replies.iter().any(|answer| answer.place == open);
-        let remarks = div().col().gap(px(14.)).px(px(12.)).pt(px(4.)).pb(px(10.)).children(
-            talk.remarks
-                .iter()
-                .map(|remark| div().col().gap(px(4.)).child(said(remark, false, cx)).child(body(remark, cx))),
-        );
-        let foot = match replying {
-            true => self.writer(open, cx).into_any_element(),
-            false => {
-                let place = place.clone();
-                Button::new(("talk-answer", index), "Reply")
-                    .small()
-                    .quiet()
-                    .before(Icon::Message)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.open_reply(place.clone(), window, cx);
-                    }))
-                    .into_any_element()
-            }
-        };
-        div()
-            .id(("talk", index))
-            .test_support()
-            .col()
-            .border_1()
-            .border_color(c.line)
-            .rounded(px(size::RADIUS_CARD))
-            .child(head)
-            .when(!folded, |el| {
-                el.child(div().border_t_1().border_color(c.line).child(remarks)).child(
-                    div()
-                        .when_else(replying, |el| el.col().px(px(8.)), |el| el.row().px(px(6.)))
-                        .pb(px(8.))
-                        .child(foot),
-                )
-            })
-            .into_any_element()
+        if self.replies.iter().any(|answer| answer.place == open) {
+            return Some(action_line(self.writer(open, window, cx)).into_any_element());
+        }
+        let reply = cx.listener(move |this, _: &ClickEvent, window, cx| this.open_reply(place.clone(), window, cx));
+        let link = action_line(text_action(("talk-answer", index), "Reply", reply, cx));
+        (!talk.resolved).then(|| link.into_any_element())
     }
 
-    /// Where the user writes an answer. Ctrl Enter sends it.
-    fn writer(&self, place: Option<TalkPlace>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let c = *cx.colors();
+    /// Where the user writes. Ctrl Enter sends it.
+    fn writer(&self, place: Option<TalkPlace>, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let answer = match &place {
             None => &self.comment,
             Some(_) => self.replies.iter().find(|answer| answer.place == place).unwrap_or(&self.comment),
@@ -443,109 +414,56 @@ impl Talks {
             None => ("comment", "Comment", "Comment on the PR"),
             Some(_) => ("send-answer", "Send", "Reply on this line"),
         };
-        let keys = place.clone();
-        let send = place.clone();
-        let error = answer.error.clone().map(|error| {
-            div()
-                .id("answer-error")
-                .test_support()
-                .aria_label(error.clone())
-                .type_small()
-                .text_color(c.removed)
-                .child(error)
+        let (keys, send) = (place.clone(), place.clone());
+        let is_empty = answer.text(cx).is_empty();
+        let mut actions = Vec::new();
+        if let Some(place) = place.clone() {
+            let cancel = cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.replies.retain(|answer| answer.place.as_ref() != Some(&place));
+                cx.notify();
+            });
+            actions.push(Button::new("drop-answer", "Cancel").quiet().on_click(cancel).into_any_element());
+        }
+        let button = Button::new(id, label)
+            .key(keys::fixed("secondary-enter", cx))
+            .disabled(is_empty)
+            .busy(answer.sending)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.send(send.clone(), cx)));
+        actions.push(button.into_any_element());
+        let foot = (place.is_some() || !is_empty || answer.error.is_some()).then(|| match &answer.error {
+            Some(error) => write_foot(error.clone(), true, actions, cx),
+            None => write_foot("Goes to Gitea at once", false, actions, cx),
         });
-        let cancel = place.clone().map(|place| {
-            Button::new("drop-answer", "Cancel").small().quiet().on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    this.replies.retain(|answer| answer.place.as_ref() != Some(&place));
-                    cx.notify();
-                },
-            ))
-        });
-        div()
+        let focused = answer.input.focus_handle(cx).is_focused(window);
+        write_box(field_area(&answer.input, name), focused, foot, cx)
+            .id(if place.is_some() { "write-answer" } else { "write-comment" })
+            .test_support()
             .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| this.key_down(&keys, event, cx)))
-            .col()
-            .border_1()
-            .border_color(c.line_strong)
-            .rounded(px(size::RADIUS_CARD))
-            .bg(c.raised)
-            .child(div().px(px(12.)).pt(px(8.)).pb(px(4.)).child(text_area(&answer.input, name)))
-            .child(
-                div()
-                    .row()
-                    .gap(px(4.))
-                    .px(px(6.))
-                    .pb(px(6.))
-                    .child(div().fill().min_w_0().pl(px(6.)).children(error))
-                    .children(cancel)
-                    .child(
-                        Button::new(id, label)
-                            .small()
-                            .disabled(answer.text(cx).is_empty())
-                            .busy(answer.sending)
-                            .tip(format!("Posts to Gitea  {}", keys::fixed("secondary-enter", cx)))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.send(send.clone(), cx))),
-                    ),
-            )
     }
 }
 
 /// Who wrote, what the review decided, and when.
-fn said(remark: &Remark, waits: bool, cx: &App) -> Div {
-    let c = *cx.colors();
-    let verdict = remark.verdict.map(|verdict| {
-        let (mark, color, text) = match verdict {
-            Verdict::Approve => (Icon::Check, c.added, "approved"),
-            Verdict::RequestChanges => (Icon::Close, c.removed, "requested changes"),
-            Verdict::Comment => (Icon::Message, c.text_faint, "commented"),
-        };
-        div().row().gap(px(4.)).flex_none().text_color(color).child(icon(mark).size(px(size::ICON_SMALL))).child(text)
+fn said(id: impl Into<ElementId>, remark: &Remark, cx: &App) -> Discussion {
+    let c = cx.colors();
+    let verdict = remark.verdict.map(|verdict| match verdict {
+        Verdict::Approve => (Icon::Check, c.added, "approved".into()),
+        Verdict::RequestChanges => (Icon::Halt, c.removed, "asked for changes".into()),
+        Verdict::Comment => (Icon::Message, c.text_soft, "commented".into()),
     });
-    div()
-        .row()
-        .gap(px(8.))
-        .h(px(size::BUTTON_SMALL))
-        .child(Avatar::new(remark.author.clone()))
-        .child(div().flex_none().strong().child(remark.author.clone()))
-        .children(verdict)
-        .child(div().flex_none().text_color(c.text_faint).child(words::ago(cx.now(), remark.at, cx.zone())))
-        .child(div().fill())
-        .when(waits, |el| el.child(self::waits(cx)))
+    let at = words::ago(cx.now(), remark.at, cx.zone());
+    let name = if remark.mine { "You".to_string() } else { act::name(&remark.author) };
+    Discussion::new(id, remark.author.clone(), at).name(name).verdict(verdict)
 }
 
-fn open(id: (&'static str, usize), url: &str) -> Option<Button> {
-    let url = url.to_string();
-    (!url.is_empty()).then(|| {
-        Button::icon(id, Icon::External, "Open in Gitea").small().quiet().on_click(move |_, _, cx| cx.open_url(&url))
+fn body(remark: &Remark, cx: &App) -> Option<AnyElement> {
+    let text = remark.body.trim().to_string();
+    let label = format!("{} wrote: {text}", remark.author);
+    let id = remark.id as usize;
+    (!text.is_empty()).then(|| {
+        discussion_text(markdown_message(("remark-body", id), text, cx))
+            .id(("remark", id))
+            .test_support()
+            .aria_label(label)
+            .into_any_element()
     })
-}
-
-fn waits(cx: &App) -> Div {
-    div()
-        .row()
-        .gap(px(6.))
-        .flex_none()
-        .text_color(cx.colors().text_soft)
-        .child(Dot::new(Tone::Signal))
-        .child("Awaits your reply")
-}
-
-fn body(remark: &Remark, cx: &App) -> impl IntoElement {
-    div()
-        .id(("remark", remark.id as usize))
-        .test_support()
-        .aria_label(format!("{} wrote: {}", remark.author, remark.body))
-        .type_message()
-        .child(markdown(("remark-body", remark.id as usize), remark.body.clone(), cx))
-}
-
-/// Three discussions in grey while the forge answers.
-fn skeleton(cx: &App) -> AnyElement {
-    let c = *cx.colors();
-    let bar = |width: f32| div().h(px(10.)).w(relative(width)).rounded(px(size::RADIUS_SMALL)).bg(c.hover);
-    div()
-        .col()
-        .gap(px(20.))
-        .children([0.62, 0.8, 0.5].map(|width| div().col().gap(px(8.)).child(bar(0.2)).child(bar(width))))
-        .into_any_element()
 }

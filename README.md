@@ -48,6 +48,8 @@ Parley updates itself. You have nothing to do.
 - Every 6 hours, the app looks for a new release. It downloads it in the background and checks its SHA-256.
 - The new version opens at the next launch. When you close the last window, Parley stops after 30 seconds.
 - **Settings > About** shows your version, and the version that waits for the next launch.
+- **Settings > About > Experimental versions** gives you the new versions before the other users. They can have faults.
+  If you turn it off, you keep your version until a newer one comes for everyone.
 
 If the repository is private, the app needs a GitHub token to see the releases. It asks the GitHub CLI for it, so log in
 once:
@@ -122,6 +124,19 @@ A release starts by hand, from `main`. You have nothing to set up: the CI uses t
 gh workflow run release.yml                 # with the lint and the tests
 gh workflow run release.yml -f checks=false # without them
 ```
+
+An experimental release goes only to the apps with **Settings > About > Experimental versions**. It can start from
+another branch:
+
+```bash
+gh workflow run release.yml -f experimental=true                         # from main
+gh workflow run release.yml -f experimental=true --ref <branch>          # from a branch
+gh workflow run promote.yml                                              # gives the last one to everyone
+gh workflow run promote.yml -f version=<year>.<month>.<day>.<hour><minute>
+```
+
+`promote` builds nothing. The release keeps its archive and its number, so the apps that have it already do not take it
+again.
 
 You can also click **Run workflow** on the page of the workflow `release` in the Actions tab. The workflow is in
 [.github/workflows/release.yml](.github/workflows/release.yml). It does these steps:

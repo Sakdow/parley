@@ -51,8 +51,13 @@ pub struct Launch {
     pub settings: Value,
     /// MCP servers for this process only, as `{"mcpServers": {..}}`. `Null` adds none.
     pub mcp_config: Value,
+    /// The agents that Claude can start, for this process only, as `{"name": {"description": .., "prompt": ..}}`. `Null`
+    /// adds none.
+    pub agents: Value,
     /// Text after the system prompt. Claude Code keeps the text of the first request, so a resumed session ignores it.
     pub system_append: Option<String>,
+    /// What Claude reads between two steps, as long as a message that the user sent during the turn has no answer.
+    pub unanswered: Option<String>,
     pub add_dirs: Vec<PathBuf>,
     pub denied_tools: Vec<String>,
     pub allowed_tools: Vec<String>,
@@ -120,6 +125,7 @@ impl Launch {
         add("--effort", &mut self.effort.iter().map(|effort| effort.to_string()));
         add("--settings", &mut json(&settings).into_iter());
         add("--mcp-config", &mut json(&self.mcp_config).into_iter());
+        add("--agents", &mut json(&self.agents).into_iter());
         add("--append-system-prompt", &mut self.system_append.iter().cloned());
         add("--add-dir", &mut self.add_dirs.iter().map(|dir| dir.to_string_lossy().into_owned()));
         add("--allowedTools", &mut self.allowed_tools.iter().cloned());
@@ -188,6 +194,7 @@ mod tests {
             unattended: true,
             settings: json!({"hooks": {}}),
             mcp_config: json!({"mcpServers": {}}),
+            agents: json!({"reader": {"description": "Reads"}}),
             system_append: Some("Be brief.".into()),
             add_dirs: vec!["/a".into(), "/b c".into()],
             allowed_tools: vec!["mcp__app".into(), "Bash(git diff *)".into()],
@@ -200,6 +207,7 @@ mod tests {
         assert_eq!(after(&args, "--permission-mode"), Some("dontAsk"));
         assert_eq!(after(&args, "--effort"), Some("high"));
         assert_eq!(after(&args, "--settings"), Some(r#"{"hooks":{}}"#));
+        assert_eq!(after(&args, "--agents"), Some(r#"{"reader":{"description":"Reads"}}"#));
         assert!(args.iter().any(|arg| arg == "--include-hook-events"), "the thread shows the hook that it waits for");
         let text = args.join("|");
         assert!(text.contains("--add-dir|/a|/b c|--allowedTools|mcp__app|Bash(git diff *)|--disallowedTools|WebFetch"));

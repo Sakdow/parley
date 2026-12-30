@@ -148,10 +148,16 @@ impl Pilot {
         }
     }
 
+    /// A view that did not change draws no text again, and only the last frame has its texts.
+    fn look<R>(&mut self, read: impl FnOnce(&Window) -> R) -> R {
+        self.stage.in_window(|window, _| window.refresh());
+        self.stage.in_window(|window, _| read(window))
+    }
+
     fn until(&mut self, done: impl Fn(&Window) -> bool) -> Result<String> {
         let start = Instant::now();
         while start.elapsed() < LIMIT {
-            if self.stage.in_window(|window, _| done(window)) {
+            if self.look(&done) {
                 return Ok(format!("ok after {} ms", start.elapsed().as_millis()));
             }
             self.step();
@@ -174,7 +180,7 @@ impl Pilot {
         let (name, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
         match name {
             "find" => return Ok(self.stage.in_window(|window, _| list(&matches(window, rest)))),
-            "texts" => return Ok(self.stage.in_window(|window, _| texts(window, rest))),
+            "texts" => return Ok(self.look(|window| texts(window, rest))),
             "until" => return self.until(|window| shows(window, rest)),
             "gone" => return self.until(|window| !shows(window, rest)),
             "click" => self.press(rest, MouseButton::Left, 1)?,

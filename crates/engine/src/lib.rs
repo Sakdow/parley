@@ -6,10 +6,12 @@
 
 mod brain;
 pub mod bridge;
+mod brief;
 mod checkpoints;
 mod clock;
 mod code;
 mod config;
+mod copies;
 mod delivery;
 pub mod doctor;
 mod effects;
@@ -21,6 +23,7 @@ mod hub;
 mod images;
 mod known;
 mod lanes;
+mod login;
 mod memory;
 mod notify;
 mod previews;
@@ -35,6 +38,8 @@ mod services;
 mod sessions;
 mod setup;
 pub mod shell;
+mod tracker;
+mod works;
 
 use engine::{Engine, Shared, blocking, days, failed, not_found};
 pub use engine::{Options, Stop};
@@ -89,9 +94,12 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
         blobs: store::Blobs::new(options.folder.join("blobs")),
         git: git::Git::with_env(options.env.clone()),
         sessions: Default::default(),
+        sign_in: Default::default(),
         calls: Default::default(),
         forge: forge::Desk::new(&options.folder, options.token_file),
+        tracker: tracker::Desk::new(&options.folder, options.token_file),
         repos: repos::Repos::new(),
+        copies: Default::default(),
         files: Default::default(),
         taken: Default::default(),
         loads: rules::Loads::open(&options.folder),
@@ -125,6 +133,7 @@ pub async fn run(options: Options, faults: mpsc::Receiver<FaultReport>) -> Resul
     tokio::spawn(repos::read_missing(engine.clone()));
     tokio::spawn(code::run(engine.clone()));
     tokio::spawn(forge::watch(engine.clone()));
+    tokio::spawn(tracker::watch(engine.clone()));
     tokio::spawn(memory::follow(engine.clone()));
     tokio::spawn(releases::keep(engine.clone()));
     watch_faults(&engine, faults);

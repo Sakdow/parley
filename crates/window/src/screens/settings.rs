@@ -14,15 +14,15 @@ pub fn all() -> Vec<Screen> {
     let screen =
         |name, page: fn() -> Page, steps: fn(&mut Stage)| Screen { steps, ..Screen::new(name, page, Vec::new()) };
     vec![
+        screen("settings-notifications", || Page::Settings(Section::Notifications), |_| {}),
+        screen("settings-steps", || Page::Settings(Section::Steps), |_| {}),
+        screen("settings-keys", || Page::Settings(Section::Keys), |_| {}),
+        screen("settings-pick", || Page::Settings(Section::Appearance), |stage| stage.click("text-size")),
         screen("settings-reviews", || Page::Settings(Section::Reviews), |_| {}),
         screen("settings-token", || Page::Settings(Section::Reviews), |stage| stage.click("token")),
         screen("settings-claude", || Page::Settings(Section::Claude), |_| {}),
-        screen("settings-workspaces", || Page::Settings(Section::Workspaces), |stage| stage.click(("remove", 0usize))),
-        screen(
-            "settings-workspace-look",
-            || Page::Settings(Section::Workspaces),
-            |stage| stage.click(("look", 0usize)),
-        ),
+        screen("settings-workspaces", || Page::Settings(Section::Workspaces), |stage| stage.click("remove")),
+        screen("settings-workspace-look", || Page::Settings(Section::Workspaces), |stage| stage.click("look")),
         screen("workspaces", || Page::Thread("th_bug".into()), switcher),
         screen(
             "workspace-look",

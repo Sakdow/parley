@@ -10,8 +10,9 @@ const HOUR: i64 = 3_600_000;
 /// The source folder of each part of the app.
 const SOURCE: &str = "crates/";
 
+/// Where an error is between the study and its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Group {
+pub enum Kind {
     /// Claude has a correction, and the user decides.
     Cured,
     /// The code of the app is wrong.
@@ -24,9 +25,7 @@ pub enum Group {
     Ignored,
 }
 
-impl Group {
-    const ORDER: [Self; 6] = [Self::Cured, Self::App, Self::Unsorted, Self::Outside, Self::Fixed, Self::Ignored];
-
+impl Kind {
     pub fn of(fault: &Fault) -> Self {
         match (fault.state, &fault.verdict) {
             (FaultState::Fixed, _) => Self::Fixed,
@@ -39,44 +38,47 @@ impl Group {
             (_, None) => Self::Unsorted,
         }
     }
+}
+
+/// The groups of the list, by what the user has to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Read,
+    Open,
+    Closed,
+}
+
+impl Group {
+    const ALL: [(Self, &'static [Kind]); 3] = [
+        (Self::Read, &[Kind::Cured]),
+        (Self::Open, &[Kind::App, Kind::Unsorted]),
+        (Self::Closed, &[Kind::Outside, Kind::Fixed, Kind::Ignored]),
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Cured => "Fixes to review",
-            Self::App => "App errors",
-            Self::Outside => "Not app errors",
-            Self::Unsorted => "Unsorted",
-            Self::Fixed => "Fixed",
-            Self::Ignored => "Ignored",
+            Self::Read => "Fixes to read",
+            Self::Open => "Open",
+            Self::Closed => "Closed",
         }
-    }
-
-    /// These errors wait for nothing, so their group stays closed until the user opens it.
-    pub fn folds(self) -> bool {
-        matches!(self, Self::Fixed | Self::Ignored)
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
-    Group { group: Group, count: usize, is_first: bool },
-    Fault { id: FaultId, is_last: bool },
+    Group { group: Group, count: usize },
+    Fault(FaultId),
 }
 
 /// The lines of the list, from the faults in their order of weight.
-pub fn entries(faults: &[&Fault], unfolded: &[Group]) -> Vec<Entry> {
+pub fn entries(faults: &[&Fault]) -> Vec<Entry> {
     let mut entries = Vec::new();
-    for group in Group::ORDER {
-        let ids: Vec<_> =
-            faults.iter().filter(|fault| Group::of(fault) == group).map(|fault| fault.id.clone()).collect();
-        if ids.is_empty() {
-            continue;
-        }
-        let count = ids.len();
-        entries.push(Entry::Group { group, count, is_first: entries.is_empty() });
-        if !group.folds() || unfolded.contains(&group) {
-            let line = |(index, id)| Entry::Fault { id, is_last: index + 1 == count };
-            entries.extend(ids.into_iter().enumerate().map(line));
+    for (group, kinds) in Group::ALL {
+        let of = |kind: Kind| faults.iter().filter(move |fault| Kind::of(fault) == kind).map(|fault| fault.id.clone());
+        let ids: Vec<FaultId> = kinds.iter().copied().flat_map(of).collect();
+        if !ids.is_empty() {
+            entries.push(Entry::Group { group, count: ids.len() });
+            entries.extend(ids.into_iter().map(Entry::Fault));
         }
     }
     entries
@@ -116,31 +118,58 @@ impl Watch {
     }
 }
 
+/// What the list says under the title of an error.
 pub fn state(fault: &Fault) -> SharedString {
-    if Group::of(fault) == Group::Outside {
-        return label(fault).unwrap_or("Outside the app").to_string().into();
+    match (fault.state, Kind::of(fault)) {
+        (FaultState::Studying, _) => "Claude looks for the cause".into(),
+        (FaultState::Fixing, _) => "Claude fixes it".into(),
+        (_, Kind::Cured) => match fault.cure.as_ref().map(|cure| cure.sure) {
+            Some(Sure::Likely) => "Claude has a likely fix".into(),
+            Some(Sure::Guess) => "Claude has a fix to check".into(),
+            _ => "Claude has a fix".into(),
+        },
+        (_, Kind::Fixed) => "Fixed".into(),
+        (_, Kind::Ignored) => "Ignored".into(),
+        (_, Kind::Outside) => match label(fault) {
+            Some(label) => format!("Not from the app: {label}").into(),
+            None => "Not from the app".into(),
+        },
+        (FaultState::Studied, _) if cause(fault).is_none() => "Cause not found".into(),
+        (_, Kind::App) => "From the app".into(),
+        (_, Kind::Unsorted) => "Not sorted".into(),
     }
-    let state = match (fault.state, fault.cure.as_ref().map(|cure| cure.sure)) {
-        (FaultState::Fixed, _) => "Fixed",
-        (FaultState::Ignored, _) => "Ignored",
-        (FaultState::Studying, _) => "Studying…",
-        (FaultState::Fixing, _) => "Fixing…",
-        (FaultState::Studied, None) => "Cause not found",
-        (FaultState::Studied, Some(Sure::Proven)) => "Sure fix",
-        (FaultState::Studied, Some(Sure::Likely)) => "Likely fix",
-        (FaultState::Studied, Some(Sure::Guess)) => "Fix to check",
-        (FaultState::New, _) => "Not studied",
-    };
-    state.into()
 }
 
 /// The kind of the error in two or three words, as the study names it.
-pub fn label(fault: &Fault) -> Option<&str> {
+fn label(fault: &Fault) -> Option<&str> {
+    let label = fault.verdict.as_ref()?.label.trim();
+    (!label.is_empty()).then_some(label)
+}
+
+/// Why the error comes, as the study says it.
+pub fn cause(fault: &Fault) -> Option<&str> {
+    let cure = fault.cure.as_ref().map(|cure| cure.cause.trim());
+    let verdict = fault.verdict.as_ref().map(|verdict| verdict.cause.trim());
+    [cure, verdict].into_iter().flatten().find(|cause| !cause.is_empty())
+}
+
+/// Who said that the error is in the app or outside.
+pub fn origin(fault: &Fault) -> Option<String> {
     let verdict = fault.verdict.as_ref()?;
-    if verdict.by_user {
-        return Some("Sorted by you");
-    }
-    Some(verdict.label.trim()).filter(|label| !label.is_empty())
+    let side = if verdict.app { "The app" } else { "Outside the app" };
+    Some(format!("{side}, sorted by {}", if verdict.by_user { "you" } else { "Claude" }))
+}
+
+/// How many times it came, and the last one.
+pub fn seen(fault: &Fault, now: Timestamp, zone: &TimeZone) -> String {
+    let last = words::day(now, fault.last.at, zone);
+    if fault.count > 1 { format!("{}, last {last}", times(fault.count)) } else { format!("Once, {last}") }
+}
+
+/// What the program did before the error, one line for each command, then the error and where it was.
+pub fn log(report: &FaultReport) -> Vec<String> {
+    let place = (!report.spans.is_empty()).then(|| format!("in {}", report.spans.join(" › ")));
+    report.trail.iter().cloned().chain([report.code.clone()]).chain(place).collect()
 }
 
 /// How sure Claude is, and what that means.
@@ -241,9 +270,10 @@ pub fn diff(text: &str, default: &str) -> Vec<DiffFile> {
     let (mut old, mut new, mut jumps, mut in_hunk) = (1, 1, false, false);
     let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {
-        if line.starts_with("--- ") && lines.peek().is_some_and(|next| next.starts_with("+++ ")) {
-            let before = name(&line[4..]);
-            let after = lines.next().map_or("", |next| name(&next[4..]));
+        let header = line.strip_prefix("--- ").zip(lines.peek().and_then(|next| next.strip_prefix("+++ ")));
+        if let Some((before, after)) = header {
+            lines.next();
+            let (before, after) = (name(before), name(after));
             files.push(new_file(if after == "/dev/null" { before } else { after }));
             (in_hunk, jumps) = (false, false);
             continue;
@@ -372,54 +402,51 @@ mod tests {
 
     const DIFF: &str = "--- a/src/diff.rs\n+++ b/src/diff.rs\n@@ -40,3 +40,3 @@ impl Repo {\n a\n-b\n+c\n@@ -90 +90,2 @@\n z\n+-- sql\n\\ No newline at end of file\n";
 
+    fn sorted(app: bool, by_user: bool) -> Option<FaultVerdict> {
+        let (label, cause) = (if by_user { "" } else { "Dossier déplacé" }.into(), "c".into());
+        Some(FaultVerdict { app, label, cause, advice: String::new(), by_user, at: Timestamp(0) })
+    }
+
     #[test]
-    fn the_corrections_come_first_and_the_closed_ones_stay_folded() {
+    fn the_corrections_come_first_and_the_closed_ones_come_last() {
         let (a, b, c, d) = (
             fault("a", FaultState::New, false),
             fault("b", FaultState::Studied, true),
             fault("c", FaultState::Ignored, true),
             fault("d", FaultState::Fixed, false),
         );
-        let groups = |entries: &[Entry]| {
-            let name = |entry: &Entry| match entry {
-                Entry::Group { group, count, .. } => format!("{} {count}", group.name()),
-                Entry::Fault { id, is_last } => format!("{id} {is_last}"),
-            };
-            entries.iter().map(name).collect::<Vec<_>>()
+        let crash = fault("e", FaultState::New, false);
+        let crash = Fault { last: FaultReport { crash: true, ..crash.last.clone() }, ..crash };
+        let line = |entry: &Entry| match entry {
+            Entry::Group { group, count } => format!("{} {count}", group.name()),
+            Entry::Fault(id) => id.as_str().split('@').next().unwrap_or_default().to_string(),
         };
-        let folded = entries(&[&b, &a, &c, &d], &[]);
-        assert_eq!(
-            groups(&folded),
-            [
-                "Fixes to review 1",
-                "b@crates/git/src/diff.rs true",
-                "Unsorted 1",
-                "a@crates/git/src/diff.rs true",
-                "Fixed 1",
-                "Ignored 1"
-            ]
-        );
-        let fixed = entries(&[&b, &a, &c, &d], &[Group::Fixed]);
-        assert_eq!(groups(&fixed)[4..], ["Fixed 1", "d@crates/git/src/diff.rs true", "Ignored 1"]);
-        assert_eq!(entries(&[&b, &a, &c, &d], &[Group::Fixed, Group::Ignored]).len(), 8);
-        assert_eq!(entries(&[], &[]), []);
+        let lines: Vec<_> = entries(&[&c, &b, &a, &crash, &d]).iter().map(line).collect();
+        assert_eq!(lines, ["Fixes to read 1", "b", "Open 2", "e", "a", "Closed 2", "d", "c"]);
+        assert_eq!(entries(&[]), []);
     }
 
     #[test]
     fn the_verdict_puts_an_error_in_the_app_or_outside() {
-        let verdict = |app, by_user| {
-            let label = "Dossier déplacé".into();
-            Some(FaultVerdict { app, label, cause: "c".into(), advice: String::new(), by_user, at: Timestamp(0) })
-        };
-        let outside = Fault { verdict: verdict(false, false), ..fault("a", FaultState::Studied, false) };
-        assert_eq!((Group::of(&outside), state(&outside).as_ref()), (Group::Outside, "Dossier déplacé"));
-        let app = Fault { verdict: verdict(true, true), ..fault("b", FaultState::New, false) };
-        assert_eq!((Group::of(&app), label(&app)), (Group::App, Some("Sorted by you")));
-        let crash = fault("c", FaultState::New, false);
-        let crash = Fault { last: FaultReport { crash: true, ..crash.last.clone() }, ..crash };
-        assert_eq!(Group::of(&crash), Group::App);
-        let cured = Fault { verdict: verdict(true, false), ..fault("d", FaultState::Studied, true) };
-        assert_eq!(Group::of(&cured), Group::Cured);
+        let outside = Fault { verdict: sorted(false, false), ..fault("a", FaultState::Studied, false) };
+        assert_eq!(Kind::of(&outside), Kind::Outside);
+        assert_eq!(state(&outside), "Not from the app: Dossier déplacé");
+        let app = Fault { verdict: sorted(true, true), ..fault("b", FaultState::New, false) };
+        assert_eq!((Kind::of(&app), state(&app).as_ref()), (Kind::App, "From the app"));
+        assert_eq!(origin(&app).as_deref(), Some("The app, sorted by you"));
+        let cured = Fault { verdict: sorted(true, false), ..fault("d", FaultState::Studied, true) };
+        assert_eq!((Kind::of(&cured), state(&cured).as_ref()), (Kind::Cured, "Claude has a likely fix"));
+        assert_eq!(cause(&cured), Some("No commit."), "the correction knows more than the verdict");
+        assert_eq!(state(&fault("e", FaultState::Studied, false)), "Cause not found");
+    }
+
+    #[test]
+    fn the_log_ends_with_the_place_of_the_error() {
+        let report = fault("git.measure", FaultState::New, false).last;
+        assert_eq!(log(&report), ["send", "git.measure", "in lane"]);
+        let (once, now) = (Fault { count: 1, ..fault("a", FaultState::New, false) }, Timestamp(HOUR));
+        assert_eq!(seen(&once, now, &TimeZone::UTC), "Once, 00:00");
+        assert_eq!(seen(&fault("a", FaultState::New, false), now, &TimeZone::UTC), "2 times, last 00:00");
     }
 
     #[test]

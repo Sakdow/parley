@@ -1,7 +1,7 @@
-use super::{DiffEvent, DiffView, HEAD, Row, file::File, rows};
+use super::{DiffEvent, DiffView, GAP, HEAD, Row, file::File, rows};
 use crate::words;
 use gpui_kit::{accesskit::Role, component::scroll::Scrollbar};
-use protocol::{DiffSide, FileStatus};
+use protocol::FileStatus;
 use ui::{code, prelude::*};
 
 impl DiffView {
@@ -25,7 +25,7 @@ impl DiffView {
 
     /// The head of the file stays at the top while its lines scroll.
     fn sticky(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let file = self.top.filter(|_| self.short.is_none())?;
+        let file = self.file_at_top()?;
         let head = *self.heads.get(file as usize)?;
         let top = self.list.logical_scroll_top();
         if head == top.item_ix && top.offset_in_item <= px(0.) {
@@ -70,21 +70,6 @@ impl DiffView {
                 div().p(px(12.)).text_color(cx.colors().text_faint).child(text).into_any_element()
             }
             Row::End(_) => div().h(px(24.)).into_any_element(),
-            Row::Title(name) => {
-                let c = cx.colors();
-                let line = c.line;
-                div()
-                    .row()
-                    .h(px(40.))
-                    .px(px(12.))
-                    .pt(px(8.))
-                    .when(index > 0, |el| el.border_t_1().border_color(line))
-                    .type_small()
-                    .text_color(c.text_faint)
-                    .child(self.key(name))
-                    .into_any_element()
-            }
-            Row::Excerpt(name) => self.excerpt(index, name, cx),
         }
     }
 
@@ -147,21 +132,33 @@ impl DiffView {
             .role(Role::Button)
             .aria_label(format!("Show {text}"))
             .row()
-            .gap(px(8.))
-            .h(px(HEAD))
-            .px(px(12.))
-            .border_t_1()
-            .when(!is_last, |el| el.border_b_1())
-            .border_color(c.line)
-            .text_color(c.text_faint)
-            .when(lit, |el| el.bg(c.hover))
+            .gap(px(10.))
+            .h(px(GAP))
+            .pl(px(19.))
+            .pr(px(12.))
+            .bg(if lit { c.hover } else { c.window })
+            .type_code()
+            .text_color(c.text_soft)
             .cursor_pointer()
-            .hover(move |s| s.bg(c.hover).text_color(c.text_soft))
-            .child(icon(if is_last { Icon::ArrowDown } else { Icon::ArrowUp }).size(px(13.)).flex_none())
+            .hover(move |s| s.bg(c.hover).text_color(c.text_strong))
+            .child(icon(if is_last { Icon::ChevronDown } else { Icon::ChevronUp }).size(px(13.)).flex_none())
             .child(div().flex_none().child(text))
             .child(div().min_w_0().truncate().child(gap.context.clone()))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_gap(file, block, cx)))
             .into_any_element()
+    }
+
+    /// Over the first line of a block, while the pointer is on it.
+    fn revert(&self, file: u32, block: u32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let file = self.files.get(file as usize)?;
+        let (path, start) = (file.path.clone(), file.start(block)?.clone());
+        let revert = cx.listener(move |_, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            cx.emit(DiffEvent::Revert { path: path.clone(), line: start.line, context: start.context.clone() });
+        });
+        let button = Button::new(("revert-block", start.line as usize), "Revert block").small().on_click(revert);
+        let place = div().absolute().top(px(-3.)).right(px(16.)).bg(cx.colors().pane).rounded(px(size::RADIUS));
+        Some(place.invisible().group_hover("line", |s| s.visible()).child(button).into_any_element())
     }
 
     fn block_head(&self, file: u32, block: u32, cx: &mut Context<Self>) -> AnyElement {
@@ -211,6 +208,7 @@ impl DiffView {
             lit,
         };
         let c = *cx.colors();
+        let revert = (self.alone && self.can_revert && line == 0).then(|| self.revert(file, block, cx)).flatten();
         div()
             .id(("line", index))
             .test_support()
@@ -245,37 +243,11 @@ impl DiffView {
                         })),
                 )
             })
+            .children(revert)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.cursor = Some(row);
                 cx.notify();
             }))
-            .into_any_element()
-    }
-
-    /// The place of a note in the short view.
-    fn excerpt(&self, index: usize, name: rows::Name, cx: &mut Context<Self>) -> AnyElement {
-        let c = *cx.colors();
-        let Some((_, spot)) = self.notes.iter().find(|(other, _)| *other == name).cloned() else {
-            return div().into_any_element();
-        };
-        let (_, file) = split(&spot.path);
-        let removed = if spot.side == DiffSide::Old { ", removed by the PR" } else { "" };
-        let place = format!("line {}{removed}", spot.line);
-        let has_file = self.files.iter().any(|file| file.path == spot.path);
-        let path = spot.path.clone();
-        let show = cx.listener(move |this, _: &ClickEvent, _, cx| this.reveal(&path, Some(spot.line), cx));
-        div()
-            .row()
-            .gap(px(8.))
-            .h(px(HEAD))
-            .px(px(12.))
-            .border_b_1()
-            .when(index > 0, |el| el.border_t_1())
-            .border_color(c.line)
-            .child(div().strong().flex_none().child(file.to_string()))
-            .child(div().min_w_0().truncate().text_color(c.text_faint).child(place))
-            .child(div().flex_1())
-            .when(has_file, |el| el.child(Button::new(("show", index), "View file").quiet().small().on_click(show)))
             .into_any_element()
     }
 }

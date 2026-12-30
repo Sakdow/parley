@@ -10,6 +10,16 @@ pub(super) fn tool(name: &str, description: &str, required: &[&str], properties:
     })
 }
 
+/// The characters of an answer that Claude Code gives to Claude. A longer one becomes the path of a file.
+const LONGEST: u32 = 500_000;
+
+/// A tool whose answer has to reach Claude whole.
+fn reader(name: &str, description: &str, properties: Value) -> Value {
+    let mut tool = tool(name, description, &[], properties);
+    tool["_meta"] = json!({ "anthropic/maxResultSizeChars": LONGEST });
+    tool
+}
+
 pub(super) fn text(description: &str) -> Value {
     json!({ "type": "string", "description": description })
 }
@@ -69,6 +79,15 @@ pub(super) fn report_turn() -> Value {
             "title": text("A short sentence in the language of the user."),
             "detail": text("The reason or the size. One short sentence."),
         } } } }),
+    )
+}
+
+pub(super) fn name_thread() -> Value {
+    tool(
+        "name_thread",
+        "Gives the conversation a short name for the list of threads. Call it one time, in your first turn, when you understand the request.",
+        &["title"],
+        json!({ "title": text("Three to six words in the language of the user, without a period at the end. For example « Image viewer »." ) }),
     )
 }
 
@@ -142,11 +161,18 @@ pub(super) fn finish_review() -> Value {
 }
 
 pub(super) fn read_review() -> Value {
-    tool(
+    reader(
         "read_review",
-        "Reads the review that is joined to this conversation: the points with their state, and the end of the last pass.",
-        &[],
+        "Reads the pull request of this conversation as it is now: its description, people, checks, commits, files, ticket and comments, then the points of the review with their state. Call it before you answer something about the pull request that can have changed.",
         json!({ "pull": number("Number of the pull request, if there is more than one.") }),
+    )
+}
+
+pub(super) fn read_ticket() -> Value {
+    reader(
+        "read_ticket",
+        "Reads the ticket of this work as it is now: its description, fields, comments and files, what the user said and answered, and the result of each step. An agent that starts a part of the work calls it first. With `key`, reads another ticket: the parent, a child, a linked ticket or a ticket that a text names, such as the one of a pull request.",
+        json!({ "key": text("Key of a ticket, such as `SHOP-12`. Leave it out only in the work on a ticket, for its own ticket.") }),
     )
 }
 

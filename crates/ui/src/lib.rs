@@ -18,7 +18,10 @@ mod tokens;
 
 pub use assets::{Assets, FileIcon, Icon};
 pub use parts::*;
-pub use prose::{DiagramView, Document, ExpandDiagram, Folder, OpenPath, is_diagram, markdown, prose};
+pub use prose::{
+    DiagramView, Document, ExpandDiagram, Folder, OpenPath, is_diagram, markdown, markdown_message, markdown_soft,
+    prose,
+};
 pub use style::{Fonts, Layout, Type};
 pub use tokens::{Design, Hues, Look, Palette, Tokens, parse_color, size};
 
@@ -53,18 +56,93 @@ impl Edition {
 /// All that a screen needs. The names of the design system win over those of the toolkit.
 pub mod prelude {
     pub use crate::{
-        AgentRow, AgentState, AgentTitle, Avatar, Band, Banner, Button, ChangeLetter, CheckRow, Chip, ChipBand,
-        CopyButton, Dot, Drawing, Edition, Emblem, Empty, Field, FileChange, FileChip, FileIcon, FileLine, Framed,
-        HuePicker, Icon, Layout, LensHead, LineState, Look, Mark, Menu, Meter, OutputBlock, Pager, Picture,
-        PictureChanged, PictureSource, Place, PlanList, PlanMark, PostBox, PostRow, QueuedMessage, RepoMark, Row,
-        SafeSvg, Segmented, Sign, StatusLine, StepCard, Stepper, SwarmCard, Switch, Tag, TaskGroup, TeamRow, Toast,
-        Tokens, Tone, ToolLine, TurnFiles, Type, Waves, Wordmark, WorkHead, agent_text, agent_timeline, card_rows,
-        code_editor, command_line, crumb, detail_area, dev_badge, fact, fact_action, fact_group, fact_line, faint_line,
-        file_icon, floating, floating_at, form_part, icon, key_hint, label_line, lens_page, lens_page_with,
-        lens_scroll, lens_section, lens_section_with, lens_sections, lens_title, line_counts, look_editor, look_panel,
-        markdown, motion, page_body, page_column, page_line, page_link, page_marks, page_section, page_title,
-        picture_block, picture_page, plain_rows, post_feed, prose, quote, section_title, shown_lines, size, sub_line,
-        text_area, tip, top_line, two_lines, whole_label, with_menu,
+        AgentFace, FaceShape, Notice, Stand, ask_card, message_foot, named_card, nothing_here, over_page, side_notice,
+        side_notice_over,
+    };
+    pub use crate::{
+        AgentLine, FacePicker, ListChip, PageTab, PickLine, TalkCard, WriteBox, agent_about, agent_head, agent_place,
+        choice_grid, choice_line, detail_field, icon_picker, name_field, prompt_box, prompt_foot, room_title,
+        sheet_chips, sheet_choices, sheet_face, sheet_foot, sheet_head, sheet_lines, sheet_name, sheet_page, sheet_sum,
+        sheet_title, split_head, split_list, split_none, split_page, split_side, split_title, step_tile, switch_line,
+        talk_line, talk_now, talk_page, talk_room, talk_still, talk_text, talk_title, talk_tools, talk_yours,
+    };
+    pub use crate::{
+        AgentState, AskField, Avatar, Band, Banner, Button, ChangeLetter, CheckRow, Chip, CopyButton, Crumbs, Dot,
+        Drawing, Edition, Emblem, Empty, EventLine, Field, FileChange, FileChip, FileIcon, FileLine, Framed, HuePicker,
+        Icon, Layout, LensHead, LineState, Look, Mark, Menu, Meter, NavRow, OutputBlock, Pager, Picture,
+        PictureChanged, PictureMouse, PictureSource, PictureViewer, Place, PlanList, PlanMark, QueuedMessage, RepoMark,
+        Row, SafeSvg, Segmented, SideMark, SideRow, SideTone, Sign, StatusLine, StepCard, Stepper, Switch, Tag,
+        TeamRow, Toast, ToastLine, Tokens, Tone, ToolLine, TurnFiles, Type, Waves, Wordmark, WorkMark, WorkRow,
+        board_column, board_empty, board_end, board_head, board_line, board_more, board_page, board_row, board_title,
+        card_rows, change_size, code_editor, command_line, detail_area, dev_badge, edge_grip, fact, fact_action,
+        fact_group, fact_line, faint_line, field_area, file_icon, floating, floating_at, form_part, icon, key_hint,
+        label_line, lens_page, lens_page_with, lens_scroll, lens_section, lens_section_with, lens_sections, lens_title,
+        line_counts, look_editor, look_panel, markdown, markdown_message, markdown_soft, motion, page_body,
+        page_column, page_line, page_link, page_marks, page_section, page_title, picture_block, picture_page,
+        plain_rows, prose, section_title, shown_lines, side_count, side_foot, side_more, side_title, size, sub_line,
+        text_area, thousands, tip, top_line, two_lines, whole_label, with_menu, write_text, write_text_at,
+    };
+    pub use crate::{
+        BesideTalk, ExcerptLine, FileHead, RemarkCard, RemarkProof, RemarkRow, RoundBar, RoundCard, RoundTrack,
+        SendRow, TrackMark, TrackStep, TreeFile, VerdictCard, beside_talk, claude_disc, files_page, loads, menu_note,
+        over_bar, pull_ways, remark_kind, remark_kind_still, remark_note, remark_offer, remark_place, remark_text,
+        remark_wrong, round_batch, round_box, round_check, round_choice, round_done, round_end, round_fields,
+        round_fold, round_foot, round_gate, round_group, round_item, round_label, round_line, round_list, round_named,
+        round_note, round_nothing, round_page, round_pair, round_part, round_quiet, round_row, round_rows, round_said,
+        round_space, round_steps, round_text, round_top, round_warning, round_why, subject_now, subject_page,
+        subject_text, tab_page, talk_side, talk_silent, tree_folder, tree_head, verdict_cards, way_line,
+    };
+    pub use crate::{
+        ChangedCopy, CodeTab, CopyPick, CopyRow, CopyWork, FilePath, FilePick, FileTab, code_bar, code_empty,
+        code_frame, code_page, code_tabs, copies_page, copies_title, file_bar, file_foot, file_say, file_title,
+        found_line, found_name, found_title, line_number,
+    };
+    pub use crate::{
+        ChoiceRow, QuestionRow, advised, answer_box, answer_note, button_line, choice_list, head_search, side_line,
+        side_list,
+    };
+    pub use crate::{
+        ContextPart, PanelLine, context_bar, dialog, dialog_note, dialog_text, drop_card, drop_line, limit_line,
+        no_line, panel_find, panel_group, panel_inside, panel_note, sheet_body, side_panel, tool_line, tool_state,
+    };
+    pub use crate::{
+        Discussion, action_line, discussion_code, discussion_note, discussion_text, discussion_waits, text_action,
+        write_foot,
+    };
+    pub use crate::{
+        FaultMark, FaultRow, fault_actions, fault_blank, fault_call, fault_fact, fault_file, fault_group, fault_line,
+        fault_list, fault_log, fault_note, fault_open, fault_page, fault_part, fault_title, fault_work,
+    };
+    pub use crate::{
+        FieldRow, PickRow, TicketLinkRow, TicketRow, TicketTalk, board_none, board_note, check_line, check_title,
+        dock_box, end_switch, ends, field_card, field_column, field_foot, field_form, field_group, menu_dot, pick_menu,
+        plain_lines, question_card, question_line, story_bar, talk_state, text_link, ticket_answers, ticket_beside,
+        ticket_dock, ticket_event, ticket_facts, ticket_fold, ticket_has_side, ticket_line, ticket_page, ticket_quiet,
+        ticket_rest, ticket_root, ticket_rows, ticket_section, ticket_side, ticket_text, ticket_top, track_line,
+        write_box, write_end,
+    };
+    pub use crate::{FlowCard, flow_bar, flow_foot, flow_gap, flow_name, flow_page, flow_sheet, step_form};
+    pub use crate::{
+        MAP_LOW, MAP_WIDE, MapBadge, MapCamera, MapChange, MapComment, MapInk, MapLine, MapNode, MapPage, MapReader,
+        MapShape, MapStep, behind_bar, map_actions, map_card, map_changes, map_code, map_find, map_folded, map_foot,
+        map_group, map_legend, map_lines, map_off, map_picked, map_place, map_reads, map_says, map_size, map_surface,
+        map_title, map_tools, map_way, map_zoom,
+    };
+    pub use crate::{
+        NowCard, PropRow, PullRow, board_heads, board_nothing, board_search, board_tools, board_under, prop_group,
+        prop_tags, props, subject_body, subject_section, tag_button, waits_label,
+    };
+    pub use crate::{
+        Pick, SettingRow, memory_chart, setting_buttons, setting_chip, setting_field, setting_value, setting_words,
+        settings_group, settings_page, settings_section,
+    };
+    pub use crate::{ResultLine, StepLine, StepLook, TaskCard, message_card, old_band, part_bar, parting, said};
+    pub use crate::{SetupMark, SetupRow, setup_end, setup_form, setup_head, setup_more, setup_page, setup_wait};
+    pub use crate::{SubjectChip, SubjectFact, SubjectHead, SubjectTab, SubjectTabs};
+    pub use crate::{
+        WorkSplit, code_word, file_place, plan_step, result_bar, result_fact, result_label, result_none, result_note,
+        result_page, result_part, result_strong, result_text, result_title, result_words, run_line, step_by,
+        work_column, work_left, work_page,
     };
     pub use gpui_kit::prelude::FluentBuilder;
     // The toolkit has a `test` attribute too, and it hides the usual one.

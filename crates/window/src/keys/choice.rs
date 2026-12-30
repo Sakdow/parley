@@ -167,7 +167,7 @@ fn name(strokes: &[Keystroke], os: OperatingSystem) -> String {
             (held.control, if mac { "⌃" } else { "Ctrl" }),
             (held.alt, if mac { "⌥" } else { "Alt" }),
             (held.platform, if mac { "⌘" } else { "Super" }),
-            (held.shift, "⇧"),
+            (held.shift, if mac { "⇧" } else { "Shift" }),
         ];
         let mut parts: Vec<_> = parts.into_iter().filter(|(held, _)| *held).map(|(_, name)| name.to_string()).collect();
         parts.push(label(&stroke.key).map_or_else(|| stroke.key.to_uppercase(), str::to_string));
@@ -254,7 +254,7 @@ mod tests {
     fn the_screen_writes_the_keys_of_the_keyboard() {
         let linux = with(&[]);
         let names = ["search.text", "settings.open", "page.back", "overlay.close"].map(|id| keys_of(&linux, id));
-        assert_eq!(names.map(Option::unwrap), ["Ctrl ⇧ F", "Ctrl ,", "Alt ←", "Esc"]);
+        assert_eq!(names.map(Option::unwrap), ["Ctrl Shift F", "Ctrl ,", "Alt ←", "Esc"]);
         let mac = Shortcuts::new(ALL, &BTreeMap::new(), OperatingSystem::Mac);
         assert_eq!(keys_of(&mac, "search.text").as_deref(), Some("⌘ ⇧ F"));
     }

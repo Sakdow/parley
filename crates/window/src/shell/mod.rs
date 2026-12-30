@@ -3,27 +3,32 @@
 mod actions;
 mod draw;
 mod elsewhere;
+mod head;
 mod leave;
 
 use crate::{
+    agents::AgentsPage,
     client::{Ask as _, News},
     faults::FaultsPage,
     go::*,
-    new_thread::NewThreadPage,
-    overlays::Opened,
+    notices::Notices,
+    overlays::{AskView, Opened},
     panel::{Owner, Panel},
-    reviews::{Overview, ReviewsPage},
+    questions::QuestionsPage,
+    reviews::{ReviewPage, ReviewsPage, arrived},
     settings::SettingsPage,
     setup::{self, SetupPage},
     sidebar::{Sidebar, Wish},
     startup,
     thread::ThreadView,
+    tickets::{StepsView, TicketView, TicketsPage},
     toasts::Toasts,
     welcome::WelcomePage,
+    work::WorkPage,
 };
 pub use elsewhere::other_name;
 pub use leave::leave;
-use protocol::{Live, PullId, ShowTarget, ThreadId, WorkspaceId, replica::Touch};
+use protocol::{Live, PullId, ShowTarget, ThreadId, TicketId, WorkspaceId, replica::Touch};
 use std::time::Duration;
 use ui::prelude::*;
 
@@ -31,7 +36,17 @@ use ui::prelude::*;
 const PANES: usize = 8;
 const HISTORY: usize = 50;
 /// The share of the thread when the panel is open.
-const SPLIT: f32 = 0.351;
+const SPLIT: f32 = 0.48;
+/// The narrowest and the widest sidebar, with its edge.
+const SIDEBAR_MIN: f32 = 236.;
+const SIDEBAR_MAX: f32 = 420.;
+
+/// The edge that the mouse drags.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Grip {
+    Split,
+    Sidebar,
+}
 const THREAD_MIN: f32 = 340.;
 const PANEL_MIN: f32 = 420.;
 pub const MIN_SIZE: Size<Pixels> = Size { width: px(960.), height: px(600.) };
@@ -47,10 +62,15 @@ pub(crate) enum Side {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
+    /// All the works of the workspace, by who acts next.
+    Work,
     Thread(ThreadId),
+    Tickets,
+    Ticket(TicketId),
     Reviews,
     Review(PullId),
-    New,
+    Questions,
+    Agents,
     Settings(Section),
     Faults,
     /// What the app needs on this computer.
@@ -65,9 +85,7 @@ pub enum Page {
 struct Pane {
     page: Page,
     thread: Option<Entity<ThreadView>>,
-    /// A review that has no conversation yet shows its pull request on the left.
-    overview: Option<Entity<Overview>>,
-    /// The panel is on the screen. It opens when the user opens a subject, and a review opens with its pull request.
+    /// The panel is on the screen. It opens when the user opens a subject.
     open: bool,
     /// The left part shrinks to a rail and the panel takes the width.
     folded: bool,
@@ -82,15 +100,25 @@ pub struct Shell {
     /// The page chosen before the first answer of the engine.
     asked: Option<Page>,
     back: Vec<Page>,
+    /// The pages that the user left with the way back.
+    ahead: Vec<Page>,
     panes: Vec<Pane>,
     sidebar: Entity<Sidebar>,
+    works: Option<Entity<WorkPage>>,
+    tickets: Option<Entity<TicketsPage>>,
+    ticket: Option<Entity<TicketView>>,
+    questions: Option<Entity<QuestionsPage>>,
+    agents: Option<Entity<AgentsPage>>,
     reviews: Option<Entity<ReviewsPage>>,
-    new: Option<Entity<NewThreadPage>>,
+    /// The pages of the pull requests. The last one is the one that the user opened last.
+    pulls: Vec<Entity<ReviewPage>>,
+    ask: Option<Entity<AskView>>,
     settings: Option<Entity<SettingsPage>>,
     faults: Option<Entity<FaultsPage>>,
     setup: Option<Entity<SetupPage>>,
     welcome: Option<Entity<WelcomePage>>,
     toasts: Entity<Toasts>,
+    notices: Entity<Notices>,
     overlay: Option<Opened>,
     sidebar_open: bool,
     /// The window is too narrow for the list, the thread and the panel. The thread keeps its width, so the list goes.
@@ -98,18 +126,26 @@ pub struct Shell {
     /// In a narrow window, the user opened the list above the page.
     sidebar_over: bool,
     split: f32,
-    resizing: bool,
+    /// The width of the sidebar with its edge.
+    sidebar_px: f32,
+    resizing: Option<Grip>,
     frames: bool,
     focus: FocusHandle,
     /// What gets the keyboard when the page opens.
     page_focus: FocusHandle,
     title: String,
+    /// The thread of the page is archived.
+    archived: bool,
     _news: Subscription,
     _focus: Subscription,
 }
 
-/// Opens a window of the app. `page` is `None` for the last thread of the workspace.
+/// Opens a window of the app. `page` is `None` for the first page of the workspace.
 pub fn open_window(workspace: Option<WorkspaceId>, page: Option<Page>, cx: &mut App) {
+    open_with(workspace, page, None, cx);
+}
+
+fn open_with(workspace: Option<WorkspaceId>, page: Option<Page>, overlay: Option<Overlay>, cx: &mut App) {
     let bounds = Bounds::centered(None, gpui_kit::size(px(1440.), px(900.)), cx);
     let edition = Edition::of(cx);
     let options = WindowOptions {
@@ -118,7 +154,7 @@ pub fn open_window(workspace: Option<WorkspaceId>, page: Option<Page>, cx: &mut 
         titlebar: Some(TitlebarOptions {
             title: Some(edition.product().into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(14.), px(13.))),
+            traffic_light_position: Some(point(px(14.), px(15.))),
         }),
         window_decorations: Some(WindowDecorations::Client),
         app_owns_titlebar_drag: true,
@@ -129,6 +165,9 @@ pub fn open_window(workspace: Option<WorkspaceId>, page: Option<Page>, cx: &mut 
         startup::mark(startup::Step::Surface);
         cx.client().update(cx, |client, cx| client.catch_up(cx));
         let shell = Shell::new(workspace, page, window, cx);
+        if let Some(overlay) = overlay {
+            shell.update(cx, |shell, cx| shell.open(&Open(overlay), window, cx));
+        }
         startup::mark(startup::Step::Views);
         shell
     });
@@ -145,42 +184,49 @@ impl Shell {
         cx.new(|cx| {
             let client = cx.client();
             let workspace = workspace.or_else(|| last_workspace(cx));
+            let notices = Notices::new(window, cx);
             let mut this = Self {
-                page: Page::New,
+                page: Page::Work,
                 asked: page.clone(),
                 back: Vec::new(),
+                ahead: Vec::new(),
                 panes: Vec::new(),
-                sidebar: Sidebar::new(workspace.clone(), cx),
+                sidebar: Sidebar::new(workspace.clone(), notices.clone(), cx),
+                works: None,
+                tickets: None,
+                ticket: None,
+                questions: None,
+                agents: None,
                 reviews: None,
-                new: None,
+                pulls: Vec::new(),
+                ask: None,
                 settings: None,
                 faults: None,
                 setup: None,
                 welcome: None,
                 toasts: Toasts::new(window, cx),
+                notices,
                 overlay: None,
                 sidebar_open: true,
                 narrow: false,
                 sidebar_over: false,
                 split: SPLIT,
-                resizing: false,
+                sidebar_px: size::SIDEBAR + 8.,
+                resizing: None,
                 frames: false,
                 focus: cx.focus_handle(),
                 page_focus: cx.focus_handle(),
                 title: String::new(),
+                archived: false,
                 _news: cx
                     .subscribe_in(&client, window, |this: &mut Self, _, news, window, cx| this.hear(news, window, cx)),
                 // A button that goes away with its click takes the keyboard with it.
-                _focus: cx.on_focus_lost(window, |this: &mut Self, window, cx| {
-                    if this.overlay.is_none() {
-                        this.page_focus.focus(window, cx);
-                    }
-                }),
+                _focus: cx.on_focus_lost(window, Self::catch_focus),
                 workspace,
             };
             // Before the first state, the window does not know if the user has a workspace.
             if page.is_some() || cx.client().read(cx).is_loaded() {
-                let page = page.unwrap_or_else(|| this.first_page(cx));
+                let page = page.unwrap_or_else(|| this.first_page());
                 this.show(page, window, cx);
                 this.note_start(window, cx);
             }
@@ -192,6 +238,7 @@ impl Shell {
             cx.subscribe_in(&sidebar, window, |this: &mut Self, _, wish: &Wish, window, cx| match wish {
                 Wish::Go(target) => this.go(&Go(target.clone()), window, cx),
                 Wish::Window(workspace) => open_window(Some(workspace.clone()), None, cx),
+                Wish::Resize => this.resizing = Some(Grip::Sidebar),
             })
             .detach();
             cx.observe_window_activation(window, |_, _, cx| {
@@ -207,9 +254,13 @@ impl Shell {
         })
     }
 
-    fn first_page(&self, cx: &App) -> Page {
-        let Some(workspace) = &self.workspace else { return Page::Welcome };
-        cx.replica().latest_thread(workspace).map_or(Page::New, |thread| Page::Thread(thread.id.clone()))
+    fn first_page(&self) -> Page {
+        if self.workspace.is_some() { Page::Work } else { Page::Welcome }
+    }
+
+    /// Whether the user can go back, and forward.
+    pub(crate) fn ways(&self) -> (bool, bool) {
+        (!self.back.is_empty(), !self.ahead.is_empty())
     }
 
     pub(crate) fn workspace(&self) -> Option<&WorkspaceId> {
@@ -245,7 +296,7 @@ impl Shell {
     }
 
     pub(crate) fn has_panel(&self) -> bool {
-        matches!(self.page, Page::Thread(_) | Page::Review(_))
+        matches!(self.page, Page::Thread(_))
     }
 
     /// The panel of the page is open, and the left part is folded or not.
@@ -254,12 +305,47 @@ impl Shell {
         pane.open.then_some(pane.folded)
     }
 
+    fn is_archived(&self, cx: &App) -> bool {
+        let Page::Thread(thread) = &self.page else { return false };
+        cx.replica().threads.get(thread).is_some_and(|thread| thread.archived)
+    }
+
     fn thread(&self, cx: &App) -> Option<ThreadId> {
         match &self.page {
             Page::Thread(thread) => Some(thread.clone()),
             Page::Review(pull) => cx.replica().pulls.get(pull)?.review.thread.clone(),
+            Page::Ticket(_) => Some(self.steps(cx)?.read(cx).thread().read(cx).id().clone()),
             _ => None,
         }
+    }
+
+    /// The steps of the open ticket, when Claude works on it.
+    fn steps(&self, cx: &App) -> Option<Entity<StepsView>> {
+        match &self.page {
+            Page::Ticket(_) => self.ticket.as_ref()?.read(cx).steps().cloned(),
+            _ => None,
+        }
+    }
+
+    /// The page of the pull request on the screen.
+    fn review(&self) -> Option<Entity<ReviewPage>> {
+        matches!(self.page, Page::Review(_)).then(|| self.pulls.last().cloned())?
+    }
+
+    /// Opens the page of a pull request. It keeps its tab, its scroll and its draft while the user is elsewhere. A page
+    /// with a draft never makes room for another one.
+    fn open_review(&mut self, pull: &PullId, window: &mut Window, cx: &mut Context<Self>) -> Entity<ReviewPage> {
+        let page = match self.pulls.iter().position(|page| page.read(cx).id() == pull) {
+            Some(at) => self.pulls.remove(at),
+            None => ReviewPage::new(pull.clone(), window, cx),
+        };
+        if self.pulls.len() >= PANES
+            && let Some(at) = self.pulls.iter().position(|page| !page.read(cx).is_written(cx))
+        {
+            self.pulls.remove(at);
+        }
+        self.pulls.push(page.clone());
+        page
     }
 
     fn pull(&self, cx: &App) -> Option<PullId> {
@@ -295,32 +381,27 @@ impl Shell {
                 if self.workspace.is_none() {
                     self.workspace = last_workspace(cx);
                     if self.workspace.is_some() {
-                        let page = self.asked.take().unwrap_or_else(|| self.first_page(cx));
+                        let page = self.asked.take().unwrap_or_else(|| self.first_page());
                         self.set_workspace(self.workspace.clone(), page, window, cx);
-                    } else if self.page == Page::New && self.new.is_none() {
+                    } else if self.page == Page::Work && self.works.is_none() {
                         self.show(Page::Welcome, window, cx);
                     }
-                }
-                if let Page::Review(pull) = self.page.clone() {
-                    self.start_conversation(&pull, window, cx);
                 }
                 self.apply_look(window, cx);
                 cx.notify();
             }
             News::Touch(Touch::Shell) => {
-                if let Page::Thread(thread) = &self.page
-                    && cx.replica().threads.get(thread).is_none_or(|thread| thread.archived)
-                    && !cx.replica().threads.is_empty()
-                {
-                    self.show(Page::New, window, cx);
+                // The user can open an archived thread and read it. Only a thread that leaves now closes its page.
+                let is_archived = self.is_archived(cx);
+                let was_archived = std::mem::replace(&mut self.archived, is_archived);
+                let is_gone = matches!(&self.page, Page::Thread(thread) if !cx.replica().threads.contains_key(thread));
+                if is_gone && !cx.replica().threads.is_empty() || is_archived && !was_archived {
+                    self.show(Page::Work, window, cx);
                 }
                 self.apply_look(window, cx);
                 cx.notify();
             }
-            News::Touch(Touch::Pull(pull)) if self.page == Page::Review(pull.clone()) => {
-                self.start_conversation(pull, window, cx);
-                cx.notify();
-            }
+            News::Touch(Touch::Pull(pull)) if self.page == Page::Review(pull.clone()) => cx.notify(),
             News::Live(live) => {
                 let Live::Show { thread, target } = &**live else { return };
                 let is_mine = self.thread(cx).as_ref() == Some(thread);
@@ -349,21 +430,6 @@ impl Shell {
             }
             News::Connection => cx.notify(),
             _ => {}
-        }
-    }
-
-    /// A review gets its conversation when its first pass starts, and a new one when a pass starts from scratch.
-    fn start_conversation(&mut self, pull: &PullId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(thread) = cx.replica().pulls.get(pull).and_then(|pull| pull.review.thread.clone()) else { return };
-        let page = Page::Review(pull.clone());
-        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.page == page)
-            && pane.thread.as_ref().is_none_or(|view| view.read(cx).id() != &thread)
-        {
-            let view = ThreadView::new(thread, window, cx);
-            view.focus_handle(cx).focus(window, cx);
-            pane.thread = Some(view);
-            pane.overview = None;
-            pane.open = true;
         }
     }
 
@@ -403,43 +469,83 @@ impl Shell {
     ) {
         self.workspace.clone_from(&workspace);
         self.sidebar.update(cx, |sidebar, cx| sidebar.set_workspace(workspace, cx));
-        self.new = None;
+        self.ask = None;
+        self.works = None;
+        self.tickets = None;
+        self.ticket = None;
+        self.questions = None;
+        self.agents = None;
         self.back.clear();
-        self.panes.retain(|pane| matches!(pane.page, Page::Review(_)));
+        self.ahead.clear();
+        self.panes.clear();
         self.show(page, window, cx);
     }
 
-    /// Opens a page and gives it the keyboard.
+    /// Opens a page. The way back leads to the one that it replaces.
     fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        self.sidebar_over = false;
-        let old = std::mem::replace(&mut self.page, page.clone());
-        if old != page {
-            self.back.push(old);
+        if self.page != page {
+            self.back.push(self.page.clone());
             if self.back.len() > HISTORY {
                 self.back.remove(0);
             }
+            self.ahead.clear();
+        }
+        self.turn_to(page, window, cx);
+    }
+
+    /// Puts a page on the screen and gives it the keyboard.
+    fn turn_to(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_over = false;
+        let left = std::mem::replace(&mut self.page, page.clone());
+        self.archived = self.is_archived(cx);
+        for page in [&left, &page] {
+            if let Page::Review(pull) = page {
+                arrived::seen(pull, cx);
+            }
+        }
+        if let Some(agents) = self.agents.as_ref().filter(|_| page != Page::Agents) {
+            agents.update(cx, |agents, cx| agents.rest(cx));
+        }
+        if let Some(faults) = self.faults.as_ref().filter(|_| page != Page::Faults) {
+            faults.update(cx, |faults, cx| faults.show(false, cx));
         }
         self.close_overlay(window, cx);
+        let workspace = self.workspace.clone();
         let focus = match &page {
-            Page::Thread(_) | Page::Review(_) | Page::Files => {
+            Page::Work => self.works.get_or_insert_with(|| WorkPage::new(workspace, window, cx)).focus_handle(cx),
+            Page::Tickets => {
+                self.tickets.get_or_insert_with(|| TicketsPage::new(workspace, window, cx)).focus_handle(cx)
+            }
+            Page::Ticket(ticket) => match &self.ticket {
+                Some(view) if view.read(cx).id() == ticket => view.focus_handle(cx),
+                _ => self.ticket.insert(TicketView::new(ticket.clone(), workspace, window, cx)).focus_handle(cx),
+            },
+            Page::Questions => {
+                self.questions.get_or_insert_with(|| QuestionsPage::new(workspace, window, cx)).focus_handle(cx)
+            }
+            Page::Agents => self.agents.get_or_insert_with(|| AgentsPage::new(workspace, window, cx)).focus_handle(cx),
+            Page::Thread(_) | Page::Files => {
                 let pane = self.pane(window, cx);
-                match (&pane.thread, &pane.overview) {
-                    (Some(thread), _) => thread.focus_handle(cx),
-                    (None, Some(overview)) => overview.focus_handle(cx),
-                    (None, None) => pane.panel.focus_handle(cx),
+                match &pane.thread {
+                    Some(thread) => thread.focus_handle(cx),
+                    None => pane.panel.focus_handle(cx),
                 }
             }
+            Page::Review(pull) => self.open_review(pull, window, cx).focus_handle(cx),
             Page::Reviews => self.reviews.get_or_insert_with(|| ReviewsPage::new(window, cx)).focus_handle(cx),
-            Page::New => {
-                let workspace = self.workspace.clone();
-                self.new.get_or_insert_with(|| NewThreadPage::new(workspace, window, cx)).focus_handle(cx)
-            }
             Page::Settings(section) => {
                 let settings = self.settings.get_or_insert_with(|| SettingsPage::new(window, cx));
-                settings.update(cx, |settings, cx| settings.show(*section, window, cx));
+                settings.update(cx, |settings, cx| {
+                    settings.set_workspace(workspace, window, cx);
+                    settings.show(*section, window, cx);
+                });
                 settings.focus_handle(cx)
             }
-            Page::Faults => self.faults.get_or_insert_with(|| FaultsPage::new(window, cx)).focus_handle(cx),
+            Page::Faults => {
+                let faults = self.faults.get_or_insert_with(|| FaultsPage::new(window, cx));
+                faults.update(cx, |faults, cx| faults.show(true, cx));
+                faults.focus_handle(cx)
+            }
             Page::Setup => {
                 let setup = self.setup.get_or_insert_with(|| SetupPage::new(window, cx));
                 setup.update(cx, SetupPage::check);
@@ -451,10 +557,10 @@ impl Shell {
         self.page_focus = focus;
         self.sidebar.update(cx, |sidebar, cx| sidebar.select(&page, cx));
         let thread = self.thread(cx);
-        self.toasts.update(cx, |toasts, cx| toasts.set_thread(thread, cx));
+        self.notices.update(cx, |notices, cx| notices.set_page(thread, page == Page::Questions, cx));
         if page == Page::Setup {
             setup::seen(cx);
-            self.toasts.update(cx, Toasts::setup_seen);
+            self.notices.update(cx, Notices::setup_seen);
         }
         cx.notify();
     }
@@ -481,22 +587,11 @@ impl Shell {
         let thread = self.thread(cx).map(|thread| ThreadView::new(thread, window, cx));
         let owner = match &self.page {
             Page::Thread(thread) => Owner::Thread(thread.clone()),
-            Page::Review(pull) => Owner::Pull(pull.clone()),
             _ => Owner::Workspace(self.workspace.clone()),
         };
-        let overview = match &self.page {
-            Page::Review(pull) if thread.is_none() => Some(Overview::new(pull.clone(), window, cx)),
-            _ => None,
-        };
         let panel = Panel::new(owner, window, cx);
-        // The overview of a review already shows the information, so its panel opens on the diff.
-        if let (Some(_), Page::Review(pull)) = (&overview, &self.page) {
-            let diff = Target::Pull { pull: pull.clone(), path: None, line: None };
-            panel.update(cx, |panel, cx| panel.show(diff, false, window, cx));
-        }
-        let open = matches!(self.page, Page::Review(_)) && overview.is_none();
         let observe = cx.observe(&panel, |_, _, cx| cx.notify());
-        Pane { page: self.page.clone(), thread, overview, open, folded: false, panel, _panel: observe }
+        Pane { page: self.page.clone(), thread, open: false, folded: false, panel, _panel: observe }
     }
 }
 

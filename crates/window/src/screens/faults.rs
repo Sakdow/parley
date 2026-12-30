@@ -1,4 +1,4 @@
-//! The states of “App errors”: the list, one error, the studies and the link.
+//! The states of “App errors”: an error of each kind, the studies and the link.
 
 use super::{Page, Screen, settings_of, snapshot};
 use demo::Demo;
@@ -29,15 +29,14 @@ pub fn all() -> Vec<Screen> {
         screen("faults-crash", Demo::new, |stage| open(stage, PANIC)),
         screen("faults-outside", Demo::new, |stage| open(stage, MOVED)),
         screen("faults-ignored", Demo::new, |stage| {
-            stage.click("ignored");
-            stage.press("down");
-            stage.press("down");
+            open(stage, FORGE);
         }),
         screen("faults-studying", new_crash, |stage| stage.wait(STUDY)),
         screen("faults-study", new_crash, |stage| {
             stage.wait(STUDY);
             open(stage, PANIC);
         }),
+        screen("faults-link", Demo::new, |stage| stage.click("linked")),
         screen("faults-none-found", no_cure, |stage| {
             open(stage, PANIC);
             stage.wait(ENOUGH);

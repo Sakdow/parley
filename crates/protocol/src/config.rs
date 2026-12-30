@@ -48,6 +48,8 @@ pub struct PromptValue {
 pub enum PromptGroup {
     Threads,
     Review,
+    /// The steps of the work on a ticket, and the profiles of the agents.
+    Work,
     Delivery,
     Maintainer,
     /// The descriptions of the tools that the app gives to Claude.

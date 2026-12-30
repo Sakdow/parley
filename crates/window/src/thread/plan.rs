@@ -3,7 +3,7 @@
 use super::ThreadView;
 use crate::client::Ask as _;
 use gpui_kit::component::text::TextViewState;
-use protocol::{Answer, Command, DecisionKind, StepBody, ToolState};
+use protocol::{Answer, Command, DecisionKind, SendWhen, StepBody, ToolState};
 use ui::prelude::*;
 
 impl ThreadView {
@@ -27,17 +27,36 @@ impl ThreadView {
             .detail(detail)
             .end(copy)
             .body(body);
-        let Some(decision) = waits.map(|decision| decision.id.clone()) else { return card.into_any_element() };
+        let Some(decision) = waits.map(|decision| decision.id.clone()) else {
+            let words = self.refusal_of(&tool.call, cx).map(|words| {
+                let words = format!("You wrote: {words}");
+                result_note(words.clone(), cx).id("plan-words").test_support().aria_label(words)
+            });
+            return words.into_iter().fold(card, StepCard::body).into_any_element();
+        };
         let accept = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
             let answer = Answer::Allow { always: false };
             cx.command(Command::Decide { decision: decision.clone(), answer });
         };
-        let fix = cx.listener(|this, _: &ClickEvent, window, cx| this.composer.focus_handle(cx).focus(window, cx));
+        let written = self.writes_here(cx);
+        let fix = cx.listener(|this, _: &ClickEvent, window, cx| match this.writes_here(cx) {
+            true => this.composer.update(cx, |composer, cx| composer.submit(SendWhen::Now, window, cx)),
+            false => this.composer.focus_handle(cx).focus(window, cx),
+        });
+        let key = |button: Button, on: bool| if on { button.key("Enter") } else { button };
         card.actions([
-            Button::new("plan-run", "Run in Auto").small().primary().key("Enter").on_click(accept),
-            Button::new("plan-fix", "Fix plan").small().on_click(fix),
+            key(Button::new("plan-run", "Run in Auto").small().primary(), !written).on_click(accept),
+            key(Button::new("plan-fix", "Fix plan").small(), written).on_click(fix),
         ])
         .note("Type what to change. Claude redoes the plan.")
         .into_any_element()
+    }
+
+    /// The words of the user who refused the call.
+    fn refusal_of(&self, call: &str, cx: &App) -> Option<String> {
+        cx.replica().decisions.values().find_map(|decision| match (&decision.kind, &decision.answer) {
+            (DecisionKind::Permission { call: of, .. }, Some(Answer::Deny { reason })) if of == call => reason.clone(),
+            _ => None,
+        })
     }
 }

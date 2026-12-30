@@ -58,6 +58,24 @@ fn the_arrows_choose_and_escape_changes_nothing() {
 }
 
 #[test]
+fn a_page_comes_before_the_settings_with_the_same_name() {
+    for name in ["tickets", "agents", "work", "code"] {
+        let mut stage = open("palette");
+        write(&mut stage, name);
+        assert!(selected(&mut stage).to_lowercase().starts_with(name), "{name}: {}", selected(&mut stage));
+    }
+}
+
+#[test]
+fn the_search_in_the_files_is_there_when_nothing_has_the_name() {
+    let mut stage = open("palette-nothing");
+    stage.click("search-files");
+    stage.wait(ANSWER);
+    assert!(!is_there(&mut stage, "search-files") && is_there(&mut stage, "palette"));
+    assert!(is_there(&mut stage, "case"), "the options of the search in the files show");
+}
+
+#[test]
 fn a_thread_opens_by_its_title() {
     let mut stage = open("palette");
     write(&mut stage, "readme");
@@ -80,17 +98,6 @@ fn a_text_in_the_files_has_its_line_and_its_options() {
     stage.click("case");
     stage.wait(ANSWER);
     assert!(!rows(&mut stage).is_empty());
-}
-
-#[test]
-fn what_matches_nothing_says_so() {
-    let mut stage = open("palette-none");
-    assert_eq!(rows(&mut stage), Vec::<String>::new());
-    stage.press("enter");
-    stage.wait(ANSWER);
-    stage.press("ctrl-a");
-    write(&mut stage, "page.ts");
-    assert!(!rows(&mut stage).is_empty(), "Enter on an empty list keeps the palette");
 }
 
 /// An engine that answers only when the test says so.
@@ -129,6 +136,18 @@ impl Slow {
         let reply = FromEngine::Reply { id, result: Ok(Reply::Files(vec![file])) };
         self.answers.try_send(Incoming::Frame(Box::new(reply))).expect("the window listens");
         stage.wait(ANSWER);
+    }
+}
+
+#[test]
+fn a_search_that_finds_nothing_becomes_a_question() {
+    for screen in ["palette-nothing", "palette-none"] {
+        let mut stage = open(screen);
+        stage.wait(ANSWER);
+        assert!(is_there(&mut stage, "ask-claude"), "{screen}");
+        stage.press("enter");
+        stage.wait(ANSWER);
+        assert!(!is_there(&mut stage, "palette") && is_there(&mut stage, "ask"), "{screen}");
     }
 }
 

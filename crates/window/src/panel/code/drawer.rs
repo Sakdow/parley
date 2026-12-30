@@ -96,8 +96,14 @@ impl Drawer {
         })
     }
 
+    /// The page of the code draws the bar itself.
     pub fn height(&self) -> f32 {
-        BAR + if self.open.is_some() { self.height } else { 0. }
+        let bar = if self.scope.is_page() { 0. } else { BAR };
+        bar + if self.open.is_some() { self.height } else { 0. }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -193,6 +199,7 @@ impl Drawer {
     fn tab(&self, tab: Tab, cx: &mut Context<Self>) -> AnyElement {
         let c = *cx.colors();
         let on = self.open == Some(tab);
+        let tall = self.scope.is_page();
         let errors = self.problems.iter().any(|problem| problem.level == Level::Error);
         let (id, name, count) = match tab {
             Tab::Problems => ("problems", "Problems", Some(self.problems.len())),
@@ -210,16 +217,14 @@ impl Drawer {
             .row()
             .flex_none()
             .gap(px(5.))
-            .h(px(24.))
-            .px(px(8.))
+            .when_else(tall, |el| el.h(px(size::BUTTON_TEXT)).px(px(11.)), |el| el.h(px(24.)).px(px(8.)).type_small())
             .rounded(px(size::RADIUS))
             .border_1()
             .border_color(c.active.opacity(0.))
             .cursor_pointer()
-            .type_small()
             .text_color(if on { c.text } else { c.text_soft })
             .when_else(on, |el| el.bg(c.active), |el| el.hover(move |s| s.bg(c.hover).text_color(c.text)))
-            .focus_visible(move |s| s.border_color(c.link))
+            .focus_visible(move |s| s.border_color(c.text_strong))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.pick(tab, window, cx)))
             .child(name)
             .children(
@@ -229,18 +234,27 @@ impl Drawer {
             .into_any_element()
     }
 
-    fn bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let c = *cx.colors();
+    pub fn tabs(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut tabs = vec![Tab::Problems, Tab::References];
         if self.debugger.read(cx).is_on(cx) {
             tabs.push(Tab::Debug);
         }
-        let tabs: Vec<AnyElement> = tabs.into_iter().map(|tab| self.tab(tab, cx)).collect();
+        tabs.into_iter().map(|tab| self.tab(tab, cx)).collect()
+    }
+
+    /// The language of the file on the screen, or what its server does.
+    pub fn language(&self, cx: &App) -> Option<AnyElement> {
+        let language = self.language?;
         let work = self.repo.as_ref().zip(self.server).and_then(|(repo, server)| server::work(repo, server, cx));
-        let language = self.language.map(|language| {
-            let line = div().flex_none().type_small().text_color(c.text_faint).px(px(6.));
-            line.when_else(work.is_some(), |el| el.children(work), |el| el.child(language))
-        });
+        let line = div().flex_none().type_small().text_color(cx.colors().text_faint).px(px(6.));
+        let line = line.when_else(work.is_some(), |el| el.children(work), |el| el.child(language));
+        Some(line.into_any_element())
+    }
+
+    fn bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let c = *cx.colors();
+        let tabs = self.tabs(cx);
+        let language = self.language(cx);
         let close = self.open.is_some().then(|| {
             let close = cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx));
             Button::icon("close-drawer", Icon::ChevronDown, "Close").small().on_click(close)
@@ -297,7 +311,7 @@ impl Drawer {
         let problem = self.problems.get(index)?;
         let dot = match problem.level {
             Level::Error => Dot::new(Tone::Bad),
-            Level::Warning => Dot::new(Tone::Bad).hollow(),
+            Level::Warning => Dot::hue(c.hues.amber),
             Level::Info | Level::Hint => Dot::new(Tone::Faint),
         };
         let text = div()
@@ -414,7 +428,7 @@ impl Render for Drawer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.drawer").entered();
         let c = *cx.colors();
-        let bar = self.bar(cx);
+        let bar = (!self.scope.is_page()).then(|| self.bar(cx));
         let body = self.open.map(|tab| {
             let body = self.body(tab, cx);
             div()
@@ -429,6 +443,6 @@ impl Render for Drawer {
                 .child(body)
         });
         let grip = self.open.is_some().then(|| self.grip(cx));
-        div().relative().col().size_full().child(bar).children(body).children(grip)
+        div().relative().col().size_full().children(bar).children(body).children(grip)
     }
 }

@@ -21,7 +21,7 @@ const ROWS: [Row; 7] = [
         number: 7,
         repo: "pages",
         title: "Keep the structure of a page and add a word search",
-        size: (41, 10, 5),
+        size: (50, 10, 5),
         age: 2 * DAY,
         mine: false,
         remarks: 0,
@@ -102,6 +102,15 @@ const ROWS: [Row; 7] = [
     },
 ];
 
+fn author(number: u32) -> &'static str {
+    match number {
+        12 => "kim",
+        9 => "charlie",
+        5 => "alix",
+        _ => "robin",
+    }
+}
+
 /// The pull request that the forge gives for a pasted link.
 pub fn found(url: &str) -> Option<Pull> {
     let (repo, number) = url.trim_end_matches('/').rsplit_once("/pulls/")?;
@@ -122,6 +131,8 @@ pub fn found(url: &str) -> Option<Pull> {
         state: PullState::Open,
         draft: false,
         conflict: false,
+        conflict_unknown: false,
+        fork: None,
         labels: Vec::new(),
         added: 24,
         removed: 3,
@@ -135,8 +146,13 @@ pub fn found(url: &str) -> Option<Pull> {
         assignees: vec!["robin".into()],
         milestone: None,
         reviewers: Vec::new(),
+        teams: Vec::new(),
+        dismissed: Vec::new(),
         checks: None,
+        checks_at: None,
+        checks_failed: None,
         repo: Some(format!("repo_{repo}").into()),
+        pinned: false,
         review: Review::default(),
     })
 }
@@ -167,6 +183,10 @@ fn reviewers(mine: bool) -> Vec<Reviewer> {
         all.insert(1, one("you", ReviewerState::Asked, None, false));
     }
     all
+}
+
+fn dismissed() -> Reviewer {
+    Reviewer { login: "alix".into(), state: ReviewerState::Approved, at: Some(ago(DAY)), old: true }
 }
 
 fn checks(failing: bool) -> Checks {
@@ -242,7 +262,7 @@ pub fn fill(demo: &mut Demo) {
             title: row.title.into(),
             body: BODY.into(),
             url: format!("https://git.atelier.test/atelier/{}/pulls/{}", row.repo, row.number),
-            author: if row.mine { "you".into() } else { "robin".into() },
+            author: if row.mine { "you" } else { author(row.number) }.into(),
             mine: row.mine,
             requested: !row.mine,
             head: PullRef { branch: format!("feature-{}", row.number), sha: "b".repeat(40) },
@@ -250,6 +270,8 @@ pub fn fill(demo: &mut Demo) {
             state: PullState::Open,
             draft: false,
             conflict: row.conflict,
+            conflict_unknown: row.number == 31,
+            fork: None,
             labels: if row.number == 31 { vec!["Hotfix".into()] } else { Vec::new() },
             added: row.size.0,
             removed: row.size.1,
@@ -260,12 +282,17 @@ pub fn fill(demo: &mut Demo) {
             updated_at: ago(row.age),
             closed_at: None,
             merged_by: None,
-            assignees: vec![if row.mine { "you" } else { "robin" }.into()],
+            assignees: vec![if row.mine { "you" } else { author(row.number) }.into()],
             milestone: Some("Search v2".into()),
             reviewers: reviewers(row.mine),
+            teams: if row.number == 31 { vec!["Platform".into()] } else { Vec::new() },
+            dismissed: if row.number == 31 { vec![dismissed()] } else { Vec::new() },
             checks: Some(checks(row.number == 31)),
+            checks_at: None,
+            checks_failed: None,
             repo: Some(format!("repo_{}", row.repo).into()),
             review,
+            pinned: false,
         })));
     }
     messages(demo);
@@ -277,6 +304,7 @@ pub(super) type Draft = (&'static str, Anchor, MessageKind, &'static str, &'stat
 fn messages(demo: &mut Demo) {
     for (id, anchor, kind, title, text, proof) in drafts() {
         demo.put(Change::Message(ReviewMessage {
+            kept: false,
             id: id.into(),
             pull: "pr_7".into(),
             anchor,
@@ -284,6 +312,8 @@ fn messages(demo: &mut Demo) {
             title: title.into(),
             text: text.into(),
             original: Some(text.into()),
+            wrote: None,
+            on: None,
             proof,
             state: MessageState::Draft,
             at: ago(12 * MINUTE),
@@ -353,7 +383,7 @@ pub(super) fn drafts() -> Vec<Draft> {
             anchor(
                 "pages/query.py",
                 DiffSide::New,
-                61,
+                59,
                 "    return [Hit(text=rows[key][1][:280], **rows[key][2]) for key in best]",
             ),
             MessageKind::Question,
@@ -370,87 +400,4 @@ pub(super) fn drafts() -> Vec<Draft> {
             proof(None, "tests/test_split.py", 11, "def test_an_empty_page_has_no_part():", Proven::Unconfirmed, ""),
         ),
     ]
-}
-
-pub fn map() -> ArchMap {
-    let module = |id: &str, label: &str, lines: (u32, u32), change: Change3| Module {
-        id: id.into(),
-        label: label.into(),
-        files: 1,
-        lines_before: lines.0,
-        lines_after: lines.1,
-        added: lines.1.saturating_sub(lines.0),
-        removed: lines.0.saturating_sub(lines.1),
-        change,
-    };
-    let link = |from: &str, to: &str, change: Change3| Link { from: from.into(), to: to.into(), change, line: None };
-    let at =
-        |path: &str, side: DiffSide, line: u32, text: &str| Anchor { path: path.into(), side, line, text: text.into() };
-    let removed = at("pages/store.py", DiffSide::Old, 94, "            \"full_text\": page.text,");
-    ArchMap {
-        modules: vec![
-            module("pages/cli", "cli", (120, 120), Change3::Same),
-            module("pages/ingest", "ingest", (210, 210), Change3::Same),
-            module("pages/split", "split", (48, 57), Change3::Changed),
-            module("pages/store", "store", (160, 163), Change3::Changed),
-            module("pages/query", "query", (96, 102), Change3::Changed),
-            module("pages/client", "client", (180, 180), Change3::Same),
-        ],
-        links: vec![
-            link("pages/cli", "pages/ingest", Change3::Same),
-            link("pages/cli", "pages/query", Change3::Same),
-            link("pages/ingest", "pages/client", Change3::Same),
-            link("pages/ingest", "pages/split", Change3::Same),
-            link("pages/ingest", "pages/store", Change3::Same),
-            link("pages/query", "pages/store", Change3::Added),
-            link("pages/query", "pages/split", Change3::Added),
-        ],
-        removed: vec![RemovedName {
-            name: "full_text".into(),
-            anchor: removed.clone(),
-            readers: vec![Reader {
-                repo: "nodes".into(),
-                path: "search/operations.ts".into(),
-                line: 48,
-                text: "const text = row.metadata.full_text ?? row.text;".into(),
-            }],
-            common: false,
-            ignored: false,
-        }],
-        points: vec![
-            Point {
-                kind: PointKind::StillRead { name: "full_text".into(), readers: 1 },
-                subject: "table pages".into(),
-                anchor: Some(removed),
-                risk: 76,
-                message: Some("rm_text".into()),
-            },
-            Point {
-                kind: PointKind::NewLink { from: "pages/query".into(), to: "pages/split".into(), against: true },
-                subject: "The search loads the page splitting".into(),
-                anchor: Some(at(
-                    "pages/query.py",
-                    DiffSide::New,
-                    51,
-                    "    near = conn.execute(NEAREST.format(table=table), (vector, limit * 4)).fetchall()",
-                )),
-                risk: 65,
-                message: None,
-            },
-            Point {
-                kind: PointKind::NewLink { from: "pages/query".into(), to: "pages/store".into(), against: false },
-                subject: "The search depends on the storage".into(),
-                anchor: Some(at(
-                    "pages/query.py",
-                    DiffSide::New,
-                    52,
-                    "    words = conn.execute(WORDS.format(table=table), (text, limit * 4)).fetchall()",
-                )),
-                risk: 35,
-                message: None,
-            },
-        ],
-        unread: Vec::new(),
-        took_ms: 184,
-    }
 }

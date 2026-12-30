@@ -35,12 +35,16 @@ file. The settings page shows the original text and the difference.
 | `system` | Claude Code starts in a thread |
 | `message` | You send a message |
 | `note` | Something changed in the thread between two messages |
-| `post` | You post in the swarm and no agent at work reads the post |
+| `post` | You post to the agents and no agent at work reads the post |
 | `recap` | Claude Code lost the conversation of the thread, for example after its repository moved |
+| `refused` | You refuse a call or a plan |
 | `turn_report` | Claude ends a turn that changed files and did not call `report_turn` |
 | `summarize` | You start again from a summary |
 | `fresh` | The new thread starts from the summary |
 | `review` | A pass of a review starts |
+| `pull` | What Claude knows of a pull request: facts, description, comments, checks, commits, files and tickets. It is in the start of a pass, in the first message about a pull request and in the answer of `read_review` |
+| `review_talk` | You write in the conversation of a review. The first time, it has the whole pull request. Then it has only what changed: commits, base, facts, description, checks, comments and your points |
+| `place` | Where the code of a pull request is, in the first message of a conversation that corrects it |
 | `fix` | You click "Fix" on a message |
 | `shorten` | You click "Shorten" on a message |
 | `treat` | You open a thread on a pull request of yours |
@@ -52,6 +56,18 @@ file. The settings page shows the original text and the difference.
 | `checks` | You click "Fix with Claude" on the checks of a pull request that failed |
 | `study` | Claude studies an error of the app |
 | `cure` | Claude corrects an error of the app |
+| `answer_changed` | You change your answer to a question |
+| `unanswered` | You write during the work, and Claude goes on without an answer |
+| `step` | A step of a work on a ticket starts |
+| `work` | What Claude knows of a ticket: fields, description, comments, files, your answers and the result of each step. It is in the first message of a work and in the answer of `read_ticket`. It comes again if someone changed the ticket |
+| `ticket` | Claude reads another ticket with `read_ticket`: the parent, a child or a linked ticket |
+| `worker` | An agent of a work starts. It has the prompt of its profile, then how it reads the ticket |
+| `step_talk` | You write about a step that ended |
+| `step_end` | Claude ends its turn without the result of the step |
+| `step_plan`, `step_code`, `step_tests`, `step_review`, `step_pr` | What this step of the app must do |
+| `step_research`, `step_spec`, `step_choose` | The same for the steps that you add to a list |
+| `profile_claude` | How Claude leads a work on a ticket |
+| `profile_planner`, `profile_writer`, `profile_tester`, `profile_reviewer`, `profile_reader` | How this agent of the app works |
 | `tool.<name>` | Claude reads the description of a tool of the app |
 
 ### Values
@@ -137,7 +153,7 @@ that started it continues. The app shows what stopped. The limits need systemd, 
 | `claude.effort` | `null` | The effort of a new thread: `low`, `medium`, `high`, `xhigh` or `max`. `null` uses the one of Claude Code |
 | `claude.args` | `[]` | Arguments to add to the command |
 | `claude.env` | `{}` | Variables to add to the environment |
-| `claude.tasks` | `true` | Claude keeps a task list, which the swarm shows. Claude Code gives its task tools only to some models by itself |
+| `claude.tasks` | `true` | Claude keeps a task list, which the tab Agents of the thread shows. Claude Code gives its task tools only to some models by itself |
 | `claude.memory` | `50%` | The memory of one Claude Code process, with the commands that it starts |
 | `claude.idle_mins` | 10 | Minutes without work before the process stops. The next message starts it again |
 | `claude.limits_mins` | 5 | Minutes between two reads of the gauges of the plan while a window is open. Zero reads them only after a turn |
@@ -158,8 +174,40 @@ The token is not in the file. It is in the keyring of the system.
 | `review.conventional` | `true` | Put the kind in front of a message, such as `issue (blocking):` |
 | `review.short` | `true` | Messages of 2 to 4 sentences |
 | `review.hold_secs` | 5 | Seconds during which you can cancel a send |
-| `review.apart` | `true` | The conversations of the reviews stay out of the list of threads |
+| `review.on_work` | `true` | The reviews show on the page Work, with the tickets and the threads |
 | `review.map_skips` | `[]` | Folders or ends of file names that the map of a pull request does not show |
+
+### Tickets
+
+The app reads the tickets of Jira Cloud. The token is not in the file. It is in the keyring of the system.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `tracker.url` | `null` | The address of the site |
+| `tracker.email` | empty | The account that made the token |
+| `tracker.projects` | `[]` | The keys of the projects whose tickets show. An empty list shows only your tickets |
+| `tracker.query` | empty | A condition in JQL that the tickets of the projects must meet |
+| `tracker.owner_field` | `null` | The name of the field that says who answers for a ticket. `null` hides the owner |
+| `tracker.poll_secs` | 120 | Seconds between two reads of the tickets |
+| `tracker.plan_new` | `false` | Claude starts the first step of a ticket that arrives for you, without a click. It starts three at most for one read, and none if the repository is not sure |
+| `tracker.moves.start` | `null` | The name of the status that a ticket takes when its work starts. `null` leaves the ticket as it is |
+| `tracker.moves.open` | `null` | The same, when its pull request opens |
+| `tracker.moves.merged` | `null` | The same, when its last pull request is merged. A ticket never goes back |
+
+### Agents and steps
+
+A profile says how an agent works. A step says what an agent must do in a work on a ticket. A list puts steps in an
+order. The page Agents changes the three. The file keeps only the ones that you made or changed.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `crew.profiles` | `[]` | The profiles, with their prompt, their model and their rights |
+| `crew.steps` | `[]` | The steps, with their prompt, their profile and what they give |
+| `crew.lists` | `[]` | The lists of steps |
+| `crew.first` | `end-to-end` | The list of a new ticket, by its `id` |
+
+The `id` of a profile, of a step or of a list never changes, because the others use it. If you delete the prompt of a
+profile of the app, the app uses its text again. The same is true for a step.
 
 ### Delivery
 
@@ -237,6 +285,7 @@ Only an app that its installer put in place updates itself. The new version open
 | Setting | Default | Meaning |
 |---|---|---|
 | `update.repo` | the repository of the build | The GitHub repository of the releases, as `owner/name`. Empty turns the updates off |
+| `update.experimental` | off | Take the experimental versions too, before the other users. Settings, About has the switch |
 | `update.check_hours` | 6 | Hours between two looks at the latest release. `0` turns the updates off |
 | `update.token_command` | `["gh", "auth", "token"]` | The program that gives a GitHub token, for a private repository. `[]` sends no token |
 

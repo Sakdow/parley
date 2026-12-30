@@ -63,16 +63,48 @@ impl Remote {
 
     /// A pull request of another person that asks the user for a review.
     pub fn pull(&self, app: &App, number: u32, title: &str, files: &[(&str, &str)]) -> String {
+        self.pull_with(app, number, title, files, |spec| spec)
+    }
+
+    pub fn pull_with(
+        &self,
+        app: &App,
+        number: u32,
+        title: &str,
+        files: &[(&str, &str)],
+        more: impl FnOnce(PullSpec) -> PullSpec,
+    ) -> String {
+        self.add(app, number, files, |branch, diff| {
+            more(PullSpec::new(SLUG, number, title, OTHER).branches(branch, "main").diff(diff).ask(ME))
+        });
+        self.gitea.pull_url(SLUG, number)
+    }
+
+    /// A pull request of the user.
+    pub fn mine(&self, app: &App, number: u32, files: &[(&str, &str)], more: impl FnOnce(PullSpec) -> PullSpec) {
+        self.add(app, number, files, |branch, diff| {
+            more(PullSpec::new(SLUG, number, "feat: mine", ME).branches(branch, "main").diff(diff))
+        });
+    }
+
+    fn add(&self, app: &App, number: u32, files: &[(&str, &str)], spec: impl FnOnce(&str, String) -> PullSpec) {
         let branch = format!("topic-{number}");
         let (head, diff) = self.commit(app, number, &branch, files);
-        let spec = PullSpec::new(SLUG, number, title, OTHER).branches(&branch, "main").diff(diff).ask(ME);
-        self.gitea.add_pull(spec.shas(&head, &self.tip(app, "main")));
-        self.gitea.pull_url(SLUG, number)
+        self.gitea.add_pull(spec(&branch, diff).shas(&head, &self.tip(app, "main")));
     }
 
     pub fn push(&self, app: &App, number: u32, files: &[(&str, &str)]) {
         let (head, diff) = self.commit(app, number, &format!("topic-{number}"), files);
         self.gitea.push_commit(SLUG, number, &diff, &head);
+    }
+
+    /// The author writes the whole branch again from the base, so the old commits leave it.
+    pub fn write_again(&self, app: &App, number: u32, files: &[(&str, &str)]) {
+        let branch = format!("topic-{number}");
+        app.git(&self.desk, &["checkout", "-q", "main"]);
+        app.git(&self.desk, &["branch", "-q", "-D", &branch]);
+        app.git(&self.desk, &["push", "-q", "origin", &format!(":{branch}")]);
+        self.push(app, number, files);
     }
 
     /// Another person merges a change in the base.

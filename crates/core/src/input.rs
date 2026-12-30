@@ -13,6 +13,15 @@ pub enum Input {
     Fact(Fact),
 }
 
+/// A message that the user changed and that leaves again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Again {
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+    /// The step of the work that the old message started, and how many of its starts left the conversation.
+    pub step: Option<(String, u32)>,
+}
+
 #[derive(Debug, Clone)]
 #[expect(clippy::large_enum_variant, reason = "an input lives only for its decision")]
 pub enum Fact {
@@ -30,6 +39,8 @@ pub enum Fact {
     },
     WorktreeReady {
         thread: ThreadId,
+        /// `None` is the first repository of the thread.
+        repo: Option<RepoId>,
         cwd: PathBuf,
     },
     CheckpointMade {
@@ -42,6 +53,8 @@ pub enum Fact {
     Measured {
         turn: TurnId,
         changed: Vec<FileStat>,
+        /// The files of earlier turns that no commit has, counted only when the turn changed no file.
+        left: u32,
     },
     Restored {
         checkpoint: CheckpointId,
@@ -53,18 +66,22 @@ pub enum Fact {
         summary: String,
     },
     /// The conversation goes back to `at`, a message of Claude. `None` starts a new conversation. The turns in
-    /// `dropped` go, then `text` leaves as a new message.
+    /// `dropped` go, then `next` leaves as a new message, with what the user attached to the old one.
     Rewound {
         thread: ThreadId,
         at: Option<String>,
         dropped: Vec<TurnId>,
-        text: Option<String>,
+        next: Option<Again>,
+        /// The files that the dropped turns changed and that nobody put back.
+        stay: Vec<LeftFile>,
     },
-    /// The thread `id` continues the conversation of `thread` from `at`, the last message of Claude in its turn `turn`.
+    /// The thread `id` continues the conversation of `thread` after its turn `turn`. `at` is the last message of Claude
+    /// up to there, and `answered` is the turn of this message.
     Branched {
         id: ThreadId,
         thread: ThreadId,
         turn: u32,
+        answered: u32,
         at: String,
     },
 
@@ -95,6 +112,24 @@ pub enum Fact {
     HoldElapsed {
         pull: PullId,
     },
+    /// The delay of a merge or of a close passed.
+    EndElapsed {
+        pull: PullId,
+    },
+    /// The forge merged or closed the pull request.
+    PullEnded {
+        pull: PullId,
+        how: EndHow,
+    },
+    EndFailed {
+        pull: PullId,
+        reason: String,
+    },
+    /// The user kept the new answer of a question. `text` says it to Claude.
+    AnswerHeld {
+        decision: DecisionId,
+        text: String,
+    },
     MessagesSent {
         pull: PullId,
         sent: Vec<(MessageId, u64)>,
@@ -113,9 +148,11 @@ pub enum Fact {
         message: MessageId,
         text: String,
     },
-    /// The pull request has new commits. Each entry says where the line of a message is now.
+    /// Where the line of each message that waits is now. `None` for a line that left the pull request.
     AnchorsMoved {
         moves: Vec<(MessageId, Option<Anchor>)>,
+        /// The base and the head commit of these lines.
+        on: (String, String),
     },
 
     StaleFound {
@@ -135,8 +172,41 @@ pub enum Fact {
         detail: String,
         failure: Option<DeliveryFailure>,
     },
+    /// The pull requests of a work did not leave, and `reason` says what the user can do.
+    NotShipped {
+        thread: ThreadId,
+        reason: String,
+    },
     TokenStored {
         present: bool,
+    },
+    TrackerTokenStored {
+        present: bool,
+    },
+    /// The user signed in to Claude Code. The first turn that failed for the login ended after `since`.
+    SignedIn {
+        since: Timestamp,
+    },
+    /// The answer of the tracker. `gone` are the known tickets that it does not give any more. `follows`: the app read
+    /// the same search before, so a ticket that it does not know arrived since.
+    TicketsRead {
+        changed: Vec<Ticket>,
+        gone: Vec<TicketId>,
+        follows: bool,
+    },
+    /// The tracker did not take the edit. `before` is the ticket without it.
+    EditFailed {
+        ticket: TicketId,
+        edit: TicketEdit,
+        before: Box<Ticket>,
+    },
+    /// The time to cancel the comment is over.
+    CommentDue {
+        ticket: TicketId,
+    },
+    CommentLeft {
+        ticket: TicketId,
+        failure: Option<String>,
     },
     /// Sent each minute. It starts the work that waited for a time limit.
     MinutePassed,
@@ -153,11 +223,17 @@ pub enum PullNotice {
 pub enum AgentFact {
     Ready(SessionFacts),
     /// The process reads the message of this turn now: at the start of its work, or between two steps.
+    /// `after`: the last message of Claude before it, when the message joins a turn.
     Took {
         turn: TurnId,
+        after: Option<String>,
     },
     /// The process does not read the message of this turn any more.
     Dropped {
+        turn: TurnId,
+    },
+    /// The user stopped this turn before Claude read its message.
+    Unread {
         turn: TurnId,
     },
     /// The process starts to work without a message, because a task in the background ended.
@@ -243,6 +319,8 @@ pub enum AgentFact {
         detail: String,
         /// The memory is the reason of the end.
         memory: Option<MemoryStop>,
+        /// The stop of the user ended the process.
+        stopped: bool,
     },
 }
 
@@ -266,6 +344,7 @@ pub enum Effect {
     },
     StopAgents {
         thread: ThreadId,
+        agent: Option<String>,
     },
     AnswerPermission {
         thread: ThreadId,
@@ -291,11 +370,19 @@ pub enum Effect {
         thread: ThreadId,
         on: bool,
     },
+    /// Gives the new title of the thread to claude.ai and to the Claude app.
+    NameRemote {
+        thread: ThreadId,
+    },
     /// The process starts again before the next message, with another list of servers or folders.
     Reconfigure {
         thread: ThreadId,
     },
     CloseSession {
+        thread: ThreadId,
+    },
+    /// Makes again the worktrees that left with the archive of the thread.
+    BringBack {
         thread: ThreadId,
     },
     Worktree {
@@ -311,6 +398,7 @@ pub enum Effect {
         turn: TurnId,
     },
     Restore {
+        thread: ThreadId,
         checkpoint: CheckpointId,
     },
     /// `paths` are the two names of a renamed file.
@@ -324,10 +412,12 @@ pub enum Effect {
         thread: ThreadId,
     },
     /// Finds in the stored turns where the conversation parts, puts the files back if `files`, and tells
-    /// `Fact::Rewound` with `text`.
+    /// `Fact::Rewound` with `text` and the attachments of `turn`. The user can send a message before that, and its turn is
+    /// not one of the turns that go: its index is `end` or more.
     Rewind {
         thread: ThreadId,
         turn: TurnId,
+        end: u32,
         files: bool,
         text: Option<String>,
     },
@@ -369,6 +459,25 @@ pub enum Effect {
         pull: PullId,
         at: Timestamp,
     },
+    /// Waits until `at`, then tells `Fact::EndElapsed`.
+    HoldEnd {
+        pull: PullId,
+        at: Timestamp,
+    },
+    /// The forge never gets it twice: the engine does not run it again after a stop.
+    EndPull {
+        pull: PullId,
+        how: EndHow,
+    },
+    AskReviewer {
+        pull: PullId,
+        login: String,
+    },
+    /// Waits until `at`, then tells `Fact::AnswerHeld` with the message for Claude.
+    HoldAnswer {
+        decision: DecisionId,
+        at: Timestamp,
+    },
     SendReview {
         pull: PullId,
         messages: Vec<MessageId>,
@@ -389,6 +498,29 @@ pub enum Effect {
     StoreToken {
         token: String,
     },
+    PollTickets,
+    /// Reads the ticket of a link or of a key, even if the settings do not name its project.
+    FindTicket {
+        text: String,
+    },
+    /// Writes the edit, then reads the ticket again. A failure tells `Fact::EditFailed` with `before`.
+    EditTicket {
+        ticket: TicketId,
+        edit: TicketEdit,
+        before: Box<Ticket>,
+    },
+    HoldComment {
+        ticket: TicketId,
+        at: Timestamp,
+    },
+    /// The tracker never gets it twice: the engine does not run it again after a stop.
+    SendComment {
+        ticket: TicketId,
+        text: String,
+    },
+    StoreTrackerToken {
+        token: String,
+    },
 
     WriteRule {
         rule: ProposedRule,
@@ -406,6 +538,12 @@ pub enum Effect {
     Deliver {
         delivery: DeliveryId,
         plan: DeliveryPlan,
+    },
+    /// Commits, sends and opens the pull requests that Claude wrote for the step that runs. The engine tells
+    /// `Fact::NotShipped` if nothing can leave.
+    Ship {
+        thread: ThreadId,
+        work: WorkId,
     },
     Show {
         thread: ThreadId,
@@ -451,6 +589,14 @@ impl Effect {
 pub enum ToolReply {
     Text(String),
     Error(String),
-    /// The engine fills the answer with the content of the review.
-    Review(PullId),
+    /// The engine reads the pull request and its review, then answers.
+    Review {
+        thread: ThreadId,
+        pull: PullId,
+    },
+    /// The same for the ticket of the work that the conversation has, or for the ticket with this key.
+    Ticket {
+        thread: ThreadId,
+        key: Option<String>,
+    },
 }

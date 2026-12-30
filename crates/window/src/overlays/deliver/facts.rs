@@ -1,6 +1,8 @@
 //! What the sheet says about a plan, apart from the view.
 
-use protocol::{DeliveryPlan, DeliveryRisk, PullState, RepoDelivery, RepoId, replica::Replica};
+use crate::words;
+use jiff::tz::TimeZone;
+use protocol::{DeliveryPlan, DeliveryRisk, PullState, RepoDelivery, RepoId, Timestamp, replica::Replica};
 
 /// Why the plan has no pull request for a repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,14 +29,19 @@ impl NoPull {
         match self {
             Self::NoToken => "Add your forge token first".into(),
             Self::NotOnForge => "The remote of this repo is not on the forge".into(),
-            Self::Opened(number) => format!("PR #{number} already open. Push from the terminal."),
+            Self::Opened(number) => format!("PR #{number} is already open"),
         }
     }
 }
 
+/// The branch goes to the forge, for a new pull request or for the open one.
+pub fn leaves(repo: &RepoDelivery) -> bool {
+    repo.push || repo.pull.is_some()
+}
+
 /// What stops the send, as the user reads it next to the button.
 pub fn missing(plan: &DeliveryPlan) -> Option<&'static str> {
-    let sends = |repo: &RepoDelivery| repo.commit.is_some() || repo.pull.is_some() || repo.parent.is_some();
+    let sends = |repo: &RepoDelivery| repo.commit.is_some() || leaves(repo) || repo.parent.is_some();
     let empty = |text: &str| text.trim().is_empty();
     if !plan.repos.iter().any(sends) {
         Some("Pick a step")
@@ -55,7 +62,7 @@ pub fn risks(all: &[DeliveryRisk], plan: &DeliveryPlan) -> Vec<DeliveryRisk> {
         match risk {
             DeliveryRisk::Secret { .. } => repo.commit.is_some(),
             DeliveryRisk::Conflict { .. } => repo.pull.is_some(),
-            DeliveryRisk::NotTested { .. } => repo.commit.is_some() || repo.pull.is_some(),
+            DeliveryRisk::NotTested { .. } => repo.commit.is_some() || leaves(repo),
         }
     };
     let mut risks: Vec<_> = all.iter().filter(stays).cloned().collect();
@@ -65,6 +72,17 @@ pub fn risks(all: &[DeliveryRisk], plan: &DeliveryPlan) -> Vec<DeliveryRisk> {
 
 pub fn is_secret(risk: &DeliveryRisk) -> bool {
     matches!(risk, DeliveryRisk::Secret { .. })
+}
+
+/// When the tests ran. `late` if a change came after them. `None` if the app saw no test.
+pub fn tests(plan: &DeliveryPlan, late: bool, now: Timestamp, zone: &TimeZone) -> Option<String> {
+    let at = plan.tested?;
+    let when = if words::same_day(at, now, zone) {
+        format!("at {}", words::time(at, zone))
+    } else {
+        format!("on {}", words::date(at, zone))
+    };
+    Some(format!("Tests ran {when}{}", if late { ", before the last change" } else { "" }))
 }
 
 pub struct RiskText {
@@ -140,6 +158,7 @@ mod tests {
                 branch: "fix/a".into(),
                 base: "main".into(),
                 files: vec!["a.ts".into()],
+                moved: 0,
                 commit: Some("fix: a".into()),
                 pull: Some(pull),
                 push: false,
@@ -147,6 +166,7 @@ mod tests {
             }],
             follow: true,
             risks: Vec::new(),
+            tested: None,
         }
     }
 
@@ -162,6 +182,19 @@ mod tests {
         let mut empty = plan();
         (empty.repos[0].commit, empty.repos[0].pull) = (None, None);
         assert_eq!(missing(&empty), Some("Pick a step"));
+        empty.repos[0].push = true;
+        assert_eq!(missing(&empty), None, "the commits that are there go to the open pull request");
+    }
+
+    #[test]
+    fn the_foot_says_when_the_tests_ran() {
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let (now, zone) = (Timestamp(20_000 * DAY + DAY / 2), TimeZone::UTC);
+        let said = |tested, late| tests(&DeliveryPlan { tested, ..plan() }, late, now, &zone);
+        assert_eq!(said(None, true), None);
+        assert_eq!(said(Some(Timestamp(now.0 - 1000)), false).as_deref(), Some("Tests ran at 11:59"));
+        let late = said(Some(Timestamp(now.0 - 3 * DAY)), true).unwrap();
+        assert!(late.starts_with("Tests ran on ") && late.ends_with(", before the last change"), "{late}");
     }
 
     #[test]

@@ -28,6 +28,13 @@ fn drawn(stage: &mut Stage) {
     (0..3).for_each(|_| stage.wait(LOAD));
 }
 
+/// Beside a thread, the files wait behind their button.
+pub fn open_tree(stage: &mut Stage) {
+    stage.wait(LOAD);
+    stage.click("toggle-files");
+    stage.wait(LOAD);
+}
+
 fn folder(folder: &str) -> Box<dyn Action> {
     Box::new(Go(Target::Folder { repo: "repo_nodes".into(), folder: folder.into() }))
 }
@@ -41,9 +48,21 @@ pub fn all() -> Vec<Screen> {
     };
     vec![
         screen("code", vec![Box::new(TogglePanel)], |stage| stage.wait(LOAD)),
-        screen("code-thread", vec![Box::new(TogglePanel)], |stage| {
+        screen("code-menu", vec![Box::new(TogglePanel)], |stage| {
             stage.wait(LOAD);
-            stage.click(ElementId::NamedInteger("changes-since".into(), 1));
+            stage.click("change-name");
+            stage.wait(PAUSE);
+        }),
+        screen("code-files", vec![Box::new(TogglePanel)], open_tree),
+        screen("code-thread", vec![Box::new(TogglePanel)], |stage| {
+            open_tree(stage);
+            stage.click(ElementId::NamedInteger("changes-since".into(), 0));
+            stage.wait(LOAD);
+        }),
+        screen("code-part", vec![Box::new(TogglePanel)], |stage| {
+            open_tree(stage);
+            stage.click(ElementId::NamedInteger("changes-since".into(), 0));
+            stage.click("toggle-files");
             stage.wait(LOAD);
         }),
         screen("file-card", vec![file("search/db.ts", Some(133))], |stage| {

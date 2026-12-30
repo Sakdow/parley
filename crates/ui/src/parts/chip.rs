@@ -108,7 +108,7 @@ impl RenderOnce for Chip {
             .cursor_pointer()
             .hover(move |s| s.bg(if on { c.active } else { c.hover }).text_color(c.text))
             .active(|s| s.opacity(0.75))
-            .focus_visible(move |s| s.border_color(c.link))
+            .focus_visible(move |s| s.border_color(c.text_strong))
             .child(icon(self.icon).size(px(14.)))
             .child(self.label)
             .children(self.count.map(|n| div().type_small().text_color(c.text_faint).child(n.to_string())))

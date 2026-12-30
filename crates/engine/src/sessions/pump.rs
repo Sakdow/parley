@@ -1,8 +1,8 @@
 //! Turns what a `claude` process says into facts and live text.
 
-use super::{Slot, alone};
-use crate::{Shared, blocking};
-use claude::{Answer, Event, MessageState, Ready};
+use super::{Sent, Slot, alone};
+use crate::{Shared, blocking, brief, login, not_found, prompt};
+use claude::{Answer, BackgroundTask, Event, MessageState, Ready};
 use context::{Session as Started, SessionServer};
 use core_logic::{AgentFact, Fact, SessionFacts};
 use protocol::*;
@@ -19,6 +19,8 @@ use tokio::sync::mpsc::Receiver;
 
 /// What Claude Code says when it does not have the conversation to resume.
 const NO_CONVERSATION: &str = "resume_target_not_found";
+/// The notice of a compaction. Claude has only a summary of the messages before it.
+const COMPACTED: &str = "compact_boundary";
 
 pub async fn run(engine: Shared, slot: Arc<Slot>, quiet: Arc<AtomicBool>, mut events: Receiver<Event>) {
     while let Some(event) = events.recv().await {
@@ -69,6 +71,7 @@ fn private(slot: &Slot, event: Event) -> Option<Event> {
             None
         }
         Event::Ready(_) | Event::Limits(_) | Event::ContextFill(_) | Event::Background { .. } => Some(event),
+        Event::Notice { ref kind, .. } if kind == COMPACTED => Some(event),
         _ => None,
     }
 }
@@ -89,21 +92,23 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
                 tell(AgentFact::Woke);
             }
             for id in messages {
-                slot.take(engine, &id);
+                slot.take(engine, &id, None).await;
             }
         }
         Event::Prompted { id, text } => prompted(engine, slot, id, text).await,
         Event::Bridge { state, detail } => bridge(engine, slot, &state, detail),
-        Event::Message { id, state: MessageState::Taken } => slot.take(engine, &id),
+        Event::Message { id, state: MessageState::Taken { after } } => slot.take(engine, &id, after).await,
         Event::Message { id, state: MessageState::Cancelled } => slot.cancel(engine, &id),
         Event::Message { .. } | Event::ToolDraft { .. } | Event::ThinkingStart { .. } => {}
         Event::TextDelta { text, parent: None } => {
+            slot.inner().draft.push_str(&text);
             if let Some(turn) = turn_now(engine, slot) {
                 engine.brain.live(Live::Text { thread: slot.thread.clone(), turn, text });
             }
         }
         Event::Text { text, parent: None } => {
             let turn = turn_now(engine, slot);
+            slot.inner().draft.clear();
             tell(AgentFact::Text { text, parent: None });
             if let Some(turn) = turn {
                 engine.brain.live(Live::TextDone { thread: slot.thread.clone(), turn });
@@ -161,16 +166,21 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
             }
         }
         Event::TurnEnd(end) => {
-            {
+            unfinished(engine, slot);
+            let ended: Vec<Sent> = {
                 let mut inner = slot.inner();
                 inner.working = false;
                 inner.weighed = false;
                 inner.current = None;
                 inner.last_used = Instant::now();
-                inner.sent.retain(|sent| !end.messages.contains(&sent.id));
+                inner.sent.extract_if(.., |sent| end.messages.contains(&sent.id)).collect()
+            };
+            if end.reply.is_none() && !end.interrupted {
+                unknown_command(engine, slot, ended).await;
             }
             let alone = end.alone && end.messages.is_empty();
             let (usage, stopped, error, reply) = (end.usage, end.interrupted, end.error, end.reply);
+            login::heard(engine, error.as_deref(), !stopped && reply.is_some());
             tell(AgentFact::TurnEnd { usage, stopped, error, alone, reply });
             slot.save_tracker();
             tokio::spawn(alone::refresh_limits(engine.clone()));
@@ -180,12 +190,14 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
         Event::Background { tasks } => {
             let mut inner = slot.inner();
             inner.background = !tasks.is_empty();
-            inner.agents = tasks.iter().filter(|task| task.is_agent()).map(|task| task.id.clone()).collect();
+            let agents = tasks.into_iter().filter(BackgroundTask::is_agent);
+            inner.agents = agents.map(|task| (task.id, task.call)).collect();
             inner.last_used = Instant::now();
         }
+        Event::Notice { kind, .. } if kind == COMPACTED => compacted(engine, slot).await,
         Event::Notice { kind, text } => notice(engine, slot, &kind, text),
         Event::Unknown { kind, json } => tell(AgentFact::Unknown { kind, json }),
-        Event::Exited(exited) => ended(engine, slot, exited),
+        Event::Exited(exited) => ended(engine, slot, exited).await,
     }
 }
 
@@ -215,19 +227,54 @@ async fn prompted(engine: &Shared, slot: &Slot, id: String, text: String) {
     let waiting = |turn: &&Turn| {
         turn.thread == thread && turn.origin == Origin::Remote && turn.sent && turn.state == TurnState::Queued
     };
-    let Some(turn) =
-        engine.state().turns.values().filter(waiting).max_by_key(|turn| turn.index).map(|turn| turn.id.clone())
-    else {
+    let Some(turn) = engine.state().turns.values().filter(waiting).max_by_key(|turn| turn.index).cloned() else {
         return;
     };
-    let read = {
+    let was_taken = {
         let mut inner = slot.inner();
-        inner.sent.push(super::Sent { id: id.clone(), turn, taken: false });
+        let fills = prompt::clears(&turn);
+        let read = fills.then(String::new);
+        inner.sent.push(Sent { id: id.clone(), turn: turn.id, index: turn.index, taken: false, read, fills });
         inner.last_used = Instant::now();
         inner.unclaimed.remove(&id)
     };
-    if read {
-        slot.take(engine, &id);
+    if let Some(after) = was_taken {
+        slot.take(engine, &id, after).await;
+    }
+}
+
+/// Claude Code answers itself to a command that it does not know, so Claude did not read what came with it.
+async fn unknown_command(engine: &Shared, slot: &Slot, ended: Vec<Sent>) {
+    for sent in ended {
+        let Ok(turn) = engine.turn(&sent.turn) else { continue };
+        if !prompt::is_command(&turn) || !prompt::takes_notes(&turn) {
+            continue;
+        }
+        slot.inner().blank |= sent.fills;
+        let (engine, thread) = (engine.clone(), slot.thread.clone());
+        blocking(move || brief::forget_from(&engine, &thread, sent.index)).await;
+    }
+}
+
+/// The subject is not whole in a summary, so the next message has it again.
+async fn compacted(engine: &Shared, slot: &Slot) {
+    {
+        let mut inner = slot.inner();
+        inner.tracker.compacted();
+        // A message on its way can have only what changed.
+        inner.sent.iter_mut().filter(|sent| sent.read.is_some()).for_each(|sent| sent.read = Some(String::new()));
+    }
+    let thread = slot.thread.clone();
+    let last = match turn_now(engine, slot) {
+        Some(turn) => engine.turn(&turn),
+        None => {
+            let turns = engine.readers.with(move |reader| reader.turns_before(&thread, u32::MAX, 1));
+            turns.and_then(|turns| turns.into_iter().next().ok_or_else(|| not_found("the thread has no turn")))
+        }
+    };
+    match last {
+        Ok(turn) => slot.knows(engine, turn.index, String::new()).await,
+        Err(refusal) => tracing::info!(%refusal, "a compaction without a turn"),
     }
 }
 
@@ -283,7 +330,6 @@ async fn keep_text(engine: &Shared, output: String) -> Blob {
 
 fn notice(engine: &Shared, slot: &Slot, kind: &str, text: String) {
     match kind {
-        "compact_boundary" => slot.inner().tracker.compacted(),
         // The answer to a command such as `/cost`.
         "local_command_output" | "informational" => slot.tell(engine, AgentFact::Text { text, parent: None }),
         "api_retry" => tracing::info!(text, "Claude Code tries again"),
@@ -303,7 +349,21 @@ fn notice(engine: &Shared, slot: &Slot, kind: &str, text: String) {
     }
 }
 
-fn ended(engine: &Shared, slot: &Arc<Slot>, exited: claude::Exited) {
+/// The turn is over in the middle of a text, and the user read what is there.
+fn unfinished(engine: &Shared, slot: &Slot) {
+    let text = std::mem::take(&mut slot.inner().draft);
+    if text.trim().is_empty() {
+        return;
+    }
+    let turn = turn_now(engine, slot);
+    slot.tell(engine, AgentFact::Text { text, parent: None });
+    if let Some(turn) = turn {
+        engine.brain.live(Live::TextDone { thread: slot.thread.clone(), turn });
+    }
+}
+
+async fn ended(engine: &Shared, slot: &Arc<Slot>, exited: claude::Exited) {
+    unfinished(engine, slot);
     let (sent, stopping) = {
         let mut inner = slot.inner();
         inner.running = None;
@@ -315,21 +375,26 @@ fn ended(engine: &Shared, slot: &Arc<Slot>, exited: claude::Exited) {
     };
     slot.save_tracker();
     if exited.cause.as_deref() == Some(NO_CONVERSATION) {
-        slot.inner().lost = true;
+        {
+            let mut inner = slot.inner();
+            (inner.lost, inner.blank) = (true, true);
+        }
+        if let Some(first) = sent.iter().map(|sent| sent.index).min() {
+            slot.knows(engine, first, String::new()).await;
+        }
         let detail = "Claude Code does not have this conversation any more. It starts a new one";
         tracing::error!(code = "session.lost", "Claude Code lost the conversation of a thread");
         engine.trouble(Some(slot.thread.clone()), Refusal::new(RefusalCode::NotFound, detail));
-        for sent in sent {
-            tokio::spawn(again(engine.clone(), slot.thread.clone(), sent.turn));
+        if !stopping {
+            for sent in sent {
+                tokio::spawn(again(engine.clone(), slot.thread.clone(), sent.turn));
+            }
+            return;
         }
-        return;
-    }
-    if stopping {
-        slot.end_stopped(engine);
     }
     let code = exited.code.filter(|_| !stopping);
     let detail = [exited.cause.unwrap_or_default(), exited.stderr].join("\n").trim().to_string();
-    slot.tell(engine, AgentFact::Exited { code, detail, memory: exited.memory });
+    slot.tell(engine, AgentFact::Exited { code, detail, memory: exited.memory, stopped: stopping });
 }
 
 /// The type is written here because `prompt` starts a pump and a pump can call `prompt`.

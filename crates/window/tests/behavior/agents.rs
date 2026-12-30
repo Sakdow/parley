@@ -1,5 +1,5 @@
-//! The subagents of a turn share one line in the conversation. A click shows the swarm in the panel, a click on an
-//! agent opens it in place, and its button shows its task, its steps and what it found.
+//! The agents of a turn share one line in the conversation. A click shows their list in the panel, beside the
+//! conversation of one of them: its task, its steps and what it found.
 
 use crate::common::*;
 use demo::Demo;
@@ -60,34 +60,25 @@ fn with_an_agent(running: bool) -> Stage {
 }
 
 #[test]
-fn the_line_of_the_swarm_opens_the_swarm_then_an_agent_in_place_then_its_page_and_back() {
+fn the_line_of_the_agents_opens_their_list_and_the_conversation_of_one() {
     let mut stage = with_an_agent(false);
     assert_eq!(label(&mut stage, ("team", 0usize)), "1 agent, Find the key, done");
     assert!(!is_there(&mut stage, "agent-call_agent"));
     stage.click(("team", 0usize));
     stage.wait(EFFECT);
-    assert_eq!(label(&mut stage, "agent-call_agent"), "Find the key, Done");
-    stage.click("agent-call_agent");
-    stage.wait(EFFECT);
-    assert!(!is_there(&mut stage, "agent-task-whole"), "the agent opens in place first");
-    stage.click("agent-open-call_agent");
-    stage.wait(EFFECT);
-    assert!(is_there(&mut stage, "agent-task-whole"));
-    stage.click("lens-back");
-    stage.wait(EFFECT);
-    assert!(is_there(&mut stage, "agent-call_agent"));
-    assert!(!is_there(&mut stage, "agent-task-whole"));
+    assert!(label(&mut stage, "agent-call_agent").starts_with("Find the key"));
+    assert!(is_there(&mut stage, "agent-task"), "the only agent is on the screen");
+    assert!(is_there(&mut stage, "agent-end"), "what it gave back to Claude");
 }
 
 #[test]
-fn a_tool_of_an_agent_shows_what_it_gave_back() {
+fn the_tools_of_an_agent_open_and_show_what_they_gave_back() {
     let mut stage = with_an_agent(false);
     stage.click(("team", 0usize));
     stage.wait(EFFECT);
-    for id in ["agent-call_agent", "agent-open-call_agent"] {
-        stage.click(id);
-        stage.wait(EFFECT);
-    }
+    assert!(!is_there(&mut stage, ("step", 4usize)), "many tools are one line");
+    stage.click("tools-st_agent_3");
+    stage.wait(EFFECT);
     assert!(!is_there(&mut stage, text("output-st_agent_4")));
     stage.click(("step", 4usize));
     stage.wait(EFFECT);
@@ -98,18 +89,19 @@ fn a_tool_of_an_agent_shows_what_it_gave_back() {
 }
 
 #[test]
-fn the_cross_of_the_swarm_shows_the_next_subject_and_the_line_brings_the_swarm_back() {
+fn the_cross_of_the_agents_shows_the_next_subject_and_the_line_brings_them_back() {
     let mut stage = with_an_agent(false);
     stage.click(("team", 0usize));
     stage.wait(EFFECT);
-    assert_eq!(label(&mut stage, ("subject", 1usize)), "Swarm");
+    assert_eq!(label(&mut stage, ("subject", 1usize)), "Agents");
+    stage.hover(("subject", 1usize));
     stage.click(("close-subject", 1usize));
     stage.wait(EFFECT);
     assert!(!is_there(&mut stage, ("subject", 1usize)));
-    assert_eq!(label(&mut stage, "lens-title"), "Code", "the next subject takes the place of the swarm");
+    assert_eq!(label(&mut stage, "lens-title"), "Code", "the next subject takes the place of the agents");
     stage.click(("team", 0usize));
     stage.wait(EFFECT);
-    assert_eq!(label(&mut stage, ("subject", 1usize)), "Swarm");
+    assert_eq!(label(&mut stage, ("subject", 1usize)), "Agents");
     assert!(is_there(&mut stage, "agent-call_agent"));
 }
 
@@ -118,27 +110,23 @@ fn a_long_task_folds_and_opens() {
     let mut stage = with_an_agent(false);
     stage.click(("team", 0usize));
     stage.wait(EFFECT);
-    stage.click("agent-call_agent");
-    stage.wait(EFFECT);
-    stage.click("agent-open-call_agent");
-    stage.wait(EFFECT);
-    assert_eq!(label(&mut stage, "agent-task-whole"), "Full task");
-    stage.click("agent-task-whole");
+    assert_eq!(label(&mut stage, "whole-task"), "Show all");
+    stage.click("whole-task");
     stage.wait(ANSWER);
-    assert_eq!(label(&mut stage, "agent-task-whole"), "Collapse");
+    assert_eq!(label(&mut stage, "whole-task"), "Show less");
 }
 
 #[test]
-fn the_subagents_at_work_show_under_the_message() {
+fn the_agents_at_work_show_under_the_message() {
     let mut stage = with_an_agent(true);
-    assert_eq!(label(&mut stage, "agents"), "1 subagent working, show the swarm");
+    assert_eq!(label(&mut stage, "agents"), "1 agent working, show the agents");
     stage.click("agents");
     stage.wait(EFFECT);
-    assert_eq!(label(&mut stage, "agent-call_agent"), "Find the key, Working");
+    assert!(is_there(&mut stage, "agent-call_agent"));
 }
 
 #[test]
-fn without_a_subagent_at_work_there_is_no_chip() {
+fn without_an_agent_at_work_there_is_no_chip() {
     let mut stage = with_an_agent(false);
     assert!(!is_there(&mut stage, "agents"));
 }

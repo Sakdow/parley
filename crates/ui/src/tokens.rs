@@ -9,14 +9,21 @@ use std::sync::Arc;
 
 /// The sizes that more than one screen uses, in pixels.
 pub mod size {
-    pub const SIDEBAR: f32 = 236.;
-    pub const TOP_BAR: f32 = 40.;
+    /// The width of the sidebar when it opens. The user drags its edge to change it.
+    pub const SIDEBAR: f32 = 260.;
+    pub const TOP_BAR: f32 = 44.;
     pub const TAB_BAR: f32 = 40.;
+    pub const SUBJECT_HEAD: f32 = 64.;
     pub const NAV_ROW: f32 = 30.;
     pub const TREE_ROW: f32 = 26.;
-    pub const CODE_LINE: f32 = 20.;
+    pub const CODE_LINE: f32 = 21.;
     pub const BUTTON: f32 = 28.;
+    /// A button with a text.
+    pub const BUTTON_TEXT: f32 = 30.;
     pub const BUTTON_SMALL: f32 = 26.;
+    /// A row of a page that lists works: a question under a title, or one line.
+    pub const ROW_TWO: f32 = 60.;
+    pub const ROW_ONE: f32 = 40.;
     pub const ICON: f32 = 16.;
     pub const ICON_SMALL: f32 = 14.;
     /// The band of the workspace at the top of the sidebar.
@@ -24,18 +31,27 @@ pub mod size {
     pub const EMBLEM: f32 = 32.;
     pub const EMBLEM_SMALL: f32 = 20.;
     /// The panel of the look under the band: a name, then the widest control of the look.
-    pub const LOOK_PANEL: f32 = 400.;
+    pub const LOOK_PANEL: f32 = 440.;
     pub const TAG: f32 = 20.;
-    /// The width of a message. A longer line is hard to read.
+    /// The width of a text that fills a page. A longer line is hard to read.
     pub const READING: f32 = 720.;
+    /// The width of a conversation, and of the box where the user writes. The text in the box starts where the
+    /// conversation starts.
+    pub const TALK: f32 = 660.;
+    pub const WRITE: f32 = 688.;
     /// The width of a page that the user reads, in the middle of the window: an error, a pull request, a list.
     pub const PAGE: f32 = 1000.;
     pub const PAGE_MARGIN: f32 = 24.;
+    /// The width of a page that lists works, whose rows have columns.
+    pub const BOARD: f32 = 1040.;
+    pub const BOARD_MARGIN: f32 = 28.;
     /// The column of facts beside the text of a page.
     pub const PAGE_SIDE: f32 = 236.;
 
     pub const RADIUS_SMALL: f32 = 5.;
     pub const RADIUS: f32 = 6.;
+    /// A field, and a row of a page.
+    pub const RADIUS_FIELD: f32 = 8.;
     pub const RADIUS_CARD: f32 = 10.;
     pub const RADIUS_FLOATING: f32 = 12.;
 }
@@ -55,6 +71,8 @@ pub struct Palette {
     /// The edge of something that the user can act on.
     pub line_strong: Hsla,
 
+    /// What the eye finds first: a title, the name of a row, a button.
+    pub text_strong: Hsla,
     pub text: Hsla,
     pub text_soft: Hsla,
     pub text_faint: Hsla,
@@ -63,8 +81,11 @@ pub struct Palette {
     pub signal_text: Hsla,
     /// The voice of Claude in the mark of the app and in the waits.
     pub claude: Hsla,
-    /// The voice of Claude in a build for development, so that the user never confuses it with the app.
+    /// A build for development, in its mark and at the top of its windows, so that the user never confuses it with the app.
     pub dev_build: Hsla,
+    /// The body of an agent and its eyes.
+    pub face: Hsla,
+    pub eyes: Hsla,
     /// The main action of a screen.
     pub inverse: Hsla,
     pub on_inverse: Hsla,
@@ -151,7 +172,32 @@ fn clear(value: u32, alpha: f32) -> Hsla {
 impl Palette {
     /// The veil over the page under a layer that takes the focus.
     pub fn veil(&self) -> Hsla {
-        self.shadow.opacity(0.35)
+        clear(0x000000, 0.28)
+    }
+
+    /// Behind a text to write: a hollow on a dark pane, a white sheet on a light one.
+    pub fn field(&self) -> Hsla {
+        if self.pane.l < 0.5 { self.window } else { self.raised }
+    }
+
+    /// The edge of a card on the pane. A dark card shows by its light alone.
+    pub fn edge(&self) -> Hsla {
+        if self.pane.l < 0.5 { self.raised } else { self.line }
+    }
+
+    /// The back of a switch that is on. The grey says a state and not an action, so it is not the color of a button.
+    pub fn switch_on(&self) -> Hsla {
+        hex(if self.pane.l < 0.5 { 0x646A75 } else { 0x6D747C })
+    }
+
+    /// The knob of a switch: white on, and a hole in the page off.
+    pub fn knob(&self, on: bool) -> Hsla {
+        if on { hex(0xFFFFFF) } else { self.pane }
+    }
+
+    /// A text on the accent. It is dark on each window.
+    pub fn on_signal(&self) -> Hsla {
+        if self.window.l < self.text_strong.l { self.window } else { self.text_strong }
     }
 
     /// The words that a search finds in a text.
@@ -170,9 +216,10 @@ impl Palette {
             pane: hex(0x17181A),
             raised: hex(0x1F2023),
             hover: hex(0x292B2F),
-            active: hex(0x292B2F),
+            active: hex(0x26282C),
             line: hex(0x27292D),
             line_strong: hex(0x3B3E44),
+            text_strong: hex(0xECEDEF),
             // Pure white tires the eyes on a dark pane. This stays above 12 on the pane.
             text: hex(0xD5D7DB),
             text_soft: hex(0xA8ACB3),
@@ -181,6 +228,8 @@ impl Palette {
             signal_text: hex(0xFF8E5E),
             claude: hex(0x45D3BF),
             dev_build: hex(0xFCA247),
+            face: hex(0x565C66),
+            eyes: hex(0x45D3BF),
             inverse: hex(0xECEDEF),
             on_inverse: hex(0x121315),
             added: hex(0x57B97A),
@@ -211,20 +260,23 @@ impl Palette {
 
     pub fn light() -> Self {
         Self {
-            window: hex(0xE6E8EA),
+            window: hex(0xE9EBED),
             pane: hex(0xFCFCFD),
-            raised: hex(0xF3F4F5),
-            hover: hex(0xE4E6E9),
-            active: hex(0xD3D8DC),
+            raised: hex(0xFFFFFF),
+            hover: hex(0xE7E9EC),
+            active: hex(0xDDE1E5),
             line: hex(0xDCDFE2),
             line_strong: hex(0xBFC4C9),
+            text_strong: hex(0x16181B),
             text: hex(0x272A2F),
             text_soft: hex(0x4E545B),
             text_faint: hex(0x5C626A),
             signal: hex(0xF24E0C),
             signal_text: hex(0xB83A05),
-            claude: hex(0x0E8A77),
+            claude: hex(0x0B7667),
             dev_build: hex(0xC2620B),
+            face: hex(0x4E545B),
+            eyes: hex(0x45D3BF),
             inverse: hex(0x16181B),
             on_inverse: hex(0xFCFCFD),
             added: hex(0x1F7F45),
@@ -307,7 +359,7 @@ impl Palette {
                 *mark = readable(*mark, pane, 3.);
             }
             for text in [&mut self.text_soft, &mut self.text_faint, &mut self.signal_text] {
-                *text = readable(*text, raised, 4.5);
+                *text = readable(readable(*text, raised, 4.5), pane, 4.5);
             }
             for text in [
                 &mut self.link,

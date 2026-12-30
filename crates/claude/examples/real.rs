@@ -25,10 +25,10 @@ async fn main() -> anyhow::Result<()> {
     };
     let (session, mut events) = Session::start(launch(None))?;
 
-    session.send("Run this exact Bash command: touch a.txt. Then say done.", &[])?;
+    session.send("Run this exact Bash command: touch a.txt. Then say done.", &[], true)?;
     turn(&session, &mut events, |_| false).await?;
     anyhow::ensure!(dir.path().join("a.txt").exists(), "the allowed command did not run");
-    session.send("Write the numbers from 1 to 200 in English words.", &[])?;
+    session.send("Write the numbers from 1 to 200 in English words.", &[], true)?;
     turn(&session, &mut events, |event| matches!(event, Event::TextDelta { .. })).await?;
     let limits = session.limits().await?;
     println!("week: {:?}, context: {:?}", limits.week, session.context().await?.fill);
@@ -36,7 +36,7 @@ async fn main() -> anyhow::Result<()> {
     show_rest(&mut events).await;
 
     let (session, mut events) = Session::start(launch(Some(session.id().to_owned())))?;
-    session.send("Which file did you create? Give only its name.", &[])?;
+    session.send("Which file did you create? Give only its name.", &[], true)?;
     turn(&session, &mut events, |_| false).await?;
     session.close().await;
     show_rest(&mut events).await;

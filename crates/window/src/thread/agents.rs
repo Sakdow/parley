@@ -3,6 +3,7 @@
 
 use super::{ThreadView, work};
 use crate::{
+    agents::{Row, name_in, row},
     client::Ask,
     go::{self, Target},
     team, words,
@@ -38,16 +39,28 @@ impl ThreadView {
         let Some(open) = cx.replica().open.get(&self.id) else { return gpui_kit::Empty.into_any_element() };
         let mut agents = team::of(open);
         agents.retain(|agent| agent.turn == turn);
+        let Some(thread) = cx.replica().threads.get(&self.id) else { return gpui_kit::Empty.into_any_element() };
+        let rows: Vec<_> = agents.iter().map(|agent| row(agent, 1, thread, cx)).collect();
+        let who = match rows.as_slice() {
+            [one] if one.is_known() => one.name.clone(),
+            all => words::count(all.len(), "agent"),
+        };
         let text = match agents.as_slice() {
             [one] if one.asks > 0 => format!("{}, asks you", one.name()),
             [one] => format!("{}, {}", one.name(), one.state().word().to_lowercase()),
             all => team::tally(all),
         };
         let running = agents.iter().any(|agent| agent.state() == AgentState::Working);
-        TeamRow::new(("team", turn as usize), words::count(agents.len(), "agent"), text)
-            .names(agents.iter().map(team::Agent::name))
+        // The panel shows the agent that works. The line of an older turn opens one of its own.
+        let is_last = open.last_turn().is_some_and(|last| last.index == turn);
+        let target = match agents.last().filter(|_| !is_last) {
+            Some(agent) => Target::Agent(agent.call().into()),
+            None => Target::Team,
+        };
+        TeamRow::new(("team", turn as usize), who, text)
+            .faces(rows.iter().map(Row::face))
             .running(running)
-            .on_click(go::go(Target::Team))
+            .on_click(go::go(target))
             .into_any_element()
     }
 
@@ -56,7 +69,7 @@ impl ThreadView {
         let open = cx.replica().open.get(&self.id)?;
         let team = team::of(open);
         let question = *team::asking(open, &team).first()?;
-        let name = team::name_of(&question.from, &team);
+        let name = name_in(&question.from, open, self.thread(cx)?, cx);
         let key = SharedString::from(format!("team-ask-{}", question.id));
         let reply = Button::new("team-reply", "Reply").small().on_click(go::go(Target::Answer(question.id.clone())));
         let banner = Banner::new(key, format!("{name} asks you")).detail(question.text.clone()).stacked();
@@ -67,10 +80,9 @@ impl ThreadView {
     pub(super) fn agents_now(&self, cx: &App) -> Option<String> {
         let open = cx.replica().open.get(&self.id)?;
         let steps = open.turns.values().flat_map(|turn| open.steps_of(&turn.id));
-        let running = steps.filter(|step| {
-            matches!(&step.body, StepBody::Tool(tool) if tool.verb == ToolVerb::Agent && tool.state == ToolState::Running)
-        });
-        let count = running.count();
-        (count > 0).then(|| words::count(count, "subagent"))
+        let is_at_work =
+            |tool: &ToolStep| tool.verb == ToolVerb::Agent && tool.state == ToolState::Running && !tool.stopped;
+        let count = steps.filter(|step| matches!(&step.body, StepBody::Tool(tool) if is_at_work(tool))).count();
+        (count > 0).then(|| words::count(count, "agent"))
     }
 }

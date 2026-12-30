@@ -42,3 +42,15 @@ fn a_large_map_draws_at_144_hz() {
         assert!(frames.percentile(99.) <= BUDGET, "{frames}");
     }
 }
+
+#[test]
+fn the_questions_scroll_at_144_hz() {
+    let mut stage = open("questions");
+    let frames = stage.frames(FRAMES / 4, |_, window, cx| {
+        window.scroll("questions", ScrollDelta::Pixels(point(px(0.), px(-5.))), cx);
+    });
+    println!("page of the questions: {frames}");
+    if !cfg!(debug_assertions) {
+        assert!(frames.percentile(99.) <= BUDGET, "{frames}");
+    }
+}

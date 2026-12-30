@@ -89,9 +89,21 @@ pub trait Type: Styled + Sized {
     fn type_title(self) -> Self {
         self.text_size(text(14.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM)
     }
+    /// The name of a work in a list, and the body of a page.
+    fn type_row(self) -> Self {
+        self.text_size(text(14.)).line_height(px(20.))
+    }
+    /// The text of a page in Markdown, such as the description of a ticket or a file.
+    fn type_page_text(self) -> Self {
+        self.text_size(text(14.)).line_height(px(22.))
+    }
+    /// The title of a subject, over its tabs.
+    fn type_subject(self) -> Self {
+        self.text_size(text(17.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD)
+    }
     /// The title of a page.
     fn type_page(self) -> Self {
-        self.text_size(text(22.)).line_height(px(28.)).font_weight(FontWeight::MEDIUM)
+        self.text_size(text(22.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD)
     }
     fn type_code(self) -> Self {
         self.font_family(mono())
@@ -101,7 +113,7 @@ pub trait Type: Styled + Sized {
     }
     /// A key of the keyboard.
     fn type_key(self) -> Self {
-        self.font_family(mono()).text_size(text(11.)).line_height(px(16.))
+        self.font_family(mono()).text_size(text(12.)).line_height(px(16.))
     }
     /// The name of the app beside its mark. Its size follows the mark.
     fn type_brand(self, mark: f32) -> Self {

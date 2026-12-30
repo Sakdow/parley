@@ -102,10 +102,14 @@ impl Slow {
 
 fn name(page: &Page) -> &'static str {
     match page {
+        Page::Work => "work",
+        Page::Tickets => "tickets",
+        Page::Ticket(_) => "ticket",
+        Page::Questions => "questions",
+        Page::Agents => "agents",
         Page::Thread(_) => "thread",
         Page::Reviews => "reviews",
         Page::Review(_) => "review",
-        Page::New => "new",
         Page::Settings(_) => "settings",
         Page::Faults => "faults",
         Page::Setup => "setup",

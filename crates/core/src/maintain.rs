@@ -167,8 +167,13 @@ impl Draft<'_> {
         self.start_turn(thread, turn, Origin::Fault { fault: id.clone() }, text, Vec::new(), SendWhen::AfterTurn)
     }
 
+    /// A study lasts as long as its session works on it, in a turn or in the background.
     pub fn study_ended(&mut self, thread: &ThreadId) -> Result<(), Refusal> {
         if self.thread(thread)?.kind != ThreadKind::Maintain || !self.open_turns(thread).is_empty() {
+            return Ok(());
+        }
+        self.settle_launched(thread)?;
+        if self.thread(thread)?.launched > 0 {
             return Ok(());
         }
         if let Some(fault) = self.faults().into_iter().find(|f| f.state == FaultState::Studying) {
@@ -181,6 +186,16 @@ impl Draft<'_> {
             }
         }
         self.study_next()
+    }
+
+    /// The error that the thread studies. Claude also goes on with a study in a turn that it starts alone.
+    pub fn studied_in(&self, thread: &ThreadId) -> Option<FaultId> {
+        if let Some(Origin::Fault { fault }) = self.running_turn(thread).map(|turn| turn.origin) {
+            return Some(fault);
+        }
+        let maintains = self.thread(thread).is_ok_and(|thread| thread.kind == ThreadKind::Maintain);
+        let studying = self.faults().into_iter().find(|fault| fault.state == FaultState::Studying);
+        studying.filter(|_| maintains).map(|fault| fault.id)
     }
 
     pub fn fix_fault(&mut self, id: &FaultId, thread: ThreadId) -> Result<(), Refusal> {
@@ -205,9 +220,28 @@ impl Draft<'_> {
         self.start_turn(work, turn, Origin::Cure { fault: id.clone() }, cure.change, Vec::new(), SendWhen::Now)
     }
 
+    pub fn refuse_fix(&mut self, id: &FaultId) -> Result<(), Refusal> {
+        let fault = self.fault(id)?;
+        let Some(cure) = fault.cure.clone().filter(|_| fault.state == FaultState::Studied) else {
+            return Err(wrong_state("no correction waits for an answer"));
+        };
+        let mut verdict = fault.verdict.clone();
+        if let Some(verdict) = verdict.as_mut().filter(|verdict| verdict.cause.trim().is_empty()) {
+            verdict.cause = cure.cause;
+        }
+        self.close_fault_notices(id);
+        self.put(Change::Fault(Fault { cure: None, verdict, ..fault }));
+        Ok(())
+    }
+
+    /// An ignored error that has a correction comes back with it.
     pub fn ignore_fault(&mut self, id: &FaultId, ignored: bool) -> Result<(), Refusal> {
         let fault = self.fault(id)?;
-        let state = if ignored { FaultState::Ignored } else { FaultState::New };
+        let state = match (ignored, &fault.cure) {
+            (true, _) => FaultState::Ignored,
+            (false, Some(_)) => FaultState::Studied,
+            (false, None) => FaultState::New,
+        };
         self.close_fault_notices(id);
         self.put(Change::Fault(Fault { state, ..fault }));
         self.study_next()

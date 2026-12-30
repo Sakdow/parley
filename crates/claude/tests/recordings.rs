@@ -140,11 +140,14 @@ fn a_message_joins_the_turn_during_a_tool() {
     let first = ends(&events)[0];
     assert_eq!(first.messages.len(), 2);
     let second = &first.messages[1];
-    let at = |wanted: MessageState| {
-        place(&events, |event| matches!(event, Event::Message { id, state } if id == second && *state == wanted))
+    let at = |wanted: fn(&MessageState) -> bool| {
+        place(&events, |event| matches!(event, Event::Message { id, state } if id == second && wanted(state)))
     };
     let result = place(&events, |event| matches!(event, Event::ToolEnd(_)));
-    assert!(at(MessageState::Queued) < result && result < at(MessageState::Taken));
+    let taken = at(|state| matches!(state, MessageState::Taken { .. }));
+    assert!(at(|state| *state == MessageState::Queued) < result && result < taken);
+    let Event::Message { state: MessageState::Taken { after }, .. } = &events[taken] else { panic!() };
+    assert!(after.is_some() && *after != first.reply, "Claude spoke before the message and after it");
     let turns = events.iter().filter(|event| matches!(event, Event::TurnStart { .. })).count();
     assert_eq!(turns, ends(&events).len());
 }

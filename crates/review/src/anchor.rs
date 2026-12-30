@@ -40,6 +40,52 @@ pub fn follow(anchor: &Anchor, old_diff: &[FileDiff], new_diff: &[FileDiff]) -> 
     }
 }
 
+/// The diff has a line with the number of the anchor.
+pub fn has_line(anchor: &Anchor, diff: &[FileDiff]) -> bool {
+    let files = diff.iter().filter(|file| file.path == anchor.path);
+    files.flat_map(|file| side(file, anchor.side)).any(|line| line.number == anchor.line)
+}
+
+/// The line of the diff where a point of Claude goes. The number can be wrong by some lines, so the text decides. An error
+/// says to Claude what to correct.
+pub fn settle(anchor: &Anchor, diff: &[FileDiff]) -> Result<Anchor, String> {
+    let is_old = anchor.side == DiffSide::Old;
+    let is_file = |file: &&FileDiff| file.path == anchor.path || is_old && file.old_path.as_ref() == Some(&anchor.path);
+    let Some(file) = diff.iter().find(is_file) else {
+        return Err(format!(
+            "`{}` is not in the diff of the pull request. Put the point on the line of the diff that causes the \
+             problem, and give the other file in the proof",
+            anchor.path
+        ));
+    };
+    let lines = side(file, anchor.side);
+    // The diff does not give the lines of a file that is too large.
+    if lines.is_empty() && (file.cut || file.binary) {
+        return Ok(anchor.clone());
+    }
+    let at =
+        |line: &Line| Anchor { path: file.path.clone(), line: line.number, text: line.text.into(), ..anchor.clone() };
+    let here = lines.iter().find(|line| line.number == anchor.line);
+    let twins: Vec<&Line> = lines.iter().filter(|line| same(line.text, &anchor.text) > 0).collect();
+    if let Some(line) = here.filter(|line| same(line.text, &anchor.text) > 0) {
+        return Ok(at(line));
+    }
+    let side = if is_old { "old" } else { "new" };
+    match (twins.as_slice(), here) {
+        ([one], _) => Ok(at(one)),
+        ([], Some(line)) => Err(format!(
+            "the line {} of the side `{side}` is `{}`, and no line of the diff of this file has the text of `line_text`",
+            line.number,
+            line.text.trim()
+        )),
+        ([], None) => Err(format!("the diff of this file has no line {} on the side `{side}`", anchor.line)),
+        (many, _) => {
+            let numbers: Vec<String> = many.iter().map(|line| line.number.to_string()).collect();
+            Err(format!("the text of `line_text` is on the lines {}: give one of them in `line`", numbers.join(", ")))
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Line<'a> {
     number: u32,
@@ -242,6 +288,22 @@ mod tests {
         assert_eq!(follow(&anchor(6, "  log();"), &[], &new), Follow::Same);
         assert_eq!(follow(&anchor(2, "  log();"), &[], &new), moved(6, "  log();"));
         assert_eq!(follow(&anchor(99, "}"), &[], &new), Follow::Lost);
+    }
+
+    #[test]
+    fn a_point_goes_on_the_line_that_has_its_text() {
+        let diff = added("a.ts", &FILE);
+        let settled = |line: u32, text: &str| settle(&anchor(line, text), &diff);
+        assert_eq!(settled(6, "log();"), Ok(anchor(6, "  log();")));
+        assert_eq!(settled(5, "  log();"), Ok(anchor(6, "  log();")), "one line has this text");
+        assert_eq!(settled(3, "}"), Ok(anchor(3, "}")));
+        assert!(settled(4, "}").unwrap_err().contains("on the lines 3, 8"));
+        assert!(settled(6, "trace();").unwrap_err().contains("line 6 of the side `new` is `log();`"));
+        assert!(settled(60, "trace();").unwrap_err().contains("no line 60"));
+        let elsewhere = Anchor { path: "b.ts".into(), ..anchor(1, "x") };
+        assert!(settle(&elsewhere, &diff).unwrap_err().contains("`b.ts` is not in the diff"));
+        let large = [FileDiff { hunks: Vec::new(), cut: true, ..diff[0].clone() }];
+        assert_eq!(settle(&anchor(900, "x"), &large), Ok(anchor(900, "x")));
     }
 
     #[test]

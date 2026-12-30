@@ -1,11 +1,11 @@
-//! Claude Code is missing or too old: what is wrong, the command that installs it, and a new check. A page that sends
-//! something to Claude shows this card.
+//! Claude Code is missing, too old or signed out: what is wrong and what corrects it. A page that sends something to
+//! Claude shows this card.
 
 use crate::{
     client::{Ask as _, News},
     words,
 };
-use protocol::{ClaudeHealth, Command, Live};
+use protocol::{ClaudeHealth, Command, Live, Login};
 use ui::prelude::*;
 
 const INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
@@ -15,27 +15,49 @@ const UPDATE: &str = "claude update";
 pub struct Need {
     pub title: String,
     pub detail: String,
-    pub command: &'static str,
+    pub fix: Fix,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fix {
+    /// A command for a terminal.
+    Run(&'static str),
+    SignIn,
+    /// The browser has the next step.
+    Wait,
 }
 
 /// `None` if Claude Code works, or if the engine still looks for it.
 pub fn need(claude: &ClaudeHealth) -> Option<Need> {
-    let ClaudeHealth { path, version, wanted, ok, .. } = claude;
-    if *ok || !claude.is_checked() {
+    let ClaudeHealth { path, version, wanted, ok, login, .. } = claude;
+    if *ok {
+        return login_need(login);
+    }
+    if !claude.is_checked() {
         return None;
     }
     let at_least = format!("Needs {wanted} or later.");
     Some(match (path, version) {
-        (None, _) => Need { title: "Claude Code not found".into(), detail: at_least, command: INSTALL },
+        (None, _) => Need { title: "Claude Code not found".into(), detail: at_least, fix: Fix::Run(INSTALL) },
         (Some(path), None) => Need {
             title: "Claude Code gives no version".into(),
             detail: format!("Program: {}. {at_least}", words::path(path)),
-            command: INSTALL,
+            fix: Fix::Run(INSTALL),
         },
         (Some(_), Some(version)) => {
-            Need { title: format!("Claude Code {version} is too old"), detail: at_least, command: UPDATE }
+            Need { title: format!("Claude Code {version} is too old"), detail: at_least, fix: Fix::Run(UPDATE) }
         }
     })
+}
+
+fn login_need(login: &Login) -> Option<Need> {
+    let need = |title: &str, detail: String, fix| Some(Need { title: title.into(), detail, fix });
+    match login {
+        Login::Fine => None,
+        Login::Out => need("Claude is signed out", "Sign in, and it goes on where it stopped.".into(), Fix::SignIn),
+        Login::Waiting => need("Signing in", "Finish in your browser.".into(), Fix::Wait),
+        Login::Failed { reason } => need("Sign-in failed", words::sentence(reason), Fix::SignIn),
+    }
 }
 
 pub struct Health {
@@ -80,6 +102,21 @@ impl Health {
         cx.notify();
     }
 
+    /// What the user does about the login. `None` for the other needs.
+    fn login(fix: Fix) -> Option<Button> {
+        match fix {
+            Fix::Run(_) => None,
+            Fix::SignIn => {
+                let sign_in = Button::new("claude-sign-in", "Sign in").primary().small();
+                Some(sign_in.on_click(|_, _, cx| cx.command(Command::SignIn)))
+            }
+            Fix::Wait => {
+                let cancel = Button::new("claude-cancel-sign-in", "Cancel").small();
+                Some(cancel.on_click(|_, _, cx| cx.command(Command::CancelSignIn)))
+            }
+        }
+    }
+
     fn again(&self, cx: &mut Context<Self>) -> Button {
         let check = cx.listener(|this, _: &ClickEvent, _, cx| this.check(cx));
         Button::new("claude-check", "Check again").small().busy(self.is_checking()).on_click(check)
@@ -91,10 +128,13 @@ impl Health {
         self.same.then_some(note)
     }
 
-    /// The command, the button that checks again and the result of the last check.
+    /// The command, the button that checks again and the result of the last check, or the sign-in.
     pub fn actions(&self, need: &Need, cx: &mut Context<Self>) -> Div {
-        let command = command_line("claude-command", need.command, cx).fill();
-        let line = div().row().gap(px(8.)).child(command).child(self.again(cx));
+        let line = div().row().gap(px(8.));
+        let line = match need.fix {
+            Fix::Run(command) => line.child(command_line("claude-command", command, cx).fill()).child(self.again(cx)),
+            Fix::SignIn | Fix::Wait => line.children(Self::login(need.fix)),
+        };
         div().col().gap(px(6.)).child(line).children(self.note(cx))
     }
 }
@@ -109,10 +149,14 @@ impl Render for Health {
             .child(div().strong().child(need.title.clone()))
             .child(div().type_small().text_color(cx.colors().text_soft).child(need.detail.clone()));
         let dot = div().pt(px(7.)).child(Dot::new(Tone::Signal));
-        let head = div().flex().items_start().gap(px(8.)).child(dot).child(text).child(self.again(cx));
+        let button = Self::login(need.fix).unwrap_or_else(|| self.again(cx));
+        let head = div().flex().items_start().gap(px(8.)).child(dot).child(text).child(button);
         let card = div().id("claude-need").test_support().role(accesskit::Role::Alert).aria_label(name);
         let card = card.card(cx).col().gap(px(10.)).px(px(12.)).py(px(10.)).child(head);
-        let card = card.child(command_line("claude-command", need.command, cx)).children(self.note(cx));
+        let card = match need.fix {
+            Fix::Run(command) => card.child(command_line("claude-command", command, cx)).children(self.note(cx)),
+            Fix::SignIn | Fix::Wait => card,
+        };
         div().w_full().pb(px(8.)).child(card)
     }
 }
@@ -128,13 +172,18 @@ mod tests {
             version: Some("2.0.9".into()),
             wanted: "2.1".into(),
             ok: false,
-            models: Vec::new(),
+            ..ClaudeHealth::default()
         };
         let old = need(&known).unwrap();
-        assert_eq!((old.title.as_str(), old.command), ("Claude Code 2.0.9 is too old", UPDATE));
+        assert_eq!((old.title.as_str(), old.fix), ("Claude Code 2.0.9 is too old", Fix::Run(UPDATE)));
         assert!(old.detail.contains("2.1"));
-        assert_eq!(need(&ClaudeHealth { path: None, version: None, ..known.clone() }).unwrap().command, INSTALL);
-        assert_eq!(need(&ClaudeHealth { ok: true, ..known }), None);
+        let missing = need(&ClaudeHealth { path: None, version: None, ..known.clone() }).unwrap();
+        assert_eq!(missing.fix, Fix::Run(INSTALL));
+        let signed = |login| need(&ClaudeHealth { ok: true, login, ..known.clone() }).map(|need| need.fix);
+        assert_eq!(signed(Login::Fine), None);
+        assert_eq!(signed(Login::Out), Some(Fix::SignIn));
+        assert_eq!(signed(Login::Waiting), Some(Fix::Wait));
+        assert_eq!(signed(Login::Failed { reason: "Nobody signed in".into() }), Some(Fix::SignIn));
         assert_eq!(need(&ClaudeHealth::default()), None, "the engine did not look yet");
     }
 }

@@ -1,23 +1,21 @@
 use super::{
-    super::{changes::Since, waiting},
-    Explorer, Found, Key, Kind, Making, Node, Stop, Wish,
+    super::{changes::Since, page::Used, waiting},
+    Explorer, Key, Kind, Making, Node, Stop, Wish,
+    entries::TAKES_BACK,
+    find::{Found, Hit},
 };
 use crate::{
     client::Ask as _,
-    go::FindFile,
+    go::{self, FindFile},
     keys,
     panel::{code::keys::files, diff::change_of},
     words,
 };
 use gpui_kit::component::input::{Escape, MoveDown, MoveUp};
-use protocol::{FileStatus, FoundFile, RuleMark};
+use protocol::{FileStatus, RuleMark};
 use std::ops::Range;
 use ui::prelude::*;
 
-/// The height of a row of the changes.
-const CHANGE: f32 = 28.;
-/// The mark of the files that Claude changed. The other rows keep its place, so the counts stay in line.
-const CLAUDE: f32 = 15.;
 /// The scopes of the list of changes, in the order of the switch. The first one needs a turn that changed files.
 const SCOPES: [(Since, &str); 3] = [(Since::Turn, "Turn"), (Since::Commit, "Uncommitted"), (Since::Start, "All")];
 /// More changed files than this scroll in their own area, so the tree stays on the screen.
@@ -49,8 +47,8 @@ impl Explorer {
         let at = self.cursor.as_ref() == Some(&stop);
         let here = match stop {
             Stop::Node(_) => self.shown.as_ref() == Some(key),
-            Stop::Found(_) => at,
-            Stop::Change(_) => false,
+            Stop::Found(_) | Stop::Name(..) | Stop::Line(..) | Stop::More(_) => at,
+            Stop::Change(_) => self.changed.as_ref() == Some(key),
         };
         let ring = at && self.focus.is_focused(window);
         let menu = {
@@ -78,7 +76,7 @@ impl Explorer {
             .flex_none()
             .rounded(px(size::RADIUS))
             .border_1()
-            .border_color(if ring { c.link } else { c.line.opacity(0.) })
+            .border_color(if ring { c.text_strong } else { c.line.opacity(0.) })
             .cursor_pointer()
             .when_else(here, |el| el.bg(c.active), |el| el.hover(move |s| s.bg(c.hover)))
             .on_click(pick)
@@ -92,42 +90,44 @@ impl Explorer {
         let gone = file.status == FileStatus::Deleted;
         let size = line_counts(file.added, file.removed, cx);
         let who = if file.by_claude { ", changed by Claude" } else { "" };
-        self.frame(("change", index).into(), Stop::Change(file.key.clone()), CHANGE, window, cx)
+        self.frame(("change", index).into(), Stop::Change(file.key.clone()), size::TREE_ROW, window, cx)
             .aria_label(format!("{path}, +{} −{}{who}", file.added, file.removed))
-            .gap(px(8.))
-            .px(px(6.))
+            .gap(px(6.))
+            .px(px(7.))
             .tooltip(tip(format!("{path}{who}")))
-            .child(ChangeLetter::new(change_of(file.status)))
+            .child(file_icon(FileIcon::of(path), gone))
             .child(
                 div()
                     .fill()
                     .truncate()
+                    .text_color(c.text_strong)
                     .when(gone, |el| el.line_through().text_color(c.text_faint))
                     .child(words::file_name(path).to_string()),
             )
             .child(size)
-            .child(match file.by_claude {
-                true => Avatar::claude().size(CLAUDE).into_any_element(),
-                false => div().size(px(CLAUDE)).flex_none().into_any_element(),
-            })
+            .child(ChangeLetter::new(change_of(file.status)))
             .test_support()
             .into_any_element()
     }
 
-    /// What the thread changed, with a switch between what is not committed and the whole thread.
+    /// The changed files, with a switch for how far back they go. In the page of the code, the work of the folder is
+    /// under them.
     fn changes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let c = *cx.colors();
         let changes = self.changes.read(cx);
-        if self.scope.thread.is_none() || !changes.loaded {
+        let (count, added, removed) = changes.size();
+        let since = changes.since;
+        let nothing = self.scope.is_page()
+            && count == 0
+            && (since == Since::Start || self.copy.as_ref().is_none_or(|copy| copy.files == 0 && copy.dirty == 0));
+        if !self.scope.can_ask() || !changes.loaded || nothing {
             return None;
         }
-        let since = changes.since;
         let scopes: Vec<Since> = SCOPES
             .iter()
             .map(|(scope, _)| *scope)
             .filter(|scope| *scope != Since::Turn || changes.turn.is_some())
             .collect();
-        let count = changes.files().count();
         let rows = cx.processor(|this: &mut Self, range: Range<usize>, window, cx| {
             let changes = this.changes.read(cx);
             let files = changes.files().skip(range.start).take(range.len()).map(|(repo, file)| Changed {
@@ -143,7 +143,7 @@ impl Explorer {
         let current = scopes.iter().position(|scope| *scope == since).unwrap_or(0);
         let model = self.changes.clone();
         let names = SCOPES.iter().filter(|(scope, _)| scopes.contains(scope)).map(|(_, name)| *name);
-        let switch = names.fold(Segmented::new("changes-since", current), |all, name| all.option(name));
+        let switch = names.fold(Segmented::new("changes-since", current).slim(), |all, name| all.option(name));
         let switch = switch.on_pick(move |index, _, cx| {
             if let Some(scope) = scopes.get(index).copied() {
                 model.update(cx, |changes, cx| changes.set_since(scope, cx));
@@ -151,28 +151,29 @@ impl Explorer {
         });
         let head = div()
             .row()
+            .flex_wrap()
             .justify_between()
-            .pl(px(2.))
-            .pr(px(6.))
-            .type_small()
-            .text_color(c.text_faint)
+            .gap(px(4.))
+            .px(px(4.))
             .child(switch)
-            .child(count.to_string());
+            .when(count > 0, |el| el.child(line_counts(added, removed, cx)));
         let empty = match since {
-            Since::Commit => "All committed",
-            Since::Turn | Since::Start => "No changes",
+            Since::Commit => "Everything is in a commit.",
+            Since::Turn | Since::Start | Since::Point => "Nothing changed here.",
         };
-        let column =
-            div().col().flex_none().gap(px(6.)).px(px(6.)).py(px(10.)).border_b_1().border_color(c.line).child(head);
+        let work = self.copy.as_ref().and_then(|copy| Used::of(copy, cx));
+        let work = work.map(|used| CopyWork::new("copy-work", used.mark, used.name, used.works, go::go(used.target)));
+        let column = div().col().flex_none().gap(px(6.)).px(px(6.)).py(px(8.)).border_b_1().border_color(c.line);
+        let column = column.child(head);
         let column = match count {
-            0 => column.child(div().h(px(CHANGE)).row().px(px(6.)).type_small().text_color(c.text_faint).child(empty)),
+            0 => column.child(file_say(empty, cx).px(px(8.)).pb(px(2.))),
             _ => column.child(
                 uniform_list("changed", count, rows)
                     .track_scroll(&self.changes_scroll)
-                    .h(px(CHANGE * count.min(CHANGES) as f32)),
+                    .h(px(size::TREE_ROW * count.min(CHANGES) as f32)),
             ),
         };
-        Some(column.into_any_element())
+        Some(column.children(work).into_any_element())
     }
 
     /// The line of a folder that has nothing to list.
@@ -214,7 +215,9 @@ impl Explorer {
             .justify_center()
             .size(px(22.))
             .rounded(px(size::RADIUS_SMALL))
-            .when(node.rule.is_none(), |el| el.invisible().group_hover("file", |s| s.visible()))
+            .when(node.rule.is_none() && !node.key.1.is_empty(), |el| {
+                el.invisible().group_hover("file", |s| s.visible())
+            })
             .text_color(if waits { c.signal } else { c.text_faint })
             .hover(move |s| s.bg(c.active).text_color(if waits { c.signal } else { c.text }))
             .on_click(open)
@@ -236,17 +239,18 @@ impl Explorer {
         let chevron = chevron.map(|glyph| icon(glyph).size(px(GLYPH)).text_color(c.text_faint));
         // A file keeps the place of the chevron, so its icon is under the one of its folder.
         let place = if folder.is_some() { 0. } else { GLYPH + GAP };
-        let changed = node.changed && folder.is_none();
+        let change = self.changes.read(cx).file(&node.key.0, path).filter(|_| folder.is_none());
+        let change = change.map(|file| (hue_of(file.status, cx), "Changed"));
+        let change = change
+            .or_else(|| (node.changed && folder.is_none()).then_some((c.hues.amber, "Changed since last commit")));
+        let inside = (node.changed && folder == Some(false) && !root).then_some((c.line_strong, "Has changed files"));
         let color = match () {
             () if node.ignored => c.text_faint,
-            () if root || changed => c.text,
+            () if root || change.is_some() || self.shown.as_ref() == Some(&node.key) => c.text_strong,
             () => c.text_soft,
         };
-        let mark = if changed {
-            Some((c.added, "Changed since last commit"))
-        } else {
-            (folder.is_none() && self.read.1.contains(path)).then_some((c.line_strong, "Read by Claude"))
-        };
+        let read = || (folder.is_none() && self.read.1.contains(path)).then_some((c.line_strong, "Read by Claude"));
+        let mark = change.or(inside).or_else(read);
         let mark = mark.map(|(color, name)| {
             let dot = div().id(("mark", index)).size(px(6.)).mx(px(5.)).flex_none().rounded_full().bg(color);
             dot.tooltip(tip(name))
@@ -268,17 +272,39 @@ impl Explorer {
             .into_any_element()
     }
 
-    fn found(
-        &self,
-        index: usize,
-        (file, glyph): &(FoundFile, FileIcon),
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn found(&self, index: usize, found: &Found, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let c = *cx.colors();
+        let (file, glyph) = match found.rows.get(index)? {
+            Hit::Title(title, count) => return Some(found_title(title.clone(), *count, cx).into_any_element()),
+            Hit::File(at) => found.files.get(*at)?,
+            Hit::Line(at) => {
+                let line = found.lines.get(*at)?;
+                let stop = Stop::Line((line.repo.clone(), line.path.clone()), line.line, line.column);
+                let row = self.frame(("found", index).into(), stop, size::TREE_ROW, window, cx).px(px(7.));
+                let row = row.aria_label(format!("{}, line {}", line.path, line.line)).test_support();
+                return Some(row.child(found_line(line.text.trim().to_string(), line.line, cx)).into_any_element());
+            }
+            Hit::Name(at) => {
+                let (name, glyph) = found.names.get(*at)?;
+                let stop = Stop::Name((found.of.clone()?, name.path.clone()), name.line);
+                let row = self.frame(("found", index).into(), stop, size::TREE_ROW, window, cx).gap(px(6.)).px(px(7.));
+                let row = row.aria_label(format!("{}, {}, line {}", name.name, name.path, name.line));
+                let row = row.tooltip(tip(format!("{}:{}", name.path, name.line))).child(file_icon(*glyph, false));
+                let file = words::file_name(&name.path).to_string();
+                let row = row.child(found_name(name.name.clone(), file, name.line, cx));
+                return Some(row.test_support().into_any_element());
+            }
+            Hit::More(key, count) => {
+                let stop = Stop::More(key.clone());
+                let row = self.frame(("found", index).into(), stop, size::TREE_ROW, window, cx).px(px(9.));
+                let row = row.aria_label(format!("{count} more in {}", key.1)).text_color(c.text_faint);
+                return Some(row.child(format!("{count} more")).into_any_element());
+            }
+        };
         let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
         let start = file.path.len() - name.len();
-        let lit = HighlightStyle { color: Some(c.text), font_weight: Some(FontWeight::MEDIUM), ..Default::default() };
+        let lit =
+            HighlightStyle { color: Some(c.text_strong), font_weight: Some(FontWeight::MEDIUM), ..Default::default() };
         let hits = file.hits.iter().filter_map(|(from, to)| {
             let range = (*from as usize).max(start) - start..(*to as usize).clamp(start, file.path.len()) - start;
             let fits = name.is_char_boundary(range.start) && name.is_char_boundary(range.end);
@@ -286,30 +312,31 @@ impl Explorer {
         });
         let name = StyledText::new(name.to_string()).with_highlights(hits.collect::<Vec<_>>());
         let stop = Stop::Found((file.repo.clone(), file.path.clone()));
-        self.frame(("found", index).into(), stop, size::TREE_ROW, window, cx)
+        let row = self
+            .frame(("found", index).into(), stop, size::TREE_ROW, window, cx)
             .aria_label(file.path.clone())
             .tooltip(tip(file.path.clone()))
-            .gap(px(GAP))
-            .px(px(5.))
+            .gap(px(6.))
+            .px(px(7.))
             .child(file_icon(*glyph, false))
-            .child(div().flex_none().max_w(px(150.)).truncate().text_color(c.text_soft).child(name))
-            .child(div().fill().truncate().type_small().text_color(c.text_faint).child(folder.to_string()))
-            .test_support()
-            .into_any_element()
+            .child(div().flex_none().max_w(px(150.)).truncate().text_color(c.text).child(name))
+            .child(file_say(folder.to_string(), cx))
+            .test_support();
+        Some(row.into_any_element())
     }
 
     fn list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let count = self.found.as_ref().map_or(self.nodes.len(), |found| found.files.len());
+        let count = self.found.as_ref().map_or(self.nodes.len(), |found| found.rows.len());
         let rows = cx.processor(|this: &mut Self, range: Range<usize>, window, cx| {
             let this = &*this;
             let rows = range.filter_map(|index| match &this.found {
-                Some(found) => Some(this.found(index, found.files.get(index)?, window, cx)),
+                Some(found) => this.found(index, found, window, cx),
                 None => Some(this.node(index, this.nodes.get(index)?, window, cx)),
             });
             rows.collect::<Vec<_>>()
         });
         let list = uniform_list("files", count, rows).track_scroll(&self.scroll);
-        list.flex_1().min_h_0().p(px(6.)).into_any_element()
+        list.flex_1().min_h_0().px(px(6.)).py(px(8.)).into_any_element()
     }
 
     /// The menu or the field that a row holds.
@@ -332,7 +359,7 @@ impl Explorer {
             .type_small()
             .px(px(6.))
             .pb(px(2.))
-            .text_color(if is_wrong { c.signal_text } else { c.text_faint })
+            .text_color(if is_wrong { c.removed } else { c.text_faint })
             .when(naming.is_running(), |el| el.child(Waves::new()))
             .child(div().min_w_0().truncate().child(note));
         let card = div()
@@ -357,8 +384,12 @@ impl Explorer {
         move |window, cx| drop(this.update(cx, |this, cx| this.close_menu(window, cx)))
     }
 
-    fn notice(&self, cx: &App) -> Option<AnyElement> {
-        let (c, text) = (cx.colors(), self.notice.clone()?);
+    fn notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (c, text) = (*cx.colors(), self.notice.as_ref()?.text.clone());
+        let undo = TAKES_BACK.then(|| {
+            let undo = cx.listener(|this, _: &ClickEvent, _, cx| this.take_back(cx));
+            Button::new("entry-undo", "Undo").small().quiet().on_click(undo)
+        });
         let line = div()
             .id("entry-notice")
             .test_support()
@@ -368,14 +399,43 @@ impl Explorer {
             .flex_none()
             .gap(px(8.))
             .h(px(size::TAB_BAR))
-            .px(px(12.))
+            .pl(px(12.))
+            .pr(px(6.))
             .border_t_1()
             .border_color(c.line)
             .type_small()
             .text_color(c.text_soft)
             .child(icon(Icon::Trash).size(px(size::ICON_SMALL)).text_color(c.text_faint))
-            .child(div().min_w_0().truncate().child(text));
+            .child(div().fill().truncate().child(text))
+            .children(undo);
         Some(line.into_any_element())
+    }
+}
+
+impl Explorer {
+    /// The field that finds a file. The page of the code has it in its bar.
+    pub fn field(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .row()
+            .w_full()
+            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(-1, cx)))
+            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(1, cx)))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.clear(window, cx);
+                this.focus.focus(window, cx);
+                cx.stop_propagation();
+            }))
+            .child(Field::new(&self.filter, "Go to file").icon(Icon::Search).key(keys::of::<FindFile>(cx)).bare())
+    }
+}
+
+fn hue_of(status: FileStatus, cx: &App) -> Hsla {
+    let c = cx.colors();
+    match status {
+        FileStatus::Added => c.added,
+        FileStatus::Modified => c.hues.amber,
+        FileStatus::Deleted => c.removed,
+        FileStatus::Renamed => c.hues.blue,
     }
 }
 
@@ -385,25 +445,16 @@ impl Render for Explorer {
         let c = *cx.colors();
         let quiet = |text: String| div().p(px(12.)).text_color(c.text_faint).child(text).into_any_element();
         let body = match &self.found {
-            Some(Found { files, text }) if files.is_empty() => quiet(format!("No files match “{text}”")),
+            Some(Found { rows, text, waits, .. }) if rows.is_empty() => match (self.scope.is_page(), waits) {
+                (true, true) => quiet("Searching…".into()),
+                (true, false) => quiet("Nothing has this text.".into()),
+                (false, _) => quiet(format!("No files match “{text}”")),
+            },
             _ if self.scope.repos.is_empty() => quiet("No repo here".into()),
             _ => self.list(cx),
         };
-        let filter = div()
-            .row()
-            .flex_none()
-            .h(px(size::TAB_BAR))
-            .px(px(12.))
-            .border_b_1()
-            .border_color(c.line)
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(-1, cx)))
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(1, cx)))
-            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-                this.clear(window, cx);
-                this.focus.focus(window, cx);
-                cx.stop_propagation();
-            }))
-            .child(Field::new(&self.filter, "Go to file").icon(Icon::Search).key(keys::of::<FindFile>(cx)).bare());
+        let field = (!self.scope.is_page())
+            .then(|| self.field(cx).flex_none().h(px(size::TAB_BAR)).px(px(12.)).border_b_1().border_color(c.line));
         let changes = self.found.is_none().then(|| self.changes(cx)).flatten();
         let tree = div()
             .id("explorer")
@@ -433,7 +484,7 @@ impl Render for Explorer {
             .col()
             .size_full()
             .on_action(cx.listener(Self::close))
-            .child(filter)
+            .children(field)
             .child(tree)
             .children(self.notice(cx))
             .children(menu.map(|(at, menu)| floating_at(at, menu, Self::on_close(cx))))

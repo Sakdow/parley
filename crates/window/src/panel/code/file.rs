@@ -6,6 +6,7 @@ pub mod drafts;
 mod draw;
 mod language;
 mod marks;
+mod names;
 mod preview;
 mod run;
 
@@ -25,8 +26,8 @@ use language::Card;
 use marks::Marks;
 pub use preview::has_text;
 use protocol::{
-    BlameLine, Command, FileText, Fix, ImageInfo, Live, Problem, Query, Refusal, RefusalCode, Reply, RepoId, TestCase,
-    TextEdit,
+    BlameLine, Command, FileText, Fix, ImageInfo, Live, Problem, Query, Refusal, RefusalCode, Reply, RepoId, Symbol,
+    TestCase, TextEdit,
 };
 use run::Failure;
 use std::{ops::Range, rc::Rc, time::Duration};
@@ -101,6 +102,7 @@ pub struct FileView {
     strip: GutterDecorationCollection,
     marks: Rc<Marks>,
     tests: Vec<TestCase>,
+    names: Vec<Symbol>,
     /// The line of the test that the user started here.
     ran: Option<u32>,
     failure: Option<Failure>,
@@ -119,6 +121,7 @@ pub struct FileView {
     menu: Option<(Point<Pixels>, u32)>,
     asking: Task<()>,
     testing: Task<()>,
+    naming: Task<()>,
     hiding: Task<()>,
     writing: Task<()>,
     resting: Task<()>,
@@ -183,6 +186,7 @@ impl FileView {
                 strip,
                 marks,
                 tests: Vec::new(),
+                names: Vec::new(),
                 ran: None,
                 failure: None,
                 blame: Vec::new(),
@@ -197,6 +201,7 @@ impl FileView {
                 menu: None,
                 asking: Task::ready(()),
                 testing: Task::ready(()),
+                naming: Task::ready(()),
                 hiding: Task::ready(()),
                 writing: Task::ready(()),
                 resting: Task::ready(()),
@@ -338,6 +343,7 @@ impl FileView {
         }
         self.blame.clear();
         self.find_tests(cx);
+        self.find_names(cx);
         self.underline(cx);
         self.draw_preview(cx);
         if let Some(place) = self.wanted.take() {
@@ -362,6 +368,13 @@ impl FileView {
             self.base = draft.base;
             self.oppose(file.clone(), cx);
         }
+    }
+
+    /// Goes back to the text of the disk. The user can undo it in the editor.
+    pub fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = self.saved.clone();
+        self.patch(&saved, window, cx);
+        cx.emit(Changed);
     }
 
     /// Changes only what differs, so the cursor and the scroll stay, and the user can undo.
@@ -423,8 +436,12 @@ impl FileView {
             self.fixes = None;
         }
         if row != self.row {
+            let name = self.name_here();
             self.row = row;
             self.rest = None;
+            if self.name_here() != name {
+                cx.emit(Changed);
+            }
             self.resting = cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(REST).await;
                 let Ok(Some(answer)) = this.update(cx, |this, cx| this.author(cx)) else { return };
@@ -591,7 +608,10 @@ impl FileView {
             // Another program wrote right after, or the engine refused because the file changed.
             (Ok(()), _) => self.check(Duration::ZERO, window, cx),
             (Err(refusal), _) if refusal.code == RefusalCode::Changed => self.check(Duration::ZERO, window, cx),
-            (Err(refusal), _) => self.give_up(Some(refusal)),
+            (Err(refusal), _) => {
+                self.refuse_name("The file is not saved, so nothing changed", cx);
+                self.give_up(Some(refusal));
+            }
         }
         cx.emit(Changed);
         cx.notify();

@@ -2,12 +2,14 @@
 //! so the engine never guesses something from a text.
 
 mod schema;
+mod steps;
 mod team;
 
 use crate::*;
 use schema::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
+pub use steps::{FinishStep, RunGiven, StepChoice};
 pub use team::{AnswerInput, ReadTeam, Say};
 
 /// The name of the MCP server. Claude Code shows the tools as `mcp__app__<tool>`.
@@ -21,10 +23,13 @@ pub enum AppTool {
     AddPoint(AddPoint),
     FinishReview(FinishReview),
     ReadReview(ReadReview),
+    ReadTicket(ReadTicket),
     WithdrawPoint(WithdrawPoint),
     UpdatePoint(UpdatePoint),
     AskDecision(AskDecision),
     ReportTurn(ReportTurn),
+    FinishStep(FinishStep),
+    NameThread(NameThread),
     ClassifyError(ClassifyError),
     ProposeFix(ProposeFix),
     Report(Say),
@@ -34,6 +39,11 @@ pub enum AppTool {
     HandOff(Say),
     ReadTeam(ReadTeam),
     Finish(Say),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct NameThread {
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -104,6 +114,13 @@ pub struct ReadReview {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ReadTicket {
+    /// Another ticket than the one of the work.
+    #[serde(default)]
+    pub key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct WithdrawPoint {
     pub point: String,
     pub reason: String,
@@ -167,18 +184,30 @@ impl AppTool {
     }
 }
 
-/// The tools that a thread can call. A tool that does not apply only fills the context.
+/// The tools that a thread can call. A tool that does not apply only fills the context. A copy of a review or of a work
+/// only reads its subject.
 pub fn list(thread: &Thread) -> Vec<Value> {
     let mut tools = vec![open_in_face(), ask_decision()];
     if thread.is_review() {
-        tools.extend([add_point(), finish_review(), read_review(), withdraw_point(), update_point()]);
+        tools.extend([add_point(), finish_review(), read_review(), read_ticket(), withdraw_point(), update_point()]);
         return tools;
     }
     if thread.kind == ThreadKind::Maintain {
         tools.extend([classify_error(), propose_fix()]);
         return tools;
     }
-    tools.extend([propose_rule(), report_turn()]);
+    // The result of a step says what the pull request needs, so a work gives no other report.
+    tools.push(propose_rule());
+    match thread.work {
+        Some(_) => tools.extend([read_ticket(), steps::finish_step()]),
+        None => tools.push(report_turn()),
+    }
+    if thread.work.is_none() && (thread.worked().is_some() || thread.pulls().next().is_some()) {
+        tools.push(read_ticket());
+    }
+    if !thread.named {
+        tools.push(name_thread());
+    }
     if thread.pulls().next().is_some() {
         tools.push(read_review());
     }
@@ -193,6 +222,9 @@ pub fn descriptions() -> Vec<(String, String)> {
         ask_decision(),
         propose_rule(),
         report_turn(),
+        read_ticket(),
+        steps::finish_step(),
+        name_thread(),
         add_point(),
         finish_review(),
         read_review(),
@@ -299,6 +331,7 @@ impl Draft<'_> {
                     return Err(invalid("say what you ran and what you saw, in `ran`"));
                 }
                 let pull = review_of(thread)?;
+                let on = Some(crate::review::commits(&self.pull(pull)?));
                 let anchor = Anchor { path: input.path, side: input.side, line: input.line, text: input.line_text };
                 let same = self.all_messages(pull).into_iter().any(|m| m.anchor == anchor && m.text == input.text);
                 if same {
@@ -306,12 +339,16 @@ impl Draft<'_> {
                 }
                 let ran = if ran { proof.ran.trim().into() } else { String::new() };
                 let id: MessageId = self.id();
+                let (line, wrote) = (anchor.line, Some(Wrote { kind: input.kind, anchor: anchor.clone() }));
                 self.put(Change::Message(ReviewMessage {
+                    kept: false,
                     id: id.clone(),
                     pull: pull.clone(),
                     anchor,
                     kind: input.kind,
                     title: input.title,
+                    wrote,
+                    on,
                     original: Some(input.text.clone()),
                     text: input.text,
                     proof: Some(Proof {
@@ -325,7 +362,7 @@ impl Draft<'_> {
                     state: MessageState::Draft,
                     at: self.now,
                 }));
-                done(&format!("Draft saved. Its id is `{}`.", id.as_str()))
+                done(&format!("Draft saved on line {line}. Its id is `{}`.", id.as_str()))
             }
             AppTool::FinishReview(input) => {
                 let mut pull = self.pull(review_of(thread)?)?;
@@ -357,14 +394,16 @@ impl Draft<'_> {
             AppTool::ReadReview(input) => {
                 let pull = match &thread.kind {
                     ThreadKind::Review { pull } => Some(pull.clone()),
+                    // The subjects of a copy have the pull request of its review.
                     ThreadKind::Work | ThreadKind::Maintain => thread
                         .pulls()
                         .find(|id| input.pull.is_none_or(|n| self.state.pulls.get(*id).is_some_and(|p| p.number == n)))
                         .cloned(),
                 };
-                pull.map(|p| Some(ToolReply::Review(p)))
+                pull.map(|pull| Some(ToolReply::Review { thread: thread.id.clone(), pull }))
                     .ok_or_else(|| invalid("no review is joined to this conversation"))
             }
+            AppTool::ReadTicket(input) => Ok(Some(ToolReply::Ticket { thread: thread.id.clone(), key: input.key })),
             AppTool::WithdrawPoint(input) => {
                 let pull = review_of(thread)?;
                 let reason = input.reason.trim();
@@ -396,7 +435,7 @@ impl Draft<'_> {
                 let title = input.title.as_deref().map(str::trim).filter(|title| !title.is_empty());
                 let title = title.map_or_else(|| point.title.clone(), String::from);
                 if point.original.as_deref() == Some(point.text.as_str()) {
-                    self.rewrite(point, kind, title, text.into());
+                    self.rewrite(ReviewMessage { kept: false, ..point }, kind, title, text.into());
                     return done("Point changed.");
                 }
                 let (point, text, reason) = (point.id, text.into(), reason.into());
@@ -412,8 +451,12 @@ impl Draft<'_> {
                 self.wait_for(thread, call, kind)?;
                 Ok(None)
             }
+            AppTool::FinishStep(_) if matches!(self.member_of(caller), Member::Agent(_)) => Err(invalid(
+                "you are an agent, and the one who started you ends the step. Give your result in your last message",
+            )),
+            AppTool::FinishStep(input) => self.finish_step(&thread.id, input).map(|text| Some(ToolReply::Text(text))),
             AppTool::ClassifyError(input) => {
-                let Some(Origin::Fault { fault }) = self.running_turn(&thread.id).map(|t| t.origin) else {
+                let Some(fault) = self.studied_in(&thread.id) else {
                     return Err(invalid("no error is under study"));
                 };
                 if input.label.trim().is_empty() || input.cause.trim().is_empty() {
@@ -436,7 +479,7 @@ impl Draft<'_> {
                 if app { done("Saved. Now find the correction.") } else { done("Saved. Do not call `propose_fix`.") }
             }
             AppTool::ProposeFix(input) => {
-                let Some(Origin::Fault { fault }) = self.running_turn(&thread.id).map(|t| t.origin) else {
+                let Some(fault) = self.studied_in(&thread.id) else {
                     return Err(invalid("no error is under study"));
                 };
                 if input.cause.trim().is_empty() || input.diff.trim().is_empty() {
@@ -463,6 +506,18 @@ impl Draft<'_> {
                 });
                 self.put(Change::Fault(Fault { cure: Some(cure), verdict, ..fault }));
                 done("Saved. The user decides. Do not change the files.")
+            }
+            AppTool::NameThread(input) => {
+                let thread = self.thread(&thread.id)?;
+                if thread.named {
+                    return Err(invalid("the user named this thread: keep its name"));
+                }
+                let title = crate::thread::title_from(&input.title);
+                if title.is_empty() {
+                    return Err(invalid("the name is empty"));
+                }
+                self.put(Change::Thread(Thread { title, ..thread }));
+                done("Named.")
             }
             AppTool::ReportTurn(input) => {
                 let turn = self.running_turn(&thread.id).ok_or_else(|| invalid("no turn runs"))?;
@@ -508,6 +563,8 @@ impl Draft<'_> {
             answer: None,
             answered_at: None,
             expired: false,
+            before: Vec::new(),
+            next: None,
         }));
         self.run(Effect::Notify { decision: call.as_str().into() });
         self.settle_status(&thread.id)
@@ -516,12 +573,13 @@ impl Draft<'_> {
     /// The repository that holds an absolute path, and the path in it.
     fn locate(&self, path: &str) -> Option<(RepoId, String)> {
         let path = std::path::Path::new(path);
-        let in_worktree = self.state.threads.values().filter_map(|t| {
-            let cwd = t.cwd.as_ref()?;
-            let rest = path.strip_prefix(cwd).ok()?;
-            let place = t.place_of(self.state.repos.get(t.repos().next()?)?);
+        let folders = self.state.threads.values().flat_map(|t| t.repos().map(move |repo| (t, repo)));
+        let in_worktree = folders.filter_map(|(t, repo)| {
+            let folder = t.folder_of(repo)?;
+            let rest = path.strip_prefix(folder).ok()?;
+            let place = t.place_of(self.state.repos.get(repo)?);
             place.worktree()?;
-            Some((cwd.as_os_str().len(), place, rest))
+            Some((folder.as_os_str().len(), place, rest))
         });
         let in_repo = self.state.repos.values().filter_map(|r| {
             let rest = path.strip_prefix(&r.path).ok()?;
@@ -531,5 +589,21 @@ impl Draft<'_> {
             .chain(in_worktree)
             .max_by_key(|(length, ..)| *length)
             .map(|(_, repo, rest)| (repo, rest.to_string_lossy().trim_end_matches('/').to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tools_that_read_a_subject_give_all_of_it() {
+        let whole = |tool: &Value| tool["_meta"]["anthropic/maxResultSizeChars"].as_u64().unwrap_or(0) >= 500_000;
+        let work = Thread { work: Some("work".into()), ..protocol::fixtures::thread("a") };
+        let review = Thread { kind: ThreadKind::Review { pull: "p".into() }, ..protocol::fixtures::thread("b") };
+        for (thread, name) in [(work, "read_ticket"), (review, "read_review")] {
+            let tools = list(&thread);
+            assert!(tools.iter().any(|tool| tool["name"] == name && whole(tool)), "{name}: {tools:?}");
+        }
     }
 }

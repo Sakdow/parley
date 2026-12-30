@@ -1,0 +1,1 @@
+You did not call `finish_step` for the step `{{key}}`. If the step is over, call it one time now. If you need the user, call `ask_decision`. If something stops you, say what it is in one line. Then end your turn.

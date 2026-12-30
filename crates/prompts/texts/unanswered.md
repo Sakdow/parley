@@ -1,0 +1,1 @@
+The user wrote to you while you worked, and the conversation has no answer from you since. Write the answer in the conversation now, before your next tool call. If the message is not a question, say in one sentence what you do with it. Then go on with your work.

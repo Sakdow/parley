@@ -66,7 +66,11 @@ pub const ALL: &[Group] = &[
             "context.show" "secondary-j" ToggleTray, "Show Claude’s context";
             "question.next" "secondary-." NextDecision, "Next question";
             "detail.next" "secondary-o" NextDetail, "Change detail level";
+            "work.open" "secondary-shift-h" OpenWork, "Open work";
+            "tickets.open" "secondary-t" OpenTickets, "Open tickets";
             "review.open" "secondary-shift-r" OpenReviews, "Open reviews";
+            "questions.open" "secondary-shift-q" OpenQuestions, "Open questions";
+            "agents.open" "secondary-shift-a" OpenAgents, "Open agents";
             "code.open" "secondary-e" OpenCode, "Open workspace code";
             "review.launch" "secondary-r" LaunchReview, "Start review";
             "sidebar.toggle" "secondary-b" ToggleSidebar, "Toggle threads";
@@ -74,6 +78,7 @@ pub const ALL: &[Group] = &[
             "thread.fold" "secondary-shift-m" ToggleThread, "Toggle thread";
             "settings.open" "secondary-," OpenSettings, "Open settings";
             "page.back" "alt-left" Back, "Go back";
+            "page.forward" "alt-right" Forward, "Go forward";
             "overlay.close" "escape" Close, "Close what’s open";
             "frames.toggle" "secondary-shift-p" ToggleFrames, "Measure render speed";
             "app.quit" "secondary-q" Quit, "Quit";
@@ -136,6 +141,7 @@ pub const ALL: &[Group] = &[
         context: Some(composer::TEXT),
         title: "Message box",
         keys: keys![
+            "message.queue" "alt-enter" composer::QueueMessage, "Send after the turn";
             "message.recall" "up" composer::RecallMessage, "Recall last message";
         ],
     },

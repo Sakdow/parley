@@ -1,9 +1,9 @@
-//! The work of Claude in a thread: one line for each tool, and the line that folds a run of them.
+//! The work of Claude in a thread: one line for each tool, and the line of an event, which can fold a run of them.
 
 use super::{OnClick, Waves, icon};
 use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, SharedString, TestSupportExt as _, Window, accesskit::Role, div,
+    AnyElement, App, ClickEvent, ElementId, Hsla, SharedString, TestSupportExt as _, Window, accesskit::Role, div,
     prelude::*, px,
 };
 use std::rc::Rc;
@@ -123,30 +123,79 @@ impl RenderOnce for ToolLine {
     }
 }
 
-/// The line that holds a run of tools. A click shows them under it.
+/// Something that happened in a conversation: what, then who did it and when. It opens on a click, in place or beside.
 #[derive(IntoElement)]
-pub struct WorkHead {
+pub struct EventLine {
     id: ElementId,
-    lead: Option<SharedString>,
-    text: SharedString,
-    open: bool,
+    glyph: Icon,
+    hue: Option<Hsla>,
+    title: SharedString,
+    under: Option<SharedString>,
+    quote: Option<SharedString>,
+    name: Option<SharedString>,
+    who: Option<SharedString>,
+    at: Option<SharedString>,
+    open: Option<bool>,
     running: bool,
     on_click: Option<OnClick>,
 }
 
-impl WorkHead {
-    pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), lead: None, text: text.into(), open: false, running: false, on_click: None }
+impl EventLine {
+    pub fn new(id: impl Into<ElementId>, glyph: Icon, title: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            glyph,
+            hue: None,
+            title: title.into(),
+            under: None,
+            quote: None,
+            name: None,
+            who: None,
+            at: None,
+            open: None,
+            running: false,
+            on_click: None,
+        }
     }
 
-    /// Before the text, for the whole turn: "Worked for 6m 12s". A rule then ends the line.
-    pub fn lead(mut self, lead: Option<impl Into<SharedString>>) -> Self {
-        self.lead = lead.map(Into::into);
+    /// The color of the icon, when the event is good or bad.
+    pub fn hue(mut self, hue: Option<Hsla>) -> Self {
+        self.hue = hue;
         self
     }
 
-    pub fn open(mut self, open: bool) -> Self {
-        self.open = open;
+    /// Words of the event under its line, such as the problem that an agent found.
+    pub fn quote(mut self, quote: Option<String>) -> Self {
+        self.quote = quote.filter(|quote| !quote.is_empty()).map(Into::into);
+        self
+    }
+
+    /// Under the title, such as the answer of the user.
+    pub fn under(mut self, under: impl Into<SharedString>) -> Self {
+        self.under = Some(under.into());
+        self
+    }
+
+    /// What a screen reader says, when the title is not enough.
+    pub fn name(mut self, name: Option<String>) -> Self {
+        self.name = name.map(Into::into);
+        self
+    }
+
+    /// At the end of the line: a person, or how long it took.
+    pub fn who(mut self, who: Option<String>) -> Self {
+        self.who = who.map(Into::into);
+        self
+    }
+
+    pub fn at(mut self, at: Option<String>) -> Self {
+        self.at = at.map(Into::into);
+        self
+    }
+
+    /// The line holds a run of tools, that shows under it when it is open.
+    pub fn folds(mut self, open: bool) -> Self {
+        self.open = Some(open);
         self
     }
 
@@ -161,43 +210,64 @@ impl WorkHead {
     }
 }
 
-impl RenderOnce for WorkHead {
+impl RenderOnce for EventLine {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = *cx.colors();
-        let mark = if self.running {
-            Waves::new().into_any_element()
-        } else {
-            let glyph = if self.open { Icon::ChevronDown } else { Icon::ChevronRight };
-            icon(glyph).size(px(size::ICON_SMALL)).into_any_element()
+        let mark = match self.running {
+            true => Waves::new().into_any_element(),
+            false => {
+                let hue = self.hue.unwrap_or(c.text_soft);
+                icon(self.glyph).size(px(size::ICON)).text_color(hue).into_any_element()
+            }
         };
-        let name = match &self.lead {
-            Some(lead) if !self.text.is_empty() => format!("{lead}, {}", self.text),
-            Some(lead) => lead.to_string(),
-            None => self.text.to_string(),
-        };
-        let rule = self.lead.is_some();
-        let dot = rule && !self.text.is_empty();
-        div()
+        // The line of the tools changes while Claude works, so it keeps its height.
+        let keeps = self.open.is_some() || self.running;
+        let chevron = if self.open == Some(true) { Icon::ChevronDown } else { Icon::ChevronRight };
+        let name = self.name.unwrap_or_else(|| {
+            let more = [&self.under, &self.who].into_iter().flatten().map(|part| format!(", {part}"));
+            format!("{}{}", self.title, more.collect::<String>()).into()
+        });
+        let quiet = |text: SharedString| div().flex_none().text_color(c.text_faint).child(text);
+        let ink = if self.running { c.text_soft } else { c.text };
+        let quote = self.quote.map(|quote| {
+            let quote = div().ml(px(8.)).pl(px(19.)).border_l_1().border_color(c.line_strong).child(quote);
+            quote.my(px(3.)).type_row().text_color(c.text_soft)
+        });
+        let line = div()
             .id(self.id)
             .test_support()
             .role(Role::Button)
             .aria_label(name)
-            .aria_expanded(self.open)
+            .when_some(self.open, |el, open| el.aria_expanded(open))
             .row()
-            .gap(px(8.))
-            .min_h(px(LINE))
-            .text_color(if self.running { c.text_soft } else { c.text_faint })
-            .child(div().w(px(size::ICON)).flex().flex_none().justify_center().child(mark))
-            .children(self.lead.map(|lead| div().flex_none().strong().text_color(c.text_soft).child(lead)))
-            .when(dot, |el| el.child("·"))
-            .child(div().min_w_0().truncate().child(self.text))
-            .when(rule, |el| el.child(div().fill().h(px(1.)).ml(px(4.)).bg(c.line)))
+            .gap(px(12.))
+            .mx(px(-10.))
+            .px(px(10.))
+            .py(px(5.))
+            .rounded(px(size::RADIUS))
+            .child(div().w(px(size::ICON)).h(px(20.)).row().flex_none().self_start().justify_center().child(mark))
+            .child(
+                div()
+                    .col()
+                    .fill()
+                    .type_row()
+                    .text_color(ink)
+                    .child(div().when(keeps, |el| el.truncate()).child(self.title))
+                    .children(self.under.map(|under| div().strong().text_color(c.text_soft).child(under))),
+            )
+            .children(self.who.map(quiet))
+            .children(self.at.map(quiet))
+            // The place of the chevron stays, so the times of a list make one column.
+            .child(div().size(px(size::ICON_SMALL)).flex_none().when(self.on_click.is_some(), |el| {
+                el.child(icon(chevron).size(px(size::ICON_SMALL)).text_color(c.text_faint))
+            }))
             .when_some(self.on_click, |el, action| {
                 el.cursor_pointer()
                     .tab_index(0)
-                    .hover(move |s| s.text_color(c.text))
-                    .focus_visible(move |s| s.text_color(c.link))
+                    .hover(move |s| s.bg(c.hover))
+                    .focus_visible(move |s| s.bg(c.hover))
                     .on_click(move |event, window, cx| action(event, window, cx))
-            })
+            });
+        div().col().child(line).children(quote)
     }
 }

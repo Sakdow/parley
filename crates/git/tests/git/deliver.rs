@@ -182,17 +182,18 @@ fn the_parent_moves_to_the_new_commit_of_its_submodule() {
     parent.run(&["add", "a.txt"]);
 
     parent.run(&["config", "submodule.libs/module.ignore", "all"]);
-    let commit = parent.repo.bump_submodule("libs/module", &pushed[..10], "chore: move the module").unwrap();
+    let commit =
+        parent.repo.bump_submodule("libs/module", &module.repo, &pushed[..10], "chore: move the module").unwrap();
     parent.run(&["config", "--unset", "submodule.libs/module.ignore"]);
     assert_eq!(parent.head(), commit);
     assert_eq!(parent.run(&["show", "--format=%s", "--name-only", "HEAD"]), "chore: move the module\n\nlibs/module\n");
     assert_eq!(parent.run(&["rev-parse", "HEAD:libs/module"]).trim(), pushed);
     assert_eq!(parent.run(&["diff", "--cached", "--name-only"]), "a.txt\n");
 
-    let again = parent.repo.bump_submodule("libs/module", &pushed, "again");
+    let again = parent.repo.bump_submodule("libs/module", &module.repo, &pushed, "again");
     assert!(matches!(again, Err(Error::NothingToCommit)));
-    assert!(matches!(parent.repo.bump_submodule("src", &pushed, "x"), Err(Error::NotSubmodule { .. })));
-    let unknown = parent.repo.bump_submodule("libs/module", &"1".repeat(40), "x");
+    assert!(matches!(parent.repo.bump_submodule("src", &module.repo, &pushed, "x"), Err(Error::NotSubmodule { .. })));
+    let unknown = parent.repo.bump_submodule("libs/module", &module.repo, &"1".repeat(40), "x");
     assert!(matches!(unknown, Err(Error::InvalidRev { .. })));
 
     let error = parent.repo.push("main").unwrap_err();

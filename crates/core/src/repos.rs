@@ -50,14 +50,13 @@ impl Draft<'_> {
         Ok(())
     }
 
-    /// The last message of the thread did not leave. It leaves now, in its place in the thread.
-    fn send_again(&mut self, id: &ThreadId) -> Result<(), Refusal> {
-        let last = self.state.turns.values().filter(|t| &t.thread == id).max_by_key(|t| t.index).map(|t| t.id.clone());
-        let Some(turn) = last.and_then(|last| self.turn(&last).ok()) else { return Ok(()) };
-        if !matches!(turn.failure, Some(TurnFailure::NotSent(_))) || self.running_turn(id).is_some() {
+    /// The last message that is over in the thread did not leave. It leaves now, in its place in the thread.
+    pub(crate) fn send_again(&mut self, id: &ThreadId) -> Result<(), Refusal> {
+        let Some(turn) = self.last_ended(id).filter(Turn::is_not_sent) else { return Ok(()) };
+        if self.running_turn(id).is_some() {
             return Ok(());
         }
-        self.put(Change::Turn(Turn { state: TurnState::Queued, failure: None, ended_at: None, sent: false, ..turn }));
+        self.put(Change::Turn(Turn { state: TurnState::Queued, ended_at: None, sent: false, ..turn }));
         self.start_next(id)
     }
 }

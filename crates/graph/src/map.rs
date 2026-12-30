@@ -1,5 +1,6 @@
 use crate::cache::Cache;
 use crate::changes;
+use crate::levels::{Levels, Versions, importers, levels};
 use crate::links::Graph;
 use crate::part::{Part, lang, part};
 use crate::points;
@@ -69,7 +70,7 @@ pub fn map(input: MapInput, options: &Options) -> ArchMap {
     let removed = removed::removed_names(&changes);
     let needles = Needles::new(removed.keys().map(String::as_str));
 
-    let (found, (structure, uses)) = rayon::join(
+    let (found, (structure, levels, uses)) = rayon::join(
         || removed::search(&needles, input.others),
         || {
             let rest = unchanged(&new_files, &changes);
@@ -80,9 +81,18 @@ pub fn map(input: MapInput, options: &Options) -> ArchMap {
             let mut graph = Graph::new(input.after, &options.cache, &old_resolver, &new_resolver);
             graph.add_changes(&changes);
             graph.add(scan.imports);
-            (structure(graph, &changes, scan.lines, is_whole, options.max_modules), scan.uses)
+            let importers = importers(&graph, &changes);
+            let (structure, levels) = rayon::join(
+                || structure(graph, &changes, scan.lines, is_whole, options.max_modules),
+                || {
+                    let (before, after) = (&old_resolver, &new_resolver);
+                    levels(&changes, input.files, &Versions { before, after, source: input.after, importers })
+                },
+            );
+            (structure, levels, scan.uses)
         },
     );
+    let Levels { files, functions, aside } = levels;
 
     let (modules, links, mut points) = structure.describe(&input, &changes);
     let uses: Vec<u32> = uses.into_iter().map(AtomicU32::into_inner).collect();
@@ -108,6 +118,9 @@ pub fn map(input: MapInput, options: &Options) -> ArchMap {
         removed,
         points,
         unread: unread.into_iter().map(str::to_string).collect(),
+        files,
+        functions,
+        aside,
         took_ms: started.elapsed().as_millis() as u32,
     }
 }

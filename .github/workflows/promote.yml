@@ -1,0 +1,46 @@
+# Gives an experimental release to everyone, with the same archive and the same number. Started by hand:
+# `gh workflow run promote.yml`, or with `-f version=2026.12.30.1700`.
+name: promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The number of the experimental release. Empty takes the last one
+        type: string
+        default: ""
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    name: Give the release to everyone
+    runs-on: ubuntu-latest
+    steps:
+      - name: Promote the release
+        run: |
+          fields=tagName,isPrerelease,isDraft
+          list() { gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json $fields --jq "$1"; }
+          experimental=$(list '.[] | select(.isPrerelease and (.isDraft | not)) | .tagName')
+          tag=${VERSION:+v${VERSION#v}}
+          tag=${tag:-$(sort -V <<<"$experimental" | tail -n 1)}
+          if [ -z "$tag" ] || ! grep -qxF "$tag" <<<"$experimental"; then
+            echo "::error::${tag:-No release} is not an experimental release"
+            exit 1
+          fi
+          # The apps take only a higher number, so an older release would reach nobody.
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          if [ "$(printf '%s\n%s\n' "$tag" "$latest" | sort -V | tail -n 1)" != "$tag" ]; then
+            echo "::error::$tag is older than $latest, which everyone has"
+            exit 1
+          fi
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+          echo "::notice::$tag goes to everyone"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}

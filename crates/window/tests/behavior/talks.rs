@@ -1,13 +1,20 @@
-//! The overview of a pull request before its review: what people wrote on it, and the answers of the user.
+//! The discussion of a pull request: what people wrote on it, and the answers of the user.
 
-use crate::common::{ANSWER, EFFECT, dispatch, is_there, label, open};
+use crate::{
+    common::{ANSWER, EFFECT, is_there, label, open},
+    engine::{Does, Engine},
+};
+use demo::{Demo, NOW};
+use protocol::{Query, wire::ToEngine};
 use stage::Stage;
 use ui::prelude::ElementId;
-use window::go::TogglePanel;
+use window::Page;
 
-/// The ids of the demo: 9001 is the first remark on the pull request, 9508 the first answer of the user.
+/// The ids of the demo: 9001 is the first remark on the pull request, 9508 the first answer of the user. The first
+/// comment on a pull request without a discussion is 9500.
 const FIRST: usize = 9_001;
 const ANSWERED: usize = 9_508;
+const ALONE: usize = 9_500;
 
 fn click(stage: &mut Stage, id: impl Into<ElementId>) {
     stage.click(id);
@@ -22,31 +29,10 @@ fn send(stage: &mut Stage) {
 }
 
 #[test]
-fn the_overview_shows_who_wrote_and_keeps_the_panel_closed() {
+fn the_page_of_the_user_shows_who_wrote() {
     let mut stage = open("review-mine");
-    assert!(!is_there(&mut stage, "pull"), "the panel stays closed");
-    assert_eq!(label(&mut stage, ("talk-place", 1usize)), "pages/split.py line 14");
     assert!(label(&mut stage, ("remark", FIRST)).starts_with("sacha wrote"));
-
-    click(&mut stage, "see-diff");
-    assert!(is_there(&mut stage, "diff"), "the diff opens beside the overview");
-    assert!(!is_there(&mut stage, "pull-sections"));
-}
-
-#[test]
-fn the_panel_key_opens_the_diff_beside_the_overview() {
-    let mut stage = open("review-mine");
-    dispatch(&mut stage, TogglePanel);
-    assert!(is_there(&mut stage, "diff"));
-    dispatch(&mut stage, TogglePanel);
-    assert!(!is_there(&mut stage, "pull"), "the panel closes");
-}
-
-#[test]
-fn the_review_starts_from_the_overview() {
-    let mut stage = open("review-mine");
-    click(&mut stage, "start-review");
-    assert!(is_there(&mut stage, "launch"), "the dialog opens");
+    assert!(!is_there(&mut stage, "diff"));
 }
 
 #[test]
@@ -78,9 +64,11 @@ fn an_answer_to_the_conversation_names_the_person() {
 #[test]
 fn a_refused_answer_keeps_its_text_and_says_why() {
     let mut stage = open("review-answer-refused");
-    assert!(label(&mut stage, "answer-error").contains("the line changed"));
+    assert!(label(&mut stage, "write-foot").contains("the line changed"));
     assert!(is_there(&mut stage, "send-answer"), "the box stays open");
     assert!(!is_there(&mut stage, ("remark", ANSWERED)));
+    click(&mut stage, "drop-answer");
+    assert!(!is_there(&mut stage, "send-answer"));
 }
 
 #[test]
@@ -90,19 +78,41 @@ fn a_discussion_that_the_forge_does_not_give_can_be_read_again() {
 }
 
 #[test]
-fn the_comments_of_the_panel_gather_the_drafts_and_what_people_wrote() {
-    let mut stage = open("review-comments");
-    let camille = ("remark", FIRST);
-    assert!(is_there(&mut stage, camille), "the comment outside the code comes first");
-    assert!(is_there(&mut stage, "comment"), "the user writes on the pull request from here");
+fn a_comment_goes_on_the_pull_request() {
+    let mut stage = open("review-merge");
+    click(&mut stage, "write-comment");
+    stage.write("Ready for the release.");
+    send(&mut stage);
+    assert_eq!(label(&mut stage, ("remark", ALONE)), "you wrote: Ready for the release.");
+}
 
-    click(&mut stage, ElementId::NamedInteger("comments-filter".into(), 1));
-    assert!(!is_there(&mut stage, camille), "the drafts leave out the forge");
-    assert!(is_there(&mut stage, "general"), "the general message of the review is a draft");
+#[test]
+fn an_answer_that_left_shows_even_when_the_next_reading_fails() {
+    let (engine, mut stage) = Engine::open(Demo::new(), Page::Review("pr_4".into()));
+    stage.scroll("pull-about", 900.);
+    click(&mut stage, ("talk-answer", 1usize));
+    assert_eq!(label(&mut stage, "talks-waiting"), "2 to answer");
+    engine.on.set(|frame| match frame {
+        ToEngine::Query { query: Query::Talks { .. }, .. } => Does::Refuses,
+        _ => Does::Answers,
+    });
+    stage.write("The model takes 8,000 tokens.");
+    send(&mut stage);
+    engine.pass(&mut stage, EFFECT);
+    assert!(!is_there(&mut stage, "send-answer"), "the box closes");
+    assert_eq!(label(&mut stage, "talks-waiting"), "1 to answer");
+    let mine = NOW.0 as usize;
+    assert!(label(&mut stage, ("remark", mine)).ends_with("wrote: The model takes 8,000 tokens."));
+}
 
-    click(&mut stage, ElementId::NamedInteger("comments-filter".into(), 2));
-    assert!(!is_there(&mut stage, camille) && !is_there(&mut stage, "general"), "the user wrote nothing");
-
-    click(&mut stage, ElementId::NamedInteger("comments-filter".into(), 3));
-    assert!(is_there(&mut stage, camille));
+#[test]
+fn an_answer_is_free_again_when_the_engine_stops_before_it_says_where_it_is() {
+    let (engine, mut stage) = Engine::open(Demo::new(), Page::Review("pr_4".into()));
+    stage.scroll("pull-about", 900.);
+    click(&mut stage, ("talk-answer", 1usize));
+    stage.write("The model takes 8,000 tokens.");
+    send(&mut stage);
+    engine.lose(&mut stage);
+    assert_eq!(label(&mut stage, "write-foot"), "No answer from Gitea. Look for it above first.");
+    assert!(is_there(&mut stage, "send-answer"), "the text is still in its box");
 }

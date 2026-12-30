@@ -6,6 +6,7 @@ pub fn group(group: PromptGroup) -> &'static str {
     match group {
         PromptGroup::Threads => "Threads",
         PromptGroup::Review => "Reviews",
+        PromptGroup::Work => "Steps and agents",
         PromptGroup::Delivery => "Shipping",
         PromptGroup::Maintainer => "App errors",
         PromptGroup::Tools => "Claude tools",

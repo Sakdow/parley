@@ -1,6 +1,6 @@
-use crate::{gitea::Gitea, token::Token};
+use crate::{Commits, RemoteFile, gitea::Gitea, token::Token};
 use async_trait::async_trait;
-use protocol::{Checks, DiffSide, FileDiff, Pull, RefusalCode, Timestamp, Verdict};
+use protocol::{Check, Checks, DiffSide, FileDiff, Pull, RefusalCode, Timestamp, Verdict};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -22,6 +22,8 @@ pub trait Forge: Send + Sync {
     /// `remarks` is always 0 here. [`crate::watch::fetch`] counts them.
     async fn pull(&self, at: &PullAt) -> Result<Pull>;
     async fn diff(&self, at: &PullAt) -> Result<Vec<FileDiff>>;
+    /// The `max` newest commits, from the oldest.
+    async fn commits(&self, at: &PullAt, max: usize) -> Result<Commits>;
     async fn reviews(&self, at: &PullAt) -> Result<Vec<RemoteReview>>;
     async fn review_remarks(&self, at: &PullAt, review: u64) -> Result<Vec<RemoteRemark>>;
     /// The messages of the conversation that are not on a line of code.
@@ -33,6 +35,18 @@ pub trait Forge: Send + Sync {
     /// Returns the open pull request between the same branches if there is one.
     async fn open(&self, slug: &str, pull: &NewPull) -> Result<Opened>;
     async fn checks(&self, slug: &str, sha: &str) -> Result<Checks>;
+    /// The end of the log of each of these checks of a commit, in the same order. `None` for a check that another
+    /// program than the forge runs.
+    async fn logs(&self, slug: &str, sha: &str, checks: &[Check]) -> Vec<Result<Option<LogText>>>;
+    /// The content of a [`RemoteFile`].
+    async fn file(&self, id: &str) -> Result<FileBytes>;
+    /// Merges in the way that the repository prefers, and only this commit.
+    async fn merge(&self, at: &PullAt, head: &str) -> Result<()>;
+    async fn close(&self, at: &PullAt) -> Result<()>;
+    /// Gives new words to an open pull request.
+    async fn edit(&self, at: &PullAt, title: &str, body: &str) -> Result<()>;
+    /// Asks this person for a review.
+    async fn ask(&self, at: &PullAt, login: &str) -> Result<()>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +144,7 @@ pub struct RemoteReview {
     pub remarks: u32,
     pub at: Timestamp,
     pub url: String,
+    pub files: Vec<RemoteFile>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,18 +157,44 @@ pub enum RemoteState {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteRemark {
     pub id: u64,
     pub author: String,
     pub body: String,
     pub at: Timestamp,
     pub url: String,
-    pub resolved: bool,
+    /// Who marked it as resolved.
+    pub resolved_by: Option<String>,
     /// The path, the side and the line. `None` in the conversation.
     pub place: Option<(String, DiffSide, u32)>,
     /// The decision of its review, for the text at the top of a review.
     pub verdict: Option<Event>,
+    /// Someone removed the decision of its review.
+    pub dismissed: bool,
+    /// The last commit that changed the line. Empty in the conversation and for a line of the old file.
+    pub commit: String,
+    /// The commit that the author of the review read. Empty in the conversation.
+    pub seen_on: String,
+    /// The difference around the line as its author read it. The line is the last one. Empty in the conversation.
+    pub hunk: String,
+    /// The last change of the remark. On a line of code, a new commit moves this date too.
+    pub changed_at: Option<Timestamp>,
+    pub files: Vec<RemoteFile>,
+}
+
+/// The end of a log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogText {
+    pub text: String,
+    pub is_whole: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileBytes {
+    /// The name that the forge gives, with its extension.
+    pub name: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,26 +214,26 @@ pub struct Opened {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ForgeError {
-    #[error("The forge does not answer ({0}). Check the address and the network.")]
+    #[error("Gitea does not answer ({0}). Check the address and the network.")]
     Offline(String),
     /// Only for a write. The forge can have done the work.
-    #[error("The forge did not confirm the request ({0}). Check the pull request before you try again.")]
+    #[error("Gitea did not confirm the request ({0}). Check the pull request before you try again.")]
     Unsure(String),
-    #[error("The forge refused the token. Enter a new token in the settings.")]
+    #[error("Gitea refused the token. Enter a new token in the settings.")]
     Unauthorized,
     #[error("The token does not permit this. It needs the rights read:user, read:issue and write:repository. {0}")]
     Forbidden(String),
-    #[error("The forge has no such repository or pull request, or the token cannot read it.")]
+    #[error("Gitea has no such repository or pull request, or the token cannot read it.")]
     NotFound,
-    #[error("The forge refused the request: {0}")]
+    #[error("Gitea refused the request: {0}")]
     Refused(String),
     #[error("The repository moved to another address. Open the pull request again with its new link.")]
     Moved,
-    #[error("The forge failed with status {0}. Try again later.")]
+    #[error("Gitea failed with status {0}. Try again later.")]
     Broken(u16),
-    #[error("The answer of the forge is too large to read.")]
+    #[error("The answer of Gitea is too large to read.")]
     TooLarge,
-    #[error("The answer of the forge is not readable ({0}). Check its address and its version.")]
+    #[error("The answer of Gitea is not readable ({0}). Check its address and its version.")]
     Unreadable(String),
     #[error("{0}")]
     Invalid(String),

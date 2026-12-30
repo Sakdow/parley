@@ -55,6 +55,12 @@ impl Run {
     pub fn range(&self) -> Range<usize> {
         self.start as usize..self.end as usize
     }
+
+    /// The same run in a line that lost its first bytes.
+    pub fn after(self, bytes: usize) -> Option<Self> {
+        let bytes = u32::try_from(bytes).ok()?;
+        (self.end > bytes).then(|| Self { start: self.start.saturating_sub(bytes), end: self.end - bytes, ..self })
+    }
 }
 
 /// The runs with their styles, as a text takes them.

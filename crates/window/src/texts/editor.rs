@@ -149,7 +149,7 @@ impl TextEditor {
             .border_color(c.line.opacity(0.))
             .cursor_pointer()
             .hover(move |s| s.bg(c.hover))
-            .focus_visible(move |s| s.border_color(c.link))
+            .focus_visible(move |s| s.border_color(c.text_strong))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.insert(index, window, cx)))
             .child(
                 div()

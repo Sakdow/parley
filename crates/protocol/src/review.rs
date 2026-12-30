@@ -15,10 +15,16 @@ pub struct Pull {
     /// The forge asks the user for a review.
     pub requested: bool,
     pub head: PullRef,
+    /// The repository of the branch, if it is not the one of the pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<String>,
     pub base: PullRef,
     pub state: PullState,
     pub draft: bool,
     pub conflict: bool,
+    /// The forge cannot merge the branch now, and it can still be at work on the last change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conflict_unknown: bool,
     pub labels: Vec<String>,
     pub added: u32,
     pub removed: u32,
@@ -40,11 +46,26 @@ pub struct Pull {
     /// The people asked for a review and the people who wrote one, the author excepted.
     #[serde(default)]
     pub reviewers: Vec<Reviewer>,
+    /// The teams asked for a review.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub teams: Vec<String>,
+    /// The people whose last review does not count any more, because someone dismissed it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dismissed: Vec<Reviewer>,
     /// The checks of the head commit. `None` before the app reads them.
     #[serde(default)]
     pub checks: Option<Checks>,
+    /// When the app read `checks` the first time. A later read that gives the same ones does not move it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_at: Option<Timestamp>,
+    /// Why the last read of the checks failed. `checks` then has the ones of `checks_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_failed: Option<String>,
     /// The local clone.
     pub repo: Option<RepoId>,
+    /// The user keeps it in the sidebar.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     pub review: Review,
 }
 
@@ -65,6 +86,9 @@ pub struct TalkPlace {
     pub path: String,
     pub side: DiffSide,
     pub line: u32,
+    /// The commit that the people read, when the pull request has newer ones. The line can have other code now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 /// What one person wrote on a pull request.
@@ -173,6 +197,69 @@ pub struct Review {
     /// What Claude gave at the end of the last pass. `None` before a pass ends.
     #[serde(default)]
     pub conclusion: Option<Conclusion>,
+    /// The merge or the close that the user asked for. It goes when the forge did it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<PullEnd>,
+    /// The general message of the last send. It comes back when the user takes the review back.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sent_general: String,
+    /// The commit that the user does not merge now. The question comes back with another commit.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub merge_later: String,
+}
+
+/// The end that the user asked for a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullEnd {
+    pub how: EndHow,
+    pub state: SendState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndHow {
+    Merge,
+    Close,
+}
+
+impl Pull {
+    /// The forge has only these reasons that the app knows before it asks. The others come from its answer.
+    pub fn merge_stop(&self) -> Option<MergeStop> {
+        match self.state {
+            PullState::Open if self.draft => Some(MergeStop::Draft),
+            PullState::Open if self.conflict => Some(MergeStop::Conflict),
+            PullState::Open => None,
+            PullState::Merged | PullState::Closed => Some(MergeStop::Ended),
+        }
+    }
+
+    /// Its title or its branch has the key of the ticket.
+    pub fn names(&self, key: &str) -> bool {
+        let is_word = |c: char| c.is_alphanumeric() || c == '-';
+        let in_title = self.title.split(|c| !is_word(c)).any(|word| word.eq_ignore_ascii_case(key));
+        // A branch often has the title after the key, with the same signs between the words.
+        let branch = self.head.branch.to_lowercase();
+        let key = key.to_lowercase();
+        let in_branch = branch.match_indices(&key).any(|(at, _)| {
+            let before = branch[..at].chars().next_back();
+            let after = branch[at + key.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        });
+        in_title || !key.is_empty() && in_branch
+    }
+
+    /// The user added it with its link: nobody asks for a review, and the user did not make it.
+    pub fn is_followed(&self) -> bool {
+        !self.mine && !self.requested && self.review.stage == ReviewStage::New && self.review.thread.is_none()
+    }
+}
+
+/// Why a pull request cannot be merged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeStop {
+    Draft,
+    Conflict,
+    Ended,
 }
 
 /// The end of a pass of Claude. The user reads it before the send.
@@ -235,9 +322,40 @@ pub struct ReviewMessage {
     pub text: String,
     /// The last text that Claude wrote. A text that differs is an edit of the user. `None` for a message of the user.
     pub original: Option<String>,
+    /// The kind and the line that Claude gave. `None` for a message of the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrote: Option<Wrote>,
+    /// The base and the head commit that the anchor belongs to. `None` for a message that an older version kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<(String, String)>,
     pub proof: Option<Proof>,
     pub state: MessageState,
+    /// The user read this point of Claude and keeps it in the review. A message of the user needs no choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
     pub at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wrote {
+    pub kind: MessageKind,
+    pub anchor: Anchor,
+}
+
+impl ReviewMessage {
+    /// The message leaves with the review.
+    pub fn goes(&self) -> bool {
+        self.is_ready() && (self.kept || self.original.is_none())
+    }
+
+    /// The user did not choose yet for this point of Claude. It stays here when the review leaves.
+    pub fn is_unread(&self) -> bool {
+        self.is_ready() && !self.kept && self.original.is_some()
+    }
+
+    fn is_ready(&self) -> bool {
+        matches!(self.state, MessageState::Draft | MessageState::Failed { .. })
+    }
 }
 
 /// The line a message sits on.
@@ -321,6 +439,11 @@ impl MessageState {
     pub fn is_editable(&self) -> bool {
         matches!(self, Self::Draft | Self::Lost | Self::Failed { .. })
     }
+
+    /// The message can still leave, so it follows its line.
+    pub fn is_waiting(&self) -> bool {
+        self.is_editable() || matches!(self, Self::Held { .. } | Self::Sending)
+    }
 }
 
 /// The modules of a repository before and after a pull request. The engine computes it without AI.
@@ -332,6 +455,13 @@ pub struct ArchMap {
     pub points: Vec<Point>,
     /// Languages with changed files that the map cannot read.
     pub unread: Vec<String>,
+    #[serde(default)]
+    pub files: MapLevel,
+    #[serde(default)]
+    pub functions: MapLevel,
+    /// The changed files that are not in `files`.
+    #[serde(default)]
+    pub aside: Vec<Aside>,
     pub took_ms: u32,
 }
 
@@ -364,7 +494,7 @@ pub struct Link {
     pub from: String,
     pub to: String,
     pub change: Change3,
-    /// The import line, for an added or a removed link.
+    /// The line that imports or that calls. Between two modules, only for a link that changes.
     pub line: Option<Anchor>,
 }
 
@@ -405,4 +535,30 @@ pub enum PointKind {
     StillRead { name: String, readers: u32 },
     NewDependency { name: String },
     Schema,
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn a_pull_request_names_its_ticket_in_its_title_or_in_its_branch() {
+        let pull = |title: &str, branch: &str| {
+            let mut pull = crate::fixtures::pull("p");
+            (pull.title, pull.head.branch) = (title.into(), branch.into());
+            pull
+        };
+        for (title, branch) in [
+            ("fix(SHOP-12): the total", "topic"),
+            ("[shop-12] The total", "topic"),
+            ("The total", "fix/SHOP-12-the-total"),
+            ("The total", "shop-12"),
+        ] {
+            assert!(pull(title, branch).names("SHOP-12"), "{title} {branch}");
+        }
+        for (title, branch) in [("fix(SHOP-123): the total", "topic"), ("The total", "fix/shop-120"), ("A", "ASHOP-12")]
+        {
+            assert!(!pull(title, branch).names("SHOP-12"), "{title} {branch}");
+        }
+        assert!(!pull("The total", "topic").names(""));
+    }
 }

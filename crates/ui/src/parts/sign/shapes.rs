@@ -115,7 +115,8 @@ fn layer(index: usize, count: usize) -> usize {
     }
 }
 
-/// Lines that wave across the drawing, each one a little stronger than the one above it.
+/// Lines that wave across the drawing, each one a little stronger than the one above it. They keep their distance: the
+/// step from one to the next is small, so they never cross.
 pub fn waves(name: &str, width: f32, height: f32) -> Layers {
     const LINES: usize = 9;
     let mut series = Series::new(seed(&format!("{name}waves")));
@@ -126,12 +127,12 @@ pub fn waves(name: &str, width: f32, height: f32) -> Layers {
     let mut layers = Layers::default();
     for line in 0..LINES {
         let middle = height * (line as f32 + 0.5) / LINES as f32;
-        let grow = 0.6 + line as f32 / LINES as f32;
+        let grow = 0.9 + 0.2 * line as f32 / LINES as f32;
         let points = (0..)
             .map(|step| -8. + 8. * step as f32)
             .take_while(|x| *x <= width + 8.)
             .map(|x| {
-                let wave = (x * frequency + phase + line as f32 * 0.5).sin() * amplitude * grow;
+                let wave = (x * frequency + phase + line as f32 * 0.22).sin() * amplitude * grow;
                 (x, middle + wave + tilt * (x / width - 0.5))
             })
             .collect();

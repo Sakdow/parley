@@ -2,7 +2,7 @@ use anyhow::Result;
 use protocol::*;
 use rusqlite::{Connection, OpenFlags, Params, params};
 use serde::de::DeserializeOwned;
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 /// The changes of one transaction and their position in the journal.
 pub type Entry = (u64, Vec<Change>);
@@ -52,6 +52,8 @@ impl Reader {
         changes.extend(self.all("decision", Change::Decision)?);
         changes.extend(self.all("checkpoint", Change::Checkpoint)?);
         changes.extend(self.all("pull", Change::Pull)?);
+        changes.extend(self.all("ticket", Change::Ticket)?);
+        changes.extend(self.all("work", Change::Work)?);
         changes.extend(self.all("message", Change::Message)?);
         changes.extend(self.all("delivery", Change::Delivery)?);
         changes.extend(self.all("post", Change::Post)?);
@@ -134,6 +136,14 @@ impl Reader {
         self.read(sql, params![thread.as_str(), before, limit], |turn| turn)
     }
 
+    /// The turns of a thread where Claude did something.
+    pub fn begun(&self, thread: &ThreadId) -> Result<HashSet<TurnId>> {
+        let sql = "SELECT id FROM turn WHERE thread = ?1 AND EXISTS (SELECT 1 FROM step WHERE step.turn = turn.id)";
+        let mut statement = self.conn.prepare_cached(sql)?;
+        let ids = statement.query_map([thread.as_str()], |row| row.get::<_, String>(0))?;
+        ids.map(|id| Ok(TurnId::from(id?.as_str()))).collect()
+    }
+
     pub fn turn(&self, id: &TurnId) -> Result<Option<Turn>> {
         Ok(self.read("SELECT data FROM turn WHERE id = ?1", [id.as_str()], |turn| turn)?.pop())
     }
@@ -182,6 +192,36 @@ impl Reader {
             if found.iter().all(|f| f.thread != thread) {
                 found.push(Found { thread, excerpt: excerpt(&text, &needle) });
             }
+            if found.len() == limit as usize {
+                break;
+            }
+        }
+        Ok(found)
+    }
+
+    /// The closed questions of a workspace before `before` that `wanted` keeps, the last answer first.
+    #[tracing::instrument(skip_all, fields(limit))]
+    pub fn questions(
+        &self,
+        workspace: &WorkspaceId,
+        before: Option<Timestamp>,
+        limit: u32,
+        wanted: impl Fn(&Decision) -> bool,
+    ) -> Result<Vec<Decision>> {
+        let mut statement = self.conn.prepare_cached(
+            "WITH closed AS (
+                SELECT data, CAST(data AS TEXT) AS text FROM object WHERE kind = 'decision_closed'
+             )
+             SELECT data FROM closed
+             WHERE json_extract(text, '$.workspace') = ?1 AND json_type(text, '$.kind.question') IS NOT NULL
+                AND json_extract(text, '$.answered_at') < ?2
+             ORDER BY json_extract(text, '$.answered_at') DESC",
+        )?;
+        let before = before.map_or(i64::MAX, |before| before.0);
+        let rows = statement.query_map(params![workspace.as_str(), before], |row| row.get::<_, Vec<u8>>(0))?;
+        let mut found = Vec::new();
+        for data in rows {
+            found.extend(readable(&data?).filter(&wanted));
             if found.len() == limit as usize {
                 break;
             }

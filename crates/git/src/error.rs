@@ -25,6 +25,11 @@ pub enum Error {
     #[error("The worktree has {} files that are not committed. Commit them, or force the removal.", files.len())]
     Dirty { files: Vec<String> },
 
+    #[error("The repository has no default branch. Set `origin/HEAD`, or make a branch `main`.")]
+    NoBase,
+    #[error("`{base}` changes the same lines in {}. Ask Claude to merge it.", files.join(", "))]
+    Conflicts { base: String, files: Vec<String> },
+
     #[error("The checkpoint {id} does not exist. No file was changed.")]
     NoCheckpoint { id: String },
     #[error("The checkpoint {id} is not complete. No file was changed.\n{output}")]

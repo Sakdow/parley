@@ -1,64 +1,72 @@
-//! The bar at the top: the limits of Claude Code, the title of the page and the buttons of the window.
+//! The bar at the top: the way back, the limits of Claude Code, where the user is and the buttons of the window.
 
 use crate::{
     client::{Ask as _, Connection},
-    go::{self, CloseWindow, Overlay, Target, TogglePanel, ToggleSidebar},
+    go::{self, Back, CloseWindow, Forward, OpenWork, Overlay, Target, ToggleSidebar},
     keys,
     shell::{Page, Shell, Side, other_name},
 };
-use protocol::Gauge;
+use protocol::{Command, Gauge, RowOf, Thread};
 use ui::prelude::*;
 
-/// The least width of the left part, so that the title starts where the page starts. Wider limits push the title.
-const LEFT: f32 = 252.;
 /// The buttons that macOS draws itself.
 const TRAFFIC_LIGHTS: f32 = 70.;
 
-/// The way back from a review to the list of reviews.
-fn to_reviews(c: ui::Palette) -> impl IntoElement {
-    div()
-        .id("to-reviews")
-        .test_support()
-        .role(gpui_kit::accesskit::Role::Link)
-        .tab_index(0)
-        .flex_none()
-        .cursor_pointer()
-        .text_color(c.text_soft)
-        .hover(move |s| s.text_color(c.text))
-        .focus_visible(move |s| s.text_color(c.link))
-        .child("Reviews")
-        .on_click(go::go(Target::Reviews))
+/// Where the user is. The pages above the open one are links.
+fn crumbs(shell: &Shell, cx: &App) -> Crumbs {
+    let place = crate::sign::here(shell.workspace(), cx).map(|(workspace, _)| workspace.name.into());
+    let crumbs = Crumbs::new(shell.heading(cx)).place(place);
+    match shell.page() {
+        // A talk about anything is not work.
+        Page::Thread(thread) if cx.replica().threads.get(thread).is_some_and(Thread::is_talk) => crumbs,
+        Page::Thread(_) => crumbs.link("to-work", "Work", go::go(Target::Work)),
+        Page::Review(_) => crumbs.link("to-reviews", "Reviews", go::go(Target::Reviews)),
+        Page::Ticket(_) => crumbs.link("to-tickets", "Tickets", go::go(Target::Tickets)),
+        _ => crumbs,
+    }
 }
 
-pub fn top_bar(
-    shell: &Shell,
-    band: Option<AnyElement>,
-    window: &mut Window,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
+/// Keeps what the page shows in the sidebar. A thread is already there.
+fn pin(shell: &Shell, cx: &App) -> Option<Button> {
+    let row = match shell.page() {
+        Page::Review(pull) => RowOf::Review(pull.clone()),
+        Page::Ticket(ticket) => RowOf::Ticket(ticket.clone()),
+        _ => return None,
+    };
+    let is_pinned = cx.replica().is_pinned(&row);
+    let pin = Command::Pin { what: row, on: !is_pinned };
+    Some(
+        Button::new("pin", if is_pinned { "Unpin" } else { "Pin" })
+            .quiet()
+            .small()
+            .before(Icon::Tack)
+            // A tooltip can be on the screen while the pin changes, so its text is true before and after.
+            .tip("Pins stay in the sidebar")
+            .on_click(move |_, _, cx| cx.command(pin.clone())),
+    )
+}
+
+pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let c = *cx.colors();
     let mac = cfg!(target_os = "macos");
     let moving = window.use_state(cx, |_, _| false);
-    // These pages write their own title.
-    let titled = matches!(shell.page(), Page::Reviews | Page::Settings(_) | Page::Faults | Page::Setup);
-    let (title, subject) = if titled { Default::default() } else { shell.heading(cx) };
     let client = cx.client().read(cx);
     let broken: Option<SharedString> = match (client.connection, client.handover) {
         (Connection::Lost, _) => Some("Engine restarting…".into()),
         (Connection::Ready, Some(next)) => Some(format!("{} takes over after this task", other_name(next, cx)).into()),
         _ => None,
     };
-    let here = crate::sign::here(shell.workspace(), cx).map(|(_, sign)| sign);
-    let then = !title.is_empty() || matches!(shell.page(), Page::Review(_));
+    let is_lost = client.connection == Connection::Lost;
     let side = shell.side();
-    let toggle = if side == Side::Hidden { "Show threads" } else { "Hide threads" };
+    let toggle = if side == Side::Hidden { "Show the sidebar" } else { "Hide the sidebar" };
+    let (back, ahead) = shell.ways();
     div()
         .id("top-bar")
         .row()
         .flex_none()
         .h(px(size::TOP_BAR))
         .gap(px(8.))
-        .pl(px(if mac { TRAFFIC_LIGHTS } else { 8. }))
+        .pl(px(if mac { TRAFFIC_LIGHTS } else { 9. }))
         .pr(px(10.))
         .on_mouse_down(MouseButton::Left, {
             let moving = moving.clone();
@@ -85,41 +93,28 @@ pub fn top_bar(
                 .row()
                 .flex_none()
                 .gap(px(4.))
-                .when(side == Side::Beside, |el| el.min_w(px(if mac { LEFT - TRAFFIC_LIGHTS } else { LEFT })))
                 .child(brand(cx))
                 .child(
                     Button::icon("toggle-sidebar", Icon::Sidebar, toggle)
                         .key(keys::of::<ToggleSidebar>(cx))
+                        .selected(side != Side::Hidden)
                         .on_click(go::run(ToggleSidebar)),
+                )
+                .child(
+                    Button::icon("back", Icon::ChevronLeft, "Back")
+                        .key(keys::of::<Back>(cx))
+                        .disabled(!back)
+                        .on_click(go::run(Back)),
+                )
+                .child(
+                    Button::icon("forward", Icon::ChevronRight, "Forward")
+                        .key(keys::of::<Forward>(cx))
+                        .disabled(!ahead)
+                        .on_click(go::run(Forward)),
                 )
                 .children(limits(cx)),
         )
-        .child(
-            div()
-                .row()
-                .fill()
-                .gap(px(10.))
-                .children(here.map(|sign| crumb(&sign, then, cx)))
-                .when(matches!(shell.page(), Page::Review(_)), |el| {
-                    el.child(to_reviews(c)).child(icon(Icon::ChevronRight).size(px(12.)).text_color(c.text_faint))
-                })
-                .child(
-                    div()
-                        .id("title")
-                        .test_support()
-                        .role(gpui_kit::accesskit::Role::Heading)
-                        .aria_label(title.clone())
-                        .flex_shrink_0()
-                        .max_w(relative(0.6))
-                        .strong()
-                        .truncate()
-                        .child(title),
-                )
-                .when(!subject.is_empty(), |el| {
-                    el.child(div().min_w_0().truncate().text_color(c.text_faint).child(subject))
-                })
-                .children(band),
-        )
+        .child(div().row().fill().gap(px(10.)).pl(px(6.)).child(crumbs(shell, cx)))
         .when_some(broken, |el, text| {
             el.child(
                 div()
@@ -131,19 +126,13 @@ pub fn top_bar(
                     .flex_none()
                     .gap(px(6.))
                     .type_small()
-                    .text_color(c.signal_text)
-                    .child(Waves::new())
+                    .text_color(c.text_soft)
+                    .child(if is_lost { Waves::new().quiet(c.text_soft) } else { Waves::new() })
                     .child(text),
             )
         })
         .children(update_mark(cx))
-        .when(shell.has_panel(), |el| {
-            el.child(
-                Button::icon("toggle-panel", Icon::Panel, "Toggle panel")
-                    .key(keys::of::<TogglePanel>(cx))
-                    .on_click(go::run(TogglePanel)),
-            )
-        })
+        .children(pin(shell, cx))
         .when(!mac, |el| el.child(controls(window)))
 }
 
@@ -162,10 +151,27 @@ fn update_mark(cx: &mut Context<Shell>) -> Option<Button> {
     )
 }
 
-/// The mark of the app. Its name is in the title of the window.
-fn brand(cx: &App) -> Div {
+/// The mark of the app opens the first page. Its name is in the title of the window.
+fn brand(cx: &App) -> impl IntoElement {
+    let c = *cx.colors();
     let dev = Edition::of(cx) == Edition::Dev;
-    div().row().flex_none().gap(px(6.)).px(px(5.)).child(Mark::new(18.)).when(dev, |el| el.child(dev_badge(cx)))
+    div()
+        .id("home")
+        .test_support()
+        .role(accesskit::Role::Button)
+        .aria_label("Work")
+        .tab_index(0)
+        .row()
+        .flex_none()
+        .gap(px(6.))
+        .px(px(5.))
+        .h(px(size::BUTTON))
+        .rounded(px(size::RADIUS))
+        .cursor_pointer()
+        .focus_visible(move |s| s.bg(c.raised))
+        .child(Mark::new(22.))
+        .when(dev, |el| el.child(dev_badge(cx)))
+        .on_click(go::run(OpenWork))
 }
 
 fn controls(window: &Window) -> Div {

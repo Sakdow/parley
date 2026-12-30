@@ -1,5 +1,5 @@
 use crate::sandbox::{Sandbox, strings};
-use git::Error;
+use git::{Change, Error};
 use std::fs;
 
 #[test]
@@ -92,4 +92,121 @@ fn a_detached_worktree_follows_the_commit_that_it_is_given() {
     let tree = work.repo.detached_worktree(&path, &first).unwrap();
     assert_eq!(tree.head, Some(first), "a deleted folder comes back");
     assert!(work.repo.detached_worktree(&path, "nope").is_err());
+}
+
+#[test]
+fn a_folder_knows_where_it_stands_against_the_default_branch() {
+    let sandbox = Sandbox::new();
+    let work = sandbox.repo("work");
+    sandbox.remote(&work, "team/work.git");
+    let tree = work.repo.add_worktree(&sandbox.path("trees"), "fix/one", None).unwrap();
+    let inside = sandbox.git.repo(&tree.path);
+    let new = inside.standing().unwrap();
+    assert_eq!(
+        (new.branch.as_deref(), new.base.as_deref(), new.size),
+        (Some("fix/one"), Some("main"), Change::default())
+    );
+
+    fs::write(tree.path.join("a.txt"), "one\ntwo\n").unwrap();
+    inside.commit(&strings(&["a.txt"]), "one line less").unwrap();
+    fs::write(tree.path.join("new.txt"), "x\ny\n").unwrap();
+    work.write("b.txt", "b\n");
+    work.commit("main moves");
+    work.run(&["push", "--quiet", "origin", "main"]);
+    let now = inside.standing().unwrap();
+    assert_eq!((now.ahead, now.behind, now.dirty, now.loose), (1, 1, 1, false));
+    assert_eq!(now.size, Change { files: 2, added: 2, removed: 1 });
+    let start = inside.branch_start().unwrap();
+    assert_eq!(inside.working_diff(start.as_deref(), None).unwrap().len(), 2);
+
+    assert_eq!(inside.bring_base().unwrap(), "main");
+    assert!(tree.path.join("b.txt").exists() && tree.path.join("new.txt").exists());
+    assert_eq!(inside.standing().unwrap().behind, 0);
+}
+
+#[test]
+fn a_merge_that_conflicts_changes_no_file() {
+    let sandbox = Sandbox::new();
+    let work = sandbox.repo("work");
+    let tree = work.repo.add_worktree(&sandbox.path("trees"), "one", None).unwrap();
+    let inside = sandbox.git.repo(&tree.path);
+    fs::write(tree.path.join("a.txt"), "mine\n").unwrap();
+    inside.commit(&strings(&["a.txt"]), "mine").unwrap();
+    work.write("a.txt", "theirs\n");
+    work.commit("theirs");
+    let error = inside.bring_base().unwrap_err();
+    assert!(matches!(&error, Error::Conflicts { base, files } if base == "main" && files == &["a.txt"]), "{error}");
+    assert_eq!(fs::read_to_string(tree.path.join("a.txt")).unwrap(), "mine\n");
+}
+
+#[test]
+fn a_removed_worktree_comes_back_on_its_branch() {
+    let sandbox = Sandbox::new();
+    let work = sandbox.repo("work");
+    let under = sandbox.path("trees");
+    let tree = work.repo.add_worktree(&under, "fix/one", None).unwrap();
+    work.repo.remove_worktree(&tree.path, false).unwrap();
+    assert!(work.repo.has_branch("fix/one").unwrap() && !work.repo.has_branch("fix/two").unwrap());
+    assert_eq!(work.repo.worktree_on(&under, "fix/one").unwrap().path, tree.path);
+    assert!(work.repo.worktree_on(&under, "fix/one").is_err(), "the branch has its folder");
+
+    let loose = work.repo.detached_worktree(&sandbox.path("trees/loose"), &work.head()).unwrap();
+    let inside = sandbox.git.repo(&loose.path);
+    assert!(!inside.standing().unwrap().loose, "main has the commit");
+    fs::write(loose.path.join("a.txt"), "x\n").unwrap();
+    inside.commit(&strings(&["a.txt"]), "on no branch").unwrap();
+    assert!(inside.standing().unwrap().loose);
+}
+
+#[test]
+fn a_worktree_comes_back_at_its_place_from_the_name_of_its_folder() {
+    let sandbox = Sandbox::new();
+    let work = sandbox.repo("work");
+    let tree = work.repo.add_worktree(&sandbox.path("trees"), "fix/the-total", None).unwrap();
+    let inside = sandbox.git.repo(&tree.path);
+    fs::write(tree.path.join("a.txt"), "of the thread\n").unwrap();
+    inside.commit(&strings(&["a.txt"]), "the work").unwrap();
+    let back = |other: &str| {
+        work.repo.worktree_again(&tree.path, other).unwrap();
+        (inside.status().unwrap().branch, fs::read_to_string(tree.path.join("a.txt")).unwrap())
+    };
+
+    work.repo.remove_worktree(&tree.path, false).unwrap();
+    assert_eq!(back("other"), (Some("fix/the-total".into()), "of the thread\n".into()));
+    fs::remove_dir_all(&tree.path).unwrap();
+    assert_eq!(back("other").0.as_deref(), Some("fix/the-total"), "someone deleted the folder by hand");
+
+    work.repo.remove_worktree(&tree.path, false).unwrap();
+    work.run(&["checkout", "-q", "fix/the-total"]);
+    assert_eq!(back("again/1"), (Some("again/1".into()), "of the thread\n".into()), "the clone has the branch");
+
+    work.repo.remove_worktree(&tree.path, false).unwrap();
+    work.run(&["checkout", "-q", "main"]);
+    work.run(&["branch", "-q", "-D", "fix/the-total"]);
+    assert_eq!(back("again/2").0.as_deref(), Some("again/2"), "the branch is gone");
+}
+
+#[test]
+fn a_branch_goes_to_a_later_commit_and_keeps_the_work_of_the_user() {
+    let sandbox = Sandbox::new();
+    let work = sandbox.repo("work");
+    let first = work.head();
+    work.write("b.txt", "b\n");
+    let second = work.commit("second");
+    let tree = work.repo.add_worktree(&sandbox.path("trees"), "fix/one", Some(&first)).unwrap();
+    let inside = sandbox.git.repo(&tree.path);
+    fs::write(tree.path.join("a.txt"), "not committed\n").unwrap();
+    inside.fast_forward(&second).unwrap();
+    assert_eq!(inside.head().unwrap(), Some(second.clone()));
+    assert_eq!(fs::read_to_string(tree.path.join("a.txt")).unwrap(), "not committed\n");
+    inside.fast_forward(&first).unwrap();
+    assert_eq!(inside.head().unwrap(), Some(second), "it never goes back");
+
+    let other = work.repo.add_worktree(&sandbox.path("trees"), "fix/two", Some(&first)).unwrap();
+    let other = sandbox.git.repo(&other.path);
+    fs::write(other.root().join("a.txt"), "mine\n").unwrap();
+    other.commit(&strings(&["a.txt"]), "a commit of its own").unwrap();
+    let own = other.head().unwrap();
+    assert!(other.fast_forward("fix/one").is_err());
+    assert_eq!(other.head().unwrap(), own);
 }

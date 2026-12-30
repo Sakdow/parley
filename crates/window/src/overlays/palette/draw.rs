@@ -1,23 +1,28 @@
 use super::{
-    Palette,
+    LETTERS, Palette,
     find::{Entry, Row as Found, Start},
     grep,
 };
 use crate::{go::PaletteMode, words};
+use protocol::PullState;
 use std::ops::Range;
 use ui::prelude::*;
 
-const WIDTH: f32 = 600.;
-const HEAD: f32 = 45.;
-const MOST: f32 = 472.;
+const WIDTH: f32 = 620.;
+const HEAD: f32 = 50.;
+/// The most that the palette takes of the window.
+const SHARE: f32 = 0.74;
 const TITLE: f32 = 32.;
+const ROW: f32 = 34.;
 const LINE: f32 = 24.;
+/// The width of what stands at the end of a row.
+const NOTE: f32 = 220.;
 /// The space around the rows.
 const PAD: f32 = 6.;
 
 pub fn placeholder(mode: PaletteMode) -> &'static str {
     match mode {
-        PaletteMode::All => "Search threads, work and files",
+        PaletteMode::All => "Search, or go to a page",
         PaletteMode::Files => "Go to file",
         PaletteMode::Text => "Search in files",
     }
@@ -28,12 +33,12 @@ fn height(entry: &Entry, first: bool) -> f32 {
         // The first title is close to the line above it.
         Entry::Title(_) if first => TITLE - 4.,
         Entry::Title(_) => TITLE,
-        Entry::Row(_) => size::NAV_ROW,
+        Entry::Row(_) => ROW,
         Entry::File { .. } => {
             if first {
-                size::NAV_ROW
+                ROW
             } else {
-                size::NAV_ROW + 4.
+                ROW + 4.
             }
         }
         Entry::Line { .. } => LINE,
@@ -43,6 +48,15 @@ fn height(entry: &Entry, first: bool) -> f32 {
 fn marked(text: &SharedString, marks: &[Range<usize>], cx: &App) -> StyledText {
     let style = HighlightStyle { background_color: Some(cx.colors().selection), ..Default::default() };
     StyledText::new(text.clone()).with_highlights(marks.iter().cloned().map(|range| (range, style)))
+}
+
+fn pull_color(state: PullState, cx: &App) -> Hsla {
+    let c = cx.colors();
+    match state {
+        PullState::Open => c.added,
+        PullState::Merged => c.hues.violet,
+        PullState::Closed => c.removed,
+    }
 }
 
 impl Palette {
@@ -100,19 +114,24 @@ impl Palette {
         let c = *cx.colors();
         let end = match &row.keys {
             Some(keys) => key_hint(keys.clone(), cx),
-            None => div().text_color(c.text_faint).whitespace_nowrap().child(row.note.clone()),
+            None => div().max_w(px(NOTE)).truncate().text_color(c.text_faint).child(row.note.clone()),
         };
+        let label = div().max_w_full().flex_shrink_1().truncate().child(marked(&row.label, &row.marks, cx));
         Row::new(("result", at))
             .name(words::join([row.label.to_string(), row.detail.to_string(), row.note.to_string()]))
             .selected(on)
-            .h(px(size::NAV_ROW))
-            .gap(px(10.))
+            .h(px(ROW))
+            .gap(px(12.))
+            .type_row()
             .start(match &row.start {
                 Start::Icon(glyph) => icon(*glyph).text_color(if on { c.text } else { c.text_soft }).into_any_element(),
+                Start::Pull(state) => icon(Icon::Pull).text_color(pull_color(*state, cx)).into_any_element(),
+                Start::Ticket(glyph, project) => icon(*glyph).text_color(c.hues.of(project)).into_any_element(),
                 Start::File(glyph) => file_icon(*glyph, false).into_any_element(),
                 Start::Sign(sign) => Emblem::new(sign).size(size::ICON).into_any_element(),
             })
-            .child(div().max_w_full().flex_shrink_1().truncate().child(marked(&row.label, &row.marks, cx)))
+            .child(label)
+            .when(row.waits, |el| el.child(Dot::new(Tone::Signal)))
             .when(!row.detail.is_empty(), |el| {
                 el.child(div().fill().truncate().text_color(c.text_faint).child(row.detail.clone()))
             })
@@ -167,12 +186,12 @@ impl Palette {
             return Some("Searching…".into());
         }
         let done = self.answered.as_ref() == Some(&text);
-        if !self.entries.is_empty() || !done {
+        if !self.entries.is_empty() || !done || self.found_nothing(cx) {
             return None;
         }
         Some(match self.mode {
             PaletteMode::Text if self.repos(cx).is_empty() => "No repo in this workspace.".into(),
-            PaletteMode::Text if text.chars().count() < 2 => "Type at least 2 letters.".into(),
+            PaletteMode::Text if text.chars().count() < LETTERS => format!("Type at least {LETTERS} letters."),
             _ if self.scope.workspace.is_none() => "Open a workspace to search.".into(),
             _ => format!("No results for “{text}”"),
         })
@@ -180,14 +199,27 @@ impl Palette {
 }
 
 impl Render for Palette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.palette").entered();
         let c = *cx.colors();
-        let close = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(DismissEvent));
         let total: f32 = self.entries.iter().enumerate().map(|(at, entry)| height(entry, at == 0)).sum();
         let this = cx.entity();
         let rows = list(self.list.clone(), move |at, _, cx| this.update(cx, |this, cx| this.entry(at, cx)));
         let quiet = self.quiet(cx);
+        let most = f32::from(window.viewport_size().height) * SHARE - HEAD - PAD * 2.;
+        let ask = cx.listener(|this, _: &ClickEvent, window, cx| this.ask_claude(window, cx));
+        let none = self.found_nothing(cx).then(|| {
+            let text = match self.mode {
+                PaletteMode::All => "Nothing has this name.",
+                PaletteMode::Files => "No file has this name.",
+                PaletteMode::Text => "No file has this text.",
+            };
+            let ask = Button::new("ask-claude", "Ask Claude").key("Enter").on_click(ask);
+            let grep = cx.listener(|this, _: &ClickEvent, window, cx| this.switch(PaletteMode::Text, window, cx));
+            let grep = Button::new("search-files", "Search in files").quiet().on_click(grep);
+            let grep = (self.mode == PaletteMode::All).then_some(grep);
+            nothing_here(text, [ask].into_iter().chain(grep), cx)
+        });
         div()
             .id("palette")
             .test_support()
@@ -201,23 +233,15 @@ impl Render for Palette {
             .overflow_hidden()
             .capture_key_down(cx.listener(Self::pressed))
             .child(
-                div()
-                    .row()
-                    .h(px(HEAD))
-                    .gap(px(8.))
-                    .pl(px(14.))
-                    .pr(px(12.))
-                    .border_b_1()
-                    .border_color(c.line)
-                    .child(
-                        div().fill().child(Field::new(&self.input, placeholder(self.mode)).icon(Icon::Search).bare()),
-                    )
-                    .child(Button::icon("close", Icon::Close, "Close").key("Esc").on_click(close)),
+                div().row().h(px(HEAD)).px(px(16.)).border_b_1().border_color(c.line).child(
+                    div().fill().child(Field::new(&self.input, placeholder(self.mode)).icon(Icon::Search).bare()),
+                ),
             )
             .when(self.mode == PaletteMode::Text, |el| el.child(self.options(cx)))
             .when(!self.entries.is_empty(), |el| {
-                el.child(div().px(px(PAD)).py(px(PAD)).child(rows.w_full().h(px(total.min(MOST)))))
+                el.child(div().px(px(PAD)).py(px(PAD)).child(rows.w_full().h(px(total.min(most)))))
             })
+            .children(none)
             .children(quiet.map(|text| div().px(px(15.)).py(px(12.)).text_color(c.text_faint).child(text)))
     }
 }

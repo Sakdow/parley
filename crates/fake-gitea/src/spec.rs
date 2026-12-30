@@ -1,3 +1,21 @@
+/// A check of the last commit. With a job, Gitea Actions ran it and has its log.
+#[derive(Debug, Clone)]
+pub(crate) struct CheckSpec {
+    pub name: String,
+    pub state: String,
+    pub detail: String,
+    pub url: String,
+    pub job: Option<JobSpec>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct JobSpec {
+    /// `None` when the forge deleted it.
+    pub log: Option<String>,
+    /// The event `pull_request_target` gives the commit of the base to the run.
+    pub on_base: bool,
+}
+
 /// A pull request to put on the server.
 #[derive(Debug, Clone)]
 pub struct PullSpec {
@@ -19,8 +37,9 @@ pub struct PullSpec {
     pub(crate) quiet_minutes: Option<i64>,
     pub(crate) remarks: Vec<RemarkSpec>,
     pub(crate) talk: Vec<(String, String)>,
-    pub(crate) checks: Vec<(String, String, String)>,
+    pub(crate) checks: Vec<CheckSpec>,
     pub(crate) shas: Option<(String, String)>,
+    pub(crate) fork: Option<String>,
 }
 
 impl PullSpec {
@@ -46,6 +65,7 @@ impl PullSpec {
             talk: Vec::new(),
             checks: Vec::new(),
             shas: None,
+            fork: None,
         }
     }
 
@@ -56,6 +76,12 @@ impl PullSpec {
 
     pub fn branches(mut self, head: &str, base: &str) -> Self {
         (self.head, self.base) = (head.into(), base.into());
+        self
+    }
+
+    /// The repository that has the branch, if it is not the one of the pull request.
+    pub fn fork(mut self, slug: &str) -> Self {
+        self.fork = Some(slug.into());
         self
     }
 
@@ -126,7 +152,32 @@ impl PullSpec {
 
     /// `state` is one of the words of Gitea: `pending`, `success`, `failure`, `error`, `warning`, `skipped`.
     pub fn check(mut self, name: &str, state: &str, detail: &str) -> Self {
-        self.checks.push((name.into(), state.into(), detail.into()));
+        let (name, state, detail) = (name.into(), state.into(), detail.into());
+        self.checks.push(CheckSpec { name, state, detail, url: String::new(), job: None });
+        self
+    }
+
+    /// Gitea Actions ran the last check. `None` when its log is not there any more.
+    pub fn job(mut self, log: Option<&str>) -> Self {
+        if let Some(check) = self.checks.last_mut() {
+            check.job = Some(JobSpec { log: log.map(String::from), on_base: false });
+        }
+        self
+    }
+
+    /// The run of the last check has the commit of the base, as for the event `pull_request_target`.
+    pub fn on_base(mut self) -> Self {
+        if let Some(job) = self.checks.last_mut().and_then(|check| check.job.as_mut()) {
+            job.on_base = true;
+        }
+        self
+    }
+
+    /// The address of the log of the last check.
+    pub fn log(mut self, url: &str) -> Self {
+        if let Some(check) = self.checks.last_mut() {
+            check.url = url.into();
+        }
         self
     }
 }

@@ -17,6 +17,8 @@ use tempfile::TempDir;
 
 /// A busy computer compiles and tests at the same time.
 pub const LONG: Duration = Duration::from_secs(20);
+/// The time between two looks at what no message tells.
+const LOOK: Duration = Duration::from_millis(50);
 
 pub struct App {
     folder: TempDir,
@@ -131,6 +133,15 @@ impl App {
         false
     }
 
+    /// The texts that Claude received, from the oldest.
+    pub fn asked(&self) -> Vec<String> {
+        let text = |message: serde_json::Value| {
+            let content = &message.get("message")?["content"];
+            Some(content.as_str().or_else(|| content[0]["text"].as_str())?.to_string())
+        };
+        self.claude.received().into_iter().filter_map(text).collect()
+    }
+
     pub fn window(&self) -> Window {
         Window::open(&self.state())
     }
@@ -240,15 +251,16 @@ impl Window {
         }
     }
 
-    /// Waits for the state or for a live message.
+    /// Waits for the state, for a live message or for what a false program wrote, which sends no message.
     pub fn until<T>(&mut self, what: &str, read: impl Fn(&Self) -> Option<T>) -> T {
         let start = Instant::now();
         loop {
             if let Some(value) = read(self) {
                 return value;
             }
-            match self.frames.recv_timeout(LONG.saturating_sub(start.elapsed())) {
+            match self.frames.recv_timeout(LOOK.min(LONG.saturating_sub(start.elapsed()))) {
                 Ok(frame) => self.take(frame),
+                Err(RecvTimeoutError::Timeout) if start.elapsed() < LONG => {}
                 Err(RecvTimeoutError::Timeout) => panic!("{what}: nothing after {LONG:?}\n{}", self.describe()),
                 Err(RecvTimeoutError::Disconnected) => panic!("{what}: the engine left\n{}", self.describe()),
             }

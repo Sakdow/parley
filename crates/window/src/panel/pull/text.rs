@@ -69,6 +69,11 @@ impl LiveText {
         }
     }
 
+    /// The user wrote something that the engine does not have yet.
+    pub fn is_written(&self, cx: &App) -> bool {
+        self.input.read(cx).value() != self.known
+    }
+
     /// The text that the engine does not have yet. The caller sends it.
     pub fn take(&mut self, cx: &mut Context<Self>) -> Option<String> {
         self.pause = Task::ready(());
@@ -81,7 +86,8 @@ impl LiveText {
         Some(text)
     }
 
-    /// Shows the text of the engine, except if it is an answer to what the user wrote here.
+    /// Shows the text of the engine, except if it is an answer to what the user wrote here. A text that the user still
+    /// writes stays, and it leaves after the pause.
     pub fn sync(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.sent.iter().position(|sent| sent == text) {
             self.sent.drain(..=index);
@@ -90,8 +96,12 @@ impl LiveText {
         if text == self.known {
             return;
         }
+        let is_written = self.is_written(cx);
         self.known = text.to_string();
         self.sent.clear();
+        if is_written {
+            return;
+        }
         self.pause = Task::ready(());
         self.input.update(cx, |input, cx| input.set_value(text.to_string(), window, cx));
         cx.notify();
@@ -106,6 +116,6 @@ impl Focusable for LiveText {
 
 impl Render for LiveText {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        text_area(&self.input, self.name)
+        field_area(&self.input, self.name)
     }
 }

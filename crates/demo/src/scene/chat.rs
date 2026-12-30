@@ -2,7 +2,7 @@
 //! runs.
 
 use super::{
-    HOUR, MINUTE, ago,
+    DAY, HOUR, MINUTE, ago,
     threads::{Script, repo, thread},
 };
 use crate::Demo;
@@ -59,6 +59,99 @@ pub fn proposed_plan(demo: &mut Demo) {
         answer: None,
         answered_at: None,
         expired: false,
+        before: Vec::new(),
+        next: None,
+    }));
+}
+
+impl Demo {
+    /// Claude is signed out in the middle of a conversation.
+    pub fn signed_out() -> Self {
+        let mut demo = Self::new();
+        signed_out(&mut demo);
+        demo
+    }
+
+    /// A conversation without a repository, where Claude writes a letter.
+    pub fn letter() -> Self {
+        let mut demo = Self::new();
+        letter(&mut demo);
+        demo
+    }
+}
+
+/// A conversation without a repository: the user wants a letter, and Claude writes it.
+fn letter(demo: &mut Demo) {
+    let thread = Thread {
+        cwd: None,
+        fill: Some(ContextFill { used: 4_000, size: 200_000 }),
+        ..thread("th_letter", "Letter to the club", Vec::new(), DAY)
+    };
+    let letter = "## The room stays closed on Tuesdays\n\nHello,\n\nThe room of the club is closed since Tuesday the \
+                  8th. Two groups came for nothing, and nobody answers the phone.\n\nCan you tell us before Friday when \
+                  it opens again? We can move the lesson if we know it three days before.\n\nThank you.";
+    Script::new(demo, thread)
+        .ask(
+            Origin::You,
+            "Write a short letter to the club. The room is closed on Tuesdays, and nobody told us.",
+            DAY + MINUTE,
+            Some(DAY),
+        )
+        .say(letter);
+}
+
+/// The login of Claude Code ended in the middle of a conversation.
+fn signed_out(demo: &mut Demo) {
+    let status = ThreadStatus::Failed { reason: SIGNED_OUT.into() };
+    let thread = Thread {
+        cwd: None,
+        status,
+        fill: Some(ContextFill { used: 4_000, size: 200_000 }),
+        ..thread("th_chairs", "Chairs for the concert", Vec::new(), HOUR)
+    };
+    let mut script = Script::new(demo, thread);
+    script
+        .ask(Origin::You, "How many chairs go in the hall with an aisle of 1.20 m?", 2 * HOUR, Some(2 * HOUR - MINUTE))
+        .say("It takes 14 rows of 12 chairs, so 168 chairs. The aisle stays free up to the door.");
+    script.ask(Origin::You, "And with two aisles?", HOUR + MINUTE, Some(HOUR)).fails(SIGNED_OUT);
+    demo.claude.login = Login::Out;
+}
+
+/// The same kind of conversation, with a question that waits in the message box.
+pub fn trip(demo: &mut Demo) {
+    let thread = Thread {
+        cwd: None,
+        status: ThreadStatus::Waiting,
+        activity: Activity::Asking,
+        fill: Some(ContextFill { used: 9_000, size: 200_000 }),
+        ..thread("th_trip", "Train to the coast", Vec::new(), 2 * HOUR)
+    };
+    Script::new(demo, thread)
+        .ask(
+            Origin::You,
+            "We go to the coast by train with two children, in April. Never more than 4 hours in one train.",
+            2 * HOUR + MINUTE,
+            None,
+        )
+        .say("It works in two days, with a night on the way. The longest train takes 3 h 40.");
+    let choices = [
+        ("Near the lake (Recommended)", "Two trains on the first day, only one on the second."),
+        ("In the old town, a shorter day", "3 h 10 on the first day, about 6 h on the second."),
+        ("With a sleeping car", "One night in the train, and no hotel."),
+    ];
+    let choices = choices.map(|(label, detail)| Choice { label: label.into(), detail: detail.into() });
+    demo.put(Change::Decision(Decision {
+        id: "dec_trip".into(),
+        workspace: "ws_support".into(),
+        thread: Some("th_trip".into()),
+        turn: Some("th_trip_t0".into()),
+        kind: DecisionKind::Question { text: "Where do you sleep?".into(), choices: choices.into(), many: false },
+        created_at: ago(2 * HOUR),
+        answer: None,
+        answered_at: None,
+        expired: false,
+        before: Vec::new(),
+        next: None,
     }));
 }
 
@@ -66,6 +159,7 @@ pub fn proposed_plan(demo: &mut Demo) {
 pub fn live(demo: &mut Demo) {
     let thread = Thread {
         status: ThreadStatus::Working,
+        busy_since: Some(ago(4 * MINUTE)),
         activity: Activity::Running { command: "cargo test".into() },
         ..thread("th_live", "Copy a message", vec![repo("repo_nodes")], MINUTE)
     };
@@ -127,6 +221,7 @@ pub fn queued(demo: &mut Demo) {
             attachments: Vec::new(),
             state: TurnState::Queued,
             sent: false,
+            during: false,
             started_at: ago(MINUTE / i64::from(at)),
             ended_at: None,
             usage: None,
@@ -135,6 +230,7 @@ pub fn queued(demo: &mut Demo) {
             checkpoint: None,
             failure: None,
             reply: None,
+            step: None,
         }));
     }
 }
@@ -143,6 +239,7 @@ pub fn queued(demo: &mut Demo) {
 pub fn failed_command(demo: &mut Demo) {
     let thread = Thread {
         status: ThreadStatus::Working,
+        busy_since: Some(ago(4 * MINUTE)),
         activity: Activity::Editing { files: 1 },
         ..thread("th_failed", "Copy the answers", vec![repo("repo_nodes")], MINUTE)
     };
@@ -220,6 +317,7 @@ pub fn moved(demo: &mut Demo) {
         attachments: Vec::new(),
         state: TurnState::Failed { reason: TurnFailure::NotSent(refusal.clone()).to_string() },
         sent: true,
+        during: false,
         started_at: ago(3 * MINUTE),
         ended_at: Some(ago(3 * MINUTE)),
         usage: None,
@@ -228,6 +326,7 @@ pub fn moved(demo: &mut Demo) {
         checkpoint: None,
         failure: Some(TurnFailure::NotSent(refusal)),
         reply: None,
+        step: None,
     }));
     demo.twist.moved = Some(("repo_pages".into(), vec!["/home/you/dev/pages-v2".into()]));
 }
@@ -244,6 +343,7 @@ pub fn drafted(demo: &mut Demo) {
 pub fn team(demo: &mut Demo) {
     let thread = Thread {
         status: ThreadStatus::Working,
+        busy_since: Some(ago(4 * MINUTE)),
         activity: Activity::Thinking,
         ..thread("th_team", "Big files", vec![repo("repo_nodes")], MINUTE)
     };

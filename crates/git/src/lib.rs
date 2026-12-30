@@ -5,7 +5,7 @@
 //! [`Repo::checkpoints`] saves and restores the files around a turn. [`Git::merge3`] merges two versions of a text.
 //!
 //! No function writes to the index, the stash or the branches of the user, except [`Repo::commit`],
-//! [`Repo::bump_submodule`], [`Repo::create_branch`] and [`Repo::add_worktree`].
+//! [`Repo::bump_submodule`], [`Repo::create_branch`], [`Repo::add_worktree`] and [`Repo::bring_base`].
 
 mod blame;
 mod checkpoint;
@@ -23,6 +23,7 @@ pub mod patch;
 mod pull;
 mod run;
 mod slug;
+mod standing;
 mod status;
 mod temp_index;
 mod tree;
@@ -34,8 +35,9 @@ pub use error::{Error, Result};
 pub use files::is_binary;
 pub use merge::{Merge, THEIRS, YOURS};
 pub use objects::Objects;
-pub use pull::FetchedPull;
+pub use pull::{FetchedPull, PullCommit};
 pub use slug::parse as parse_slug;
+pub use standing::{Change, Standing};
 pub use worktree::Worktree;
 
 use std::{
@@ -49,6 +51,7 @@ use std::{
 #[derive(Debug, Clone, Default)]
 pub struct Git {
     env: Arc<Vec<(OsString, OsString)>>,
+    fetches: Arc<pull::Fetches>,
 }
 
 impl Git {
@@ -58,7 +61,8 @@ impl Git {
 
     /// The hooks get these variables too, for example the `PATH` of the login shell.
     pub fn with_env<K: Into<OsString>, V: Into<OsString>>(vars: impl IntoIterator<Item = (K, V)>) -> Self {
-        Self { env: Arc::new(vars.into_iter().map(|(key, value)| (key.into(), value.into())).collect()) }
+        let env = vars.into_iter().map(|(key, value)| (key.into(), value.into())).collect();
+        Self { env: Arc::new(env), fetches: Arc::default() }
     }
 
     /// `root` is the top folder of a working tree. Nothing checks it here. [`Git::open`] does.

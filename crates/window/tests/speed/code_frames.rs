@@ -88,7 +88,7 @@ fn a_letter_in_a_long_file_is_one_frame() {
 
 #[test]
 fn the_tree_scrolls_at_144_hz() {
-    let mut stage = open("code");
+    let mut stage = open("code-files");
     let frames = stage.frames(FRAMES, |index, window, cx| {
         window.scroll("explorer", by(if index % 20 < 10 { 1. } else { -1. }), cx);
     });

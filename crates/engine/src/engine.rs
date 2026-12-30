@@ -3,14 +3,17 @@ use crate::{
     bridge::Calls,
     checkpoints::Taken,
     code::Code,
+    copies::{self, Copies},
     files::Files,
     forge::Desk,
     hub::Hub,
     known::Known,
+    login::SignIn,
     memory::Memory,
     repos::Repos,
     rules::Loads,
     sessions::Sessions,
+    tracker,
 };
 use core_logic::State;
 use git::Git;
@@ -54,9 +57,12 @@ pub struct Engine {
     pub blobs: Blobs,
     pub git: Git,
     pub sessions: Sessions,
+    pub sign_in: SignIn,
     pub calls: Calls,
     pub forge: Desk,
+    pub tracker: tracker::Desk,
     pub repos: Repos,
+    pub copies: Copies,
     pub files: Files,
     pub taken: Taken,
     pub loads: Loads,
@@ -134,7 +140,10 @@ impl Engine {
     /// The repository with this identifier. For a worktree, its path is the folder of the worktree.
     pub fn place(&self, id: &RepoId) -> Result<Repo, Refusal> {
         let repo = self.repo(&id.base())?;
-        let cwd = id.worktree().and_then(|thread| self.state().threads.get(&thread)?.cwd.clone());
+        if let Some(place) = copies::place(self, &repo, id) {
+            return place;
+        }
+        let cwd = id.worktree().and_then(|thread| self.state().threads.get(&thread)?.folder_of(&id.base()).cloned());
         match cwd {
             Some(path) => Ok(Repo { id: id.clone(), path, ..repo }),
             None => Ok(repo),
@@ -181,16 +190,13 @@ impl Engine {
         self.live(Live::Trouble { thread, refusal });
     }
 
-    /// The repositories of a thread and where Claude works in each one. The first one is its folder, which can be a
-    /// worktree.
+    /// The repositories of a thread and where Claude works in each one. The first one is the folder where it starts.
     pub fn folders(&self, thread: &Thread) -> Vec<(Repo, PathBuf)> {
         let state = self.state();
-        let mut folders: Vec<(Repo, PathBuf)> = Vec::new();
-        for (position, repo) in thread.repos().filter_map(|id| state.repos.get(id)).enumerate() {
-            let place = thread.cwd.clone().filter(|_| position == 0).unwrap_or_else(|| repo.path.clone());
-            folders.push((repo.clone(), place));
-        }
-        folders
+        let repos = thread.repos().filter_map(|id| state.repos.get(id));
+        repos
+            .map(|repo| (repo.clone(), thread.folder_of(&repo.id).cloned().unwrap_or_else(|| repo.path.clone())))
+            .collect()
     }
 }
 

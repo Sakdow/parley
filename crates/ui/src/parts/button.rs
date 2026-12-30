@@ -23,10 +23,13 @@ pub struct Button {
     tip: Option<SharedString>,
     kind: Kind,
     small: bool,
+    fine: bool,
+    light: bool,
     selected: bool,
     disabled: bool,
     busy: bool,
     tab_stop: bool,
+    at_rest: bool,
     on_click: Option<OnClick>,
 }
 
@@ -43,10 +46,13 @@ impl Button {
             tip: None,
             kind: Kind::Outline,
             small: false,
+            fine: false,
+            light: false,
             selected: false,
             disabled: false,
             busy: false,
             tab_stop: true,
+            at_rest: false,
             on_click: None,
         }
     }
@@ -62,6 +68,12 @@ impl Button {
         Self { kind: Kind::Round, ..Self::icon(id, icon, name) }
     }
 
+    /// The round button has nothing to send yet, so it stays gray.
+    pub fn at_rest(mut self, at_rest: bool) -> Self {
+        self.at_rest = at_rest;
+        self
+    }
+
     pub fn primary(mut self) -> Self {
         self.kind = Kind::Primary;
         self
@@ -75,6 +87,18 @@ impl Button {
 
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// The icon has the size of a small text, for a button beside one.
+    pub fn fine(mut self) -> Self {
+        self.fine = true;
+        self
+    }
+
+    /// The text is a value and not an action, so it has a normal weight.
+    pub fn light(mut self) -> Self {
+        self.light = true;
         self
     }
 
@@ -135,12 +159,17 @@ impl RenderOnce for Button {
         {
             self.tip = Some(format!("{tip}  {key}").into());
         }
-        let height = if self.small { size::BUTTON_SMALL } else { size::BUTTON };
         let only_icon = self.label.is_none();
+        let height = match (self.small, only_icon) {
+            (true, _) => size::BUTTON_SMALL,
+            (false, true) => size::BUTTON,
+            (false, false) => size::BUTTON_TEXT,
+        };
         let stopped = self.disabled || self.busy;
         let (text, back, edge) = match self.kind {
-            Kind::Outline => (c.text, None, c.line_strong),
+            Kind::Outline => (c.text_strong, None, c.line_strong),
             Kind::Quiet => (c.text_soft, None, c.line_strong.opacity(0.)),
+            Kind::Round if self.at_rest => (c.text_soft, Some(c.active), c.active),
             Kind::Primary | Kind::Round => (c.on_inverse, Some(c.inverse), c.inverse),
         };
         let hover = back.map_or(c.hover, |back| back.opacity(0.88));
@@ -155,21 +184,24 @@ impl RenderOnce for Button {
             .justify_center()
             .gap(px(6.))
             .h(px(height))
-            .when_else(only_icon, |el| el.w(px(height)), |el| el.px(px(if self.small { 9. } else { 10. })))
+            .when_else(only_icon, |el| el.w(px(height)), |el| el.px(px(if self.small { 9. } else { 11. })))
             .when_else(self.kind == Kind::Round, |el| el.rounded_full(), |el| el.rounded(px(size::RADIUS)))
             .border_1()
             .border_color(edge)
             .whitespace_nowrap()
             .text_color(text)
-            .when(self.kind == Kind::Primary, |el| el.strong())
+            .when(matches!(self.kind, Kind::Primary | Kind::Outline) && !self.light, |el| el.strong())
             .when_some(back, |el, back| el.bg(back))
-            .when(self.selected, |el| el.bg(c.active).text_color(c.text))
+            .when(self.selected, |el| el.bg(c.active).text_color(c.text_strong))
             .when(self.disabled, |el| el.opacity(0.45))
             .when(!stopped, |el| el.cursor_pointer().hover(move |s| s.bg(hover)).active(|s| s.opacity(0.75)))
-            .when(self.tab_stop, |el| el.tab_index(0))
-            .focus_visible(move |s| s.border_color(c.link))
+            .when(self.tab_stop && !self.disabled, |el| el.tab_index(0))
+            .focus_visible(move |s| s.border_color(c.text_strong))
             .when(self.busy, |el| el.child(Waves::new()))
-            .when(!self.busy, |el| el.children(self.icon.map(icon)))
+            .when(!self.busy, |el| {
+                let size = if self.fine { 13. } else { size::ICON };
+                el.children(self.icon.map(|glyph| icon(glyph).size(px(size))))
+            })
             .children(self.label)
             .children(self.after.map(|i| icon(i).size(px(13.)).text_color(c.text_faint)))
             .children(self.key.filter(|_| !only_icon).map(|key| {

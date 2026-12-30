@@ -3,8 +3,10 @@
 
 mod catalog;
 mod folder;
+mod quote;
 pub mod template;
 
 pub use catalog::*;
 pub use folder::{Error, Prompts};
+pub use quote::{line, name, quote, safe};
 pub use template::{Problem, ProblemKind, Values};

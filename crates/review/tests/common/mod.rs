@@ -34,12 +34,14 @@ pub fn client_of(server: &FakeGitea, login: &str) -> Gitea {
         read: Duration::from_millis(400),
         write: Duration::from_millis(400),
         retries: [Duration::from_millis(10); 2],
+        total: Duration::from_secs(2),
     };
     Gitea::with_timeouts(server.url(), &Token::new(&fake_gitea::token(login)), timeouts).unwrap()
 }
 
 pub fn note(id: &str, pull: &protocol::Pull, line: u32, text: &str) -> ReviewMessage {
     ReviewMessage {
+        kept: false,
         id: id.into(),
         pull: pull.id.clone(),
         anchor: Anchor { path: "src/a.ts".into(), side: DiffSide::New, line, text: String::new() },
@@ -47,6 +49,8 @@ pub fn note(id: &str, pull: &protocol::Pull, line: u32, text: &str) -> ReviewMes
         title: String::new(),
         text: text.into(),
         original: None,
+        wrote: None,
+        on: None,
         proof: None,
         state: MessageState::Draft,
         at: NOW,

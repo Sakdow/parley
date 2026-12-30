@@ -24,6 +24,7 @@ pub struct Checkpoints<'a> {
     repo: &'a Repo,
     prefix: &'a str,
     sizes: Sizes,
+    only: Option<HashSet<String>>,
 }
 
 /// What one checkpoint can save, in bytes.
@@ -39,6 +40,11 @@ impl<'a> Checkpoints<'a> {
     #[must_use]
     pub fn with_sizes(self, sizes: Sizes) -> Self {
         Self { sizes, ..self }
+    }
+
+    /// A restore changes only these files.
+    pub fn only(self, paths: HashSet<String>) -> Self {
+        Self { only: Some(paths), ..self }
     }
 }
 
@@ -113,7 +119,7 @@ struct Plan {
 impl Repo {
     /// `prefix` is a folder of references, for example `refs/checkpoints`.
     pub fn checkpoints<'a>(&'a self, prefix: &'a str) -> Checkpoints<'a> {
-        Checkpoints { repo: self, prefix: prefix.trim_end_matches('/'), sizes: Sizes::default() }
+        Checkpoints { repo: self, prefix: prefix.trim_end_matches('/'), sizes: Sizes::default(), only: None }
     }
 }
 
@@ -356,6 +362,11 @@ impl Checkpoints<'_> {
             plan.files.push(FileChange { path, status });
         }
         self.keep_files_ignored_before(&mut plan)?;
+        if let Some(only) = &self.only {
+            plan.write.retain(|path| only.contains(&lossy(path)));
+            plan.delete.retain(|path| only.contains(&lossy(path)));
+            plan.files.retain(|file| only.contains(&file.path));
+        }
         plan.files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(plan)
     }

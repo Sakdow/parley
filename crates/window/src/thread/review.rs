@@ -9,7 +9,7 @@ use crate::{
 use protocol::*;
 use ui::prelude::*;
 
-pub fn tone(kind: MessageKind) -> Tone {
+fn tone(kind: MessageKind) -> Tone {
     match kind {
         MessageKind::Blocking => Tone::Signal,
         MessageKind::Issue => Tone::Plain,

@@ -56,7 +56,12 @@ pub fn fill(demo: &mut Demo) {
                     Talk { place: None, remarks: vec![remark(&said)], resolved: false, waits }
                 }
                 Entry::Line(line) => Talk {
-                    place: Some(TalkPlace { path: line.path.into(), side: DiffSide::New, line: line.line }),
+                    place: Some(TalkPlace {
+                        path: line.path.into(),
+                        side: DiffSide::New,
+                        line: line.line,
+                        commit: None,
+                    }),
                     remarks: line.said.iter().map(&mut remark).collect(),
                     resolved: line.resolved,
                     waits: line.waits,

@@ -26,7 +26,12 @@ const NOT_RUN: &str = "The user doesn't want to proceed with this tool use. The 
 enum End {
     Stopped { on_tool: bool },
     Failed(String),
+    SignedOut,
 }
+
+/// What Claude Code says when its login is too old.
+const LOGIN_EXPIRED: &str = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude \
+                             auth login` to sign in again";
 
 /// Who plays the actions: the main conversation, or a subagent.
 struct Speaker<'a> {
@@ -199,6 +204,7 @@ impl Speaker<'_> {
             Action::Hang => {
                 self.world.wait(self.stops, None, |_| None::<()>).map_err(idle)?;
             }
+            Action::SignedOut => return Err(End::SignedOut),
             Action::Fail { text } => return Err(End::Failed(text)),
             // The kernel gives a page at its first write, so the bytes are not zeros.
             Action::Fill { megabytes } => std::mem::forget(std::hint::black_box(vec![1_u8; megabytes << 20])),
@@ -340,6 +346,7 @@ impl Speaker<'_> {
                                    "tool_response": output.content});
                 let event = if output.fails { "PostToolUseFailure" } else { "PostToolUse" };
                 self.world.hook(event, input);
+                self.between()?;
                 self.read_messages();
                 Ok(true)
             }
@@ -415,6 +422,24 @@ impl Speaker<'_> {
         });
         self.world.change(|state| state.allowed.extend(rules));
         Ok(None)
+    }
+
+    /// The client can add a note to the results of a step. The scenario answers the note as it answers a message.
+    fn between(&mut self) -> Result<(), End> {
+        let Some(callback) = self.world.state().between.clone() else { return Ok(()) };
+        let request_id = self.world.uuid();
+        let mut input = json!({"hook_event_name": "PostToolBatch"});
+        if let Some(agent) = &self.agent {
+            input["agent_id"] = agent.task.as_str().into();
+        }
+        let request = json!({"subtype": "hook_callback", "callback_id": callback, "input": input});
+        self.world.send(&json!({"type": "control_request", "request_id": request_id, "request": request}));
+        let answer = self.world.wait(self.stops, None, |state| state.answers.remove(&request_id));
+        let answer = answer.map_err(|_| End::Stopped { on_tool: false })?.unwrap_or_default();
+        let note = answer.pointer("/response/hookSpecificOutput/additionalContext").and_then(Value::as_str);
+        let actions = note.and_then(|note| self.scenario.as_mut()?.pick_named(note));
+        self.later.extend(actions.unwrap_or_default());
+        Ok(())
     }
 
     fn result(&self, id: &str, output: &Output, note: Value) {
@@ -502,6 +527,14 @@ impl Speaker<'_> {
                 );
                 result = json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
                     "terminal_reason": reason, "stop_reason": null, "errors": ["stopped"]});
+            }
+            Err(End::SignedOut) => {
+                let content = json!([{"type": "text", "text": LOGIN_EXPIRED}]);
+                let message = json!({"role": "assistant", "model": "<synthetic>", "content": content});
+                self.emit(json!({"type": "assistant", "message": message, "error": "authentication_failed"}));
+                result["is_error"] = true.into();
+                result["result"] = LOGIN_EXPIRED.into();
+                result["terminal_reason"] = "api_error".into();
             }
             Err(End::Failed(error)) => {
                 self.close(json!({"type": "text", "text": error}), "end_turn", false);

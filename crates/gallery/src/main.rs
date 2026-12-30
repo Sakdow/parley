@@ -1,12 +1,21 @@
-//! Shows all the components of the design system. `--image <file>` draws the page without a window.
+//! Shows all the components of the design system. `--image <file>` draws the page without a window, and
+//! `--from <points>` says where the image starts.
 
 extern crate gpui_kit as gpui;
 
+mod board;
+mod crew;
+mod map;
+mod overlay;
+mod pages;
 mod picture;
 mod pull;
+mod round;
 mod sign;
+mod subject;
 mod team;
 mod text;
+mod ticket;
 
 use anyhow::Result;
 use gpui_kit::component::input::{InputState, TextareaState};
@@ -20,6 +29,8 @@ const SOURCE: &str = "import { Client } from 'pg';\n\n// The whole text of each 
 
 struct Gallery {
     look: Look,
+    /// Where an image of the page starts, because an image cannot hold all of it.
+    from: f32,
     segment: usize,
     switch: bool,
     tab: usize,
@@ -29,12 +40,15 @@ struct Gallery {
     queued: Entity<TextareaState>,
     pictures: Vec<Entity<Picture>>,
     picture_block: Entity<Picture>,
+    crew: crew::Fields,
+    viewers: Vec<Entity<PictureViewer>>,
 }
 
 impl Gallery {
-    fn new(look: Look, window: &mut Window, cx: &mut App) -> Entity<Self> {
+    fn new(look: Look, from: f32, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
             look,
+            from,
             segment: 0,
             switch: true,
             tab: 1,
@@ -46,6 +60,8 @@ impl Gallery {
             }),
             pictures: picture::load(cx),
             picture_block: picture::load_block(cx),
+            crew: crew::Fields::new(window, cx),
+            viewers: picture::load_viewers(cx),
         })
     }
 
@@ -114,11 +130,11 @@ impl Gallery {
                 column()
                     .child(Self::part("Card in a thread", card, cx))
                     .child(Self::part("Plan", PlanList::new("plan", plan.map(|(text, mark)| (text.into(), mark))), cx))
-                    .child(Self::part("Check rows", Self::checks_rows(cx), cx))
+                    .child(Self::part("Check rows", pull::check_rows(cx), cx))
                     .child(Self::part("Work of a turn", Self::changes(), cx))
                     .child(Self::part("Files of a PR", pull::files(), cx))
-                    .child(Self::part("Swarm", team::team(cx), cx))
-                    .child(Self::part("PR checks", Self::checks(cx), cx))
+                    .child(Self::part("Agents", team::team(), cx))
+                    .child(Self::part("PR checks", pull::checks(cx), cx))
                     .child(Self::part("Tags", tags, cx)),
             )
             .child(
@@ -127,53 +143,6 @@ impl Gallery {
                     .child(Self::part("Failed command output", output, cx))
                     .child(Self::part("Image in a thread", picture::block(&self.picture_block, cx), cx)),
             )
-    }
-
-    fn checks_rows(cx: &App) -> impl IntoElement {
-        let rows = [
-            CheckRow::new("check-on", "The node still reads this key", true)
-                .mark(Dot::new(Tone::Signal))
-                .name("issue (blocking)")
-                .end("store.py:94")
-                .on_toggle(|_, _, _| {}),
-            CheckRow::new("check-off", "The excerpt stops at 280 characters", false)
-                .mark(Dot::new(Tone::Faint))
-                .name("question")
-                .end("query.py:61")
-                .on_toggle(|_, _, _| {}),
-            CheckRow::new("check-gone", "No test for a page without a title", false)
-                .mark(Dot::new(Tone::Faint))
-                .name("nitpick")
-                .end("Line gone from the PR"),
-        ];
-        card_rows(rows, cx)
-    }
-
-    /// The checks of a pull request in a thread, one line for each state.
-    fn checks(cx: &App) -> impl IntoElement {
-        let c = *cx.colors();
-        let rows = [
-            StatusLine::new("check-failed", icon(Icon::Close).text_color(c.removed), "integration / postgres")
-                .detail("FAILED tests/test_split.py::test_whole_page - AssertionError: 3 != 4")
-                .state("Failed", Tone::Bad)
-                .failed(true),
-            StatusLine::new("check-running", Waves::new(), "image").state("Running", Tone::Faint),
-            StatusLine::new("check-passed", icon(Icon::Check).text_color(c.added), "lint")
-                .detail("Ruff and mypy pass")
-                .state("Passed", Tone::Good),
-            StatusLine::new("check-skipped", icon(Icon::StepOver).text_color(c.text_faint), "deploy")
-                .detail("Waits for the tests")
-                .state("Skipped", Tone::Faint),
-        ];
-        StepCard::new("checks", Icon::Pull, Tone::Bad, "PR #42")
-            .detail("fix(pages): keep the whole text of a page")
-            .end(Button::new("checks-open", "Open PR").small().quiet().after(Icon::External))
-            .rows(rows)
-            .actions([
-                Button::new("checks-fix", "Fix with Claude").small().primary().into_any_element(),
-                Button::new("checks-log", "View log").small().after(Icon::External).into_any_element(),
-            ])
-            .note("Watched until merged")
     }
 
     /// The work of a turn: the line that folds it, its tools one per line, then the line of the files it changed.
@@ -203,10 +172,23 @@ impl Gallery {
             .col()
             .gap(px(4.))
             .child(
-                WorkHead::new("work-head", "read 14 files, ran 5 commands, changed 7 files")
-                    .lead(Some("Worked for 6m 12s")),
+                EventLine::new("work-head", Icon::Code, "Read 14 files, ran 5 commands, changed 7 files")
+                    .who(Some("6m 12s".into()))
+                    .at(Some("9:12".into()))
+                    .folds(false)
+                    .on_click(|_, _, _| {}),
             )
-            .child(WorkHead::new("work-group", "Read 6 files, ran 2 commands and 3 more").open(true))
+            .child(
+                EventLine::new("asked", Icon::Ask, "Which cache does the search use?")
+                    .under("You answered: Memory")
+                    .at(Some("9:31".into()))
+                    .on_click(|_, _, _| {}),
+            )
+            .child(
+                EventLine::new("work-group", Icon::Search, "Read 6 files, ran 2 commands and 3 more")
+                    .folds(true)
+                    .on_click(|_, _, _| {}),
+            )
             .children(tools)
             .child(
                 TurnFiles::new("turn-files", 7, 412, 18)
@@ -270,6 +252,46 @@ impl Gallery {
             ))
             .child(fact_group("Running operations", cx).child(div().type_code().child("git.diff")));
         div().col().gap(px(28.)).child(page_title(title, actions)).child(page_body(text, facts))
+    }
+
+    /// The pages of lists, at the width that they have in the app, and what leads to them.
+    fn boards(cx: &App) -> Div {
+        let small = div()
+            .col()
+            .flex_none()
+            .w(px(size::SIDEBAR + 8.))
+            .child(Self::part("Sidebar", board::sidebar(cx), cx))
+            .child(Self::part("Path in the top bar", board::paths(), cx));
+        let wide = div()
+            .col()
+            .fill()
+            .child(Self::part("Page of lists", board::work(cx), cx))
+            .child(Self::part("Marks of a work", board::marks(), cx))
+            .child(Self::part("Head of a pull request", subject::pull(cx), cx))
+            .child(Self::part("Head of a ticket", subject::ticket(cx), cx))
+            .child(Self::part("Rows of tickets", ticket::rows(cx), cx))
+            .child(Self::part("What a ticket says", ticket::page(cx), cx))
+            .child(Self::part("Fields of a ticket", ticket::fields(cx), cx))
+            .child(Self::part("Result of a step", ticket::result(cx), cx))
+            .child(Self::part("Start of a ticket, and its steps", ticket::steps(cx), cx))
+            .child(Self::part("What the user just did", board::lines(), cx))
+            .child(Self::part("Files and worktrees", pages::code(cx), cx))
+            .child(Self::part("Rows of the settings", pages::settings(cx), cx))
+            .child(Self::part("Setup", pages::setup(cx), cx))
+            .child(Self::part("App errors", pages::faults(cx), cx))
+            .child(Self::part("Window that asks", overlay::ask(cx), cx))
+            .child(Self::part("Context of Claude", overlay::context(cx), cx))
+            .child(Self::part("Dialog, limits and notices", overlay::small(cx), cx))
+            .child(Self::part("Result of a step", overlay::result(cx), cx))
+            .child(Self::part("Rows of pull requests", round::rows(cx), cx))
+            .child(Self::part("What a pull request asks, and its facts", round::cards(cx), cx))
+            .child(Self::part("Steps of a review", round::steps(cx), cx))
+            .child(Self::part("Comments of a review", round::comments(cx), cx))
+            .child(Self::part("Send of a review", round::send(cx), cx))
+            .child(Self::part("Discussion, and the files of a pull request", round::talk(cx), cx))
+            .child(Self::part("Map of a pull request", map::surface(cx), cx))
+            .child(Self::part("What the map says of a change, a part and a comment", map::cards(cx), cx));
+        div().flex().gap(px(40.)).child(small).child(wide)
     }
 
     fn line() -> Div {
@@ -449,13 +471,8 @@ impl Render for Gallery {
                             .child("Reviews")
                             .end(div().text_color(c.signal_text).child("5")),
                     )
-                    .child(
-                        Row::new("r2")
-                            .start(icon(Icon::Plus))
-                            .child("New thread")
-                            .end(key_hint("Ctrl N", cx))
-                            .on_click(|_, _, _| {}),
-                    )
+                    .child(Row::new("r2").start(icon(Icon::Plus)).child("New thread").on_click(|_, _, _| {}))
+                    .child(Row::new("r2-code").start(icon(Icon::Folder)).child("Code").end(key_hint("Ctrl E", cx)))
                     .child(Row::new("r3").selected(true).start(Dot::new(Tone::Signal)).py(px(5.)).child(two_lines(
                         "Support bot, truncated pages",
                         "custom-nodes, ready to ship",
@@ -465,39 +482,41 @@ impl Render for Gallery {
             ))
             .child(Self::part("Color marks", sign::hues(cx), cx))
             .child(Self::part("Workspace signs", sign::signs(cx), cx))
+            .child(Self::part("Faces of the agents", crew::faces(), cx))
+            .child(Self::part("Agents, steps and lists", crew::agents(cx), cx))
+            .child(Self::part("Conversation with an agent", crew::talk(&self.crew, cx), cx))
+            .child(Self::part("Page of an agent", crew::sheet(&self.crew, window, cx), cx))
+            .child(Self::part("Questions of Claude", crew::questions(&self.crew, window, cx), cx))
             .child(Self::part(
                 "Subjects and the lens",
                 div()
                     .card(cx)
                     .child(
-                        div().row().h(px(size::TAB_BAR)).px(px(4.)).border_b_1().border_color(c.line).child(
-                            ChipBand::new(vec![
-                                Chip::new(
-                                    "chip-pr",
-                                    Icon::Pull,
-                                    "PR #7",
-                                    cx.listener(|this, _, _, cx| {
-                                        this.tab = 0;
-                                        cx.notify()
-                                    }),
-                                )
-                                .selected(self.tab == 0)
-                                .on_close("chip-pr-close", |_, _, _| {}),
-                                Chip::new(
-                                    "chip-code",
-                                    Icon::Folder,
-                                    "Code",
-                                    cx.listener(|this, _, _, cx| {
-                                        this.tab = 1;
-                                        cx.notify()
-                                    }),
-                                )
-                                .count(3)
-                                .selected(self.tab == 1)
-                                .on_close("chip-code-close", |_, _, _| {}),
-                            ])
-                            .add(Button::icon("add", Icon::Plus, "Add to thread").small(), None),
-                        ),
+                        div().row().h(px(size::TAB_BAR)).px(px(4.)).border_b_1().border_color(c.line).children([
+                            Chip::new(
+                                "chip-pr",
+                                Icon::Pull,
+                                "PR #7",
+                                cx.listener(|this, _, _, cx| {
+                                    this.tab = 0;
+                                    cx.notify()
+                                }),
+                            )
+                            .selected(self.tab == 0)
+                            .on_close("chip-pr-close", |_, _, _| {}),
+                            Chip::new(
+                                "chip-code",
+                                Icon::Folder,
+                                "Code",
+                                cx.listener(|this, _, _, cx| {
+                                    this.tab = 1;
+                                    cx.notify()
+                                }),
+                            )
+                            .count(3)
+                            .selected(self.tab == 1)
+                            .on_close("chip-code-close", |_, _, _| {}),
+                        ]),
                     )
                     .child({
                         let (glyph, label) = if self.tab == 0 { (Icon::Pull, "PR #7") } else { (Icon::Folder, "Code") };
@@ -542,6 +561,7 @@ impl Render for Gallery {
             ))
             .child(Self::part("Page", Self::page(cx), cx))
             .child(Self::part("Images", picture::page(&self.pictures, cx), cx))
+            .child(Self::part("Image viewer", picture::viewers(&self.viewers, cx), cx))
             .child(Self::part("Markdown", text::page(cx), cx))
             .child(Self::part(
                 "Command to copy",
@@ -606,15 +626,22 @@ impl Render for Gallery {
             .px(px(32.))
             .pb(px(40.))
             .child(
-                div().row().justify_between().pt(px(24.)).child(div().type_page().child("Design system")).child(
-                    Segmented::new("theme", usize::from(!self.look.dark))
-                        .option("Dark")
-                        .option("Light")
-                        .on_pick(move |index, window, cx| theme(&(index == 0), window, cx)),
-                ),
+                div()
+                    .row()
+                    .justify_between()
+                    .mt(px(-self.from))
+                    .pt(px(24.))
+                    .child(div().type_page().child("Design system"))
+                    .child(
+                        Segmented::new("theme", usize::from(!self.look.dark))
+                            .option("Dark")
+                            .option("Light")
+                            .on_pick(move |index, window, cx| theme(&(index == 0), window, cx)),
+                    ),
             )
             .child(div().flex().gap(px(40.)).child(left).child(right))
             .child(self.chat(cx))
+            .child(Self::boards(cx))
             .when(window.viewport_size().width < px(900.), |el| el.child("Widen the window"))
     }
 }
@@ -624,8 +651,9 @@ fn main() -> Result<()> {
     let look = Look { dark: !args.iter().any(|arg| arg == "--light"), ..Look::default() };
     if let Some(at) = args.iter().position(|arg| arg == "--image") {
         let path = args.get(at + 1).map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("give a file after --image"))?;
+        let from = args.iter().position(|arg| arg == "--from").and_then(|at| args.get(at + 1)?.parse().ok());
         let mut stage = stage::Stage::new(look)?;
-        stage.open((1440., 4600.), |window, cx| Gallery::new(look, window, cx))?;
+        stage.open((1440., 7000.), |window, cx| Gallery::new(look, from.unwrap_or_default(), window, cx))?;
         return stage.save(&path);
     }
     gpui_kit::application().with_assets(ui::Assets).run(move |cx| {
@@ -633,7 +661,7 @@ fn main() -> Result<()> {
             eprintln!("{error}");
             return cx.quit();
         }
-        gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| Gallery::new(look, window, cx))
+        gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| Gallery::new(look, 0., window, cx))
             .detach_and_log_err(cx);
     });
     Ok(())

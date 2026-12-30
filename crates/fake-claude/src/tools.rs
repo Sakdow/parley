@@ -147,7 +147,10 @@ impl Call {
                     .find(|one| one.name == *server)
                     .map(|one| one.call(tool, &self.input, &self.id))
                 {
-                    Some(Ok(content)) => Output { content, fails: false },
+                    Some(Ok(content)) => {
+                        world.log(&json!({ "tool": tool, "answer": content }));
+                        Output { content, fails: false }
+                    }
                     Some(Err(error)) => Output::error(error),
                     None => Output::error(format!("No such tool available: {}", self.name)),
                 }

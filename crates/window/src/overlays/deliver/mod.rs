@@ -4,13 +4,14 @@ mod choice;
 mod facts;
 mod plan;
 mod sent;
+mod unsent;
 
 use crate::{
     client::{Ask as _, about},
     go::{self, Go, Target},
     words,
 };
-use choice::{Choice, RepoChoice};
+use choice::Choice;
 use gpui_kit::component::input::InputEvent;
 use protocol::{
     Command, Delivery, DeliveryPlan, DeliveryRisk, Outgoing, PullId, Query, Reply, SendWhen, ThreadId, ThreadStatus,
@@ -24,6 +25,7 @@ const SLOW: Duration = Duration::from_millis(300);
 pub struct Deliver {
     thread: ThreadId,
     focus: FocusHandle,
+    scroll: ScrollHandle,
     stage: Stage,
     slow: bool,
     sending: bool,
@@ -46,6 +48,7 @@ enum Stage {
 enum Step {
     Commit(usize),
     Pull(usize),
+    Push(usize),
     Parent(usize),
     Follow,
 }
@@ -61,9 +64,16 @@ impl Deliver {
                     cx.notify();
                 }
             });
+            cx.on_release(|this: &mut Self, cx| {
+                if let Stage::Plan(choice) = &this.stage {
+                    unsent::keep(&this.thread, choice, cx);
+                }
+            })
+            .detach();
             let mut this = Self {
                 thread,
                 focus: cx.focus_handle(),
+                scroll: ScrollHandle::new(),
                 stage: Stage::Sent,
                 slow: false,
                 sending: false,
@@ -85,7 +95,7 @@ impl Deliver {
     fn is_news(&self, cx: &App) -> bool {
         let Some(last) = self.last(cx) else { return false };
         let turn = cx.replica().open.get(&self.thread).and_then(|open| open.last_turn());
-        last.is_open() || turn.is_none_or(|turn| turn.started_at <= last.at)
+        last.is_sending() || turn.is_none_or(|turn| turn.started_at <= last.at)
     }
 
     fn is_working(&self, cx: &App) -> bool {
@@ -132,6 +142,11 @@ impl Deliver {
                     *on ^= true;
                 }
             }
+            Step::Push(at) => {
+                if let Some(repo) = choice.repos.get_mut(at) {
+                    repo.push ^= true;
+                }
+            }
             Step::Parent(at) => {
                 if let Some((_, on)) = &mut choice.repos[at].parent {
                     *on ^= true;
@@ -141,15 +156,9 @@ impl Deliver {
         self.give_back(window, cx);
     }
 
-    fn unfold(
-        &mut self,
-        at: usize,
-        part: fn(&mut RepoChoice) -> &mut bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn unfold(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Stage::Plan(choice) = &mut self.stage {
-            *part(&mut choice.repos[at]) ^= true;
+            choice.repos[at].shows_files ^= true;
         }
         self.give_back(window, cx);
     }
@@ -202,7 +211,9 @@ impl Deliver {
         self.sending = true;
         self.focus.focus(window, cx);
         let done = cx.command_result(Command::Deliver(plan));
-        self.question = Some(cx.spawn(async move |this, cx| {
+        let thread = self.thread.clone();
+        // The answer can come after the sheet closed. The texts of a plan that left do not come back.
+        cx.spawn(async move |this, cx| {
             let done = done.await;
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
@@ -211,7 +222,11 @@ impl Deliver {
                 }
                 cx.notify();
             });
-        }));
+            if done.is_ok() {
+                cx.update(|cx| unsent::forget(&thread, cx));
+            }
+        })
+        .detach();
         cx.notify();
     }
 

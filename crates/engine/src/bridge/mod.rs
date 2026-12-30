@@ -5,7 +5,7 @@ mod client;
 
 pub use client::{hook, mcp};
 
-use crate::{Engine, Shared, blocking, checkpoints, config, failed, hub::ClientId, prompt};
+use crate::{Engine, Shared, blocking, brief, checkpoints, config, failed, forge, hub::ClientId, prompt, works};
 use core_logic::{
     Fact, ToolReply,
     tools::{self, AppTool},
@@ -42,13 +42,26 @@ impl Calls {
     }
 
     /// Does nothing if Claude Code is gone.
-    pub fn answer(&self, engine: &Engine, call: &RequestId, reply: ToolReply) {
-        let (text, is_error) = match reply {
-            ToolReply::Text(text) => (text, false),
-            ToolReply::Error(text) => (text, true),
-            ToolReply::Review(pull) => (review(engine, &pull), false),
-        };
-        self.close(engine, call, text, is_error);
+    pub fn answer(&self, engine: &Shared, call: RequestId, reply: ToolReply) {
+        let engine = engine.clone();
+        match reply {
+            ToolReply::Text(text) => self.close(&engine, &call, text, false),
+            ToolReply::Error(text) => self.close(&engine, &call, text, true),
+            // The app asks the forge and the tracker, so the other effects do not wait for these two.
+            ToolReply::Review { thread, pull } => drop(tokio::spawn(async move {
+                let read = brief::read_review(&engine, &thread, &pull).await;
+                engine.calls.give(&engine, &call, read);
+            })),
+            ToolReply::Ticket { thread, key } => drop(tokio::spawn(async move {
+                let read = brief::read_ticket(&engine, &thread, key.as_deref()).await;
+                engine.calls.give(&engine, &call, read);
+            })),
+        }
+    }
+
+    fn give(&self, engine: &Engine, call: &RequestId, read: Result<String, Refusal>) {
+        let is_error = read.is_err();
+        self.close(engine, call, read.unwrap_or_else(|refusal| refusal.detail), is_error);
     }
 
     fn close(&self, engine: &Engine, call: &RequestId, text: String, is_error: bool) {
@@ -107,6 +120,14 @@ async fn run_tool(
         let folder = PathBuf::from(&rule.folder);
         rule.covers = blocking(move || context::rule::covered(&folder, &["**".into()]).count).await;
     }
+    if let AppTool::AddPoint(point) = &mut tool
+        && let Some(pull) = engine.thread(&thread).ok().and_then(|thread| thread.reviewed().cloned())
+    {
+        let said =
+            Anchor { path: point.path.clone(), side: point.side, line: point.line, text: point.line_text.clone() };
+        let Anchor { path, line, text, .. } = forge::settle(engine, &pull, said).await?;
+        (point.path, point.line, point.line_text) = (path, line, text);
+    }
     if let Some(caller) = &caller {
         step_known(engine, caller).await;
     }
@@ -131,11 +152,17 @@ async fn run_hook(engine: &Shared, thread: &ThreadId, event: &str, payload: Valu
     }
 }
 
-/// Claude ends a turn that changed files and gave no report. The hook asks for it one time. While subagents work in the
-/// background, the work is not over yet.
+/// Claude ends a turn that changed files and gave no report, or a step without its result. The hook asks for it one time.
+/// While subagents work in the background, the work is not over yet.
 async fn stop(engine: &Shared, thread: &ThreadId, payload: &Value) -> Result<Value, Refusal> {
     let asked = payload.get("stop_hook_active").and_then(Value::as_bool).unwrap_or_default();
     let known = engine.thread(thread)?;
+    if !asked
+        && !agents_work(engine, thread)
+        && let Some(reason) = works::owes(engine, &known)?
+    {
+        return Ok(json!({ "decision": "block", "reason": reason }));
+    }
     let offered =
         tools::list(&known).iter().any(|tool| tool.get("name").and_then(Value::as_str) == Some("report_turn"));
     let turn = engine.running_turn(thread).filter(|turn| !asked && offered && turn.report.is_empty());
@@ -151,33 +178,6 @@ fn agents_work(engine: &Engine, thread: &ThreadId) -> bool {
     let state = engine.state();
     let agent = |body: &StepBody| matches!(body, StepBody::Tool(tool) if tool.verb == ToolVerb::Agent && !tool.stopped);
     state.calls.values().any(|step| step.thread == *thread && agent(&step.body))
-}
-
-/// The review as Claude reads it.
-fn review(engine: &Engine, pull: &PullId) -> String {
-    let state = engine.state();
-    let Some(pull) = state.pulls.get(pull) else { return "This pull request is not known.".into() };
-    let points: Vec<Value> = state
-        .messages
-        .values()
-        .filter(|message| message.pull == pull.id && message.state != MessageState::Discarded)
-        .map(|message| {
-            json!({
-                "id": message.id, "path": message.anchor.path, "side": message.anchor.side, "line": message.anchor.line,
-                "line_text": message.anchor.text, "kind": message.kind, "title": message.title, "text": message.text,
-                "proof": message.proof, "sent": matches!(message.state, MessageState::Sent { .. }),
-                "by": if message.original.is_some() { "claude" } else { "user" },
-                "edited_by_user": message.original.as_ref().is_some_and(|original| *original != message.text),
-            })
-        })
-        .collect();
-    let review = json!({
-        "pull_request": format!("{}#{}", pull.slug, pull.number), "title": pull.title, "url": pull.url,
-        "branch": pull.head.branch, "intent": pull.review.intent, "focus": pull.review.focus,
-        "points": points, "general": pull.review.general, "verdict": pull.review.verdict,
-        "end_of_last_pass": pull.review.conclusion,
-    });
-    serde_json::to_string_pretty(&review).unwrap_or_default()
 }
 
 async fn step_known(engine: &Shared, call: &str) {

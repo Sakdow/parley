@@ -108,26 +108,34 @@ fn interrupt(world: &World, id: &Value, cancel: bool) {
     world.change(|state| state.stops += 1);
 }
 
+fn hello(world: &World) -> Value {
+    json!({
+        "commands": [
+            {"name": "compact", "description": "Summarize the conversation", "argumentHint": "<instructions>"},
+            {"name": "code-review", "description": "Review the changes", "argumentHint": ""},
+        ],
+        "models": [
+            {"value": "default", "resolvedModel": "fake-big-2", "displayName": "Default", "description": "The usual model"},
+            {"value": "big", "resolvedModel": "fake-big-2", "displayName": "Big 2", "description": "The usual model",
+                "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]},
+            {"value": "small", "resolvedModel": "fake-small-2", "displayName": "Small 2",
+                "description": "The fastest model", "supportedEffortLevels": ["low", "medium", "high"]},
+            {"value": "fake-small-1", "resolvedModel": "fake-small-1", "displayName": "Small 1",
+                "description": "The fastest model", "overflow": true},
+        ],
+        "agents": [], "output_style": "default", "account": {}, "pid": std::process::id(),
+        "claude_code_version": VERSION, "current_permission_mode": world.state().mode,
+    })
+}
+
 /// `None` for a request that the program does not know. `Null` for an answer without content.
 fn answer(world: &World, kind: &str, body: &Value) -> Option<Value> {
     Some(match kind {
-        "initialize" => json!({
-            "commands": [
-                {"name": "compact", "description": "Summarize the conversation", "argumentHint": "<instructions>"},
-                {"name": "code-review", "description": "Review the changes", "argumentHint": ""},
-            ],
-            "models": [
-                {"value": "default", "resolvedModel": "fake-big-2", "displayName": "Default", "description": "The usual model"},
-                {"value": "big", "resolvedModel": "fake-big-2", "displayName": "Big 2", "description": "The usual model",
-                    "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]},
-                {"value": "small", "resolvedModel": "fake-small-2", "displayName": "Small 2",
-                    "description": "The fastest model", "supportedEffortLevels": ["low", "medium", "high"]},
-                {"value": "fake-small-1", "resolvedModel": "fake-small-1", "displayName": "Small 1",
-                    "description": "The fastest model", "overflow": true},
-            ],
-            "agents": [], "output_style": "default", "account": {}, "pid": std::process::id(),
-            "claude_code_version": VERSION, "current_permission_mode": world.state().mode,
-        }),
+        "initialize" => {
+            let between = body.pointer("/hooks/PostToolBatch/0/hookCallbackIds/0").and_then(Value::as_str);
+            world.change(|state| state.between = between.map(str::to_owned));
+            hello(world)
+        }
         "set_permission_mode" => {
             let mode = body["mode"].as_str().unwrap_or("default").to_owned();
             world.change(|state| state.mode = mode.clone());
@@ -150,7 +158,7 @@ fn answer(world: &World, kind: &str, body: &Value) -> Option<Value> {
             "session_url": format!("https://claude.ai/code/{}", world.session),
             "bridge_session_id": world.session, "bridge_epoch": 1,
         }),
-        "remote_control" => Value::Null,
+        "remote_control" | "rename_session" => Value::Null,
         "set_model" => {
             let model = body["model"].as_str().unwrap_or(&world.options.model).to_owned();
             world.change(|state| state.model = model.clone());

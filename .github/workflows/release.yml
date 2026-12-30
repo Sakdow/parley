@@ -1,6 +1,8 @@
 # A release, started by hand: Actions > release > Run workflow, or `gh workflow run release.yml`.
 # The archive goes in a draft release. The draft becomes the latest release when the checks pass, or at once when the
 # run skips them. The installed apps then take it by themselves.
+# An experimental release goes only to the apps that ask for it in their settings. The workflow `promote` gives it to
+# everyone.
 name: release
 
 on:
@@ -10,6 +12,10 @@ on:
         description: Run the lint and the tests first
         type: boolean
         default: true
+      experimental:
+        description: Only for the apps that take the experimental versions
+        type: boolean
+        default: false
 
 concurrency:
   group: release
@@ -32,7 +38,7 @@ jobs:
 
   package:
     name: Build the release
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || inputs.experimental
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     permissions:
@@ -77,8 +83,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+      - run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false "$CHANNEL"
         env:
+          CHANNEL: ${{ inputs.experimental && '--prerelease' || '--latest' }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}
 

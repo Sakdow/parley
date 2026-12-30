@@ -42,6 +42,26 @@ fn a_pull_request_arrives_without_touching_the_work_of_the_user() {
 }
 
 #[test]
+fn two_readers_get_the_same_pull_request_at_the_same_time() {
+    let sandbox = Sandbox::new();
+    let author = sandbox.repo("author");
+    let remote = sandbox.remote(&author, "team/work.git");
+    author.run(&["clone", "--quiet", remote.to_str().unwrap(), sandbox.path("work").to_str().unwrap()]);
+    let work = sandbox.work("work");
+    for change in 1..=5 {
+        author.write("pull.txt", format!("{change}\n"));
+        let head = author.commit("pull");
+        author.run(&["push", "--quiet", "--force", "origin", "HEAD:refs/pull/7/head"]);
+        std::thread::scope(|scope| {
+            let readers: Vec<_> = (0..4).map(|_| scope.spawn(|| work.repo.fetch_pull(7, &head, "main"))).collect();
+            for reader in readers {
+                assert_eq!(reader.join().unwrap().unwrap().head, head);
+            }
+        });
+    }
+}
+
+#[test]
 fn a_pull_request_that_is_not_there_is_an_error() {
     let sandbox = Sandbox::new();
     let work = sandbox.repo("work");
@@ -95,4 +115,27 @@ fn two_versions_of_a_text_merge_or_show_both_sides() {
         merge("", "a", "a\n"),
         Merge::Conflict { text: "<<<<<<< yours\na\n=======\na\n>>>>>>> theirs\n".into(), count: 1 }
     );
+}
+
+#[test]
+fn the_commits_of_a_pull_request_come_with_their_whole_message() {
+    let sandbox = Sandbox::new();
+    let work = sandbox.repo("work");
+    let base = work.head();
+    work.write("a.txt", "1\n");
+    work.run(&["add", "-A"]);
+    work.run(&["commit", "--quiet", "-m", "feat: first", "-m", "Why the first.\n\nRefs: SHOP-12"]);
+    work.write("a.txt", "2\n");
+    let second = work.commit("fix: second");
+    let (commits, count) = work.repo.commits_between(&base, &second, 10).unwrap();
+    assert_eq!(count, 2);
+    let messages: Vec<&str> = commits.iter().map(|commit| commit.message.as_str()).collect();
+    assert_eq!(messages, ["feat: first\n\nWhy the first.\n\nRefs: SHOP-12", "fix: second"]);
+    assert_eq!(commits[1].sha, second);
+    assert!(commits[1].at > 0 && !commits[1].author.is_empty());
+
+    let (newest, count) = work.repo.commits_between(&base, &second, 1).unwrap();
+    assert_eq!((newest.len(), newest[0].message.as_str(), count), (1, "fix: second", 2));
+    assert_eq!(work.repo.commits_between(&second, &second, 10).unwrap(), (Vec::new(), 0));
+    assert!(matches!(work.repo.commits_between("--x", &second, 10), Err(Error::InvalidRev { .. })));
 }

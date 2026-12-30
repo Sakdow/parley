@@ -47,9 +47,21 @@ impl Fake {
         self.log().into_iter().filter_map(flags).collect()
     }
 
+    /// The process of each start.
+    pub fn pids(&self) -> Vec<u64> {
+        self.log().iter().filter_map(|entry| entry.get("pid")?.as_u64()).collect()
+    }
+
     /// The messages that the program read, from all its starts.
     pub fn received(&self) -> Vec<Value> {
-        self.log().into_iter().filter(|entry| entry.get("args").is_none() && entry.get("server").is_none()).collect()
+        let is_message = |entry: &Value| ["args", "server", "answer"].iter().all(|key| entry.get(key).is_none());
+        self.log().into_iter().filter(is_message).collect()
+    }
+
+    /// The texts that a tool of an MCP server answered, from the oldest.
+    pub fn answers(&self, tool: &str) -> Vec<String> {
+        let of_tool = self.log().into_iter().filter(|entry| entry["tool"] == tool && entry.get("answer").is_some());
+        of_tool.filter_map(|entry| entry["answer"][0]["text"].as_str().map(str::to_owned)).collect()
     }
 
     /// The tools of the MCP servers, as each start saw them.

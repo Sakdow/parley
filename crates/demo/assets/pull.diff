@@ -45,19 +45,28 @@
  def title_of(text):
 --- a/pages/query.py
 +++ b/pages/query.py
-@@ -51,6 +51,12 @@ def search(conn, table, vector, text, limit):
+@@ -51,6 +51,21 @@ def search(conn, table, vector, text, limit):
 -    sql = f"SELECT text, metadata FROM {table} ORDER BY embedding <=> %s LIMIT %s"
 -    rows = conn.execute(sql, (vector, limit)).fetchall()
 -    return [Hit(text=row[0], **row[1]) for row in rows]
 +    near = conn.execute(NEAREST.format(table=table), (vector, limit * 4)).fetchall()
 +    words = conn.execute(WORDS.format(table=table), (text, limit * 4)).fetchall()
++    best = merge([near, words])[:limit]
++    rows = {row[0]: row for row in near + words}
++    if not best:
++        return []
++
++    # The best part comes first.
++    return [Hit(text=rows[key][1][:280], **rows[key][2]) for key in best]
++
++
++def merge(lists):
++    """Joins lists of parts. A part near the top of two lists comes first."""
 +    score = Counter()
-+    for found in (near, words):
++    for found in lists:
 +        for rank, row in enumerate(found):
 +            score[row[0]] += 1 / (60 + rank)
-+    best = [key for key, _ in score.most_common(limit)]
-+    rows = {row[0]: row for row in near + words}
-+    return [Hit(text=rows[key][1][:280], **rows[key][2]) for key in best]
++    return [key for key, _ in score.most_common()]
  
  
  def show(hits):

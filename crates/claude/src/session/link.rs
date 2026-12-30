@@ -28,8 +28,9 @@ struct Outgoing {
     urgent: VecDeque<String>,
     messages: VecDeque<(String, String)>,
     closed: bool,
-    /// Each message of the app. Claude Code writes them back, as the messages of claude.ai and the Claude app.
-    sent: HashSet<String>,
+    /// Each message of the app, and whether the user waits for its answer. Claude Code writes them back, as the messages
+    /// of claude.ai and the Claude app.
+    sent: HashMap<String, bool>,
 }
 
 #[derive(Default)]
@@ -96,19 +97,24 @@ impl Link {
         self.wake.notify_one();
     }
 
-    pub fn queue(&self, id: String, line: &Value) -> Result<(), Error> {
+    pub fn queue(&self, id: String, line: &Value, asks: bool) -> Result<(), Error> {
         let mut out = lock(&self.out);
         if out.closed {
             return Err(Error::Gone);
         }
-        out.sent.insert(id.clone());
+        out.sent.insert(id.clone(), asks);
         out.messages.push_back((id, format!("{line}\n")));
         self.wake.notify_one();
         Ok(())
     }
 
     pub fn is_mine(&self, id: &str) -> bool {
-        lock(&self.out).sent.contains(id)
+        lock(&self.out).sent.contains_key(id)
+    }
+
+    /// The app sent this message, and the user waits for its answer.
+    pub fn asks(&self, id: &str) -> bool {
+        lock(&self.out).sent.get(id).copied().unwrap_or_default()
     }
 
     /// Removes the messages that are not written.
@@ -232,8 +238,8 @@ mod tests {
     #[tokio::test]
     async fn a_request_passes_before_the_messages() {
         let (link, _events) = Link::new();
-        link.queue("m1".into(), &json!("one")).unwrap();
-        link.queue("m2".into(), &json!("two")).unwrap();
+        link.queue("m1".into(), &json!("one"), true).unwrap();
+        link.queue("m2".into(), &json!("two"), true).unwrap();
         link.ask(json!({"subtype": "interrupt"}), Waiting::Fill).unwrap();
         assert_eq!(line(&link).unwrap()["request"]["subtype"], "interrupt");
         assert_eq!(line(&link).unwrap(), "one");
@@ -262,6 +268,6 @@ mod tests {
         let (reply, ()) = tokio::join!(link.request(json!({}), wait), async { link.end() });
         assert_eq!(reply, Err(Error::Gone));
         assert_eq!(link.request(json!({}), wait).await, Err(Error::Gone));
-        assert_eq!(link.queue("m".into(), &json!({})), Err(Error::Gone));
+        assert_eq!(link.queue("m".into(), &json!({}), true), Err(Error::Gone));
     }
 }

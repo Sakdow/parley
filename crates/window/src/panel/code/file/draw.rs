@@ -3,7 +3,6 @@
 use super::{FileView, Fixes, State, language::Card};
 use crate::{
     client::Ask as _,
-    go,
     panel::code::{Wish, pick, text, waiting},
     words,
 };
@@ -34,7 +33,7 @@ impl FileView {
 
     /// Gives the chosen lines to Claude, or the whole file.
     pub fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scope.thread.is_none() {
+        if !self.scope.can_ask() {
             return cx.propagate();
         }
         let (repo, path) = self.key();
@@ -43,19 +42,15 @@ impl FileView {
             Some((from, to)) => {
                 let rope = self.editor.read(cx).text();
                 let range = rope.line_start_offset(from as usize - 1)..rope.line_end_offset(to as usize - 1);
-                Attachment::Lines { repo, path, from, to, text: rope.slice(range).to_string() }
+                Attachment::lines(repo, path, (from, to), rope.slice(range).to_string())
             }
         };
-        window.dispatch_action(Box::new(go::Attach(attachment)), cx);
+        self.scope.attach(attachment, window, cx);
     }
 
     fn bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (from, to) = self.picked(cx).filter(|(from, to)| to > from)?;
-        let ask = self
-            .scope
-            .thread
-            .is_some()
-            .then(|| cx.listener(|this, _: &ClickEvent, window, cx| this.attach(window, cx)));
+        let ask = self.scope.can_ask().then(|| cx.listener(|this, _: &ClickEvent, window, cx| this.attach(window, cx)));
         let copy = cx.listener(|this, _: &ClickEvent, _, cx| {
             let editor = this.editor.read(cx);
             let text = editor.text().slice(editor.selected_range()).to_string();
@@ -75,7 +70,11 @@ impl FileView {
         };
         let soft = |text: SharedString| div().px(px(12.)).text_color(c.text_soft).child(text);
         let problem = card.problem.as_ref().map(|problem| {
-            let tone = if problem.level == Level::Error { c.removed } else { c.text_faint };
+            let tone = match problem.level {
+                Level::Error => c.removed,
+                Level::Warning => c.hues.amber,
+                Level::Info | Level::Hint => c.text_faint,
+            };
             div()
                 .flex()
                 .items_start()
@@ -175,7 +174,7 @@ impl FileView {
     fn fixes_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Fixes { at, problem, fixes, chosen } = self.fixes.as_ref()?;
         let c = *cx.colors();
-        let ask = self.scope.thread.is_some().then_some("Ask Claude");
+        let ask = self.scope.can_ask().then_some("Ask Claude");
         let labels = fixes.iter().map(|fix| fix.title.clone()).chain(ask.map(String::from));
         let rows: Vec<_> = labels
             .enumerate()
@@ -220,7 +219,7 @@ impl FileView {
     }
 
     fn step_fix(&mut self, by: isize, cx: &mut Context<Self>) {
-        let count = usize::from(self.scope.thread.is_some());
+        let count = usize::from(self.scope.can_ask());
         let Some(fixes) = &mut self.fixes else { return cx.propagate() };
         let last = (fixes.fixes.len() + count).saturating_sub(1);
         fixes.chosen = fixes.chosen.saturating_add_signed(by).min(last);
@@ -236,7 +235,7 @@ impl FileView {
                 let (repo, path) = self.key();
                 let (from, to) = (problem.place.line, problem.end_line);
                 let text = format!("{}\n{}", problem.place.text, problem.text);
-                window.dispatch_action(Box::new(go::Attach(Attachment::Lines { repo, path, from, to, text })), cx);
+                self.scope.attach(Attachment::lines(repo, path, (from, to), text), window, cx);
             }
         }
         cx.notify();
@@ -262,7 +261,17 @@ impl FileView {
             .w(px(300.))
             .p(px(6.))
             .child(Field::new(&rename.field, "New name").code())
-            .child(div().type_small().px(px(6.)).pb(px(2.)).text_color(tone).child(help));
+            .child(
+                div()
+                    .id("rename-help")
+                    .test_support()
+                    .aria_label(help.clone())
+                    .type_small()
+                    .px(px(6.))
+                    .pb(px(2.))
+                    .text_color(tone)
+                    .child(help),
+            );
         let at = rename.at.bottom_left() + point(px(-8.), px(4.));
         let at = anchored().position(at).snap_to_window_with_margin(px(8.)).child(body);
         Some(deferred(at).with_priority(1).into_any_element())

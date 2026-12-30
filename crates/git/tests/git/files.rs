@@ -166,3 +166,13 @@ fn the_blame_gives_the_commit_of_each_line() {
     assert_eq!(work.repo.blame("new.txt").unwrap().len(), 2);
     assert!(matches!(work.repo.blame("missing"), Err(Error::NoFile { .. })));
 }
+
+#[test]
+fn the_submodules_of_a_commit_have_their_path_and_their_commit() {
+    let sandbox = Sandbox::new();
+    let (parent, module) = sandbox.with_submodule();
+    let link = ("libs/module".to_string(), module.head());
+    assert_eq!(parent.repo.submodules("HEAD").unwrap(), [link]);
+    assert_eq!(parent.repo.submodules("HEAD~1").unwrap(), []);
+    assert_eq!(module.repo.submodules("HEAD").unwrap(), []);
+}

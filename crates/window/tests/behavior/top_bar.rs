@@ -23,6 +23,17 @@ fn the_tab_key_passes_over_the_buttons_of_the_window() {
 }
 
 #[test]
+fn the_tab_key_passes_over_a_button_that_does_nothing() {
+    let mut stage = open("thread");
+    stage.click("toggle-sidebar");
+    stage.press("tab");
+    stage.press("tab");
+    stage.press("enter");
+    stage.wait(ANSWER);
+    assert!(stage.find("limits-view").is_some(), "after Back, Forward has no page, so the limits come next");
+}
+
+#[test]
 fn the_title_starts_after_the_limits() {
     let mut stage = open("review");
     stage.update(|cx| {
@@ -50,4 +61,10 @@ fn a_new_version_says_it_once_and_keeps_a_mark_until_the_restart() {
     stage.click("update-ready");
     stage.wait(ANSWER);
     assert!(stage.find("update-restart").is_some(), "the mark shows the message again");
+}
+
+#[test]
+fn a_talk_about_anything_is_not_under_work() {
+    assert!(open("thread").find("to-work").is_some());
+    assert!(open("chat-letter").find("to-work").is_none());
 }

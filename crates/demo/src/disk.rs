@@ -41,6 +41,15 @@ pub struct Disk {
     files: BTreeSet<String>,
     /// The folders that the user made. The others come from the files.
     folders: BTreeSet<String>,
+    trash: Vec<Removed>,
+}
+
+/// An entry of the trash, with what it had inside.
+struct Removed {
+    path: String,
+    texts: BTreeMap<String, String>,
+    files: BTreeSet<String>,
+    folders: BTreeSet<String>,
 }
 
 fn is_inside(path: &str, folder: &str) -> bool {
@@ -87,7 +96,7 @@ impl Default for Disk {
             texts.entry(path.into()).or_insert_with(|| text_of(path));
         }
         let files = TREE.lines().map(String::from).collect();
-        Self { texts, files, folders: BTreeSet::new() }
+        Self { texts, files, folders: BTreeSet::new(), trash: Vec::new() }
     }
 }
 
@@ -107,6 +116,17 @@ impl Disk {
         let first = diff::parse(CHANGES).into_iter().find(|file| file.path == path);
         let changed = changed(&text, first.as_ref());
         Ok(FileText { repo, hash: hash(&text), changed, text, binary, image, path })
+    }
+
+    /// The file of the last commit, without the changes of the working copy.
+    pub fn committed(&self, repo: RepoId, path: String) -> Result<FileText, Refusal> {
+        let mut file = Self::default().file(repo, path)?;
+        if let Some(change) = diff::parse(CHANGES).into_iter().find(|change| change.path == file.path) {
+            file.text = before(&file.text, &change);
+        }
+        file.hash = hash(&file.text);
+        file.changed.clear();
+        Ok(file)
     }
 
     pub fn write(&mut self, path: &str, text: &str, base: &str) -> Result<(), Refusal> {
@@ -154,9 +174,23 @@ impl Disk {
     }
 
     pub fn remove(&mut self, path: &str) {
-        self.files.retain(|known| !is_inside(known, path));
-        self.folders.retain(|known| !is_inside(known, path));
-        self.texts.retain(|known, _| !is_inside(known, path));
+        self.trash.push(Removed {
+            path: path.into(),
+            files: self.files.extract_if(.., |known| is_inside(known, path)).collect(),
+            folders: self.folders.extract_if(.., |known| is_inside(known, path)).collect(),
+            texts: self.texts.extract_if(.., |known, _| is_inside(known, path)).collect(),
+        });
+    }
+
+    pub fn restore(&mut self, path: &str) -> Result<(), Refusal> {
+        self.free(path)?;
+        let at = self.trash.iter().rposition(|removed| removed.path == path);
+        let at = at.ok_or_else(|| Refusal::new(RefusalCode::NotFound, format!("{path} is not in the trash")))?;
+        let removed = self.trash.remove(at);
+        self.files.extend(removed.files);
+        self.folders.extend(removed.folders);
+        self.texts.extend(removed.texts);
+        Ok(())
     }
 
     pub fn tree(&self, folder: &str) -> Vec<TreeEntry> {
@@ -209,6 +243,14 @@ impl Disk {
             }
         }
         paths.into_iter().collect()
+    }
+
+    pub fn text(&self, path: &str) -> Option<&str> {
+        self.texts.get(path).map(String::as_str)
+    }
+
+    pub fn texts(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.texts.iter().map(|(path, text)| (path.as_str(), text.as_str()))
     }
 
     fn lines(&self) -> impl Iterator<Item = (&str, u32, &str)> {
@@ -416,6 +458,17 @@ fn offset(text: &str, (line, column): (u32, u32)) -> usize {
 }
 
 /// The lines that the last commit does not have: those of the diff that the text still has.
+fn before(text: &str, change: &FileDiff) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    for hunk in change.hunks.iter().rev() {
+        let count = hunk.lines.iter().filter(|line| line.new.is_some()).count();
+        let start = (hunk.new_start as usize).saturating_sub(1).min(lines.len());
+        let end = (start + count).min(lines.len());
+        lines.splice(start..end, hunk.lines.iter().filter(|line| line.old.is_some()).map(|line| line.text.as_str()));
+    }
+    lines.iter().flat_map(|line| [*line, "\n"]).collect()
+}
+
 fn changed(text: &str, diff: Option<&FileDiff>) -> Vec<(u32, u32)> {
     let mut ranges: Vec<(u32, u32)> = Vec::new();
     let lines: Vec<&str> = text.lines().collect();
@@ -461,6 +514,25 @@ mod tests {
 
     fn at(path: &str, line: u32, column: u32) -> Place {
         Place { repo: "repo_nodes".into(), path: path.into(), line, column, text: String::new() }
+    }
+
+    #[test]
+    fn the_last_commit_does_not_have_the_changes() {
+        let disk = Disk::default();
+        let file = |rev: &str| match rev {
+            "HEAD" => disk.committed("repo_nodes".into(), "search/db.ts".into()).unwrap(),
+            _ => disk.file("repo_nodes".into(), "search/db.ts".into()).unwrap(),
+        };
+        let (old, now) = (file("HEAD"), file(""));
+        let change = diff::parse(CHANGES).into_iter().find(|change| change.path == "search/db.ts").unwrap();
+        assert_eq!(
+            old.text.lines().count() + change.added as usize,
+            now.text.lines().count() + change.removed as usize
+        );
+        let of = |line: &DiffLine| line.old.zip(Some(line.text.clone()));
+        for (at, text) in change.hunks.iter().flat_map(|hunk| &hunk.lines).filter_map(of) {
+            assert_eq!(old.text.lines().nth(at as usize - 1), Some(text.as_str()));
+        }
     }
 
     #[test]
@@ -518,5 +590,8 @@ mod tests {
         assert_eq!(disk.file("repo_nodes".into(), "texts/first.md".into()).unwrap().text, "One\n");
         disk.remove("texts");
         assert!(!names(&disk, "").contains(&"texts".to_string()));
+        disk.restore("texts").unwrap();
+        assert_eq!(names(&disk, "texts"), ["first.md"]);
+        assert_eq!(disk.restore("texts").unwrap_err().code, RefusalCode::WrongState);
     }
 }

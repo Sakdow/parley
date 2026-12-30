@@ -1,15 +1,17 @@
 //! A file in Markdown, as a page that scrolls. The toolkit draws only the blocks on screen.
 
 use super::{
-    Titles, dressed,
+    Body, dressed,
     place::{self, Folder, PageImage, Place},
     source,
 };
-use crate::{Type as _, size};
+use crate::{Tokens as _, Type as _, size};
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, ListOffset, Pixels, ScrollEvent,
-    Subscription, TestSupportExt as _, Window, canvas,
-    component::text::{CaretAffinity, TextView, TextViewState},
+    Subscription, TestSupportExt as _, Window,
+    base::TextView,
+    canvas,
+    component::text::{CaretAffinity, TextViewState},
     div,
     prelude::*,
     px,
@@ -98,6 +100,13 @@ impl Document {
         shown.is_some()
     }
 
+    /// The same for the words of a title. `before` counts the titles above it with the same words.
+    pub fn reveal_title(&mut self, words: &str, before: usize, cx: &mut Context<Self>) -> bool {
+        let name = source::slug(words);
+        let name = if before == 0 { name } else { format!("{name}-{before}") };
+        self.reveal(&name, cx)
+    }
+
     fn forget_images(&mut self, cx: &mut App) {
         let images = self.images.lock().map(|mut images| std::mem::take(&mut *images)).unwrap_or_default();
         images.into_iter().for_each(|image| image.forget(cx));
@@ -147,8 +156,8 @@ impl Document {
         let before = list.logical_scroll_top();
         place::enter(Some(Place { page: this.downgrade(), folder, images }), cx);
         let side = ((view.size.width - px(size::READING)) / 2.).max(px(MARGIN));
-        let text = dressed(TextView::new(&state), Titles::Page, cx).scrollable(true).px(side);
-        let mut page = div().size_full().type_message().child(text).into_any_element();
+        let text = dressed(TextView::new(&state), Body::Page, cx.colors().text, cx).scrollable(true).px(side);
+        let mut page = div().size_full().type_page_text().child(text).into_any_element();
         page.layout_as_root(view.size.map(Into::into), window, cx);
         // A new text puts the list at its top.
         if list.logical_scroll_top() != before {

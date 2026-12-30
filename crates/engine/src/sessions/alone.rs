@@ -1,7 +1,7 @@
 //! Short sessions that belong to no thread: a question of the app, the limits of the plan and the state of Claude Code.
 
 use super::launch;
-use crate::{Shared, failed};
+use crate::{Shared, failed, login};
 use claude::{Event, Session, Unanswered};
 use protocol::*;
 use std::time::Duration;
@@ -18,7 +18,10 @@ pub async fn ask(engine: &Shared, text: &str) -> Result<String, Refusal> {
     claude::ask(launch::alone(engine)?, text, ANSWER_WAIT).await.map_err(|error| match error {
         Unanswered::Start(error) => failed(error),
         Unanswered::Send(error) => failed(error),
-        Unanswered::Failed(detail) => failure(&detail),
+        Unanswered::Failed(detail) => {
+            login::heard(engine, Some(&detail), false);
+            failure(&detail)
+        }
         Unanswered::Empty => failure(""),
         Unanswered::Late => failure("It took too long"),
     })

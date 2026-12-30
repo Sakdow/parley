@@ -1,17 +1,19 @@
 //! The message that Claude receives for a turn.
 
-use crate::{Engine, Shared, failed, forge, not_found};
+mod earlier;
+
+pub use earlier::{cleared, clears, is_command, is_local, takes_notes};
+
+use crate::{
+    Engine, Shared,
+    brief::{self, Brief, Moment},
+    failed, forge, not_found, works,
+};
 use claude::Image;
 use prompts::{Original, Values};
 use protocol::*;
-use std::{collections::HashSet, fmt::Write as _};
+use std::fmt::Write as _;
 
-/// The events between two messages that the search for them reads.
-const NOTES: u32 = 12;
-/// The exchanges that a new conversation receives in place of a lost one.
-const RECAP_TURNS: u32 = 8;
-/// The characters of one text in these exchanges. The end of a long answer says what it did.
-const RECAP_TEXT: usize = 2_000;
 /// The turns where the call of a subagent that a post names can be.
 const AGENT_TURNS: u32 = 40;
 
@@ -19,20 +21,39 @@ const AGENT_TURNS: u32 = 40;
 pub struct Message {
     pub text: String,
     pub images: Vec<Image>,
+    /// The state of the subject that Claude knows after this message. `None` when nothing changes.
+    pub read: Option<String>,
+    /// The conversation does not need the earlier exchanges after this message.
+    pub fills: bool,
+    /// The user wrote it and waits for an answer.
+    pub asks: bool,
 }
 
-/// With `recap`, Claude Code lost the conversation, and the message starts with the last exchanges of the thread.
-pub async fn compose(engine: &Shared, thread: &Thread, turn: &Turn, recap: bool) -> Result<Message, Refusal> {
+/// When Claude Code lost the conversation, the message has the last exchanges of the thread.
+pub async fn compose(engine: &Shared, thread: &Thread, turn: &Turn, moment: &Moment) -> Result<Message, Refusal> {
     let scope = engine.scope(thread);
-    let mut text = if recap { exchanges(engine, thread, turn)? } else { String::new() };
-    text.push_str(&notes(engine, thread, turn).await?);
-    let mut message = Message { text, images: Vec::new() };
+    let mut images = Vec::new();
+    // Claude Code runs some commands itself, so Claude would not read the exchanges.
+    let recap = moment.recap && !earlier::is_local(turn);
+    let mut brief = if takes_notes(turn) {
+        brief::before(engine, thread, turn, moment).await?
+    } else {
+        // Claude forgets what it knows when the conversation ends.
+        Brief { read: clears(turn).then(String::new), ..Brief::default() }
+    };
     let text = match &turn.origin {
-        Origin::You => you(engine, turn, &mut message.images).await?,
+        Origin::You => {
+            let text = you(engine, turn, &mut images).await?;
+            works::message(engine, thread, turn, &text)?.unwrap_or(text)
+        }
         // A new process did not get the message of the Claude app, so the app gives it.
         Origin::Remote => turn.text.clone(),
-        Origin::Review { pull } => review_text(engine, pull).await?,
-        Origin::Fix { message } => fix_text(engine, message)?,
+        Origin::Review { .. } => {
+            let pass = brief::pass(engine, thread, turn, moment).await?;
+            brief.read = pass.read;
+            pass.text
+        }
+        Origin::Fix { message } => fix_text(engine, thread, message).await?,
         Origin::Fresh { .. } => engine.write(&prompts::FRESH, scope.as_deref(), &fresh(&turn.text))?,
         Origin::Post { post } => post_text(engine, thread, post)?,
         Origin::Fault { fault } => engine.write(&prompts::STUDY, None, &study(&engine.fault(fault)?))?,
@@ -44,8 +65,28 @@ pub async fn compose(engine: &Shared, thread: &Thread, turn: &Turn, recap: bool)
             return Err(Refusal::new(RefusalCode::Invalid, "this turn has no message for Claude"));
         }
     };
-    message.text.push_str(&text);
-    Ok(message)
+    let earlier = earlier::text(engine, thread, turn, recap).await?;
+    let about = match brief.text.trim() {
+        "" => earlier,
+        about => format!("{about}\n\n{earlier}"),
+    };
+    // Claude Code reads a command only at the start of the message.
+    let text = if text.starts_with('/') { format!("{text}\n\n{about}").trim_end().to_owned() } else { about + &text };
+    let fills = recap || clears(turn) || thread.session.is_none();
+    let is_start = turn.step.is_some() && turn.text.is_empty() && turn.attachments.is_empty();
+    let asks = matches!(turn.origin, Origin::You | Origin::Post { .. }) && !is_start;
+    Ok(Message { text, images, read: brief.read, fills, asks })
+}
+
+/// What Claude reads when the user changes the answer of a question. `None` if the user took the new answer back.
+pub fn answer_changed(engine: &Engine, decision: &Decision) -> Result<Option<String>, Refusal> {
+    let (Some((question, _, _)), Some(next)) = (decision.question(), &decision.next) else { return Ok(None) };
+    let before = decision.answer.as_ref().map(|answer| decision.words(answer)).unwrap_or_default();
+    let values =
+        Values::default().with("question", question).with("before", before).with("after", decision.words(&next.answer));
+    let thread = decision.thread.as_ref().and_then(|thread| engine.thread(thread).ok());
+    let scope = thread.and_then(|thread| engine.scope(&thread));
+    engine.write(&prompts::ANSWER_CHANGED, scope.as_deref(), &values).map(Some)
 }
 
 impl Engine {
@@ -73,93 +114,7 @@ pub fn refused(error: &prompts::Error) -> Refusal {
     Refusal::new(code, error.to_string())
 }
 
-/// The blocks that are out of their files now. `recent` has the newest first, so the first word on a block wins.
-fn taken_blocks(recent: &[Origin]) -> String {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for origin in recent {
-        let Origin::Restored { block: Some(block), .. } = origin else { continue };
-        if seen.insert((&block.repo, &block.path, block.line)) && !block.back {
-            let around = if block.context.is_empty() { String::new() } else { format!(" ({})", block.context) };
-            out.push(format!("`{}:{}`{around}", block.path, block.line));
-        }
-    }
-    out.reverse();
-    out.join(", ")
-}
-
-/// What happened in the thread since the last message. Claude did not see it.
-async fn notes(engine: &Shared, thread: &Thread, turn: &Turn) -> Result<String, Refusal> {
-    let page = {
-        let thread = thread.clone();
-        engine.readers.with(move |reader| reader.thread_page(thread, Some(turn.index), NOTES))?
-    };
-    let recent: Vec<Origin> =
-        page.turns.into_iter().rev().map(|turn| turn.origin).take_while(|origin| !origin.calls_claude()).collect();
-    let name = |pull: &PullId| engine.pull(pull).map(|p| format!("{}#{}", p.slug, p.number)).ok();
-    let list =
-        |of: &dyn Fn(&Origin) -> Option<String>| recent.iter().rev().filter_map(of).collect::<Vec<_>>().join(", ");
-    let joined = list(&|origin| match origin {
-        Origin::Joined { pull } => name(pull),
-        _ => None,
-    });
-    let detached = list(&|origin| match origin {
-        Origin::Detached { pull } => name(pull),
-        _ => None,
-    });
-    let restored: u32 =
-        recent.iter().map(|o| if let Origin::Restored { files, block: None, .. } = o { *files } else { 0 }).sum();
-    let restored = if restored > 0 { restored.to_string() } else { String::new() };
-    let blocks = taken_blocks(&recent);
-    if [&joined, &detached, &restored, &blocks].into_iter().all(String::is_empty) {
-        return Ok(String::new());
-    }
-    let values = Values::default()
-        .with("joined", joined)
-        .with("detached", detached)
-        .with("restored", restored)
-        .with("blocks", blocks);
-    let mut notes = engine.write(&prompts::NOTE, engine.scope(thread).as_deref(), &values)? + "\n\n";
-    for origin in &recent {
-        let Origin::Joined { pull } = origin else { continue };
-        let Ok(pull) = engine.pull(pull) else { continue };
-        // On a pull request of the user, the work is to answer what the other people wrote.
-        if pull.mine && pull.remarks > 0 {
-            match forge::remarks(engine, &pull).await {
-                Ok(text) => notes.push_str(&format!("{text}\n\n")),
-                Err(refusal) => tracing::info!(%refusal, "the remarks of a pull request are not in the message"),
-            }
-        }
-    }
-    Ok(notes)
-}
-
-fn exchanges(engine: &Shared, thread: &Thread, turn: &Turn) -> Result<String, Refusal> {
-    let page = {
-        let thread = thread.clone();
-        engine.readers.with(move |reader| reader.thread_page(thread, Some(turn.index), RECAP_TURNS))?
-    };
-    let mut turns = String::new();
-    for earlier in page.turns.iter().filter(|earlier| earlier.origin.calls_claude()) {
-        if earlier.origin == Origin::You {
-            let _ = writeln!(turns, "<user>\n{}\n</user>", last_chars(&earlier.text, RECAP_TEXT));
-        }
-        let said = page.steps.iter().rev().find_map(|step| match &step.body {
-            StepBody::Say { text, parent: None } if step.turn == earlier.id => Some(text),
-            _ => None,
-        });
-        if let Some(said) = said {
-            let _ = writeln!(turns, "<you>\n{}\n</you>", last_chars(said, RECAP_TEXT));
-        }
-    }
-    if turns.is_empty() {
-        return Ok(String::new());
-    }
-    let values = Values::default().with("turns", turns.trim_end());
-    Ok(engine.write(&prompts::RECAP, engine.scope(thread).as_deref(), &values)? + "\n\n")
-}
-
-/// A post of the user in the swarm that no working agent reads.
+/// A post of the user in the team that no working agent reads.
 fn post_text(engine: &Shared, thread: &Thread, id: &PostId) -> Result<String, Refusal> {
     let (post, question) = {
         let state = engine.state();
@@ -192,16 +147,22 @@ fn agent_name(engine: &Shared, thread: &Thread, call: &str) -> Result<String, Re
     Ok(name.filter(|name| !name.is_empty()).unwrap_or_else(|| "agent".into()))
 }
 
-fn last_chars(text: &str, limit: usize) -> &str {
-    let count = text.chars().count();
-    if count <= limit { text } else { text.char_indices().nth(count - limit).map_or(text, |(at, _)| &text[at..]) }
-}
-
 fn fresh(summary: &str) -> Values {
     Values::default().with("summary", format!("<summary>\n{}\n</summary>", summary.trim()))
 }
 
 async fn you(engine: &Engine, turn: &Turn, images: &mut Vec<Image>) -> Result<String, Refusal> {
+    for attachment in &turn.attachments {
+        if let Attachment::Image { path } = attachment {
+            images.push(Image::read(path).await.map_err(failed)?);
+        }
+    }
+    written(engine, turn, false)
+}
+
+/// The words of the user, with the place of what they attached. `images`: the images do not go with the text, so it has
+/// their place too.
+pub(crate) fn written(engine: &Engine, turn: &Turn, images: bool) -> Result<String, Refusal> {
     let mut skills = turn.attachments.iter().filter_map(|attachment| match attachment {
         Attachment::Skill { name } => Some(name),
         _ => None,
@@ -215,13 +176,23 @@ async fn you(engine: &Engine, turn: &Turn, images: &mut Vec<Image>) -> Result<St
             Attachment::File { repo, path } => {
                 let _ = writeln!(attached, "- The file `{}`", place(engine, &turn.thread, repo, path)?);
             }
-            Attachment::Lines { repo, path, from, to, text } => {
+            Attachment::Lines { repo, path, from, to, text, old, comment } => {
                 let place = place(engine, &turn.thread, repo, path)?;
                 let fence = fence(text);
-                let _ = writeln!(attached, "- `{place}`, lines {from} to {to}:\n{fence}\n{text}\n{fence}");
+                let comment = comment.as_ref().and_then(|id| engine.state().messages.get(id).cloned());
+                let is_gone = comment.as_ref().is_some_and(|comment| comment.state == MessageState::Lost);
+                if let Some(comment) = &comment {
+                    let _ = writeln!(attached, "- This comment of the review:\n{}", review::point(comment));
+                }
+                let when = match (is_gone, old) {
+                    (true, _) => " when the comment was written. The pull request does not have this line any more",
+                    (_, true) => " before the change. The change removed them",
+                    _ => "",
+                };
+                let _ = writeln!(attached, "- `{place}`, lines {from} to {to}{when}:\n{fence}\n{text}\n{fence}");
             }
-            Attachment::Image { path } => images.push(Image::read(path).await.map_err(failed)?),
-            Attachment::Path { path } => {
+            Attachment::Image { .. } if !images => {}
+            Attachment::Path { path } | Attachment::Image { path } => {
                 let _ = writeln!(attached, "- The file `{}`", path.display());
             }
         }
@@ -256,52 +227,31 @@ fn fence(text: &str) -> String {
     "`".repeat(longest.max(2) + 1)
 }
 
-/// The text of the user for this review only, or the configured one.
-/// The message that starts a pass on a pull request. A part that the app cannot read stays out: a missing token or a
-/// map that fails does not stop the review.
-async fn review_text(engine: &Shared, id: &PullId) -> Result<String, Refusal> {
-    let pull = engine.pull(id)?;
-    let without =
-        |part: &'static str| move |refusal: &Refusal| tracing::info!(%refusal, part, "a pass starts without a part");
-    let files = forge::diff(engine, id).await.inspect_err(without("diff")).ok();
-    let map = forge::map(engine, id).await.inspect_err(without("map")).ok();
-    let discussion = forge::discussion(engine, &pull).await.inspect_err(without("discussion")).ok();
-    let copy = forge::copy(engine, id).await.inspect_err(without("copy")).ok();
-    let (mut points, repos, settings) = {
-        let state = engine.state();
-        let points: Vec<ReviewMessage> = state.messages.values().filter(|m| m.pull == *id).cloned().collect();
-        let repos: Vec<Repo> = pull.review.repos.iter().filter_map(|repo| state.repos.get(repo)).cloned().collect();
-        (points, repos, state.settings.review.clone())
-    };
-    points.sort_by(|a, b| (&a.anchor.path, a.anchor.line, a.at).cmp(&(&b.anchor.path, b.anchor.line, b.at)));
-    let known = review::pass::Known {
-        pull: &pull,
-        files: files.as_deref().map(Vec::as_slice),
-        map: map.as_ref(),
-        discussion: discussion.as_ref(),
-        points: &points,
-        repos: &repos,
-        copy: copy.as_deref(),
-        settings: &settings,
-    };
-    engine.write(&prompts::REVIEW, Some(&pull.slug), &review::pass::values(&known))
-}
-
-fn fix_text(engine: &Engine, id: &MessageId) -> Result<String, Refusal> {
+async fn fix_text(engine: &Shared, thread: &Thread, id: &MessageId) -> Result<String, Refusal> {
     let message = engine.state().messages.get(id).cloned();
     let message = message.ok_or_else(|| not_found("this message does not exist"))?;
     let pull = engine.pull(&message.pull)?;
-    engine.write(&prompts::FIX, Some(&pull.slug), &review::prompt::fix(&message, &pull))
+    let values = review::prompt::fix(&message, &pull).with("folder", brief::place(engine, thread, &pull).await?);
+    engine.write(&prompts::FIX, Some(&pull.slug), &values)
 }
 
 /// The message that asks Claude to correct the checks of a pull request that failed.
-pub fn checks_text(engine: &Engine, id: &PullId) -> Result<String, Refusal> {
+pub async fn checks_text(engine: &Shared, thread: &ThreadId, id: &PullId) -> Result<String, Refusal> {
     let pull = engine.pull(id)?;
     let checks = pull.checks.as_ref().map(|checks| checks.all.as_slice()).unwrap_or_default();
     if !checks.iter().any(|check| check.state == CheckState::Failure) {
         return Err(Refusal::new(RefusalCode::Invalid, "no check of this pull request failed"));
     }
-    engine.write(&prompts::CHECKS, Some(&pull.slug), &review::prompt::checks(&pull))
+    let folder = settled_place(engine, thread, &pull).await?;
+    let disk = forge::on_disk(engine, thread, &pull, None).await;
+    let values = review::prompt::checks(&pull, Some(&disk)).with("folder", folder);
+    engine.write(&prompts::CHECKS, Some(&pull.slug), &values)
+}
+
+/// Where the code of a pull request is. Empty for a conversation that did not start, because its folder is not chosen.
+pub async fn settled_place(engine: &Shared, thread: &ThreadId, pull: &Pull) -> Result<String, Refusal> {
+    let thread = engine.thread(thread)?;
+    if thread.cwd.is_none() { Ok(String::new()) } else { brief::place(engine, &thread, pull).await }
 }
 
 fn study(fault: &Fault) -> Values {
@@ -409,25 +359,5 @@ mod tests {
     fn a_fence_is_longer_than_the_ones_in_the_text() {
         assert_eq!(fence("let a = 1;"), "```");
         assert_eq!(fence("```rust\n````"), "`````");
-    }
-
-    #[test]
-    fn a_block_that_came_back_is_not_in_the_note() {
-        let block = |path: &str, line, back| Origin::Restored {
-            checkpoint: "cp_1".into(),
-            files: 1,
-            block: Some(RevertedBlock {
-                repo: "repo_a".into(),
-                path: path.into(),
-                line,
-                context: if line == 12 { "fn you()".into() } else { String::new() },
-                back,
-            }),
-        };
-        // The newest first, as the thread gives them.
-        let recent =
-            [block("a.rs", 40, true), block("b.rs", 3, false), block("a.rs", 12, false), block("a.rs", 40, false)];
-        assert_eq!(taken_blocks(&recent), "`a.rs:12` (fn you()), `b.rs:3`");
-        assert_eq!(taken_blocks(&[block("a.rs", 40, true), block("a.rs", 40, false)]), "");
     }
 }

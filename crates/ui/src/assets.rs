@@ -28,19 +28,19 @@ macro_rules! icons {
 }
 
 icons! {
-    ArrowDown "arrow_down", ArrowLeft "arrow_left", ArrowRight "arrow_right", ArrowUp "arrow_up", Attach "attach", Branch "branch", Breakpoint "breakpoint", Bug "bug", Changes "changes", Check "check",
+    Agents "agents", Alert "alert", ArrowDown "arrow_down", ArrowLeft "arrow_left", ArrowRight "arrow_right", ArrowUp "arrow_up", Ask "ask", Attach "attach", Bell "bell", Box "box", Branch "branch", Breakpoint "breakpoint", Bug "bug", Bulb "bulb", Changes "changes", Check "check",
     ChevronDown "chevron_down", ChevronLeft "chevron_left", ChevronRight "chevron_right", ChevronUp "chevron_up", Clock "clock", Close "close",
-    Cloud "cloud", Copy "copy", Diagram "diagram", Edit "edit", External "external", Expand "expand", Eye "eye", File "file", Folder "folder",
-    Gauge "gauge", Goal "goal", Hide "hide", Layers "layers", Link "link", Lock "lock", Maximize "maximize", Message "message",
-    Minimize "minimize", Minus "minus", More "more", Panel "panel", Pause "pause", Phone "phone", Play "play", Plus "plus", Pull "pull", Pulse "pulse",
-    Refresh "refresh", Repo "repo", Restore "restore", Rule "rule", Search "search", Settings "settings", Setup "setup", Shrink "shrink", Shuffle "shuffle",
-    Sidebar "sidebar", Skill "skill", Spinner "spinner", StepIn "step_in", StepOut "step_out", StepOver "step_over", Stop "stop",
-    Team "team", Terminal "terminal", Test "test", Trash "trash", Unmaximize "unmaximize", Warning "warning", Window "window",
+    Cloud "cloud", Code "code", Copy "copy", Crate "crate", Diagram "diagram", Edit "edit", External "external", Expand "expand", Eye "eye", File "file", Flag "flag", Folder "folder",
+    Gauge "gauge", Goal "goal", Halt "halt", Hide "hide", Label "label", Lamp "lamp", Layers "layers", Link "link", Lock "lock", Mail "mail", Maximize "maximize", Merge "merge", Message "message",
+    Minimize "minimize", Minus "minus", More "more", Panel "panel", Pause "pause", People "people", Phone "phone", Plan "plan", Play "play", Plug "plug", Plus "plus", Pull "pull", Pulse "pulse",
+    Refresh "refresh", Repo "repo", Restore "restore", Rows "rows", Rule "rule", Search "search", Settings "settings", Setup "setup", Sheet "sheet", Shrink "shrink", Shuffle "shuffle",
+    Sidebar "sidebar", Skill "skill", Speck "speck", Spinner "spinner", StepIn "step_in", StepOut "step_out", StepOver "step_over", Stop "stop", Sun "sun", Tack "tack",
+    Team "team", Terminal "terminal", Test "test", Ticket "ticket", Trash "trash", Tune "tune", Undo "undo", Unmaximize "unmaximize", Warning "warning", Window "window",
 }
 
 macro_rules! brand {
     ($($file:literal),* $(,)?) => {
-        /// The pieces of the mark of the app. Each one is a layer that the app colors.
+        /// The pieces of the mark of the app and of the faces of the agents. Each one is a layer that the app colors.
         fn brand(path: &str) -> Option<&'static [u8]> {
             match path {
                 $(concat!("brand/", $file, ".svg") => Some(include_bytes!(concat!("../assets/brand/", $file, ".svg"))),)*
@@ -51,11 +51,26 @@ macro_rules! brand {
 }
 
 brand! {
-    "you", "claude", "you_small", "claude_small", "wave_you_dot", "wave_claude_dot",
-    "wave_you_1", "wave_you_2", "wave_you_3", "wave_claude_1", "wave_claude_2", "wave_claude_3",
-    "wave_small_you_dot", "wave_small_claude_dot", "wave_small_you_1", "wave_small_you_2", "wave_small_claude_1",
-    "wave_small_claude_2",
+    "you", "claude", "claude_small", "wave_1", "wave_2", "wave_3",
+    "face_planner", "face_lead", "face_writer", "face_tester", "face_reader", "face_reviewer", "face_box", "face_ghost",
+    "face_star", "face_eyes", "face_shut",
 }
+
+macro_rules! toolkit {
+    ($($file:literal),* $(,)?) => {
+        /// The icons of the find bar of the editor. The toolkit draws them at 12 px, so their grid has no margin.
+        fn toolkit(path: &str) -> Option<&'static [u8]> {
+            match path {
+                $(concat!("icons/", $file, ".svg") => {
+                    Some(include_bytes!(concat!("../assets/toolkit/", $file, ".svg")))
+                })*
+                _ => None,
+            }
+        }
+    };
+}
+
+toolkit! { "case-sensitive", "chevron-left", "chevron-right", "close", "replace", "whole-word" }
 
 macro_rules! file_icons {
     ($($variant:ident: $($shade:ident $file:literal)+),* $(,)?) => {
@@ -124,7 +139,7 @@ file_icons! {
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match Icon::bytes(path).or_else(|| brand(path)).or_else(|| file_layer(path)) {
+        match Icon::bytes(path).or_else(|| brand(path)).or_else(|| file_layer(path)).or_else(|| toolkit(path)) {
             Some(bytes) => Ok(Some(Cow::Borrowed(bytes))),
             None => gpui_kit::assets::Assets.load(path),
         }

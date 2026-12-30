@@ -37,6 +37,7 @@ assert_eq!(window.end(&thread, &turn).state, TurnState::Done);
 |---|---|
 | `fake-claude` | The `claude` program. It speaks the same stream, runs the hooks and calls the MCP server of the app |
 | `fake-gitea` | The API of the forge, with errors on demand: no answer, half of a review, a lost answer |
+| `fake-jira` | The API of the tracker, with its tickets, its statuses and errors on demand |
 | `Remote` in the scenarios | The Git server, through a false `ssh` |
 
 If a test fails, it prints the last lines of the log of the engine.
@@ -63,6 +64,7 @@ A stage is a window without a display. The graphics card draws the real pixels, 
 
 - `Stage::longest_wait` runs an action and gives the longest time that the thread of the window is busy. The work of the
   background pool does not count.
+- `Stage::reach` scrolls a list down until an element is on the screen. A click on a row that is out of the screen fails.
 - The app can open a second window. `Stage::windows` lists them, and `Stage::turn_to` chooses the one that gets the clicks
   and the keys.
 

@@ -1,5 +1,6 @@
 //! One `claude` process for each thread that works. It starts with the first message and ends after some idle minutes.
 
+mod agents;
 mod alone;
 mod launch;
 mod pump;
@@ -7,7 +8,7 @@ mod pump;
 pub use alone::{ask, check, keep_limits, limits};
 pub use launch::THREAD_VARIABLE;
 
-use crate::{Shared, failed, forge, prompt};
+use crate::{Shared, blocking, brief, failed, forge, login, prompt};
 use claude::{Answer, ContextUsage, Session, Stopped};
 use context::Tracker;
 use core_logic::{AgentFact, Fact};
@@ -52,19 +53,26 @@ struct Inner {
     tracker: Tracker,
     private: Option<Private>,
     working: bool,
+    /// The text that Claude writes now. The finished text takes its place.
+    draft: String,
     background: bool,
-    /// The tasks of the subagents that work in the background.
-    agents: Vec<String>,
+    /// The tasks of the subagents that work in the background, each with the call that started it.
+    agents: Vec<(String, Option<String>)>,
     /// The folders or the servers changed. The process must start again before the next message.
     stale: bool,
     stopping: bool,
-    /// Claude Code does not have the conversation any more.
+    /// Claude Code does not have the conversation any more, so the next process starts without it.
     lost: bool,
+    /// Claude does not know the exchanges of the thread, and read no message that has them.
+    blank: bool,
     last_used: Instant,
     /// Remote Control is on for this process, or on its way.
     remote: bool,
-    /// The messages that a turn read before the app knew them. A message of the Claude app can come after its turn.
-    unclaimed: HashSet<String>,
+    /// The name of the session in claude.ai, once the link is there.
+    named: Option<String>,
+    /// The messages that a turn read before the app knew them, with the last message of Claude before each one. A message
+    /// of the Claude app can come after its turn.
+    unclaimed: HashMap<String, Option<String>>,
     /// The last count of Claude Code.
     weights: Option<ContextUsage>,
     /// The count is not older than the last turn, or it is on its way.
@@ -73,6 +81,8 @@ struct Inner {
 
 struct Running {
     session: Arc<Session>,
+    /// What the process got at its start. A thread that needs something else needs another process.
+    setup: String,
     /// The app ends the process itself, so its end is not a fact.
     quiet: Arc<AtomicBool>,
 }
@@ -80,7 +90,12 @@ struct Running {
 struct Sent {
     id: String,
     turn: TurnId,
+    index: u32,
     taken: bool,
+    /// What Claude knows of the subject after this message. The disk has it when a turn reads the message.
+    read: Option<String>,
+    /// See `prompt::Message::fills`.
+    fills: bool,
 }
 
 /// A question of the app in the conversation of the user. Its answer is not a step.
@@ -109,22 +124,36 @@ impl Slot {
         );
     }
 
-    /// A turn reads this message now.
-    fn take(&self, engine: &Shared, id: &str) {
-        let turn = {
+    /// A turn reads this message now. `after`: see `MessageState::Taken`.
+    async fn take(&self, engine: &Shared, id: &str, after: Option<String>) {
+        let (turn, index, read) = {
             let mut inner = self.inner();
+            let was_blank = inner.blank;
             let Some(sent) = inner.sent.iter_mut().find(|sent| sent.id == id && !sent.taken) else {
                 if !inner.sent.iter().any(|sent| sent.id == id) {
-                    inner.unclaimed.insert(id.to_owned());
+                    inner.unclaimed.insert(id.to_owned(), after);
                 }
                 return;
             };
             sent.taken = true;
-            let turn = sent.turn.clone();
+            sent.fills &= was_blank;
+            let (turn, index, read, fills) = (sent.turn.clone(), sent.index, sent.read.clone(), sent.fills);
+            inner.blank &= !fills;
             inner.current = Some(turn.clone());
-            turn
+            (turn, index, read)
         };
-        self.tell(engine, AgentFact::Took { turn });
+        if let Some(read) = read {
+            self.knows(engine, index, read).await;
+            // Until the disk has it, the next message finds it here.
+            self.inner().sent.iter_mut().filter(|sent| sent.id == id).for_each(|sent| sent.read = None);
+        }
+        self.tell(engine, AgentFact::Took { turn, after });
+    }
+
+    /// Writes what Claude knows of the subject after a turn. An empty text means nothing.
+    async fn knows(&self, engine: &Shared, turn: u32, what: String) {
+        let (engine, thread) = (engine.clone(), self.thread.clone());
+        blocking(move || brief::keep(&engine, &thread, turn, what)).await;
     }
 
     /// Claude Code drops a message. If no turn read it, nothing else ends the turn of the app.
@@ -137,12 +166,9 @@ impl Slot {
         if sent.taken {
             return;
         }
-        let runs = engine.state().turns.get(&sent.turn).is_some_and(|turn| turn.state == TurnState::Running);
-        if runs {
-            self.end_stopped(engine);
-        } else {
-            self.tell(engine, AgentFact::Dropped { turn: sent.turn });
-        }
+        let runs = engine.running_turn(&self.thread).is_some_and(|turn| turn.id == sent.turn);
+        let turn = sent.turn;
+        self.tell(engine, if runs { AgentFact::Unread { turn } } else { AgentFact::Dropped { turn } });
     }
 
     fn save_tracker(&self) {
@@ -184,14 +210,17 @@ impl Sessions {
                     tracker: tracker.unwrap_or_default(),
                     private: None,
                     working: false,
+                    draft: String::new(),
                     background: false,
                     agents: Vec::new(),
                     stale: false,
                     stopping: false,
                     lost: false,
+                    blank: false,
                     last_used: Instant::now(),
                     remote: false,
-                    unclaimed: HashSet::new(),
+                    named: None,
+                    unclaimed: HashMap::new(),
                     weights: None,
                     weighed: false,
                 }),
@@ -205,19 +234,27 @@ impl Sessions {
     pub async fn prompt(&self, engine: &Shared, thread: &ThreadId, turn: &TurnId) -> Result<(), Refusal> {
         let slot = self.slot(engine, thread);
         let _gate = slot.gate.lock().await;
-        let turn = engine.turn(turn)?;
-        if !turn.state.is_open() || slot.inner().stopped.contains(&turn.id) {
-            slot.inner().stopped.remove(&turn.id);
+        // A stop can take the turn out of the thread.
+        if slot.inner().stopped.remove(turn) {
             return Ok(());
         }
+        let turn = match engine.turn(turn) {
+            Ok(turn) if turn.state.is_open() => turn,
+            Err(refusal) if refusal.code != RefusalCode::NotFound => return Err(refusal),
+            _ => return Ok(()),
+        };
         let mut thread = engine.thread(thread)?;
-        if let ThreadKind::Review { pull } = &thread.kind {
+        let question = !matches!(turn.origin, Origin::Review { .. });
+        let mut moment = brief::Moment { question, ..brief::Moment::default() };
+        if let Some(pull) = thread.reviewed() {
+            // The folder comes after, so it has the last commit.
+            moment.old = moment.soon(forge::refresh(engine, pull)).await.err();
             match forge::review_folder(engine, pull).await {
                 Ok(cwd) if thread.cwd.as_ref() != Some(&cwd) => {
-                    engine.brain.told(Fact::WorktreeReady { thread: thread.id.clone(), cwd }).await?;
+                    engine.brain.told(Fact::WorktreeReady { thread: thread.id.clone(), repo: None, cwd }).await?;
                     // Claude Code keeps a conversation for one folder: the new folder starts a new one.
                     let mut inner = slot.inner();
-                    (inner.stale, inner.lost) = (true, true);
+                    (inner.stale, inner.lost, inner.blank) = (true, true, true);
                     drop(inner);
                     thread = engine.thread(&thread.id)?;
                 }
@@ -225,41 +262,65 @@ impl Sessions {
                 Err(refusal) if matches!(turn.origin, Origin::Review { .. }) => return Err(refusal),
                 // The old folder is gone, so the turn has no place to read the pull request. The refusal tells why.
                 Err(refusal) if thread.cwd.as_ref().is_some_and(|cwd| !cwd.is_dir()) => return Err(refusal),
-                Err(refusal) => tracing::info!(%refusal, "the turn reads the pull request without its worktree"),
+                Err(refusal) => {
+                    tracing::info!(%refusal, "the turn reads the pull request without its worktree");
+                    moment.no_folder = Some(refusal);
+                }
             }
         }
-        // A new conversation in place of a lost one receives the last exchanges of the thread.
-        let recap = slot.inner().lost && thread.session.is_some() && thread.kind == ThreadKind::Work;
-        let message = prompt::compose(engine, &thread, &turn, recap).await?;
-        let session = start(engine, &slot, &thread).await?;
-        let mut inner = slot.inner();
-        if inner.stopped.remove(&turn.id) {
+        loop {
+            let (message, session) = write(engine, &slot, (&thread, &turn), &mut moment).await?;
+            let mut inner = slot.inner();
+            // The message took time to write, and the user can stop it or take it back in that time.
+            let is_open = engine.state().turns.get(&turn.id).is_some_and(|turn| turn.state.is_open());
+            let is_sent = inner.sent.iter().any(|sent| sent.turn == turn.id);
+            if inner.stopped.remove(&turn.id) || !is_open || is_sent {
+                return Ok(());
+            }
+            let runs = inner.running.as_ref().is_some_and(|running| Arc::ptr_eq(&running.session, &session));
+            if !runs && inner.lost {
+                // The process ended before the message, and nothing else sends it to the new conversation.
+                continue;
+            }
+            if !runs {
+                // The end of the process ended the turn.
+                return Ok(());
+            }
+            let id = match session.send(&message.text, &message.images, message.asks) {
+                // The pump still has to read the end of the process. It sends the message again, or ends the turn.
+                Err(claude::Error::Gone) => String::new(),
+                sent => sent.map_err(failed)?,
+            };
+            inner.tracker.message(&turn.text);
+            let (read, fills) = (message.read, message.fills);
+            inner.sent.push(Sent { id, turn: turn.id, index: turn.index, taken: false, read, fills });
+            inner.last_used = Instant::now();
             return Ok(());
         }
-        let id = session.send(&message.text, &message.images).map_err(failed)?;
-        inner.tracker.message(&turn.text);
-        inner.sent.push(Sent { id, turn: turn.id, taken: false });
-        inner.last_used = Instant::now();
-        Ok(())
     }
 
     #[tracing::instrument(name = "session.interrupt", skip_all, fields(%thread))]
     pub async fn interrupt(&self, engine: &Shared, thread: &ThreadId) -> Result<(), Refusal> {
         let slot = self.slot(engine, thread);
-        let session = {
+        let (session, works, waits) = {
             let mut inner = slot.inner();
-            if inner.sent.is_empty() && !inner.working {
-                // The message still waits behind a checkpoint or the start of the process.
-                let waiting = engine.running_turn(thread);
-                inner.stopped.extend(waiting.map(|turn| turn.id));
-                None
-            } else {
-                inner.stopping = true;
-                inner.running.as_ref().map(|running| running.session.clone())
-            }
+            // The message of the turn still waits behind a checkpoint or the start of the process.
+            let is_sent = |turn: &Turn| inner.sent.iter().any(|sent| sent.turn == turn.id);
+            let waits = engine.running_turn(thread).filter(|turn| turn.origin != Origin::Background && !is_sent(turn));
+            let waits = waits.map(|turn| turn.id);
+            inner.stopped.extend(waits.clone());
+            let works = inner.working || !inner.sent.is_empty();
+            let session = inner.running.as_ref().filter(|_| works).map(|running| running.session.clone());
+            inner.stopping = session.is_some();
+            (session, works, waits)
         };
+        if let Some(turn) = waits {
+            slot.tell(engine, AgentFact::Unread { turn });
+        }
         let Some(session) = session else {
-            slot.end_stopped(engine);
+            if works {
+                slot.end_stopped(engine);
+            }
             return Ok(());
         };
         match session.interrupt().await {
@@ -278,6 +339,7 @@ impl Sessions {
 
     pub fn answer(
         &self,
+        engine: &Shared,
         thread: &ThreadId,
         call: &str,
         allow: bool,
@@ -286,15 +348,17 @@ impl Sessions {
     ) -> Result<(), Refusal> {
         let late = || Refusal::new(RefusalCode::Expired, "Claude no longer waits for this answer");
         let slot = self.known(thread).ok_or_else(late)?;
+        let answer = if allow {
+            Answer::Allow { input: None, always: rule }
+        } else {
+            let scope = engine.thread(thread).ok().and_then(|thread| engine.scope(&thread));
+            let values = Values::default().with("reason", message.unwrap_or_default().trim());
+            Answer::deny(engine.write(&prompts::REFUSED, scope.as_deref(), &values)?)
+        };
         let (permission, session) = {
             let mut inner = slot.inner();
             let permission = inner.asks.remove(call).ok_or_else(late)?;
             (permission, inner.running.as_ref().map(|running| running.session.clone()).ok_or_else(late)?)
-        };
-        let answer = if allow {
-            Answer::Allow { input: None, always: rule }
-        } else {
-            Answer::deny(message.unwrap_or_else(|| "The user refuses this call. Ask what to do instead.".into()))
         };
         session.answer_permission(&permission, answer).map_err(|_| late())
     }
@@ -304,19 +368,6 @@ impl Sessions {
             Some(session) => session.set_mode(mode).await.map_err(failed),
             None => Ok(()),
         }
-    }
-
-    pub async fn stop_agents(&self, thread: &ThreadId) -> Result<(), Refusal> {
-        let Some(slot) = self.known(thread) else { return Ok(()) };
-        let (session, agents) = {
-            let inner = slot.inner();
-            (inner.running.as_ref().map(|running| running.session.clone()), inner.agents.clone())
-        };
-        let Some(session) = session else { return Ok(()) };
-        for task in agents {
-            session.stop_task(&task).await.map_err(failed)?;
-        }
-        Ok(())
     }
 
     pub async fn set_model(&self, thread: &ThreadId, model: Option<&str>) -> Result<(), Refusal> {
@@ -333,11 +384,11 @@ impl Sessions {
         if !on {
             let session = {
                 let mut inner = slot.inner();
-                inner.remote = false;
+                (inner.remote, inner.named) = (false, None);
                 inner.running.as_ref().map(|running| running.session.clone())
             };
             if let Some(session) = session
-                && let Err(error) = session.remote_control(false).await
+                && let Err(error) = session.remote_control(false, "").await
             {
                 tracing::warn!(%error, "Remote Control did not turn off");
             }
@@ -350,6 +401,17 @@ impl Sessions {
             Err(refusal) => slot.tell(engine, AgentFact::Remote(Remote::Failed { error: refusal.to_string() })),
         }
         Ok(())
+    }
+
+    /// Gives the title of the thread to claude.ai, once the link is there. `connect` reads the title for a link on its
+    /// way.
+    pub async fn name_remote(&self, engine: &Shared, thread: &ThreadId) {
+        let Some(slot) = self.known(thread) else { return };
+        let named = slot.inner().named.clone();
+        let (Some(named), Some(session), Ok(thread)) = (named, slot.session(), engine.thread(thread)) else { return };
+        if named != thread.title {
+            rename(&slot, &session, thread.title).await;
+        }
     }
 
     pub fn reconfigure(&self, thread: &ThreadId) {
@@ -369,16 +431,19 @@ impl Sessions {
         let (done, wait) = oneshot::channel();
         {
             let mut inner = slot.inner();
+            session.send(&text, &[], false).map_err(failed)?;
             inner.private = Some(Private { text: String::new(), done });
             inner.last_used = Instant::now();
-            session.send(&text, &[]).map_err(failed)?;
         }
         let answer = tokio::time::timeout(SUMMARY_WAIT, wait).await;
         slot.inner().private = None;
         let failure = |detail: &str| Refusal::new(RefusalCode::Failed, format!("Claude wrote no summary. {detail}"));
         match answer {
             Ok(Ok(Ok(text))) if !text.trim().is_empty() => Ok(text),
-            Ok(Ok(Err(error))) => Err(failure(&error)),
+            Ok(Ok(Err(error))) => {
+                login::heard(engine, Some(&error), false);
+                Err(failure(&error))
+            }
             Ok(_) => Err(failure("")),
             Err(_) => {
                 let _ = session.interrupt().await;
@@ -395,11 +460,13 @@ impl Sessions {
     }
 
     /// The thread does not exist any more.
-    pub async fn forget(&self, thread: &ThreadId) {
+    pub async fn forget(&self, engine: &Shared, thread: &ThreadId) {
         self.close(thread).await;
         if let Some(slot) = self.slots().remove(thread) {
             let _ = std::fs::remove_file(&slot.tracker_file);
         }
+        let (engine, thread) = (engine.clone(), thread.clone());
+        blocking(move || brief::forget(&engine, &thread)).await;
     }
 
     /// Ends the processes that did not work for a time. The conversation stays on the disk and continues with the next
@@ -498,6 +565,7 @@ async fn close(slot: &Slot) {
         inner.sent.clear();
         inner.asks.clear();
         (inner.working, inner.background, inner.stopping, inner.remote) = (false, false, false, false);
+        inner.named = None;
         inner.agents.clear();
         inner.unclaimed.clear();
         inner.running.take()
@@ -509,15 +577,48 @@ async fn close(slot: &Slot) {
     }
 }
 
-/// The process of the thread. It starts if it does not run, or if the thread has other folders or servers now.
+/// The message of a turn, and the process that receives it.
+async fn write(
+    engine: &Shared,
+    slot: &Arc<Slot>,
+    (thread, turn): (&Thread, &Turn),
+    moment: &mut brief::Moment,
+) -> Result<(prompt::Message, Arc<Session>), Refusal> {
+    loop {
+        let on_its_way = {
+            let inner = slot.inner();
+            let running = inner.running.as_ref().map(|running| running.session.clone());
+            let running = running.filter(|session| session.is_running() && !inner.sent.is_empty());
+            let sent = if running.is_some() { inner.sent.as_slice() } else { &[] };
+            // A new conversation in place of a lost one receives the last exchanges of the thread.
+            let needs_recap = inner.blank && thread.session.is_some() && thread.kind != ThreadKind::Maintain;
+            moment.recap = needs_recap && !sent.iter().any(|sent| sent.fills);
+            moment.on_its_way = sent.iter().rev().find_map(|sent| sent.read.clone());
+            running
+        };
+        let message = prompt::compose(engine, thread, turn, moment).await?;
+        let session = start(engine, slot, thread).await?;
+        // A process that ended can have messages that Claude never read, and this one counts on them.
+        if on_its_way.is_none_or(|before| Arc::ptr_eq(&before, &session)) {
+            return Ok((message, session));
+        }
+    }
+}
+
+/// The process of the thread. It starts if it does not run, or if the thread or the settings give it something else now.
 async fn start(engine: &Shared, slot: &Arc<Slot>, thread: &Thread) -> Result<Arc<Session>, Refusal> {
     let limit = Instant::now() + EXIT_WAIT;
+    // Without a folder, the refusal comes when a process must start.
+    let wanted = launch::compose(engine, thread, false).ok().map(|launch| launch::setup(&launch));
     loop {
         let (session, usable) = {
             let inner = slot.inner();
             let busy = inner.working || inner.background || !inner.sent.is_empty();
             match &inner.running {
-                Some(running) => (Some(running.session.clone()), !inner.stale || busy),
+                Some(running) => {
+                    let is_same = wanted.as_ref().is_none_or(|wanted| *wanted == running.setup);
+                    (Some(running.session.clone()), busy || (is_same && !inner.stale))
+                }
                 None => (None, false),
             }
         };
@@ -532,14 +633,16 @@ async fn start(engine: &Shared, slot: &Arc<Slot>, thread: &Thread) -> Result<Arc
     }
     engine.known.claude_checked().await;
     let lost = slot.inner().lost;
-    let launch = launch::compose(engine, thread, lost)?;
+    let mut launch = launch::compose(engine, thread, lost)?;
+    let setup = launch::setup(&launch);
+    launch.group = engine.memory.open(Heavy::Thread { thread: thread.id.clone() });
     let (session, events) = Session::start(launch).map_err(failed)?;
     let (session, quiet) = (Arc::new(session), Arc::new(AtomicBool::new(false)));
     {
         let mut inner = slot.inner();
         inner.stale = false;
         inner.last_used = Instant::now();
-        inner.running = Some(Running { session: session.clone(), quiet: quiet.clone() });
+        inner.running = Some(Running { session: session.clone(), setup, quiet: quiet.clone() });
     }
     tokio::spawn(pump::run(engine.clone(), slot.clone(), quiet, events));
     // A new process does not have the link of the one before it.
@@ -549,6 +652,14 @@ async fn start(engine: &Shared, slot: &Arc<Slot>, thread: &Thread) -> Result<Arc
     Ok(session)
 }
 
+/// The link works under its old name too, so a refusal is only in the log.
+async fn rename(slot: &Slot, session: &Session, title: String) {
+    match session.rename(&title).await {
+        Ok(()) => slot.inner().named = Some(title),
+        Err(error) => tracing::warn!(%error, "claude.ai keeps the old name of the session"),
+    }
+}
+
 /// Asks the process for Remote Control, once. It answers in some seconds, so nothing waits for it.
 fn connect(engine: &Shared, slot: &Arc<Slot>, session: Arc<Session>) {
     if std::mem::replace(&mut slot.inner().remote, true) {
@@ -556,8 +667,17 @@ fn connect(engine: &Shared, slot: &Arc<Slot>, session: Arc<Session>) {
     }
     let (engine, slot) = (engine.clone(), slot.clone());
     tokio::spawn(async move {
-        let remote = match session.remote_control(true).await {
-            Ok(Some(url)) => Remote::On { url },
+        let title = || engine.thread(&slot.thread).map(|thread| thread.title).unwrap_or_default();
+        let name = title();
+        let remote = match session.remote_control(true, &name).await {
+            Ok(Some(url)) => {
+                slot.inner().named = Some(name.clone());
+                let now = title();
+                if now != name {
+                    rename(&slot, &session, now).await;
+                }
+                Remote::On { url }
+            }
             Ok(None) => Remote::Failed { error: "Claude Code gave no link".into() },
             Err(error) => Remote::Failed { error: error.to_string() },
         };

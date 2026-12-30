@@ -35,12 +35,23 @@ pub struct Source<'a> {
     pub repo: &'a str,
     /// Only a private repository needs it.
     pub token: Option<&'a str>,
+    /// Takes the experimental releases too. GitHub calls them prereleases.
+    pub experimental: bool,
 }
 
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    /// The owner of the repository sees a release before its checks passed.
+    #[serde(default)]
+    draft: bool,
     assets: Vec<Asset>,
+}
+
+impl Release {
+    fn version(&self) -> &str {
+        self.tag_name.trim_start_matches('v')
+    }
 }
 
 #[derive(Deserialize)]
@@ -70,11 +81,8 @@ pub fn newer(candidate: &str, build: &str) -> bool {
 
 /// Looks for a version after `build` and installs it beside the others.
 pub async fn look(client: &Client, source: &Source<'_>, install: &Install, build: &str) -> Result<Found> {
-    let url = format!("{}/repos/{}/releases/latest", source.api, source.repo);
-    let release: Release =
-        serde_json::from_slice(&get(client, source, &url, "application/vnd.github+json").await?.bytes().await?)
-            .context("the latest release has an unknown format")?;
-    let version = release.tag_name.trim_start_matches('v').to_string();
+    let Some(release) = newest(client, source).await? else { return Ok(Found::Latest) };
+    let version = release.version().to_string();
     if !newer(&version, build) {
         return Ok(Found::Latest);
     }
@@ -87,6 +95,21 @@ pub async fn look(client: &Client, source: &Source<'_>, install: &Install, build
     install.try_out(&version, build).context("cannot choose the new version")?;
     prune(install, &[&version, build]);
     Ok(Found::Ready(version))
+}
+
+/// The release for everyone, or the last one of all with the experimental ones. An experimental release that becomes
+/// one for everyone keeps its number, so the two follow one order.
+async fn newest(client: &Client, source: &Source<'_>) -> Result<Option<Release>> {
+    let releases = format!("{}/repos/{}/releases", source.api, source.repo);
+    let format = "a release has an unknown format";
+    if !source.experimental {
+        let answer = get(client, source, &format!("{releases}/latest"), "application/vnd.github+json").await?;
+        return Ok(Some(serde_json::from_slice(&answer.bytes().await?).context(format)?));
+    }
+    let answer = get(client, source, &format!("{releases}?per_page=30"), "application/vnd.github+json").await?;
+    let all: Vec<Release> = serde_json::from_slice(&answer.bytes().await?).context(format)?;
+    let ready = all.into_iter().filter(|release| !release.draft && link::release_number(release.version()).is_some());
+    Ok(ready.max_by_key(|release| link::release_number(release.version())))
 }
 
 async fn fetch(

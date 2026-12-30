@@ -3,6 +3,7 @@ use crate::{
     error::{Error, Result},
     patch::{self, Limits, hunk_header},
     run::{check_rev, items, lossy},
+    standing::Change,
     temp_index::TempIndex,
 };
 use protocol::FileDiff;
@@ -45,6 +46,17 @@ impl Repo {
         let files = self.or_empty_tree(base, diff)?;
         tracing::Span::current().record("files", files.len());
         Ok(files)
+    }
+
+    /// The size of [`Repo::working_diff`], without its text.
+    #[tracing::instrument(skip_all, fields(repo = %self.name()))]
+    pub(crate) fn change_size(&self, base: Option<&str>) -> Result<Change> {
+        let index = self.index_with_new_files(base, &[])?;
+        let flags =
+            ["--shortstat", "--no-ext-diff", "--no-color", "--find-renames", "--ignore-submodules=dirty", "-l1000"];
+        let text =
+            self.or_empty_tree(base, |base| self.read("diff").index(&index).args(flags).args([base, "--"]).text())?;
+        Ok(short_stat(&text))
     }
 
     /// What `head` adds since it left `base`, as a pull request shows it.
@@ -170,6 +182,21 @@ impl Repo {
             other => other,
         }
     }
+}
+
+/// ` 3 files changed, 344 insertions(+), 90 deletions(-)`, without the parts that are zero.
+pub(crate) fn short_stat(text: &str) -> Change {
+    let mut change = Change::default();
+    for part in text.trim().split(", ") {
+        let Some((count, what)) = part.split_once(' ') else { continue };
+        let count = count.parse().unwrap_or(0);
+        match what {
+            what if what.starts_with("file") => change.files = count,
+            what if what.starts_with("insertion") => change.added = count,
+            _ => change.removed = count,
+        }
+    }
+    change
 }
 
 /// The header of the file and the hunk that starts at `new_start`. A line of a hunk starts with a space, a sign or a

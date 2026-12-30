@@ -198,6 +198,28 @@ fn search_finds_words_without_accents_and_incomplete() {
 }
 
 #[test]
+fn the_answered_questions_come_in_pages_with_the_last_answer_first() {
+    let (_folder, mut store) = open();
+    let thread = thread("a");
+    let answered = |id: &str, at: i64| Decision {
+        answer: Some(Answer::Dismiss),
+        answered_at: Some(Timestamp(at)),
+        ..decision(id, &thread)
+    };
+    let elsewhere = Decision { workspace: "other".into(), ..answered("far", 9) };
+    let changes = [answered("old", 1), answered("mid", 2), answered("new", 3), elsewhere, decision("waits", &thread)];
+    store.commit(Timestamp(9), None, &changes.map(Change::Decision), &[]).unwrap();
+    let reader = store.reader().unwrap();
+    let ids = |before: Option<i64>, limit: u32, wanted: fn(&Decision) -> bool| {
+        let found = reader.questions(&thread.workspace, before.map(Timestamp), limit, wanted).unwrap();
+        found.into_iter().map(|one| one.id.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(None, 2, |_| true), ["new", "mid"]);
+    assert_eq!(ids(Some(2), 2, |_| true), ["old"], "the next page starts after the last one");
+    assert_eq!(ids(None, 1, |one| one.id.as_str() != "new"), ["mid"], "a page holds only the wanted ones");
+}
+
+#[test]
 fn a_huge_step_is_cut() {
     let (_folder, mut store) = open();
     let thread = thread("a");

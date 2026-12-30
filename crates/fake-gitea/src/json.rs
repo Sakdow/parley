@@ -1,4 +1,8 @@
-use crate::state::{Asked, Pull, Remark, Review, ReviewState, Said, State};
+use crate::{
+    paging::{Query, page},
+    spec::CheckSpec,
+    state::{Asked, Pull, Remark, Review, ReviewState, Said, State, sha},
+};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -30,9 +34,10 @@ fn labels(pull: &Pull) -> Vec<Value> {
     pull.spec.labels.iter().enumerate().map(label).collect()
 }
 
-fn repository(slug: &str) -> Value {
+pub fn repository(slug: &str) -> Value {
     let (owner, name) = slug.split_once('/').unwrap_or(("", slug));
-    json!({ "id": 1, "name": name, "owner": owner, "full_name": slug })
+    json!({ "id": 1, "name": name, "owner": owner, "full_name": slug, "default_merge_style": "squash",
+            "default_delete_branch_after_merge": true })
 }
 
 /// An item of the search. It has no branch and no commit.
@@ -82,13 +87,21 @@ pub fn pull(state: &State, pull: &Pull) -> Value {
         "merged_by": pull.merged.then(|| user(state, &pull.spec.author)),
         "merge_base": pull.merge_base,
         "base": { "label": pull.spec.base, "ref": pull.spec.base, "sha": pull.base_sha, "repo_id": 1, "repo": repository(&pull.spec.slug) },
-        "head": { "label": pull.spec.head, "ref": pull.spec.head, "sha": pull.head_sha, "repo_id": 1, "repo": repository(&pull.spec.slug) },
+        "head": { "label": pull.spec.head, "ref": pull.spec.head, "sha": pull.head_sha, "repo_id": 1, "repo": repository(pull.spec.fork.as_ref().unwrap_or(&pull.spec.slug)) },
         "html_url": web,
         "diff_url": format!("{web}.diff"),
         "created_at": date(pull.created),
         "updated_at": date(pull.updated),
         "closed_at": pull.closed.then(|| date(pull.updated)),
         "merged_at": pull.merged.then(|| date(pull.updated)),
+    })
+}
+
+pub fn commit(pull: &Pull, number: u32) -> Value {
+    let by = json!({ "name": pull.spec.author, "email": "", "date": date(pull.created) });
+    json!({
+        "sha": sha(&number.to_string()),
+        "commit": { "message": format!("feat: part {number}\n\nWhy part {number}.\n"), "author": by, "committer": by },
     })
 }
 
@@ -149,31 +162,69 @@ pub fn remark(state: &State, pull: &Pull, review: &Review, remark: &Remark) -> V
         "resolver": remark.resolver.as_deref().map(|l| user(state, l)),
         "pull_request_review_id": review.id,
         "path": remark.path,
-        "commit_id": review.commit,
+        "commit_id": remark.commit,
         "original_commit_id": "",
-        "diff_hunk": "",
+        "diff_hunk": remark.hunk,
         "position": if remark.line > 0 { remark.line } else { 0 },
         "original_position": if remark.line < 0 { -remark.line } else { 0 },
         "created_at": date(remark.at),
-        "updated_at": date(remark.at),
+        "updated_at": date(remark.changed),
         "html_url": format!("{}#issuecomment-{}", web(state, pull), remark.id),
     })
 }
 
 pub fn said(state: &State, pull: &Pull, said: &Said) -> Value {
+    let asset = |(index, asset): (usize, &crate::state::Asset)| {
+        json!({ "id": index + 1, "name": asset.name, "size": asset.bytes.len(), "download_count": 0, "uuid": asset.uuid,
+                "browser_download_url": format!("{}/attachments/{}", state.base_url, asset.uuid) })
+    };
     json!({
+        "assets": said.assets.iter().enumerate().map(asset).collect::<Vec<_>>(),
         "id": said.id,
         "body": said.body,
         "user": user(state, &said.author),
         "created_at": date(said.at),
-        "updated_at": date(said.at),
+        "updated_at": date(said.changed),
         "html_url": format!("{}#issuecomment-{}", web(state, pull), said.id),
     })
 }
 
-pub fn checks(pull: Option<&Pull>) -> Value {
-    let checks = pull.map(|p| p.spec.checks.as_slice()).unwrap_or_default();
-    let has = |words: &[&str]| checks.iter().any(|(_, state, _)| words.contains(&state.as_str()));
+/// The page of a job, from the root of the site: Gitea gives no host here.
+fn job_page(pull: &Pull, index: usize) -> String {
+    format!("/{}/actions/runs/{}/jobs/{index}", pull.spec.slug, pull.run())
+}
+
+/// The jobs of the pull request, each one with its place among all the checks.
+pub fn jobs(pull: &Pull) -> impl Iterator<Item = (usize, &CheckSpec)> {
+    pull.spec.checks.iter().enumerate().filter(|(_, check)| check.job.is_some())
+}
+
+pub fn run(state: &State, pull: &Pull) -> Value {
+    let on_base = jobs(pull).any(|(_, check)| check.job.as_ref().is_some_and(|job| job.on_base));
+    json!({
+        "id": pull.run() + 5_000,
+        "run_number": pull.run(),
+        "head_sha": if on_base { &pull.base_sha } else { &pull.head_sha },
+        "event": if on_base { "pull_request_target" } else { "pull_request" },
+        "html_url": format!("{}/{}/actions/runs/{}", state.base_url, pull.spec.slug, pull.run()),
+    })
+}
+
+pub fn job(state: &State, pull: &Pull, index: usize, check: &CheckSpec) -> Value {
+    json!({
+        "id": pull.run() * 1_000 + index as u64,
+        "run_id": pull.run() + 5_000,
+        "name": check.name,
+        "conclusion": check.state,
+        "html_url": format!("{}{}", state.base_url, job_page(pull, index)),
+    })
+}
+
+/// One page of the checks. Its state counts the checks of the page only.
+pub fn checks(pull: Option<&Pull>, query: &Query) -> Value {
+    let all = pull.map(|p| p.spec.checks.as_slice()).unwrap_or_default();
+    let checks = page(all.iter().enumerate().collect(), query, 30).items;
+    let has = |words: &[&str]| checks.iter().any(|(_, check)| words.contains(&check.state.as_str()));
     let state = match () {
         () if checks.is_empty() => "",
         () if has(&["failure", "error"]) => "failure",
@@ -182,10 +233,14 @@ pub fn checks(pull: Option<&Pull>) -> Value {
     };
     let statuses: Vec<_> = checks
         .iter()
-        .enumerate()
-        .map(|(i, (name, state, detail))| {
-            json!({ "id": i + 1, "context": name, "status": state, "description": detail, "target_url": "" })
+        .map(|(i, check)| {
+            let url = match pull.filter(|_| check.job.is_some()) {
+                Some(pull) => job_page(pull, *i),
+                None => check.url.clone(),
+            };
+            json!({ "id": i + 1, "context": check.name, "status": check.state, "description": check.detail,
+                    "target_url": url })
         })
         .collect();
-    json!({ "state": state, "total_count": statuses.len(), "statuses": statuses })
+    json!({ "state": state, "total_count": all.len().min(1), "statuses": statuses })
 }

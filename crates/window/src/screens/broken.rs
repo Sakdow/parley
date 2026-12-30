@@ -1,6 +1,6 @@
 //! What is missing or stopped on the computer, and the texts that only the app has.
 
-use super::{Page, Screen};
+use super::{Page, Screen, code::open_tree};
 use crate::{
     client::{Ask as _, Incoming},
     go::{Go, Open, Overlay, Quit, Section, Target, TogglePanel},
@@ -56,26 +56,27 @@ pub fn all() -> Vec<Screen> {
         server("server-crashed", crashed, |stage| stage.wait(LOAD)),
         server("server-warning", partial, |stage| stage.wait(LOAD)),
         claude("claude-missing", thread, no_claude),
-        claude("claude-old", || Page::New, old_claude),
+        ask_old_claude(),
         claude("claude-missing-welcome", || Page::Welcome, no_claude),
         claude("claude-missing-settings", || Page::Settings(Section::Claude), no_claude),
-        tray("tray-reload", Demo::new, reload),
+        tray("tray-broken", no_charts, |_| {}),
+        tray("tray-reload", no_charts, reload),
         tray("tray-reload-failed", no_reload, reload),
         code("files-menu", |stage| {
-            stage.wait(LOAD);
+            open_tree(stage);
             pick(stage, 1);
             stage.press("shift-f10");
             stage.press("down");
             stage.wait(PAUSE);
         }),
         code("files-new", |stage| {
-            stage.wait(LOAD);
+            open_tree(stage);
             pick(stage, 1);
             stage.press("alt-n");
             stage.wait(PAUSE);
         }),
         code("files-rename-wrong", |stage| {
-            stage.wait(LOAD);
+            open_tree(stage);
             pick(stage, 1);
             stage.press("f2");
             stage.press("ctrl-a");
@@ -84,7 +85,7 @@ pub fn all() -> Vec<Screen> {
             stage.wait(PAUSE);
         }),
         code("files-removed", |stage| {
-            stage.wait(LOAD);
+            open_tree(stage);
             pick(stage, 1);
             stage.press("delete");
             stage.wait(LOAD);
@@ -211,6 +212,11 @@ fn no_claude() -> Demo {
     demo
 }
 
+fn ask_old_claude() -> Screen {
+    let then: Vec<Box<dyn Action>> = vec![Box::new(Open(Overlay::Ask))];
+    Screen { scene: old_claude, ..Screen::new("claude-old", || Page::Work, then) }
+}
+
 fn old_claude() -> Demo {
     let mut demo = Demo::new();
     demo.claude = ClaudeHealth {
@@ -222,6 +228,13 @@ fn old_claude() -> Demo {
     demo
 }
 
+/// A server of tools does not start.
+fn no_charts() -> Demo {
+    with(|twist| twist.no_charts = true)
+}
+
 fn no_reload() -> Demo {
-    with(|twist| twist.no_reload = Some(Refusal::new(RefusalCode::Failed, "the Claude process does not stop")))
+    let mut demo = no_charts();
+    demo.twist.no_reload = Some(Refusal::new(RefusalCode::Failed, "the Claude process does not stop"));
+    demo
 }

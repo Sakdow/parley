@@ -80,7 +80,7 @@ pub(crate) fn parse(text: &str) -> Front {
 }
 
 /// Claude Code tries a second time with quotes around each value, so `paths: [src/**` is a text and not an error.
-fn load(yaml: &str) -> Option<Yaml> {
+pub(crate) fn load(yaml: &str) -> Option<Yaml> {
     let first = |text: &str| YamlLoader::load_from_str(text).ok().and_then(|docs| docs.into_iter().next());
     first(yaml).or_else(|| first(&quote_values(yaml))).filter(|doc| doc.as_hash().is_some())
 }
@@ -107,7 +107,7 @@ fn quote_values(yaml: &str) -> String {
     out
 }
 
-fn scalar(value: &Yaml) -> Option<String> {
+pub(crate) fn scalar(value: &Yaml) -> Option<String> {
     match value {
         Yaml::String(text) | Yaml::Real(text) => Some(text.split_whitespace().collect::<Vec<_>>().join(" ")),
         Yaml::Integer(number) => Some(number.to_string()),
@@ -116,7 +116,7 @@ fn scalar(value: &Yaml) -> Option<String> {
     }
 }
 
-fn list(value: &Yaml) -> Vec<String> {
+pub(crate) fn list(value: &Yaml) -> Vec<String> {
     match value {
         Yaml::Array(items) => items.iter().filter_map(|item| item.as_str().map(String::from)).collect(),
         other => other.as_str().map(String::from).into_iter().collect(),

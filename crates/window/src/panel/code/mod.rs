@@ -1,8 +1,8 @@
 //! The files of the repositories: what Claude changed, the explorer, the editor and the drawer.
 
-mod changes;
+pub mod changes;
 mod debug;
-mod diff;
+pub mod diff;
 mod draw;
 mod drawer;
 mod explorer;
@@ -10,9 +10,11 @@ mod file;
 mod folder;
 pub mod keys;
 mod nav;
+mod page;
 mod pick;
 mod server;
 mod text;
+mod top;
 mod tree;
 
 use super::PanelView;
@@ -28,13 +30,15 @@ pub use file::drafts::{Drafts, Unsaved};
 use file::{Changed, FileView};
 use folder::FolderView;
 use nav::{Nav, Spot};
-use protocol::{Activity, Command, DebugAction, Live, RepoId, TextEdit, ThreadId};
+pub use page::CodePage;
+use protocol::{Activity, Attachment, Command, DebugAction, FileStatus, Live, RepoId, TextEdit, ThreadId, Work};
 use std::rc::Rc;
 use tree::{Key, moved};
 use ui::prelude::*;
 
 /// The closed files that stay in memory. One more is not free, and the user rarely goes further back.
 const KEPT: usize = 12;
+const README: &str = "README.md";
 
 /// The repositories that the panel shows, and the thread whose changes it marks.
 pub struct Scope {
@@ -42,9 +46,29 @@ pub struct Scope {
     pub page: go::Target,
     pub repos: Vec<RepoId>,
     pub thread: Option<ThreadId>,
+    /// The folder that the page of the code shows. Beside a thread, there is none.
+    pub copy: Option<RepoId>,
 }
 
 impl Scope {
+    /// The panel is the page of the code, which draws the explorer and the tabs.
+    fn is_page(&self) -> bool {
+        self.copy.is_some()
+    }
+
+    /// Somebody can receive a file or its lines: the thread, or a new one from the page of the code.
+    fn can_ask(&self) -> bool {
+        self.thread.is_some() || self.is_page()
+    }
+
+    /// Puts a file or its lines in a message. From the page of the code, the thread of the folder opens first.
+    fn attach(&self, attachment: Attachment, window: &mut Window, cx: &mut App) {
+        if let Some(thread) = self.thread.clone().filter(|_| self.is_page()) {
+            window.dispatch_action(Box::new(go::Go(go::Target::Thread(thread))), cx);
+        }
+        window.dispatch_action(Box::new(go::Attach(attachment)), cx);
+    }
+
     /// The folder of the thread for a repository: the repository itself or its worktree.
     fn place(&self, repo: &RepoId) -> RepoId {
         if self.repos.contains(repo) {
@@ -113,7 +137,28 @@ pub enum Wish {
     },
 }
 
+/// What the page of the code hears from the panel of a folder.
+enum Heard {
+    Shown(Spot),
+    /// Something in another repository, which has its own panel.
+    Elsewhere(Wish),
+    Moved {
+        repo: RepoId,
+        from: String,
+        to: String,
+    },
+}
+
+impl EventEmitter<Heard> for CodePanel {}
+
 impl Wish {
+    fn repo(&self) -> Option<&RepoId> {
+        match self {
+            Self::File { repo, .. } | Self::Diff { repo, .. } | Self::Folder { repo, .. } => Some(repo),
+            Self::Moved { .. } | Self::Found { .. } | Self::Edit { .. } => None,
+        }
+    }
+
     fn at(place: protocol::Place) -> Self {
         Self::File { repo: place.repo, path: place.path, at: Some((place.line, place.column)) }
     }
@@ -146,8 +191,9 @@ pub struct CodePanel {
     recent: bool,
     /// The menu that confirms the revert of the last turn is open.
     reverting: bool,
-    /// The explorer shows. Beside a thread, it folds when a file opens.
+    /// The explorer shows. Beside a thread, it waits for the user or for a folder.
     tree: bool,
+    top: top::Top,
     help: server::Help,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -156,7 +202,10 @@ pub struct CodePanel {
 impl CodePanel {
     pub fn new(scope: Scope, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let scope = Rc::new(scope);
-        let changes = Changes::new(scope.thread.clone(), scope.repos.clone(), cx);
+        let changes = match scope.copy.clone() {
+            Some(copy) => Changes::of_copy(scope.thread.clone(), copy, cx),
+            None => Changes::new(scope.thread.clone(), scope.repos.clone(), cx),
+        };
         let explorer = Explorer::new(scope.clone(), changes.clone(), window, cx);
         let diff = Diff::new(scope.clone(), changes.clone(), window, cx);
         let drawer = Drawer::new(scope.clone(), cx);
@@ -191,7 +240,8 @@ impl CodePanel {
                 seen: false,
                 recent: false,
                 reverting: false,
-                tree: true,
+                tree: false,
+                top: top::Top::default(),
                 help: server::Help::default(),
                 focus: cx.focus_handle(),
                 _subscriptions: subscriptions,
@@ -199,18 +249,20 @@ impl CodePanel {
         })
     }
 
-    /// Shows a target of the thread. A file that comes while the user does not browse the code shows alone, without
-    /// the list of files.
+    /// Shows a target of the thread. What comes while the user does not browse the code shows alone, without the list
+    /// of files. A folder needs it.
     pub fn show(&mut self, target: CodeTarget, browsing: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !browsing && self.scope.thread.is_some() {
-            self.tree = !matches!(target, CodeTarget::File { .. });
+            self.tree = matches!(target, CodeTarget::Folder { .. });
         }
         let wish = match target {
             CodeTarget::File { repo, path, line } => Wish::File { repo, path, at: line.map(|line| (line, 1)) },
             CodeTarget::Changes { repo, path, turn } => {
-                if turn {
-                    self.changes.update(cx, |changes, cx| changes.set_since(Since::Turn, cx));
-                }
+                self.changes.update(cx, |changes, cx| match turn {
+                    true => changes.set_since(Since::Turn, cx),
+                    false if changes.since == Since::Turn => changes.set_since(Since::Start, cx),
+                    false => {}
+                });
                 Wish::Diff { repo, path }
             }
             CodeTarget::Folder { repo, folder } => Wish::Folder { repo, folder },
@@ -223,7 +275,16 @@ impl CodePanel {
         self.changes.read(cx).size().0
     }
 
+    pub fn changes(&self) -> &Entity<Changes> {
+        &self.changes
+    }
+
     fn wish(&mut self, wish: &Wish, window: &mut Window, cx: &mut Context<Self>) {
+        if let (Some(copy), Some(repo)) = (&self.scope.copy, wish.repo())
+            && repo.base() != copy.base()
+        {
+            return cx.emit(Heard::Elsewhere(wish.clone()));
+        }
         let spot = match wish.clone() {
             Wish::File { repo, path, at } => Spot::File((self.scope.place(&repo), path), at),
             Wish::Diff { repo, path } => Spot::Diff(path.map(|path| (self.scope.place(&repo), path))),
@@ -259,6 +320,7 @@ impl CodePanel {
 
     fn present(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         self.recent = false;
+        self.top.close();
         let stays = matches!((&self.spot, &spot), (Spot::File(from, _), Spot::File(to, _)) if from == to);
         if let Some(left) = self.file().filter(|_| !stays) {
             left.update(cx, |file, cx| file.rest(cx));
@@ -294,8 +356,9 @@ impl CodePanel {
         let repo = shown.as_ref().map(|(repo, _)| repo.clone());
         self.drawer.update(cx, |drawer, cx| drawer.about(repo, file, cx));
         self.explorer.update(cx, |explorer, cx| explorer.reveal(shown, cx));
-        self.spot = spot;
+        self.spot = spot.clone();
         self.view_focus(cx).focus(window, cx);
+        cx.emit(Heard::Shown(spot));
         cx.notify();
     }
 
@@ -318,6 +381,27 @@ impl CodePanel {
             self.files.remove(index);
         }
         view
+    }
+
+    /// Forgets a file that the user closed. A text that is not saved comes back with the file.
+    fn close_file(&mut self, key: &Key) {
+        self.files.retain(|open| open.key != *key);
+    }
+
+    /// What the page shows first in a folder: its first changed file, else its README. `None` until this is known.
+    fn first(&self, cx: &App) -> Option<Option<Key>> {
+        let changes = self.changes.read(cx);
+        let mut files = changes.files().filter(|(_, file)| file.status != FileStatus::Deleted);
+        if let Some((repo, file)) = files.next() {
+            return Some(Some((repo.clone(), file.path.clone())));
+        }
+        let copy = self.scope.copy.as_ref().filter(|_| changes.loaded)?;
+        let has_readme = self.explorer.read(cx).has_at_root(copy, README)?;
+        Some(has_readme.then(|| (copy.clone(), README.to_string())))
+    }
+
+    fn is_dirty(&self, key: &Key, cx: &App) -> bool {
+        self.files.iter().any(|open| open.key == *key && open.view.read(cx).is_dirty())
     }
 
     /// The changed file before or after the one on the screen, in the same view: a diff stays a diff.
@@ -394,6 +478,7 @@ impl CodePanel {
             false
         });
         Drafts::rename(repo, from, to, cx);
+        cx.emit(Heard::Moved { repo: repo.clone(), from: from.into(), to: to.into() });
         let spot = self.nav.now().clone();
         if spot != self.spot {
             self.present(spot, window, cx);
@@ -457,6 +542,7 @@ impl CodePanel {
                 self.recent = false;
                 true
             }
+            _ if self.top.close() || self.diff.update(cx, |diff, _| diff.close_menu()) => true,
             Some(file) if file.update(cx, |file, cx| file.dismiss(window, cx)) => true,
             _ if self.drawer.focus_handle(cx).contains_focused(window, cx) => {
                 self.view_focus(cx).focus(window, cx);
@@ -470,19 +556,17 @@ impl CodePanel {
 
 impl PanelView for CodePanel {
     fn actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let c = *cx.colors();
-        let changes = self.changes.read(cx);
-        if self.scope.thread.is_none() || changes.size().0 == 0 {
+        let replica = cx.replica();
+        let Some(thread) = self.scope.thread.as_ref().and_then(|thread| replica.threads.get(thread)) else {
+            return Vec::new();
+        };
+        if self.changed(cx) == 0 || replica.work_of(&thread.id).is_some_and(Work::opens_pull_later) {
             return Vec::new();
         }
-        let branch = changes.branch().map(|branch| {
-            div().type_small().text_color(c.text_faint).max_w(px(200.)).truncate().pr(px(4.)).child(branch.to_string())
-        });
-        let thread = self.scope.thread.as_ref().and_then(|thread| cx.replica().threads.get(thread));
-        let shipped = thread.is_some_and(|thread| thread.activity == Activity::Shipped);
+        let shipped = thread.activity == Activity::Shipped;
         let deliver = Button::new("deliver", if shipped { "Ship again" } else { "Ship" });
         let deliver = if shipped { deliver } else { deliver.primary() }.on_click(go::open(Overlay::Deliver));
-        branch.map(IntoElement::into_any_element).into_iter().chain([deliver.into_any_element()]).collect()
+        vec![deliver.into_any_element()]
     }
 }
 

@@ -148,8 +148,9 @@ mod tests {
 
     #[test]
     fn a_value_that_the_case_does_not_give_is_empty() {
-        let suite = Suite::parse(&file("message = \"Rename `a`.\"", ONE_CHECK).replace("shorten", "fix")).unwrap();
+        let values = "message = \"Rename `a`.\", folder = \"In `/app`.\"";
+        let suite = Suite::parse(&file(values, ONE_CHECK).replace("shorten", "fix")).unwrap();
         let text = suite.render(&suite.cases[0]).unwrap();
-        assert!(text.contains("Rename `a`.") && !text.contains("{{"));
+        assert!(text.contains("Rename `a`.") && text.contains("In `/app`.") && !text.contains("{{"));
     }
 }

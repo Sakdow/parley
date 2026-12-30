@@ -1,8 +1,13 @@
 //! Pull requests: the watch of the forge, their commits in the local clones, their map and the send of a review.
 
+mod disk;
+mod map;
+
+pub use disk::on_disk;
+pub use map::{diff, map};
+
 use crate::{Engine, Shared, blocking, failed, files::replace, not_found, notify};
 use core_logic::{Fact, PullNotice};
-use graph::{Folder, MapInput, Other};
 use protocol::*;
 use review::{
     Forge, ForgeError, PullAt, anchor,
@@ -12,7 +17,7 @@ use review::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -25,10 +30,6 @@ const MIN_POLL: Duration = Duration::from_secs(15);
 const MAX_PAUSE: Duration = Duration::from_secs(10 * 60);
 /// The date of a pull request does not move when a remark is resolved, so some polls read everything.
 const FULL_POLL: u32 = 10;
-const KEPT_DIFFS: usize = 12;
-const KEPT_MAPS: usize = 8;
-/// The map does not read a larger file. It is data or generated code.
-const MAP_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 type Diff = Arc<Vec<FileDiff>>;
 
@@ -42,8 +43,19 @@ pub struct Desk {
     inner: Mutex<Inner>,
 }
 
+/// What the user asks Claude to do on a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Asked {
+    Remarks,
+    Checks,
+}
+
 #[derive(Default)]
 struct Inner {
+    /// The pull requests whose work goes to Claude now. Each one takes seconds to read.
+    leaving: HashSet<(PullId, Asked)>,
+    /// The last work of each kind that Claude got on each pull request, and its turn.
+    given: HashMap<(PullId, Asked), (TurnId, String)>,
     diffs: VecDeque<(String, Diff)>,
     maps: VecDeque<(String, Arc<ArchMap>)>,
 }
@@ -86,6 +98,28 @@ impl Desk {
         self.wake.notify_one();
     }
 
+    /// Runs `work`, or nothing when the same work on this pull request did not end yet: a double click asks one time.
+    pub async fn once(
+        &self,
+        what: &(PullId, Asked),
+        work: impl Future<Output = Result<(), Refusal>>,
+    ) -> Result<(), Refusal> {
+        if !self.inner().leaving.insert(what.clone()) {
+            return Ok(());
+        }
+        let _leaving = Leaving(self, what);
+        work.await
+    }
+
+    /// The turn that has this work on a pull request.
+    pub fn given(&self, what: &(PullId, Asked), work: &str) -> Option<TurnId> {
+        self.inner().given.get(what).filter(|(_, known)| known == work).map(|(turn, _)| turn.clone())
+    }
+
+    pub fn give(&self, what: (PullId, Asked), turn: TurnId, work: String) {
+        self.inner().given.insert(what, (turn, work));
+    }
+
     fn file(&self, pull: &PullId, kind: &str) -> PathBuf {
         self.folder.join(format!("{pull}.{kind}.json"))
     }
@@ -101,6 +135,15 @@ impl Desk {
 
     fn forget(&self, pull: &PullId, kind: &str) {
         let _ = std::fs::remove_file(self.file(pull, kind));
+    }
+}
+
+/// Takes the pull request out of `Inner::leaving`, also when the work stops in the middle.
+struct Leaving<'a>(&'a Desk, &'a (PullId, Asked));
+
+impl Drop for Leaving<'_> {
+    fn drop(&mut self) {
+        self.0.inner().leaving.remove(self.1);
     }
 }
 
@@ -166,7 +209,11 @@ pub async fn watch(engine: Shared) {
             (Duration::from_secs(settings.poll_secs.into()).max(MIN_POLL), settings.url.is_some() && settings.has_token)
         };
         if configured {
-            match poll_once(&engine, round.is_multiple_of(FULL_POLL)).await {
+            let read = poll_once(&engine, round.is_multiple_of(FULL_POLL)).await;
+            if engine.known.set_forge(read.as_ref().err().cloned(), Timestamp::now()) {
+                engine.live(Live::Forge(engine.known.forge()));
+            }
+            match read {
                 Ok(()) => {
                     (round, failures, told) = (round + 1, 0, None);
                 }
@@ -333,7 +380,7 @@ pub async fn have_commits(engine: &Shared, pull: &PullId) -> Result<(Pull, Repo)
 /// clone of the user keeps its branch and its files.
 pub async fn review_folder(engine: &Shared, pull: &PullId) -> Result<PathBuf, Refusal> {
     let (pull, repo) = have_commits(engine, pull).await?;
-    let name = format!("{}-pr-{}", repo.name, pull.number);
+    let name = crate::copies::review_name(&repo, &pull);
     let path = engine.options.folder.join("worktrees").join(repo.id.as_str()).join(name);
     let (git, head) = (engine.git.clone(), pull.head.sha.clone());
     let made = blocking(move || git.repo(&repo.path).detached_worktree(&path, &head).map(|tree| tree.path));
@@ -341,10 +388,9 @@ pub async fn review_folder(engine: &Shared, pull: &PullId) -> Result<PathBuf, Re
 }
 
 /// A throwaway copy of a pull request where Claude changes and runs the code during a pass. Each pass gets a new one.
-pub async fn copy(engine: &Shared, id: &PullId) -> Result<PathBuf, Refusal> {
-    let (pull, repo) = have_commits(engine, id).await?;
-    let path = copy_path(engine, &pull, &repo);
-    let (git, head) = (engine.git.clone(), pull.head.sha.clone());
+pub async fn copy(engine: &Shared, pull: &Pull, repo: &Repo) -> Result<PathBuf, Refusal> {
+    let path = copy_path(engine, pull, repo);
+    let (git, repo, head) = (engine.git.clone(), repo.clone(), pull.head.sha.clone());
     let made = blocking(move || {
         let clone = git.repo(&repo.path);
         clone.remove_worktree(&path, true)?;
@@ -373,156 +419,86 @@ pub fn copies(engine: &Engine) -> PathBuf {
 /// Gets the commits of a pull request, then moves the messages that wait to the new place of their lines.
 #[tracing::instrument(name = "forge.fetch", skip_all)]
 pub async fn fetch(engine: &Shared, id: &PullId) -> Result<(), Refusal> {
-    let (pull, repo) = have_commits(engine, id).await?;
-    let now = Seen::of(&pull);
-    let old: Option<Seen> = engine.forge.load(id, "seen");
-    if let Some(old) = old.filter(|old| *old != now) {
-        let waiting: Vec<ReviewMessage> =
-            engine.state().messages.values().filter(|m| m.pull == *id && m.state.is_editable()).cloned().collect();
-        if !waiting.is_empty() {
-            let (git, now) = (engine.git.clone(), now.clone());
-            let moves = blocking(move || {
-                let repo = git.repo(&repo.path);
-                let before = repo.range_diff(&old.base, &old.head)?;
-                let after = repo.range_diff(&now.base, &now.head)?;
-                Ok::<_, git::Error>(moves(&waiting, &before, &after))
-            });
-            match moves.await {
-                Ok(moves) if moves.is_empty() => {}
-                Ok(moves) => engine.brain.told(Fact::AnchorsMoved { moves }).await?,
-                // A forced push can delete the old commit. The messages keep their line.
-                Err(error) => tracing::info!(%error, "the messages did not follow the new commits"),
-            }
-        }
-    }
-    engine.forge.store(id, "seen", &now)
-}
-
-fn moves(messages: &[ReviewMessage], before: &[FileDiff], after: &[FileDiff]) -> Vec<(MessageId, Option<Anchor>)> {
-    messages
-        .iter()
-        .filter_map(|message| match anchor::follow(&message.anchor, before, after) {
-            anchor::Follow::Same if message.state == MessageState::Lost => {
-                Some((message.id.clone(), Some(message.anchor.clone())))
-            }
-            anchor::Follow::Same => None,
-            anchor::Follow::Moved(anchor) => Some((message.id.clone(), Some(anchor))),
-            anchor::Follow::Lost => Some((message.id.clone(), None)),
-        })
-        .collect()
-}
-
-fn kept<T: Clone>(list: &mut VecDeque<(String, T)>, key: &str) -> Option<T> {
-    list.iter().find(|(known, _)| known == key).map(|(_, value)| value.clone())
-}
-
-fn keep<T>(list: &mut VecDeque<(String, T)>, key: String, value: T, max: usize) {
-    list.push_front((key, value));
-    list.truncate(max);
-}
-
-/// The difference of a pull request, from the local clone. Without a clone, it comes from the forge.
-pub async fn diff(engine: &Shared, id: &PullId) -> Result<Diff, Refusal> {
+    let got = have_commits(engine, id).await;
     let pull = engine.pull(id)?;
-    let key = format!("{id} {} {}", pull.base.sha, pull.head.sha);
-    if let Some(diff) = kept(&mut engine.forge.inner().diffs, &key) {
-        return Ok(diff);
-    }
-    let diff = match have_commits(engine, id).await {
-        Ok((pull, repo)) => {
-            let git = engine.git.clone();
-            blocking(move || git.repo(&repo.path).range_diff(&pull.base.sha, &pull.head.sha)).await.map_err(failed)?
-        }
-        Err(refusal) => {
-            tracing::debug!(%refusal, "the difference comes from the forge");
-            client(engine).await?.diff(&PullAt::from(&pull)).await.map_err(refused)?
-        }
-    };
-    let diff = Arc::new(diff);
-    keep(&mut engine.forge.inner().diffs, key, diff.clone(), KEPT_DIFFS);
-    Ok(diff)
+    let repo = got.as_ref().ok().map(|(_, repo)| repo.clone());
+    follow(engine, &pull, repo).await?;
+    engine.forge.store(id, "seen", &Seen::of(&pull))?;
+    // The messages of the user need no clone, and only a conversation reads the commits.
+    if pull.review.thread.is_none() { Ok(()) } else { got.map(drop) }
 }
 
-/// The files of one commit, for the map.
-struct Commit(git::Objects);
-
-impl graph::Source for Commit {
-    fn files(&self) -> Vec<String> {
-        self.0.files().unwrap_or_default()
+/// Without the old commits, for example after a forced push, the text of each line finds it.
+async fn follow(engine: &Shared, pull: &Pull, repo: Option<Repo>) -> Result<(), Refusal> {
+    // The forge has the lines of a review whose send started.
+    let is_leaving = engine.forge.load::<Payload>(&pull.id, "send").is_some();
+    let follows = |state: &MessageState| state.is_waiting() && !(is_leaving && *state == MessageState::Sending);
+    let waiting: Vec<ReviewMessage> =
+        engine.state().messages.values().filter(|m| m.pull == pull.id && follows(&m.state)).cloned().collect();
+    if waiting.is_empty() {
+        return Ok(());
     }
-
-    fn read(&self, path: &str) -> Option<Arc<str>> {
-        let bytes = self.0.read(path, MAP_FILE_BYTES).ok()??;
-        String::from_utf8(bytes).ok().map(Arc::from)
-    }
-}
-
-/// The modules before and after the pull request, and what the user must judge first.
-#[tracing::instrument(name = "forge.map", skip_all)]
-pub async fn map(engine: &Shared, id: &PullId) -> Result<ArchMap, Refusal> {
-    let (pull, repo) = have_commits(engine, id).await?;
-    let skips = engine.state().settings.review.map_skips.clone();
-    let choices = [pull.review.ignored_names.join(","), skips.join(",")].join(" ");
-    let key = format!("{id} {} {} {choices}", pull.base.sha, pull.head.sha);
-    let known = kept(&mut engine.forge.inner().maps, &key);
-    let map = match known {
-        Some(map) => map,
-        None => {
-            let mut files = Vec::clone(&*diff(engine, id).await?);
-            files.retain(|file| !is_skipped(&file.path, &skips));
-            let others = neighbours(engine, &repo.id);
-            let (git, cache) = (engine.git.clone(), engine.forge.cache.clone());
-            let ignored_names = pull.review.ignored_names.clone();
-            let made = blocking(move || {
-                let repo = git.repo(&repo.path);
-                let before = Commit(repo.objects(&pull.base.sha)?);
-                let after = Commit(repo.objects(&pull.head.sha)?);
-                let folders: Vec<(String, Folder)> =
-                    others.into_iter().filter_map(|(name, path)| Some((name, Folder::open(&path).ok()?))).collect();
-                let others: Vec<Other<'_>> = folders.iter().map(|(name, source)| Other { name, source }).collect();
-                let options = graph::Options { cache, ignored_names, ..graph::Options::default() };
-                let input = MapInput { before: &before, after: &after, files: &files, others: &others };
-                Ok::<_, git::Error>(graph::map(input, &options))
-            });
-            let map = Arc::new(made.await.map_err(failed)?);
-            keep(&mut engine.forge.inner().maps, key, map.clone(), KEPT_MAPS);
-            map
-        }
-    };
-    let mut map = ArchMap::clone(&map);
-    let state = engine.state();
-    for point in &mut map.points {
-        let Some(anchor) = &point.anchor else { continue };
-        let about = |message: &&ReviewMessage| {
-            message.pull == *id && message.anchor.path == anchor.path && message.anchor.line == anchor.line
+    let after = diff(engine, &pull.id).await?;
+    let (git, now, seen) = (engine.git.clone(), Seen::of(pull), engine.forge.load::<Seen>(&pull.id, "seen"));
+    let on = (now.base.clone(), now.head.clone());
+    let moves = blocking(move || {
+        let read = |old: &Seen| {
+            let read = git.repo(&repo.as_ref()?.path).range_diff(&old.base, &old.head);
+            read.inspect_err(|error| tracing::info!(%error, "the old commits of the messages are gone")).ok()
         };
-        point.message = state.messages.values().find(about).map(|message| message.id.clone());
+        let mut moves = Vec::new();
+        let mut known: Vec<(Option<Seen>, Vec<FileDiff>)> = Vec::new();
+        for message in &waiting {
+            let old = message.on.clone().map(|(base, head)| Seen { base, head }).or_else(|| seen.clone());
+            if old.as_ref() == Some(&now) {
+                moves.extend(checked(message, &after));
+                continue;
+            }
+            if !known.iter().any(|(on, _)| *on == old) {
+                known.push((old.clone(), old.as_ref().and_then(read).unwrap_or_default()));
+            }
+            let before = known.iter().find(|(on, _)| *on == old).map_or(&[][..], |(_, files)| files);
+            moves.push(moved(message, before, &after));
+        }
+        moves
+    });
+    let moves = moves.await;
+    if moves.is_empty() { Ok(()) } else { engine.brain.told(Fact::AnchorsMoved { moves, on }).await }
+}
+
+type Move = (MessageId, Option<Anchor>);
+
+fn moved(message: &ReviewMessage, before: &[FileDiff], after: &[FileDiff]) -> Move {
+    let anchor = match anchor::follow(&message.anchor, before, after) {
+        anchor::Follow::Same => Some(message.anchor.clone()),
+        anchor::Follow::Moved(anchor) => Some(anchor),
+        anchor::Follow::Lost => None,
+    };
+    (message.id.clone(), anchor)
+}
+
+/// The window can show the lines from before a push when the user writes. `None` when the message is on its line, or on
+/// one that the user unfolded: the difference does not have it.
+fn checked(message: &ReviewMessage, now: &[FileDiff]) -> Option<Move> {
+    let (id, anchor) = moved(message, &[], now);
+    let is_same = anchor.as_ref() == Some(&message.anchor) && message.state != MessageState::Lost;
+    let is_unfolded = anchor.is_none() && !anchor::has_line(&message.anchor, now);
+    (!is_same && !is_unfolded).then_some((id, anchor))
+}
+
+/// The line where a point of Claude goes. A diff that the app cannot read refuses nothing.
+pub async fn settle(engine: &Shared, id: &PullId, said: Anchor) -> Result<Anchor, String> {
+    match diff(engine, id).await {
+        Ok(diff) => anchor::settle(&said, &diff),
+        Err(refusal) => {
+            tracing::info!(%refusal, "a point is not checked against the diff");
+            Ok(said)
+        }
     }
-    Ok(map)
 }
 
-/// `skips` has names of folders and ends of file names.
-fn is_skipped(path: &str, skips: &[String]) -> bool {
-    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
-    skips.iter().filter(|skip| !skip.is_empty()).any(|skip| {
-        let skip = skip.trim_matches('/');
-        name.ends_with(skip) || folders.split('/').any(|folder| folder == skip)
-    })
-}
-
-/// The other repositories of the same workspaces. One of them can read a name that the pull request removes.
-fn neighbours(engine: &Engine, repo: &RepoId) -> Vec<(String, PathBuf)> {
-    let state = engine.state();
-    let mut ids: Vec<&RepoId> = state
-        .workspaces
-        .values()
-        .filter(|workspace| workspace.repos.contains(repo))
-        .flat_map(|workspace| &workspace.repos)
-        .filter(|id| *id != repo)
-        .collect();
-    ids.sort();
-    ids.dedup();
-    ids.into_iter().filter_map(|id| state.repos.get(id)).map(|repo| (repo.name.clone(), repo.path.clone())).collect()
+pub async fn commits(engine: &Shared, pull: &Pull, max: usize) -> Result<review::Commits, Refusal> {
+    client(engine).await?.commits(&PullAt::from(pull), max).await.map_err(refused)
 }
 
 /// Sends the review one time only, also after a crash in the middle.
@@ -531,7 +507,10 @@ pub async fn send(engine: &Shared, id: &PullId, messages: &[MessageId], again: b
     let (pull, chosen, settings) = {
         let state = engine.state();
         let pull = state.pulls.get(id).cloned().ok_or_else(|| not_found("this pull request is not known"))?;
-        let chosen: Vec<ReviewMessage> = messages.iter().filter_map(|id| state.messages.get(id)).cloned().collect();
+        // A message whose line left the pull request during the delay stays here.
+        let leaves = |message: &&ReviewMessage| message.state != MessageState::Lost;
+        let chosen =
+            messages.iter().filter_map(|id| state.messages.get(id)).filter(leaves).cloned().collect::<Vec<_>>();
         (pull, chosen, state.settings.review.clone())
     };
     let payload = send::plan(&pull, &chosen, pull.review.verdict, &pull.review.general, &settings)
@@ -557,6 +536,13 @@ pub async fn send(engine: &Shared, id: &PullId, messages: &[MessageId], again: b
 
 pub async fn take_back(engine: &Shared, id: &PullId, remote: u64) -> Result<(), Refusal> {
     let pull = engine.pull(id)?;
+    let is_sent = |message: &ReviewMessage| {
+        message.pull == *id && matches!(message.state, MessageState::Sent { remote: known, .. } if known == remote)
+    };
+    // The second click of a double click comes after the review left the forge.
+    if !engine.state().messages.values().any(is_sent) {
+        return Ok(());
+    }
     let forge = client(engine).await?;
     let remotes = send::take_back(&*forge, &PullAt::from(&pull), remote).await.map_err(refused)?;
     if remotes.is_empty() {
@@ -565,11 +551,65 @@ pub async fn take_back(engine: &Shared, id: &PullId, remote: u64) -> Result<(), 
     engine.brain.told(Fact::TakenBack { pull: id.clone(), remotes }).await
 }
 
+/// Merges or closes the pull request, then reads it again. A refusal of the forge stays on the pull request, in words
+/// that say what to do.
+#[tracing::instrument(name = "forge.end", skip_all, fields(?how))]
+pub async fn end(engine: &Shared, id: &PullId, how: EndHow) -> Result<(), Refusal> {
+    let pull = engine.pull(id)?;
+    let done = match client(engine).await {
+        Ok(forge) => review::end(&*forge, &pull, how).await.map_err(|error| review::why_not(&error, &pull)),
+        Err(refusal) => Err(refusal.detail),
+    };
+    match done {
+        Ok(()) => {
+            engine.brain.told(Fact::PullEnded { pull: id.clone(), how }).await?;
+            engine.forge.wake();
+            Ok(())
+        }
+        Err(reason) => {
+            tracing::info!(%reason, "the forge did not end the pull request");
+            engine.brain.told(Fact::EndFailed { pull: id.clone(), reason }).await
+        }
+    }
+}
+
+pub async fn ask_reviewer(engine: &Shared, id: &PullId, login: &str) -> Result<(), Refusal> {
+    let pull = engine.pull(id)?;
+    client(engine).await?.ask(&PullAt::from(&pull), login).await.map_err(refused)?;
+    refresh(engine, id).await
+}
+
+/// Reads the pull request again, so Claude starts from the state of now. The messages that wait follow the new commits.
+/// An error means that the facts are old: when only the commits do not come, [`have_commits`] says it.
+#[tracing::instrument(name = "forge.refresh", skip_all)]
+pub async fn refresh(engine: &Shared, id: &PullId) -> Result<(), Refusal> {
+    let pull = engine.pull(id)?;
+    let forge = client(engine).await?;
+    let new = watch::fetch(&*forge, &PullAt::from(&pull), Some(&pull)).await.map_err(refused)?;
+    let is_same = Seen::of(&new) == Seen::of(&pull);
+    seen(engine, new, None).await?;
+    if !is_same && let Err(refusal) = fetch(engine, id).await {
+        tracing::info!(%refusal, "the new commits of a pull request did not come");
+    }
+    Ok(())
+}
+
 /// What people wrote on a pull request, for a page that shows it.
 pub async fn talks(engine: &Shared, id: &PullId) -> Result<Vec<Talk>, Refusal> {
     let pull = engine.pull(id)?;
+    let discussion = everything(engine, &pull).await?;
+    if !discussion.unread.is_empty() {
+        let parts = discussion.unread.iter().map(|(part, why)| format!("{part}: {why}"));
+        let detail = format!("A part of the discussion is missing. {}", parts.collect::<Vec<_>>().join(" "));
+        engine.trouble(None, Refusal::new(RefusalCode::Failed, detail));
+    }
+    Ok(discussion.shown(&pull.head.sha))
+}
+
+/// All that people wrote on a pull request, also on the one of someone else.
+pub async fn everything(engine: &Shared, pull: &Pull) -> Result<review::Discussion, Refusal> {
     let forge = client(engine).await?;
-    Ok(review::everything(&*forge, &PullAt::from(&pull), pull.mine).await.map_err(refused)?.shown())
+    review::everything(&*forge, &PullAt::from(pull), pull.mine).await.map_err(refused)
 }
 
 pub async fn answer(engine: &Shared, id: &PullId, place: Option<&TalkPlace>, text: &str) -> Result<(), Refusal> {
@@ -580,15 +620,27 @@ pub async fn answer(engine: &Shared, id: &PullId, place: Option<&TalkPlace>, tex
     Ok(())
 }
 
+/// What people wrote on a pull request that waits for the user.
 pub async fn discussion(engine: &Shared, pull: &Pull) -> Result<review::Discussion, Refusal> {
     let forge = client(engine).await?;
     review::discussion(&*forge, &PullAt::from(pull), pull.mine).await.map_err(refused)
 }
 
-/// What the other people wrote on a pull request of the user, as a message for Claude.
-pub async fn remarks(engine: &Shared, pull: &Pull) -> Result<String, Refusal> {
-    let discussion = discussion(engine, pull).await?;
-    engine.write(&prompts::TREAT, Some(&pull.slug), &review::prompt::treat(pull, &discussion))
+/// The work that a pull request of the user still needs, for Claude. `asks` for the message of the user that asks for it.
+/// Without it, the text only says where the pull request is. `thread` keeps the logs and the files.
+pub async fn treat(
+    engine: &Shared,
+    thread: Option<&ThreadId>,
+    pull: &Pull,
+    discussion: &review::Discussion,
+    asks: bool,
+) -> Result<String, Refusal> {
+    let disk = match thread {
+        Some(thread) => Some(on_disk(engine, thread, pull, Some(discussion)).await),
+        None => None,
+    };
+    let values = review::prompt::treat(pull, discussion, disk.as_ref()).flag("ask", asks);
+    engine.write(&prompts::TREAT, Some(&pull.slug), &values)
 }
 
 /// Opens a pull request for a branch that is on the forge. It gives the one that exists if there is one.
@@ -599,17 +651,34 @@ pub async fn open(engine: &Shared, slug: &str, new: &review::NewPull) -> Result<
     Ok(pull)
 }
 
+/// Gives new words to the open pull request of a branch. Without a change, nothing leaves.
+pub async fn edit(engine: &Shared, slug: &str, branch: &str, words: &PullDraft) -> Result<(), Refusal> {
+    let is_it = |pull: &&Pull| {
+        pull.state == PullState::Open && pull.head.branch == branch && pull.slug.eq_ignore_ascii_case(slug)
+    };
+    let pull = engine.state().pulls.values().find(is_it).cloned();
+    let pull = pull.ok_or_else(|| not_found("the pull request of this branch is not open any more"))?;
+    if (&pull.title, pull.body.trim()) == (&words.title, words.body.trim()) {
+        return Ok(());
+    }
+    client(engine).await?.edit(&PullAt::from(&pull), &words.title, &words.body).await.map_err(refused)?;
+    refresh(engine, &pull.id).await
+}
+
 /// The checks of a commit. The open pull request of the commit keeps them, so the thread shows each one as it ends.
 pub async fn checks(engine: &Shared, slug: &str, sha: &str) -> Result<review::Checks, Refusal> {
-    let checks = client(engine).await?.checks(slug, sha).await.map_err(refused)?;
+    let read = client(engine).await?.checks(slug, sha).await;
     let of_commit =
         |pull: &&Pull| pull.state == PullState::Open && pull.head.sha == sha && pull.slug.eq_ignore_ascii_case(slug);
-    let pull = engine.state().pulls.values().find(of_commit).cloned();
-    if let Some(pull) = pull.filter(|pull| pull.checks.as_ref() != Some(&checks)) {
-        let pull = Pull { checks: Some(checks.clone()), ..pull };
-        engine.brain.told(Fact::PullSeen { pull, notice: None, workspace: None }).await?;
+    let known = engine.state().pulls.values().find(of_commit).cloned();
+    if let Some(known) = known {
+        let mut pull = known.clone();
+        watch::know_checks(&mut pull, Some(&known), read.clone(), Timestamp::now());
+        if pull != known {
+            engine.brain.told(Fact::PullSeen { pull, notice: None, workspace: None }).await?;
+        }
     }
-    Ok(checks)
+    read.map_err(refused)
 }
 
 #[cfg(test)]
@@ -624,14 +693,5 @@ mod tests {
         let pulls = [(here.id.clone(), here), (elsewhere.id.clone(), elsewhere)];
         let known = on_forge(pulls.iter().map(|(id, pull)| (id, pull)), "https://forge.test");
         assert_eq!(known.iter().map(|pull| pull.id.as_str()).collect::<Vec<_>>(), ["a"]);
-    }
-
-    #[test]
-    fn a_short_list_forgets_the_oldest() {
-        let mut list = VecDeque::new();
-        for number in 0..4 {
-            keep(&mut list, number.to_string(), number, 3);
-        }
-        assert_eq!((kept(&mut list, "0"), kept(&mut list, "3")), (None, Some(3)));
     }
 }

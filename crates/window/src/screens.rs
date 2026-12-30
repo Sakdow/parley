@@ -19,9 +19,15 @@ mod code;
 #[cfg(feature = "stage")]
 pub use code::write_elsewhere;
 #[cfg(feature = "stage")]
+mod crew;
+#[cfg(feature = "stage")]
 mod faults;
 #[cfg(feature = "stage")]
+mod files;
+#[cfg(feature = "stage")]
 mod launch;
+#[cfg(feature = "stage")]
+mod map;
 #[cfg(feature = "stage")]
 mod overlays;
 #[cfg(feature = "stage")]
@@ -36,6 +42,10 @@ pub use settings::restarting;
 mod setup;
 #[cfg(feature = "stage")]
 mod texts;
+#[cfg(feature = "stage")]
+mod tickets;
+#[cfg(feature = "stage")]
+mod works;
 
 pub struct Screen {
     pub name: &'static str,
@@ -74,13 +84,10 @@ pub fn all() -> Vec<Screen> {
         screen("thread", || Page::Thread("th_bug".into())),
         screen("working", || Page::Thread("th_readme".into())),
         with("thread-folded", || Page::Thread("th_readme".into()), Box::new(ToggleThread)),
+        screen("work", || Page::Work),
         screen("reviews", || Page::Reviews),
-        with(
-            "review",
-            || Page::Review("pr_7".into()),
-            go(Target::Pull { pull: "pr_7".into(), path: None, line: None }),
-        ),
-        screen("new", || Page::New),
+        screen("review", || Page::Review("pr_7".into())),
+        with("ask", || Page::Work, open(Overlay::Ask)),
         screen("settings", || Page::Settings(Section::Notifications)),
         screen("faults", || Page::Faults),
         with("limits", || Page::Thread("th_bug".into()), open(Overlay::Limits)),
@@ -98,8 +105,10 @@ pub fn all() -> Vec<Screen> {
     #[cfg(feature = "stage")]
     let groups = [
         reviews::all(),
+        map::all(),
         launch::all(),
         code::all(),
+        files::all(),
         broken::all(),
         overlays::all(),
         settings::all(),
@@ -107,6 +116,9 @@ pub fn all() -> Vec<Screen> {
         texts::all(),
         faults::all(),
         chat::all(),
+        crew::all(),
+        tickets::all(),
+        works::all(),
     ];
     #[cfg(feature = "stage")]
     let screens = screens.into_iter().chain(groups.into_iter().flatten()).collect();

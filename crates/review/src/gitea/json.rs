@@ -1,8 +1,9 @@
 use crate::{
-    Check, CheckState, Checks, Event, ForgeError, Listed, NewPull, NewReview, PullAt, RemoteRemark, RemoteReview,
-    RemoteState, forge::Result, pull_id,
+    Check, CheckState, Checks, Event, ForgeError, Listed, NewPull, NewReview, PullAt, RemoteFile, RemoteRemark,
+    RemoteReview, RemoteState, disk, forge::Result, limits, pull_id,
 };
 use protocol::{DiffSide, PullRef, PullState, Review as LocalReview, Reviewer, ReviewerState, Timestamp};
+use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -33,13 +34,14 @@ pub struct Issue {
 
 #[derive(Deserialize)]
 struct Repository {
+    #[serde(default)]
     full_name: String,
 }
 
 impl Issue {
     pub fn into_listed(self) -> Result<Listed> {
         let missing = || ForgeError::Unreadable("a pull request without its repository".into());
-        let slug = self.repository.ok_or_else(missing)?.full_name;
+        let slug = self.repository.map(|repo| repo.full_name).filter(|slug| !slug.is_empty()).ok_or_else(missing)?;
         Ok(Listed { at: PullAt::new(slug, self.number), updated_at: date(&self.updated_at) })
     }
 }
@@ -66,6 +68,7 @@ pub struct Pull {
     deletions: Option<u32>,
     changed_files: Option<u32>,
     requested_reviewers: Option<Vec<User>>,
+    requested_reviewers_teams: Option<Vec<Team>>,
     assignees: Option<Vec<User>>,
     milestone: Option<Milestone>,
     #[serde(default)]
@@ -84,6 +87,12 @@ struct Label {
 }
 
 #[derive(Deserialize)]
+struct Team {
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize)]
 struct Milestone {
     title: String,
 }
@@ -97,11 +106,45 @@ struct Branch {
     name: String,
     #[serde(default)]
     sha: String,
+    repo: Option<Repository>,
 }
 
 impl Branch {
+    /// The repository of the branch, if it is not the one of the pull request.
+    fn fork(&self, slug: &str) -> Option<String> {
+        let name = self.repo.as_ref().map(|repo| repo.full_name.as_str()).unwrap_or_default();
+        (!name.is_empty() && !name.eq_ignore_ascii_case(slug)).then(|| name.into())
+    }
+
     fn into_ref(self) -> PullRef {
         PullRef { branch: if self.label.is_empty() { self.name } else { self.label }, sha: self.sha }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Commit {
+    sha: String,
+    commit: CommitText,
+}
+
+#[derive(Deserialize)]
+struct CommitText {
+    #[serde(default)]
+    message: String,
+    author: Option<Signature>,
+}
+
+#[derive(Deserialize)]
+struct Signature {
+    #[serde(default)]
+    name: String,
+    date: Option<String>,
+}
+
+impl Commit {
+    pub fn into_commit(self) -> crate::Commit {
+        let (author, at) = self.commit.author.map(|author| (author.name, date(&author.date))).unwrap_or_default();
+        crate::Commit { sha: self.sha, author, at, message: self.commit.message.trim().into() }
     }
 }
 
@@ -133,12 +176,14 @@ impl Pull {
             author: login(self.user),
             mine,
             requested: requested.iter().any(is_me),
+            fork: self.head.fork(slug),
             head: self.head.into_ref(),
             base: from,
             state,
             draft: self.draft,
-            // Gitea also answers "not mergeable" for a draft, and during the seconds after a push.
+            // Gitea also answers "not mergeable" for a draft.
             conflict: state == PullState::Open && !self.draft && !self.mergeable,
+            conflict_unknown: false,
             labels: self.labels.unwrap_or_default().into_iter().map(|l| l.name).collect(),
             added: self.additions.unwrap_or(0),
             removed: self.deletions.unwrap_or(0),
@@ -152,11 +197,28 @@ impl Pull {
             assignees: self.assignees.unwrap_or_default().into_iter().map(|user| login(Some(user))).collect(),
             milestone: self.milestone.map(|milestone| milestone.title),
             reviewers: requested.iter().filter(|user| !user.login.is_empty()).map(asked).collect(),
+            teams: self.requested_reviewers_teams.unwrap_or_default().into_iter().map(|team| team.name).collect(),
+            dismissed: Vec::new(),
             checks: None,
+            checks_at: None,
+            checks_failed: None,
             repo: None,
+            pinned: false,
             review: LocalReview::default(),
         })
     }
+}
+
+/// Gitea answers "not mergeable" while it looks for a conflict after a push, so a new "not mergeable" says nothing.
+pub fn not_sure_yet(mut pull: protocol::Pull, now: Timestamp) -> protocol::Pull {
+    pull.conflict_unknown = pull.conflict && now.0 - pull.updated_at.0 < limits::CONFLICT.as_millis() as i64;
+    pull.conflict &= !pull.conflict_unknown;
+    pull
+}
+
+#[derive(Deserialize)]
+pub struct Limits {
+    pub max_response_items: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -179,7 +241,7 @@ pub struct Review {
 }
 
 impl Review {
-    pub fn into_review(self) -> RemoteReview {
+    pub fn into_review(self, base: &str) -> RemoteReview {
         let state = match self.state.as_str() {
             "PENDING" => RemoteState::Pending,
             "COMMENT" => RemoteState::Published(Event::Comment),
@@ -192,6 +254,7 @@ impl Review {
             id: self.id,
             author: login(self.user),
             state,
+            files: disk::linked(&self.body, base),
             body: self.body,
             commit: self.commit_id,
             dismissed: self.dismissed,
@@ -215,25 +278,66 @@ pub struct Remark {
     #[serde(default)]
     original_position: u32,
     created_at: Option<String>,
+    updated_at: Option<String>,
     #[serde(default)]
     html_url: String,
+    #[serde(default)]
+    commit_id: String,
+    #[serde(default)]
+    diff_hunk: String,
+    assets: Option<Vec<Asset>>,
 }
 
+#[derive(Deserialize)]
+struct Asset {
+    #[serde(default)]
+    uuid: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    browser_download_url: String,
+}
+
+/// Gitea writes the two dates of a new remark one after the other, so they can differ by one second.
+const SAME_DATE_MS: i64 = 1_999;
+
 impl Remark {
-    pub fn into_remark(self) -> RemoteRemark {
+    pub fn into_remark(self, base: &str) -> RemoteRemark {
         let (side, line) = match self.position {
             0 => (DiffSide::Old, self.original_position),
             line => (DiffSide::New, line),
         };
+        let (at, changed) = (date(&self.created_at), date(&self.updated_at));
+        let assets = self.assets.unwrap_or_default().into_iter().filter(|asset| disk::is_id(&asset.uuid));
+        let mut files: Vec<RemoteFile> = assets
+            .map(|asset| RemoteFile {
+                id: asset.uuid,
+                name: asset.name,
+                bytes: Some(asset.size),
+                url: asset.browser_download_url,
+            })
+            .collect();
+        for file in disk::linked(&self.body, base) {
+            if !files.iter().any(|known| known.id == file.id) {
+                files.push(file);
+            }
+        }
         RemoteRemark {
             id: self.id,
             author: login(self.user),
             body: self.body,
-            at: date(&self.created_at),
+            at,
             url: self.html_url,
-            resolved: self.resolver.is_some(),
+            resolved_by: self.resolver.map(|user| login(Some(user))),
             place: self.path.map(|path| (path, side, line)),
-            verdict: None,
+            // On the old file, Gitea gives the last commit of the branch.
+            commit: if side == DiffSide::Old { String::new() } else { self.commit_id },
+            hunk: self.diff_hunk,
+            changed_at: (changed.0 - at.0 > SAME_DATE_MS).then_some(changed),
+            files,
+            ..RemoteRemark::default()
         }
     }
 }
@@ -267,17 +371,61 @@ fn check_state(word: &str) -> CheckState {
     }
 }
 
-impl Status {
-    pub fn into_checks(self) -> Checks {
-        let check = |s: OneStatus| Check {
-            name: s.context,
-            state: check_state(&s.status),
-            detail: s.description,
-            url: s.target_url,
-        };
-        let all: Vec<_> = self.statuses.unwrap_or_default().into_iter().map(check).collect();
-        Checks { state: (!all.is_empty()).then(|| check_state(&self.state)), all }
+/// The checks of all the pages. Each page has the state of its own checks only, so the state of several pages is the
+/// worst one. `base` completes the address of a job of the forge itself, which starts at the root of its site.
+pub fn checks(pages: Vec<Status>, base: &str) -> Checks {
+    let site = Url::parse(base).ok();
+    let full = |url: String| match &site {
+        Some(site) if url.starts_with('/') => site.join(&url).map(String::from).unwrap_or(url),
+        _ => url,
+    };
+    let filled = |page: &&Status| page.statuses.as_ref().is_some_and(|statuses| !statuses.is_empty());
+    let states: Vec<CheckState> = pages.iter().filter(filled).map(|page| check_state(&page.state)).collect();
+    let worst = [CheckState::Failure, CheckState::Pending].into_iter().find(|state| states.contains(state));
+    let mut all: Vec<Check> = Vec::new();
+    for status in pages.into_iter().flat_map(|page| page.statuses.unwrap_or_default()) {
+        // A new check moves the others to the next page while the app reads.
+        if !all.iter().any(|check| check.name == status.context) {
+            all.push(Check {
+                name: status.context,
+                state: check_state(&status.status),
+                detail: status.description,
+                url: full(status.target_url),
+            });
+        }
     }
+    Checks { state: worst.or_else(|| states.first().copied()), all }
+}
+
+#[derive(Deserialize)]
+pub struct Runs {
+    pub workflow_runs: Option<Vec<Run>>,
+}
+
+#[derive(Deserialize)]
+pub struct Run {
+    pub id: u64,
+    #[serde(default)]
+    html_url: String,
+}
+
+impl Run {
+    /// The number that the address of its page has.
+    pub fn is(&self, number: &str) -> bool {
+        self.html_url.trim_end_matches('/').rsplit('/').next() == Some(number)
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Jobs {
+    pub jobs: Option<Vec<Job>>,
+}
+
+#[derive(Deserialize)]
+pub struct Job {
+    pub id: u64,
+    #[serde(default)]
+    pub html_url: String,
 }
 
 pub fn new_review(review: &NewReview) -> Value {
@@ -298,6 +446,23 @@ pub fn new_review(review: &NewReview) -> Value {
         })
         .collect();
     json!({ "event": event, "body": review.body, "commit_id": review.commit, "comments": comments })
+}
+
+/// How a repository prefers its merges.
+#[derive(Debug, Deserialize)]
+pub struct MergeStyle {
+    #[serde(default)]
+    default_merge_style: String,
+    #[serde(default)]
+    default_delete_branch_after_merge: bool,
+}
+
+impl MergeStyle {
+    pub fn merge_of(&self, head: &str) -> Value {
+        let style = if self.default_merge_style.is_empty() { "merge" } else { &self.default_merge_style };
+        json!({ "Do": style, "head_commit_id": head,
+                "delete_branch_after_merge": self.default_delete_branch_after_merge })
+    }
 }
 
 pub fn new_pull(pull: &NewPull) -> Value {
@@ -377,11 +542,48 @@ mod tests {
     fn a_remark_sits_on_one_side_of_the_diff() {
         let remark = |position: u32, original: u32| {
             let value = json!({ "id": 1, "user": null, "resolver": null, "path": "a.ts", "position": position, "original_position": original });
-            serde_json::from_value::<Remark>(value).unwrap().into_remark()
+            serde_json::from_value::<Remark>(value).unwrap().into_remark("https://forge.test")
         };
         assert_eq!(remark(12, 0).place, Some(("a.ts".into(), DiffSide::New, 12)));
         assert_eq!(remark(0, 9).place, Some(("a.ts".into(), DiffSide::Old, 9)));
-        assert!(!remark(1, 0).resolved);
+        assert_eq!(remark(1, 0).resolved_by, None);
+    }
+
+    #[test]
+    fn a_remark_has_its_commit_its_code_its_last_change_and_its_files() {
+        let id = "0b0e6a4c-1111-4222-8333-444455556666";
+        let read = |updated: &str| {
+            let value = json!({ "id": 1, "user": null, "resolver": null, "path": "a.ts", "position": 2,
+                "body": format!("See ![x](/attachments/{id})"), "commit_id": "c1", "original_commit_id": "",
+                "diff_hunk": "@@ -1,2 +1,2 @@\n a\n+b", "created_at": "2026-03-01T10:00:00Z", "updated_at": updated,
+                "assets": [{ "id": 4, "name": "crash.log", "size": 12, "uuid": id, "browser_download_url": "https://forge.test/x" }] });
+            serde_json::from_value::<Remark>(value).unwrap().into_remark("https://forge.test")
+        };
+        let remark = read("2026-03-01T10:00:01Z");
+        assert_eq!((remark.commit.as_str(), remark.hunk.as_str()), ("c1", "@@ -1,2 +1,2 @@\n a\n+b"));
+        assert_eq!(remark.changed_at, None, "Gitea wrote both dates at the same time");
+        assert_eq!(remark.files.len(), 1, "the link and the list name the same file");
+        assert_eq!((remark.files[0].name.as_str(), remark.files[0].bytes), ("crash.log", Some(12)));
+        assert_eq!(read("2026-03-01T10:05:00Z").changed_at, Some(Timestamp(remark.at.0 + 300_000)));
+    }
+
+    #[test]
+    fn a_new_not_mergeable_is_not_a_conflict_yet() {
+        let open = pull(json!({ "mergeable": false }));
+        let at = |seconds: i64| {
+            let pull = not_sure_yet(open.clone(), Timestamp(open.updated_at.0 + seconds * 1000));
+            (pull.conflict, pull.conflict_unknown)
+        };
+        assert_eq!((at(5), at(119), at(121)), ((false, true), (false, true), (true, false)));
+        let clean = pull(json!({}));
+        assert!(!not_sure_yet(clean.clone(), clean.updated_at).conflict_unknown);
+    }
+
+    #[test]
+    fn a_team_asked_for_a_review_has_its_name() {
+        let teams = json!({ "requested_reviewers_teams": [{ "id": 3, "name": "backend" }] });
+        assert_eq!(pull(teams).teams, ["backend"]);
+        assert!(pull(json!({ "requested_reviewers_teams": null })).teams.is_empty());
     }
 
     #[test]
@@ -411,10 +613,31 @@ mod tests {
 
     #[test]
     fn a_commit_without_a_check_has_no_state() {
-        let status = |value: Value| serde_json::from_value::<Status>(value).unwrap().into_checks();
+        let status =
+            |value: Value| checks(vec![serde_json::from_value::<Status>(value).unwrap()], "https://forge.test");
         assert_eq!(status(json!({ "state": "pending", "statuses": null })).state, None);
         let one = json!({ "context": "ci", "status": "error", "description": "", "target_url": "" });
         let checks = status(json!({ "state": "failure", "statuses": [one] }));
         assert_eq!((checks.state, checks.all[0].state), (Some(CheckState::Failure), CheckState::Failure));
+    }
+
+    #[test]
+    fn the_checks_of_several_pages_have_the_worst_state_and_whole_addresses() {
+        let page = |state: &str, name: &str, url: &str| {
+            let one = json!({ "context": name, "status": state, "description": "", "target_url": url });
+            serde_json::from_value::<Status>(json!({ "state": state, "statuses": [one] })).unwrap()
+        };
+        let job = "/git/team/app/actions/runs/1/jobs/0";
+        let empty = serde_json::from_value(json!({ "state": "pending", "statuses": null })).unwrap();
+        let pages = vec![
+            page("success", "lint", "https://ci.test/lint"),
+            page("failure", "tests", job),
+            page("success", "lint", ""),
+            empty,
+        ];
+        let checks = checks(pages, "https://forge.test/git");
+        assert_eq!(checks.state, Some(CheckState::Failure));
+        let all: Vec<_> = checks.all.iter().map(|check| (check.name.as_str(), check.url.clone())).collect();
+        assert_eq!(all, [("lint", "https://ci.test/lint".into()), ("tests", format!("https://forge.test{job}"))]);
     }
 }

@@ -100,7 +100,7 @@ impl FolderView {
         row.tab_index(0)
             .cursor_pointer()
             .hover(move |s| s.bg(c.hover))
-            .focus_visible(move |s| s.border_color(c.link))
+            .focus_visible(move |s| s.border_color(c.text_strong))
             .on_click(open)
             .into_any_element()
     }

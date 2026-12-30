@@ -2,7 +2,7 @@
 
 use super::{
     SettingsPage,
-    row::{Line, choice, nearest, switch},
+    row::{Group, Line, choice, group, nearest, switch},
 };
 use crate::{client::Ask as _, faults::link, go, words};
 use protocol::{Command, Maintainer, Notify, Settings, ThemeChoice};
@@ -37,128 +37,116 @@ impl SettingsPage {
         }
     }
 
-    pub(super) fn notify(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn notify(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let Notify { pull_arrived, messages_ready, remarks, decisions, turns } = self.settings(cx).notify;
-        [
+        let rows = [
             switch(
                 "pull-arrived",
                 "A PR needs your review",
-                "Offers to start the review or open the PR.",
+                "By the system too if the window is closed",
                 pull_arrived,
                 self.set(|s, on| s.notify.pull_arrived = on, cx),
             ),
             switch(
                 "messages-ready",
-                "Review drafts are ready",
-                "Claude finished reviewing. Nothing sent yet.",
+                "A review is ready",
+                "Claude read the PR and its comments wait for you",
                 messages_ready,
                 self.set(|s, on| s.notify.messages_ready = on, cx),
             ),
             switch(
                 "remarks",
                 "Your PR gets a comment",
-                "Opens a thread to handle it.",
+                "A click opens a conversation to answer it",
                 remarks,
                 self.set(|s, on| s.notify.remarks = on, cx),
             ),
             switch(
                 "decisions",
                 "Claude asks a question",
-                "Only when no app window is in front.",
+                "If no window of the app is in front",
                 decisions,
                 self.set(|s, on| s.notify.decisions = on, cx),
             ),
             switch(
                 "turns",
-                "A thread finishes your request",
-                "Lists the files to review. Click to open the thread.",
+                "A work ends",
+                "Claude did what you asked, and the files wait for you",
                 turns,
                 self.set(|s, on| s.notify.turns = on, cx),
             ),
-        ]
-        .map(IntoElement::into_any_element)
-        .into()
+        ];
+        vec![group("Tell me when", rows)]
     }
 
-    pub(super) fn look(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn look(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let settings = self.settings(cx);
         let contrast = closest(&CONTRASTS, hundredths(settings.contrast));
         let text = closest(&SIZES, hundredths(settings.text_size));
-        [
-            Line::new("Theme", "System follows your desktop.").control(choice(
+        let rows = [
+            Line::new("Theme", "").control(choice(
                 "theme",
                 &THEMES,
                 settings.theme,
                 self.set(|s, theme| s.theme = theme, cx),
             )),
-            Line::new("Contrast", "Spreads the grays apart.").control(choice(
+            Line::new("Contrast", "").control(choice(
                 "contrast",
                 &CONTRASTS,
                 contrast,
                 self.set(|s, value: u32| s.contrast = value as f32 / 100., cx),
             )),
-            Line::new("Text size", "Row heights stay the same.").control(choice(
+            Line::new("Text size", "").control(choice(
                 "text-size",
                 &SIZES,
                 text,
                 self.set(|s, value: u32| s.text_size = value as f32 / 100., cx),
             )),
-        ]
-        .map(IntoElement::into_any_element)
-        .into()
+        ];
+        vec![group("", rows)]
     }
 
-    pub(super) fn faults(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(Maintainer { on, source, per_hour, .. }) = self.settings(cx).maintainer else {
-            return vec![
-                Line::new(
-                    "No linked session",
-                    "Pick the app’s source folder. Claude studies each error there and proposes a fix.",
-                )
-                .control(Button::new("link", "Link session").on_click(|_, _, cx| link::pick_source(cx)))
-                .into_any_element(),
-            ];
+    pub(super) fn faults(&self, cx: &mut Context<Self>) -> Vec<Group> {
+        let see = Button::new("see-faults", self.fault_count(cx)).quiet().on_click(go::go(go::Target::Faults(None)));
+        let Some(Maintainer { on, source, per_hour, thread, .. }) = self.settings(cx).maintainer else {
+            let pick = Button::new("link", "Link session").on_click(|_, _, cx| link::pick_source(cx));
+            let none = Line::new("Linked session", "Pick the sources of the app. Claude studies each error there.");
+            return vec![group("", [none.control(setting_buttons([see, pick]))])];
         };
         let off = |_: &ClickEvent, _: &mut Window, cx: &mut App| cx.command(Command::UnlinkMaintainer);
-        let folder = words::path(&source);
+        let title = thread.and_then(|id| cx.replica().threads.get(&id).map(words::thread_title));
         let maintainer = |settings: &mut Settings, change: &dyn Fn(&mut Maintainer)| {
             if let Some(maintainer) = &mut settings.maintainer {
                 change(maintainer);
             }
         };
-        [
+        let rows = [
+            Line::new("Linked session", title.unwrap_or_else(|| "It starts with the next error".into()))
+                .control(setting_buttons([see, Button::new("unlink", "Unlink").on_click(off)])),
             switch(
                 "maintain",
-                "Study app errors",
-                "Claude reads the code and proposes. Nothing changes without your approval.",
+                "Study the errors alone",
+                "Claude looks for the cause and proposes a fix",
                 on,
                 self.set(move |s, on| maintainer(s, &|m| m.on = on), cx),
             ),
-            Line::new("Studies per hour", "At most. Each counts toward your limits.").control(choice(
+            Line::new("Studies per hour", "Each one counts in your limits").control(choice(
                 "per-hour",
                 &PER_HOUR,
                 closest(&PER_HOUR, per_hour),
                 self.set(move |s, count| maintainer(s, &|m| m.per_hour = count), cx),
             )),
-            Line::new("Source folder", folder)
-                .control(Button::new("source", "Change folder").on_click(|_, _, cx| link::pick_source(cx))),
-            Line::new("Linked session", "Unlinking keeps the errors. Claude stops studying them.").control(
-                div()
-                    .row()
-                    .gap(px(4.))
-                    .child(Button::new("unlink", "Unlink").quiet().on_click(off))
-                    .child(Button::new("see-faults", self.fault_count(cx)).on_click(go::go(go::Target::Faults(None)))),
-            ),
-        ]
-        .map(IntoElement::into_any_element)
-        .into()
+            Line::new("Sources of the app", words::path(&source))
+                .control(Button::new("source", "Change").on_click(|_, _, cx| link::pick_source(cx))),
+        ];
+        vec![group("", rows)]
     }
 
     fn fault_count(&self, cx: &App) -> String {
         let faults = cx.replica().faults.values().filter(|fault| fault.state.is_open());
         match faults.count() {
-            0 => "View page".into(),
-            count => format!("View {}", words::count(count, "error")),
+            0 => "See the page".into(),
+            count => format!("See {}", words::count(count, "error")),
         }
     }
 }

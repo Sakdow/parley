@@ -12,7 +12,8 @@ impl Draft<'_> {
         if text.as_ref().is_some_and(|text| text.trim().is_empty()) {
             return Err(Refusal::new(RefusalCode::Invalid, "the message is empty"));
         }
-        self.run(Effect::Rewind { thread, turn, files, text });
+        let end = self.next_index(&thread);
+        self.run(Effect::Rewind { thread, turn, end, files, text });
         Ok(())
     }
 
@@ -29,10 +30,19 @@ impl Draft<'_> {
         &mut self,
         thread: &ThreadId,
         at: Option<String>,
-        dropped: Vec<TurnId>,
-        text: Option<String>,
+        (dropped, stay): (Vec<TurnId>, Vec<LeftFile>),
+        next: Option<Again>,
     ) -> Result<(), Refusal> {
-        let thread = self.thread(thread)?;
+        let mut thread = self.thread(thread)?;
+        for file in stay {
+            if !thread.unseen.contains(&file.path) {
+                thread.unseen.push(file.path.clone());
+            }
+            thread.left.retain(|old| (&old.repo, &old.path) != (&file.repo, &file.path) || old.turn < file.turn);
+            if !thread.left.iter().any(|old| (&old.repo, &old.path) == (&file.repo, &file.path)) {
+                thread.left.push(file);
+            }
+        }
         for turn in dropped {
             self.put(Change::TurnGone(thread.id.clone(), turn));
         }
@@ -41,22 +51,31 @@ impl Draft<'_> {
             None => Thread { session: None, resume_at: None, ..thread },
         };
         self.put(Change::Thread(thread.clone()));
-        self.run(Effect::Reconfigure { thread: thread.id.clone() });
-        match text {
-            Some(text) => {
-                let turn = self.id();
-                self.start_turn(thread, turn, Origin::You, text, Vec::new(), SendWhen::Now)
+        let Some(Again { text, attachments, step }) = next else { return Ok(()) };
+        if let Some((key, starts)) = step {
+            let note = StepNote { text: text.trim().into(), attachments: attachments.clone() };
+            if self.restart_step(&thread.id, (&key, starts), note)? {
+                return Ok(());
             }
-            None => Ok(()),
         }
+        let turn = self.id();
+        self.start_turn(thread, turn, Origin::You, text, attachments, SendWhen::Now)
     }
 
-    /// The new thread works in the same folder, with the same choices. Its first start gives it its own conversation.
-    pub(super) fn branched(&mut self, id: ThreadId, from: ThreadId, turn: u32, at: String) -> Result<(), Refusal> {
+    /// The new thread works in the same folder, with the same choices. Its first start gives it its own conversation. It
+    /// is about the same pull request or ticket, but the review and the steps stay with the first thread.
+    pub(super) fn branched(
+        &mut self,
+        id: ThreadId,
+        from: ThreadId,
+        (turn, answered): (u32, u32),
+        at: String,
+    ) -> Result<(), Refusal> {
         if self.state.threads.contains_key(&id) {
             return Ok(());
         }
         let old = self.thread(&from)?;
+        let (pull, work) = (old.reviewed().cloned(), old.worked().cloned());
         let thread = self.new_thread(NewThread {
             id,
             workspace: old.workspace.clone(),
@@ -69,9 +88,11 @@ impl Draft<'_> {
             title: old.title,
             session: old.session,
             cwd: old.cwd,
+            folders: old.folders,
             muted: old.muted,
+            unseen: old.unseen,
             resume_at: Some(ResumeAt { message: at, fork: true }),
-            branched_from: Some(Branched { thread: from, turn }),
+            branched_from: Some(Branched { thread: from, turn, answered: Some(answered), pull, work }),
             draft: None,
             ..thread
         }));

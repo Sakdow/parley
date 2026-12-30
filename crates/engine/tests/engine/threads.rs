@@ -1,9 +1,9 @@
 //! A conversation from the first message to the files on the disk.
 
-use crate::app::App;
+use crate::app::{App, Window};
 use fake_claude::{Scenario, Turn as Plays, run, write_file};
 use protocol::*;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{fs, time::Duration, time::Instant};
 
 const FILE: (&str, &str) = ("src/a.ts", "export const a = 1;\n");
@@ -163,12 +163,21 @@ fn remote_control_starts_claude_code_and_a_message_from_the_claude_app_is_a_turn
     let mut window = app.window();
     let workspace = window.workspace("Work", &[]);
     let thread = window.thread(&workspace, Vec::new());
+    window.command(Command::Rename { thread: thread.clone(), title: "The slow import".into() }).unwrap();
     window.command(Command::SetRemote { thread: thread.clone(), on: true }).unwrap();
     let url = window.until("the link of Remote Control", |window| match &window.replica.threads.get(&thread)?.remote {
         Remote::On { url } => Some(url.clone()),
         _ => None,
     });
     assert!(url.starts_with("https://claude.ai/code/"), "{url}");
+    let request = |kind: &str| {
+        let lines = app.claude.received();
+        lines.into_iter().map(|line| line["request"].clone()).find(|request| request["subtype"] == kind)
+    };
+    assert_eq!(request("remote_control").expect("the request of the link")["name"], "The slow import");
+    window.command(Command::Rename { thread: thread.clone(), title: "The import of orders".into() }).unwrap();
+    let renamed = crate::app::until("the new name in claude.ai", || request("rename_session"));
+    assert_eq!(renamed["title"], "The import of orders");
     let from_phone = |window: &crate::app::Window| -> Vec<Turn> {
         let open = window.replica.open.get(&thread);
         open.into_iter().flat_map(|open| open.turns.values()).filter(|t| t.origin == Origin::Remote).cloned().collect()
@@ -444,6 +453,70 @@ fn a_message_joins_the_work_or_waits_for_its_end() {
 }
 
 #[test]
+fn a_stop_before_the_message_left_says_that_claude_did_not_read_it() {
+    let app = App::new(Scenario::new());
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Go");
+    window.command(Command::Stop { thread: thread.clone() }).unwrap();
+    let ended = window.end(&thread, &turn);
+    assert_eq!((ended.state, ended.sent), (TurnState::Stopped, false));
+    let next = window.send(&thread, "Now");
+    assert_eq!(window.end(&thread, &next).state, TurnState::Done);
+    let received = app.claude.received();
+    let texts = received.iter().filter(|message| message["type"] == "user").count();
+    assert_eq!(texts, 1, "the first message never left");
+}
+
+#[test]
+fn a_stop_takes_the_messages_that_are_on_their_way_without_an_error() {
+    let app = App::new(
+        Scenario::new()
+            .turn(Plays::on("late").say("Wrong."))
+            .turn(Plays::on("Now").say("Right."))
+            .turn(Plays::new().run("sleep 5").say("Late.")),
+    );
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let first = window.send(&thread, "Go");
+    window.until("the first command", |window| (!window.story(&thread, &first).is_empty()).then_some(()));
+    let late = ["late one", "late two", "late three"].map(|text| window.send(&thread, text));
+    window.command(Command::Stop { thread: thread.clone() }).unwrap();
+    assert_eq!(window.end(&thread, &first).state, TurnState::Stopped);
+    for turn in &late {
+        let ended = window.end(&thread, turn);
+        assert_eq!((ended.state, ended.sent), (TurnState::Stopped, false));
+    }
+    let next = window.send(&thread, "Now");
+    assert_eq!(window.end(&thread, &next).state, TurnState::Done);
+    assert_eq!(window.story(&thread, &next), ["say Right."]);
+    assert!(late.iter().all(|turn| window.story(&thread, turn).is_empty()));
+    let troubles: Vec<_> = window.live.iter().filter(|live| matches!(live, Live::Trouble { .. })).collect();
+    assert!(troubles.is_empty(), "{troubles:?}");
+}
+
+#[test]
+fn claude_hears_of_a_message_that_it_did_not_answer() {
+    let app = App::new(
+        Scenario::new()
+            .turn(Plays::new().run("sleep 1").run("echo two").run("echo three").say("Done."))
+            .turn(Plays::on("the conversation has no answer from you").say("It has two parts.")),
+    );
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let first = window.send(&thread, "Go");
+    window.until("the first command", |window| (!window.story(&thread, &first).is_empty()).then_some(()));
+    let asks = window.send(&thread, "What did you find?");
+    let turn = window.end(&thread, &asks);
+    assert!(turn.during && !window.turn(&thread, &first).unwrap().during);
+    let story = window.story(&thread, &asks);
+    assert!(story.contains(&"say It has two parts.".to_string()), "{story:?}");
+}
+
+#[test]
 fn a_message_taken_out_of_the_queue_never_leaves() {
     let app = App::new(
         Scenario::new()
@@ -519,25 +592,106 @@ fn the_gauges_of_the_plan_are_there_before_the_first_turn() {
 }
 
 #[test]
-fn stop_all_ends_the_subagents_of_the_background_and_the_thread_goes_on() {
-    let plays = Plays::new().background("Bench", |agent| agent.wait(60_000).say("Measured."), |then| then.say("Over."));
+fn one_subagent_of_the_background_stops_then_all_of_them_and_the_thread_goes_on() {
+    let plays = ["Bench", "Lint"].into_iter().fold(Plays::new(), |plays, name| {
+        plays.background(name, |agent| agent.wait(60_000).say("Measured."), |then| then.say("Over."))
+    });
     let app = App::new(Scenario::new().turn(plays.say("Started.")));
     let mut window = app.window();
     let workspace = window.workspace("Work", &[]);
     let thread = window.thread(&workspace, Vec::new());
     let turn = window.send(&thread, "Measure");
     window.end(&thread, &turn);
-    let agent = |window: &crate::app::Window| {
-        window.replica.open[&thread].steps_of(&turn).find_map(|step| match &step.body {
+    let agents = |window: &Window| -> Vec<ToolStep> {
+        let agent = |step: &Step| match &step.body {
             StepBody::Tool(tool) if tool.verb == ToolVerb::Agent => Some(tool.clone()),
             _ => None,
-        })
+        };
+        window.replica.open[&thread].steps_of(&turn).filter_map(agent).collect()
     };
-    window.until("the agent in the background", |window| agent(window).filter(|tool| tool.background).map(drop));
-    window.command(Command::StopAgents { thread: thread.clone() }).unwrap();
-    let ended = window.until("the end of the agent", |window| agent(window).filter(|tool| tool.ended_at.is_some()));
-    assert_eq!((ended.state, ended.stopped), (ToolState::Failed, true));
-    let asked =
-        app.claude.received().into_iter().filter(|line| line.pointer("/request/subtype") == Some(&json!("stop_task")));
-    assert_eq!(asked.count(), 1);
+    let started = window.until("the two agents in the background", |window| {
+        Some(agents(window)).filter(|agents| agents.iter().filter(|tool| tool.background).count() == 2)
+    });
+    let stop = |agent: Option<String>| Command::StopAgents { thread: thread.clone(), agent };
+    let asked = || {
+        let asks = |line: &Value| line.pointer("/request/subtype") == Some(&json!("stop_task"));
+        app.claude.received().into_iter().filter(asks).count()
+    };
+    window.command(stop(Some(started[0].call.clone()))).unwrap();
+    window.until("the end of the first agent", |window| agents(window)[0].ended_at);
+    assert_eq!((agents(&window)[1].stopped, asked()), (false, 1), "the other one goes on");
+    window.command(stop(None)).unwrap();
+    window.until("the end of the second agent", |window| agents(window)[1].ended_at);
+    assert!(agents(&window).iter().all(|tool| (tool.state, tool.stopped) == (ToolState::Failed, true)));
+    assert_eq!(asked(), 2);
+}
+
+#[test]
+fn a_changed_answer_goes_to_claude_and_the_first_one_stays_in_the_history() {
+    let choices = json!([{ "label": "Left", "detail": "The short way" }, { "label": "Right", "detail": "" }]);
+    let ask = Plays::new().mcp("app", "ask_decision", json!({ "question": "Which one?", "choices": choices }));
+    let app = App::new(Scenario::new().turn(ask).turn(Plays::new().say("I start again.")));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Choose");
+    let question = window.question(&thread);
+    let [left, right] = [0, 1].map(|at| Answer::Choose { picked: vec![at], text: None });
+    window.decide(&question.id, left.clone()).unwrap();
+    window.end(&thread, &turn);
+
+    let find = |window: &mut Window, text: &str| {
+        let (workspace, thread) = (workspace.clone(), Some(thread.clone()));
+        let query = Query::Questions { workspace, thread, text: text.into(), before: None, limit: 10 };
+        match window.ask(query).unwrap() {
+            Reply::Questions(page) => page.questions,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(find(&mut window, "right").is_empty(), "the user did not take it");
+    let closed = find(&mut window, "which left").pop().expect("the answered question");
+    let change = |answer: &Answer| Command::ChangeAnswer { decision: closed.clone().into(), answer: answer.clone() };
+    window.command(change(&right)).unwrap();
+    window.command(Command::KeepAnswer { decision: closed.id.clone() }).unwrap();
+    window.command(change(&right)).unwrap();
+    let changed = window.until("the message with the new answer", |window| {
+        window.replica.open[&thread].turns.values().find(|turn| turn.text.contains("My new answer: Right")).cloned()
+    });
+    assert!(changed.text.contains("My old answer: Left"));
+    window.end(&thread, &changed.id);
+    let closed = find(&mut window, "right").pop().expect("the question with its new answer");
+    assert_eq!((closed.answer, closed.before[0].answer.clone(), closed.next), (Some(right), left, None));
+}
+
+#[test]
+fn a_question_after_a_change_does_not_give_the_folder_to_another_thread() {
+    let plays = Plays::on("Put 2").edit_file("src/a.ts", "a = 1", "a = 2").say("Done.");
+    let app = App::new(Scenario::new().turn(plays));
+    let folder = app.repo("nodes", &[("src/a.ts", "export const a = 1;\n")]);
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&folder]);
+    let repo = window.repo("nodes");
+    let one = window.thread(&workspace, vec![Subject::Repo { repo: repo.clone() }]);
+    let ready = |window: &Window, thread: &ThreadId| {
+        let thread = &window.replica.threads[thread];
+        (thread.status == ThreadStatus::Idle && thread.activity == Activity::ReadyToShip { files: 1 }).then_some(())
+    };
+    for text in ["Put 2 in a", "What did you do?"] {
+        let turn = window.send(&one, text);
+        window.end(&one, &turn);
+        window.until("a thread that is ready to ship", |window| ready(window, &one));
+    }
+
+    let two = window.thread(&workspace, vec![Subject::Repo { repo }]);
+    let turn = window.send(&two, "Look");
+    window.end(&two, &turn);
+    assert_ne!(window.replica.threads[&two].cwd.as_deref(), Some(folder.as_path()), "the first thread has the folder");
+
+    app.git(&folder, &["commit", "-q", "-a", "-m", "fix: two"]);
+    let turn = window.send(&one, "And now?");
+    window.end(&one, &turn);
+    window.status(&one, ThreadStatus::Idle);
+    let turn = window.turn(&one, &turn).unwrap();
+    assert!(turn.changed.is_empty());
+    assert_eq!(window.replica.threads[&one].activity, Activity::Quiet, "a commit of the user is not to ship again");
 }

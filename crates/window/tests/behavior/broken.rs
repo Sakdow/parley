@@ -2,7 +2,7 @@
 
 use crate::common::*;
 use demo::Demo;
-use protocol::{ClaudeHealth, Command, LanguageState, Outgoing, SendWhen, TurnId};
+use protocol::{ClaudeHealth, Command, LanguageState, Login, Outgoing, SendWhen, TurnId};
 use stage::Stage;
 use std::time::Duration;
 use ui::prelude::*;
@@ -138,11 +138,54 @@ fn a_check_that_finds_claude_takes_the_card_away() {
     let mut demo = Demo::new();
     demo.claude = health(Some("2.0.9"));
     demo.twist.check = Some(ClaudeHealth { version: Some("2.1.4".into()), ok: true, ..health(Some("2.0.9")) });
-    let mut stage = scene(demo, Page::New);
+    let mut stage = scene(demo, Page::Work);
+    dispatch(&mut stage, Open(Overlay::Ask));
     assert!(label(&mut stage, "claude-need").contains("2.0.9"));
     stage.click("claude-check");
     stage.wait(ANSWER);
     assert!(!is_there(&mut stage, "claude-need"));
+}
+
+#[test]
+fn a_thread_that_the_login_stopped_goes_on_after_the_sign_in() {
+    let mut stage = scene(Demo::signed_out(), Page::Thread("th_chairs".into()));
+    assert!(label(&mut stage, "claude-need").contains("Claude is signed out"));
+    assert!(label(&mut stage, ("ended", 1usize)).contains("signed out"));
+    assert!(!is_there(&mut stage, ("go-on", 1usize)), "the login does not work yet");
+
+    stage.click("claude-sign-in");
+    stage.wait(ANSWER);
+    assert!(label(&mut stage, "claude-need").contains("Finish in your browser"));
+    stage.click("claude-cancel-sign-in");
+    stage.wait(Duration::from_secs(2));
+    assert!(is_there(&mut stage, "claude-sign-in"), "a cancel brings the button back");
+
+    stage.click("claude-sign-in");
+    stage.wait(Duration::from_secs(2));
+    assert!(!is_there(&mut stage, "claude-need"));
+    let status = stage.update(|cx| cx.replica().threads[&"th_chairs".into()].status.clone());
+    assert!(!status.is_signed_out(), "{status:?}");
+}
+
+#[test]
+fn a_thread_that_did_not_go_on_proposes_it_once_the_login_works() {
+    let mut demo = Demo::signed_out();
+    demo.claude.login = Login::Fine;
+    let mut stage = scene(demo, Page::Thread("th_chairs".into()));
+    assert!(!is_there(&mut stage, "claude-need"));
+    stage.click(("go-on", 1usize));
+    stage.wait(ANSWER);
+    assert!(!is_there(&mut stage, ("go-on", 1usize)));
+}
+
+#[test]
+fn a_sign_in_that_failed_says_why() {
+    let mut demo = Demo::signed_out();
+    demo.claude.login = Login::Failed { reason: "nobody signed in".into() };
+    let mut stage = scene(demo, Page::Thread("th_chairs".into()));
+    let card = label(&mut stage, "claude-need");
+    assert!(card.contains("Sign-in failed") && card.contains("Nobody signed in"), "{card}");
+    assert!(is_there(&mut stage, "claude-sign-in"));
 }
 
 #[test]
@@ -159,7 +202,11 @@ fn reload(stage: &mut Stage) -> usize {
 
 #[test]
 fn a_server_that_is_down_starts_again_with_the_next_message() {
-    let mut stage = scene(Demo::new(), Page::Thread("th_bug".into()));
+    let mut demo = Demo::new();
+    demo.twist.no_charts = true;
+    let mut stage = scene(demo, Page::Thread("th_bug".into()));
+    stage.wait(LOAD);
+    assert_eq!(label(&mut stage, "knows"), "Claude’s context, a tool failed");
     dispatch(&mut stage, Open(Overlay::Tray));
     let at = (0..12_usize)
         .find(|at| {

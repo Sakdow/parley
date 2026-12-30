@@ -10,95 +10,111 @@ use protocol::Subject;
 use ui::prelude::*;
 
 impl Panel {
-    /// The subjects of the thread, then the button that adds one. `shown` says if the panel is on the screen.
-    /// On a review, the panel shows the pull request of the page: only the other subjects are here.
-    pub fn band(&mut self, shown: bool, cx: &mut Context<Self>) -> AnyElement {
-        let page_pull = match &self.owner {
-            Owner::Pull(pull) => Some(Key::Pull(pull.clone())),
-            _ => None,
-        };
-        let keys: Vec<Key> = self.keys(cx).into_iter().filter(|key| Some(key) != page_pull.as_ref()).collect();
+    /// The subjects of the thread for the head of its page, then the button that adds one. `shown` says if the panel
+    /// is on the screen.
+    pub fn chips(&mut self, shown: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let current = shown.then(|| self.open.clone()).flatten();
-        let closable = matches!(self.owner, Owner::Thread(_));
-        let chips = keys.into_iter().enumerate().map(|(index, key)| {
-            let (glyph, label) = self.name(&key, cx);
-            let count = match (&key, &self.code) {
-                (Key::Code, Some(code)) => code.read(cx).changed(cx),
-                (Key::Team, _) => self.agent_count(cx),
-                _ => 0,
-            };
-            let on = current.as_ref() == Some(&key) || key == Key::Team && matches!(current, Some(Key::Agent(_)));
+        let mut chips: Vec<AnyElement> = Vec::new();
+        for (index, key) in self.keys(cx).into_iter().enumerate() {
+            let on = current.as_ref() == Some(&key);
+            let (glyph, label, detail) = self.short(&key, cx);
+            let (_, added, removed) = if key == Key::Code { self.size(cx) } else { Default::default() };
             let shut = key.clone();
-            let pick = cx.listener(move |this, _: &ClickEvent, window, cx| this.pick(key.clone(), shown, window, cx));
-            let chip = Chip::new(("subject", index), glyph, label, pick).count(count).selected(on);
-            match closable {
-                true => chip.on_close(
+            let chip = SubjectChip::new(("subject", index), glyph, label)
+                .detail(detail)
+                .lines(added, removed)
+                .lit(on)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.pick(key.clone(), shown, window, cx);
+                }))
+                .on_close(
                     ("close-subject", index),
                     cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.close_subject(shut.clone(), shown, window, cx)
                     }),
-                ),
-                false => chip,
-            }
-        });
-        let chips: Vec<_> = chips.collect();
+                );
+            chips.push(chip.into_any_element());
+        }
+        chips.push(self.add_button(chips.is_empty(), shown, cx));
+        chips
+    }
+
+    fn add_button(&self, alone: bool, shown: bool, cx: &mut Context<Self>) -> AnyElement {
         let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.adding = this.adding.is_none().then_some(Adding::What);
             cx.notify();
         });
-        let close = {
-            let this = cx.weak_entity();
-            move |_: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    this.adding = None;
-                    cx.notify();
-                });
-            }
+        let this = cx.weak_entity();
+        let close = move |_: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.adding = None;
+                cx.notify();
+            });
         };
-        let menu = self.adding.map(|adding| floating(Place::Below, self.add_menu(adding, shown, cx), close));
-        let add = self.thread().map(|_| match chips.is_empty() {
-            true => Button::new("add-subject", "Add subject").small().quiet().before(Icon::Plus),
-            false => Button::icon("add-subject", Icon::Plus, "Add to thread").small(),
-        });
-        let band = ChipBand::new(chips);
-        match add {
-            Some(add) => band.add(add.on_click(toggle), menu.map(IntoElement::into_any_element)).into_any_element(),
-            None => band.into_any_element(),
+        let menu = self.adding.map(|adding| floating(Place::BelowRight, self.add_menu(adding, shown, cx), close));
+        let button = match alone {
+            true => Button::new("add-subject", "Add code").small().quiet().before(Icon::Plus),
+            false => Button::icon("add-subject", Icon::Plus, "Add to thread"),
+        };
+        with_menu(button.on_click(toggle), menu).into_any_element()
+    }
+
+    /// The thread is a talk: nothing goes beside it.
+    pub fn is_plain(&self, cx: &App) -> bool {
+        let thread = self.thread().and_then(|thread| cx.replica().threads.get(&thread));
+        self.closed.is_empty()
+            && self.keys(cx).iter().all(|key| *key == Key::Questions)
+            && thread.is_none_or(|thread| thread.subjects.is_empty())
+    }
+
+    /// The repositories of the thread, then the branch where Claude works.
+    pub fn place(&self, cx: &App) -> (String, Option<String>) {
+        let replica = cx.replica();
+        let thread = self.thread().and_then(|thread| replica.threads.get(&thread));
+        let repos = thread.iter().flat_map(|thread| thread.repos()).filter_map(|repo| replica.repos.get(repo));
+        let branch = self.code.as_ref().and_then(|code| code.read(cx).changes().read(cx).branch().map(str::to_string));
+        (crate::words::join(repos.map(|repo| repo.name.clone())), branch)
+    }
+
+    /// The files of the change, then its lines.
+    fn size(&self, cx: &App) -> (usize, u32, u32) {
+        self.code.as_ref().map(|code| code.read(cx).changes().read(cx).size()).unwrap_or_default()
+    }
+
+    /// A subject in the head of the page: its icon, its name and what it holds.
+    fn short(&self, key: &Key, cx: &App) -> (Icon, String, Option<String>) {
+        let (glyph, label) = self.name(key, cx);
+        match key {
+            Key::Code => {
+                let (files, ..) = self.size(cx);
+                (glyph, label, (files > 0).then(|| crate::words::count(files, "file")))
+            }
+            Key::Pull(pull) => {
+                let number = cx.replica().pulls.get(pull).map(|pull| format!("#{}", pull.number));
+                (glyph, "PR".into(), number)
+            }
+            Key::Team => (glyph, label, Some(self.agent_count(cx).to_string())),
+            Key::Questions => (glyph, label, self.thread().and_then(|thread| crate::questions::asked(&thread, cx))),
+            Key::Diagram(_) => (glyph, label, None),
         }
     }
 
     fn name(&self, key: &Key, cx: &App) -> (Icon, String) {
         match key {
-            Key::Code => (Icon::Folder, "Code".into()),
+            Key::Code => (Icon::Code, "Code".into()),
             Key::Pull(pull) => {
                 let number = cx.replica().pulls.get(pull).map_or(0, |pull| pull.number);
                 (Icon::Pull, format!("PR #{number}"))
             }
             Key::Diagram(_) => (Icon::Diagram, "Diagram".into()),
-            Key::Team => (Icon::Team, "Swarm".into()),
-            Key::Agent(call) => {
-                let name = self.with_agent(call, cx, |agent| agent.name());
-                (Icon::Team, name.unwrap_or_else(|| "Agent".into()))
-            }
+            Key::Team => (Icon::Agents, "Agents".into()),
+            Key::Questions => (Icon::Ask, "Questions".into()),
         }
     }
 
     fn agent_count(&self, cx: &App) -> usize {
         let open = self.thread().and_then(|thread| cx.replica().open.get(&thread));
         open.map_or(0, |open| crate::team::of(open).len())
-    }
-
-    /// `4 agents, 9 posts`.
-    fn swarm_size(&self, cx: &App) -> String {
-        let open = self.thread().and_then(|thread| cx.replica().open.get(&thread));
-        let posts = open.map_or(0, |open| open.posts.len());
-        let posts = (posts > 0).then(|| crate::words::count(posts, "post"));
-        crate::words::join([crate::words::count(self.agent_count(cx), "agent"), posts.unwrap_or_default()])
-    }
-
-    fn with_agent<T>(&self, call: &str, cx: &App, read: impl FnOnce(&crate::team::Agent) -> T) -> Option<T> {
-        let open = cx.replica().open.get(&self.thread()?)?;
-        crate::team::of(open).iter().find(|agent| agent.call() == call).map(read)
     }
 
     /// Back and forward, what the panel shows, its actions, then the buttons that give the width and hide it. The
@@ -146,15 +162,6 @@ impl Panel {
             Some(key @ Key::Pull(pull)) => {
                 let (glyph, label) = self.name(key, cx);
                 (glyph, label, cx.replica().pulls.get(pull).map(|pull| pull.title.clone()))
-            }
-            Some(key @ Key::Team) => {
-                let (glyph, label) = self.name(key, cx);
-                (glyph, label, Some(self.swarm_size(cx)))
-            }
-            Some(key @ Key::Agent(call)) => {
-                let (glyph, label) = self.name(key, cx);
-                let kind = self.with_agent(call, cx, |agent| agent.kind().map(str::to_string)).flatten();
-                (glyph, label, Some(kind.map_or_else(|| "Swarm".into(), |kind| format!("Swarm, {kind}"))))
             }
             Some(key) => {
                 let (glyph, label) = self.name(key, cx);

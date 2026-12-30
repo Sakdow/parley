@@ -6,17 +6,17 @@ mod diagram;
 pub mod diff;
 mod head;
 pub mod pull;
-mod team;
 
 use crate::{
+    agents::TeamRoom,
     client::{Ask as _, News},
     go::{self, Target, TogglePanel},
+    questions::{QuestionsPage, asked},
 };
-use code::{CodePanel, CodeTarget, Scope};
+use code::{CodePage, CodePanel, CodeTarget, Scope};
 use protocol::{Command, PullId, RepoId, Subject, ThreadId, WorkspaceId, replica::Touch};
 use pull::PullPanel;
 use std::collections::HashMap;
-use team::TeamPanel;
 use ui::prelude::*;
 
 /// A view of the panel, with its own buttons in the header.
@@ -36,8 +36,8 @@ enum Key {
     Code,
     Pull(PullId),
     Team,
-    /// One subagent, by the call that starts it. The chip of the team stands for it.
-    Agent(String),
+    /// What Claude asked in the thread, with the answers.
+    Questions,
     Diagram(SharedString),
 }
 
@@ -50,11 +50,6 @@ enum Adding {
 
 /// More steps than a user goes back.
 const TRAIL: usize = 50;
-
-/// A subject covers itself, and the swarm covers its agents.
-fn covers(subject: &Key, key: &Key) -> bool {
-    subject == key || *subject == Key::Team && matches!(key, Key::Agent(_))
-}
 
 pub struct Panel {
     owner: Owner,
@@ -69,8 +64,11 @@ pub struct Panel {
     /// The panel takes the width of the thread.
     folded: bool,
     code: Option<Entity<CodePanel>>,
+    /// The code of a workspace is a page of its own, without the header of the panel.
+    page_of_code: Option<Entity<CodePage>>,
     pulls: HashMap<PullId, Entity<PullPanel>>,
-    team: Option<Entity<TeamPanel>>,
+    team: Option<Entity<TeamRoom>>,
+    questions: Option<Entity<QuestionsPage>>,
     diagram: Option<diagram::Opened>,
     adding: Option<Adding>,
     focus: FocusHandle,
@@ -90,8 +88,10 @@ impl Panel {
                 at: 0,
                 folded: false,
                 code: None,
+                page_of_code: None,
                 pulls: HashMap::new(),
                 team: None,
+                questions: None,
                 diagram: None,
                 adding: None,
                 focus: cx.focus_handle(),
@@ -101,7 +101,7 @@ impl Panel {
                     }
                 }),
             };
-            if let Some(key) = this.keys(cx).first().cloned() {
+            if let Some(key) = this.keys(cx).first().filter(|key| **key != Key::Questions).cloned() {
                 this.select(key, window, cx);
             }
             this
@@ -123,8 +123,13 @@ impl Panel {
         }
     }
 
-    /// The subjects, in the order of the thread, then the team once Claude starts a subagent. All the repositories
-    /// share one subject.
+    /// The thread that works in the folder on the page of the code.
+    pub fn copy_thread(&self, cx: &App) -> Option<ThreadId> {
+        self.page_of_code.as_ref()?.read(cx).thread()
+    }
+
+    /// The subjects, in the order of the thread, then the pull request that it opened, then the team once Claude
+    /// starts a subagent. All the repositories share one subject.
     fn keys(&self, cx: &App) -> Vec<Key> {
         let mut keys = Vec::new();
         let mut add = |key: Key| {
@@ -141,8 +146,14 @@ impl Panel {
                         Subject::Pull { pull } => Key::Pull(pull.clone()),
                     });
                 }
+                if let Some(pull) = thread.delivered.as_ref().filter(|pull| cx.replica().pulls.contains_key(*pull)) {
+                    add(Key::Pull(pull.clone()));
+                }
                 if cx.replica().open.get(&thread.id).is_some_and(crate::team::has_any) {
                     add(Key::Team);
+                }
+                if asked(&thread.id, cx).is_some() {
+                    add(Key::Questions);
                 }
             }
             Owner::Pull(pull) => add(Key::Pull(pull.clone())),
@@ -177,8 +188,12 @@ impl Panel {
     fn make(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
         match key {
             Key::Code => {
-                if self.code.is_none() {
-                    let scope = Scope { page: self.page(), repos: self.repos(cx), thread: self.thread() };
+                if let Owner::Workspace(workspace) = &self.owner {
+                    if self.page_of_code.is_none() {
+                        self.page_of_code = Some(CodePage::new(workspace.clone(), window, cx));
+                    }
+                } else if self.code.is_none() {
+                    let scope = Scope { page: self.page(), repos: self.repos(cx), thread: self.thread(), copy: None };
                     self.code = Some(CodePanel::new(scope, window, cx));
                 }
             }
@@ -189,18 +204,18 @@ impl Panel {
                 }
             }
             Key::Diagram(text) => self.make_diagram(text, cx),
-            Key::Team | Key::Agent(_) => {
+            Key::Questions => {
+                if self.questions.is_none()
+                    && let Some(thread) = self.thread()
+                {
+                    self.questions = Some(QuestionsPage::of_thread(thread, window, cx));
+                }
+            }
+            Key::Team => {
                 if self.team.is_none()
                     && let Some(thread) = self.thread()
                 {
-                    self.team = Some(TeamPanel::new(thread, cx));
-                }
-                let agent = match key {
-                    Key::Agent(call) => Some(call.clone()),
-                    _ => None,
-                };
-                if let Some(team) = &self.team {
-                    team.update(cx, |team, cx| team.show(agent, cx));
+                    self.team = Some(TeamRoom::new(thread, window, cx));
                 }
             }
         }
@@ -208,7 +223,7 @@ impl Panel {
 
     /// Shows a subject, and writes it in the history.
     fn select(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
-        self.closed.retain(|closed| !covers(closed, &key));
+        self.closed.retain(|closed| *closed != key);
         self.make(&key, window, cx);
         if self.open.as_ref() != Some(&key) {
             self.trail.truncate(self.at + 1);
@@ -225,7 +240,10 @@ impl Panel {
     /// The history of the subject on the screen comes first, then the history of the subjects.
     fn can_walk(&self, back: bool, cx: &App) -> bool {
         let inner = match &self.open {
-            Some(Key::Code) => self.code.as_ref().is_some_and(|code| code.read(cx).can_step(back)),
+            Some(Key::Code) => match &self.page_of_code {
+                Some(page) => page.read(cx).can_step(back, cx),
+                None => self.code.as_ref().is_some_and(|code| code.read(cx).can_step(back)),
+            },
             Some(Key::Pull(pull)) => self.pulls.get(pull).is_some_and(|view| view.read(cx).can_step(back)),
             _ => false,
         };
@@ -234,9 +252,10 @@ impl Panel {
 
     fn walk(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let stepped = match &self.open {
-            Some(Key::Code) => {
-                self.code.clone().is_some_and(|code| code.update(cx, |code, cx| code.step(back, window, cx)))
-            }
+            Some(Key::Code) => match self.page_of_code.clone() {
+                Some(page) => page.update(cx, |page, cx| page.step(back, window, cx)),
+                None => self.code.clone().is_some_and(|code| code.update(cx, |code, cx| code.step(back, window, cx))),
+            },
             Some(Key::Pull(pull)) => self
                 .pulls
                 .get(pull)
@@ -279,12 +298,18 @@ impl Panel {
             Target::Changes { repo, path, turn } => CodeTarget::Changes { repo, path, turn },
             Target::Folder { repo, folder } => CodeTarget::Folder { repo, folder },
             Target::Diagram(text) => return self.show_diagram(text, shown, window, cx),
-            Target::Team => return self.select(Key::Team, window, cx),
-            Target::Agent(call) => return self.select(Key::Agent(call), window, cx),
+            Target::Team | Target::Agent(_) => {
+                self.select(Key::Team, window, cx);
+                let call = if let Target::Agent(call) = target { Some(call) } else { None };
+                if let Some(team) = &self.team {
+                    team.update(cx, |team, cx| team.pick(call, window, cx));
+                }
+                return;
+            }
             Target::Answer(question) => {
                 self.select(Key::Team, window, cx);
                 if let Some(team) = &self.team {
-                    team.update(cx, |team, cx| team.answer(question, window, cx));
+                    team.update(cx, |team, cx| team.answer(&question, window, cx));
                 }
                 return;
             }
@@ -293,6 +318,9 @@ impl Panel {
         self.has_code = true;
         let browsing = shown && self.open == Some(Key::Code);
         self.select(Key::Code, window, cx);
+        if let Some(page) = &self.page_of_code {
+            return page.update(cx, |page, cx| page.show(code, window, cx));
+        }
         if let Some(view) = &self.code {
             view.update(cx, |view, cx| view.show(code, browsing, window, cx));
         }
@@ -322,18 +350,18 @@ impl Panel {
         }
     }
 
-    /// The cross of a subject hides it from the band. If the panel shows it, the next subject takes its place, and
+    /// The cross of a subject takes it out of the head of the page. If the panel shows it, the next subject takes its place, and
     /// the panel hides when none is left.
     fn close_subject(&mut self, key: Key, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.closed.push(key.clone());
-        self.trail.retain(|seen| !covers(&key, seen));
+        self.trail.retain(|seen| *seen != key);
         let open = self.open.clone();
         self.at = self
             .trail
             .iter()
             .rposition(|seen| Some(seen) == open.as_ref())
             .unwrap_or(self.trail.len().saturating_sub(1));
-        if self.open.as_ref().is_some_and(|open| covers(&key, open)) {
+        if self.open.as_ref() == Some(&key) {
             self.open = None;
             match self.keys(cx).first().cloned() {
                 Some(next) => self.select(next, window, cx),
@@ -364,18 +392,19 @@ impl Panel {
         match &self.open {
             Some(Key::Code) => of(self.code.as_ref(), window, cx),
             Some(Key::Pull(pull)) => of(self.pulls.get(pull), window, cx),
-            Some(Key::Team | Key::Agent(_)) => of(self.team.as_ref(), window, cx),
+            Some(Key::Team) => of(self.team.as_ref(), window, cx),
             Some(Key::Diagram(_)) => self.diagram_actions(cx),
-            None => Vec::new(),
+            Some(Key::Questions) | None => Vec::new(),
         }
     }
 
     fn view(&self) -> Option<AnyView> {
         match self.open.as_ref()? {
-            Key::Code => self.code.clone().map(AnyView::from),
+            Key::Code => self.page_of_code.clone().map(AnyView::from).or_else(|| self.code.clone().map(AnyView::from)),
             Key::Pull(pull) => self.pulls.get(pull).cloned().map(AnyView::from),
-            Key::Team | Key::Agent(_) => self.team.clone().map(AnyView::from),
+            Key::Team => self.team.clone().map(AnyView::from),
             Key::Diagram(_) => self.diagram_view().map(AnyView::from),
+            Key::Questions => self.questions.clone().map(AnyView::from),
         }
     }
 
@@ -390,6 +419,24 @@ impl Panel {
         window.dispatch_action(Box::new(TogglePanel), cx);
     }
 
+    /// The view of a pull request, once the panel showed it.
+    pub fn pull(&self, pull: &PullId) -> Option<Entity<PullPanel>> {
+        self.pulls.get(pull).cloned()
+    }
+
+    /// The panel of a pull request shows it, and not what a link opened over it.
+    pub fn shows_pull(&self) -> bool {
+        matches!((&self.owner, &self.open), (Owner::Pull(pull), Some(Key::Pull(open))) if pull == open)
+    }
+
+    pub fn show_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Owner::Pull(pull) = &self.owner
+            && !self.shows_pull()
+        {
+            self.select(Key::Pull(pull.clone()), window, cx);
+        }
+    }
+
     fn back(&mut self, _: &go::Back, window: &mut Window, cx: &mut Context<Self>) {
         if !self.walk(true, window, cx) {
             cx.propagate();
@@ -400,10 +447,14 @@ impl Panel {
 impl Focusable for Panel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match &self.open {
-            Some(Key::Code) => self.code.as_ref().map(|view| view.focus_handle(cx)),
+            Some(Key::Code) => match &self.page_of_code {
+                Some(page) => Some(page.focus_handle(cx)),
+                None => self.code.as_ref().map(|view| view.focus_handle(cx)),
+            },
             Some(Key::Pull(pull)) => self.pulls.get(pull).map(|view| view.focus_handle(cx)),
-            Some(Key::Team | Key::Agent(_)) => self.team.as_ref().map(|view| view.focus_handle(cx)),
+            Some(Key::Team) => self.team.as_ref().map(|view| view.focus_handle(cx)),
             Some(Key::Diagram(_)) => self.diagram_view().map(|view| view.focus_handle(cx)),
+            Some(Key::Questions) => self.questions.as_ref().map(|view| view.focus_handle(cx)),
             None => None,
         }
         .unwrap_or_else(|| self.focus.clone())
@@ -418,7 +469,8 @@ impl Render for Panel {
         {
             self.select(key, window, cx);
         }
-        let head = self.head(window, cx);
+        let has_head = self.page_of_code.is_none() || self.open != Some(Key::Code);
+        let head = has_head.then(|| self.head(window, cx));
         let content = match self.view() {
             Some(view) => view.cached(StyleRefinement::default().size_full()).into_any_element(),
             None if !self.closed.is_empty() => {
@@ -449,7 +501,7 @@ impl Render for Panel {
             .on_action(cx.listener(Self::back))
             .col()
             .size_full()
-            .child(head)
+            .children(head)
             .child(div().flex_1().min_h_0().child(content))
     }
 }

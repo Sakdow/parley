@@ -1,7 +1,10 @@
 //! The signs of a workspace: a hue, a drawing and an emblem. Each one comes from the name unless the user chose it, so
 //! the user knows a window at a glance.
 
+mod face;
 mod shapes;
+
+pub use face::{AgentFace, FaceShape};
 
 use super::{On, OnClick, picture::UserPicture};
 use crate::{Button, Hues, Icon, Layout as _, Tokens as _, Type as _, icon, size};
@@ -28,8 +31,13 @@ pub enum Drawing {
 
 /// The faintest layer of lines first.
 const LAYERS: [f32; 3] = [0.3, 0.55, 0.85];
-/// Where the drawing starts to show and where it is whole, from the left. The name stays easy to read.
-const FADE: (f32, f32) = (0.34, 0.78);
+/// Where the drawing starts to show and where it is whole, from the left. A long name moves both to the right, so it
+/// stays easy to read.
+const FADE: (f32, f32) = (0.25, 0.62);
+/// Where the name starts in the band, and the width of one of its letters.
+const NAME: (f32, f32) = (60., 8.);
+/// Where the drawing starts to go and where it is gone. The arrow at the right stays easy to read.
+const LEAVE: (f32, f32) = (0.72, 0.86);
 
 /// What the windows show of a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,9 +148,9 @@ impl RenderOnce for Emblem {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let hues = cx.colors().hues;
         let hue = hues.at(self.sign.hue);
-        // The shapes take three quarters of the square, as in a square of 32 with a margin of 4.
-        let scale = self.size * 0.75 / EMBLEM_SIDE;
-        let margin = self.size / 8.;
+        // The shapes take 20 of the 32 points of the square.
+        let scale = self.size * 0.625 / EMBLEM_SIDE;
+        let margin = self.size * 3. / 16.;
         let parts = shapes::emblem(&self.sign.name, self.sign.emblem);
         let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
             let origin = bounds.origin + point(px(margin), px(margin));
@@ -161,11 +169,14 @@ impl RenderOnce for Emblem {
 }
 
 /// The drawing of a sign, or the image of the user, over the whole of its parent, on the color `back`. It fades to the
-/// left, where the name is.
+/// left, where the name is, and a drawing fades to the arrow at the right too.
 pub fn drawing(sign: &Sign, back: Hsla, cx: &App) -> AnyElement {
+    let end = NAME.0 + NAME.1 * sign.name.chars().count() as f32;
     let fade = move |bounds: Bounds<Pixels>, window: &mut Window| {
-        let fade = linear_gradient(100., linear_color_stop(back, FADE.0), linear_color_stop(back.opacity(0.), FADE.1));
-        window.paint_quad(fill(bounds, fade));
+        let late = (end / f32::from(bounds.size.width) - (FADE.0 + FADE.1) / 2.).max(0.);
+        let at = |place: f32| (place + late).min(1.);
+        let (from, to) = (linear_color_stop(back, at(FADE.0)), linear_color_stop(back.opacity(0.), at(FADE.1)));
+        window.paint_quad(fill(bounds, linear_gradient(100., from, to)));
     };
     if let Some(image) = &sign.band_image {
         let over = canvas(|_, _, _| (), move |bounds, (), window, _| fade(bounds, window));
@@ -211,6 +222,8 @@ pub fn drawing(sign: &Sign, back: Hsla, cx: &App) -> AnyElement {
             }
         }
         fade(bounds, window);
+        let clear = linear_color_stop(back.opacity(0.), LEAVE.0);
+        window.paint_quad(fill(bounds, linear_gradient(90., clear, linear_color_stop(back, LEAVE.1))));
     };
     canvas(|_, _, _| (), paint).absolute().top_0().left_0().size_full().into_any_element()
 }
@@ -219,20 +232,6 @@ pub fn drawing(sign: &Sign, back: Hsla, cx: &App) -> AnyElement {
 pub fn tinted(sign: &Sign, under: Hsla, cx: &App) -> Hsla {
     let hues = cx.colors().hues;
     under.blend(hues.at(sign.hue).opacity(hues.tint))
-}
-
-/// The emblem and the name of a workspace before the title of a page. `then` adds a slash for a title after it.
-pub fn crumb(sign: &Sign, then: bool, cx: &App) -> impl IntoElement + use<> {
-    let c = cx.colors();
-    div()
-        .id("workspace-crumb")
-        .test_support()
-        .row()
-        .flex_none()
-        .gap(px(10.))
-        .child(Emblem::new(sign))
-        .child(div().text_color(c.text_soft).child(sign.name.clone()))
-        .when(then, |el| el.child(div().text_color(c.text_faint).child("/")))
 }
 
 /// The line in the hue of a sign along the top of a window. `top` leaves room for a line above it.
@@ -329,7 +328,7 @@ impl RenderOnce for Band {
             .border_b_1()
             .border_color(c.line)
             .cursor_pointer()
-            .focus_visible(move |s| s.border_color(c.link))
+            .focus_visible(move |s| s.border_color(c.text_strong))
             .child(drawing(&self.sign, back, cx))
             .child(
                 div()
@@ -347,10 +346,12 @@ impl RenderOnce for Band {
                     .col()
                     .fill()
                     .min_w_0()
-                    .child(div().truncate().type_title().strong().child(self.sign.name.clone()))
+                    .child(div().truncate().type_title().text_color(c.text_strong).child(self.sign.name.clone()))
                     .child(div().truncate().type_small().text_color(c.text_soft).child(self.detail)),
             )
-            .child(icon(chevron).relative().mb(px(2.)).text_color(c.text_soft))
+            .child(
+                div().relative().flex().items_center().h(px(size::EMBLEM)).child(icon(chevron).text_color(c.text_soft)),
+            )
             .when_some(self.on_click, |el, action| el.on_click(move |event, window, cx| action(event, window, cx)))
     }
 }
@@ -420,7 +421,7 @@ impl RenderOnce for HuePicker {
                 .border_2()
                 .border_color(if on { c.text } else { c.window.opacity(0.) })
                 .cursor_pointer()
-                .focus_visible(move |s| s.border_color(c.link))
+                .focus_visible(move |s| s.border_color(c.text_strong))
                 .child(div().size_full().rounded_full().bg(c.hues.at(index)))
                 .on_click(pick(Some(index)))
         };

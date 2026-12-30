@@ -1,33 +1,27 @@
-use super::{
-    Load, NextFile, PreviousFile, PullPanel, Version, View,
-    comments::{FILTERS, Filter},
-    send::CONTEXT,
-};
+//! The tab on the screen over the bar of the review.
+
+use super::{Load, NextFile, PreviousFile, PullPanel, View, send::CONTEXT};
 use crate::{client::Ask as _, keys::of as keys_of};
-use protocol::Pull;
+use protocol::{Command, Pull};
 use ui::prelude::*;
 
-const FILES: f32 = 248.;
-
 impl PullPanel {
-    pub(super) fn content(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(pull) = cx.replica().pulls.get(&self.pull).cloned() else {
+    pub(super) fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(pull) = self.shown(cx).cloned() else {
             let detail = "Closed, or no longer yours to review.";
-            return Empty::new(Icon::Pull, "PR no longer in Reviews", detail).into_any_element();
+            return board_nothing("PR no longer in Reviews", detail, None::<Button>, cx).into_any_element();
         };
-        let body = match self.view {
-            View::Sections => self.sections(&pull, cx),
-            View::Files => self.diff_body(&pull, self.tree, cx),
-            View::Comments => self.comments_body(&pull, cx),
-            View::Map => {
-                let map = self.map.clone().map(AnyView::from);
-                div()
-                    .size_full()
-                    .children(map.map(|map| map.cached(StyleRefinement::default().size_full())))
-                    .into_any_element()
-            }
-            View::Review => self.review_body(&pull, cx),
+        let bar = self.bar(&pull, cx);
+        let page = match self.view {
+            View::Pull => over_bar(self.about(&pull, cx), bar),
+            View::Read => over_bar(self.read_body(&pull, cx), bar),
+            View::Comments => over_bar(self.comments_body(cx), bar),
+            View::Send => over_bar(self.check_body(&pull, window, cx), bar),
+            View::Files => self.files_body(&pull, bar, cx),
+            View::Map => behind_bar(self.map_body(bar.is_some(), cx), bar.map(RoundBar::over)),
         };
+        // The page of the pull request draws the tabs under its title.
+        let tabs = self.host.is_some().then(|| self.tabs(true, false, cx)).flatten();
         div()
             .id("pull")
             .test_support()
@@ -35,199 +29,112 @@ impl PullPanel {
             .on_action(cx.listener(Self::send_key))
             .on_action(cx.listener(|this, _: &NextFile, window, cx| this.walk_files(false, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousFile, window, cx| this.walk_files(true, window, cx)))
+            .on_action(cx.listener(Self::close))
+            .on_key_down(cx.listener(Self::key_down))
             .track_focus(&self.focus)
             .col()
             .size_full()
-            .children(self.head(&pull, cx))
-            .child(div().flex_1().min_h_0().child(body))
-            .child(self.send_bar(&pull, cx))
+            .children(tabs)
+            .children(self.late(cx))
+            .child(page.fill().min_h_0())
             .into_any_element()
     }
 
-    /// The name of the page and its controls. The sections have none: they are the page of the pull request, and
-    /// Back comes to them from the others.
-    fn head(&self, pull: &Pull, cx: &mut Context<Self>) -> Option<Div> {
-        let (name, controls): (&str, Vec<AnyElement>) = match self.view {
-            View::Sections => return None,
-            View::Files => ("Files", self.file_controls(pull, cx)),
-            View::Comments => ("Comments", vec![self.filters(cx).into_any_element()]),
-            View::Map => ("Map", self.versions(cx).into_iter().map(IntoElement::into_any_element).collect()),
-            View::Review => ("Check before the send", Vec::new()),
+    /// The files or the map of the last commit did not come, so the older ones stay under this line.
+    fn late(&self, cx: &mut Context<Self>) -> Option<Banner> {
+        let (text, why) = match self.view {
+            View::Files => ("These files are from an older commit", self.late.clone()?),
+            View::Map => ("This map is from an older commit", self.map.as_ref()?.read(cx).late()?.clone()),
+            _ => return None,
         };
-        let c = *cx.colors();
-        let name =
-            div().id("pull-page").test_support().aria_label(name).flex_none().text_color(c.text_soft).child(name);
-        let head = div().row().flex_none().gap(px(12.)).h(px(44.)).px(px(14.)).border_b_1().border_color(c.line);
-        Some(head.child(name).child(div().fill()).children(controls))
-    }
-
-    /// What the user read, the way to the file before and after, and the tree of the folders.
-    fn file_controls(&self, pull: &Pull, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let (paths, at) = self.file_place(cx);
-        let this = cx.weak_entity();
-        let step = move |back: bool, window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.walk_files(back, window, cx));
-        };
-        let pager = Pager::new("pull-pager", "file", at, paths.len())
-            .keys(keys_of::<PreviousFile>(cx), keys_of::<NextFile>(cx))
-            .on_step(step);
-        let name = if self.tree { "Hide files" } else { "Show files" };
-        let toggle = Button::icon("toggle-files", Icon::Sidebar, name).small().quiet().selected(self.tree).on_click(
-            cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.tree = !this.tree;
-                cx.notify();
-            }),
-        );
-        let mut controls: Vec<AnyElement> =
-            self.progress(pull, cx).into_iter().map(IntoElement::into_any_element).collect();
-        if paths.len() > 1 {
-            controls.push(pager.into_any_element());
-        }
-        controls.push(toggle.into_any_element());
-        controls
-    }
-
-    fn filters(&self, cx: &mut Context<Self>) -> Segmented {
-        let counts = self.counts(cx);
-        let current = FILTERS.iter().position(|(filter, _)| *filter == self.filter).unwrap_or_default();
-        let choice = FILTERS.iter().fold(Segmented::new("comments-filter", current), |all, (filter, name)| {
-            all.counted(*name, counts.of(*filter))
+        let again = cx.listener(|this, _: &ClickEvent, _, cx| match &this.map {
+            Some(map) if this.view == View::Map => map.update(cx, |map, cx| map.ask(cx)),
+            _ => this.load_diff(cx),
         });
-        let this = cx.weak_entity();
-        choice.on_pick(move |index, _, cx| {
-            if let Some((filter, _)) = FILTERS.get(index) {
-                let _ = this.update(cx, |this, cx| this.filter_comments(*filter, cx));
-            }
-        })
+        let mark = icon(Icon::Warning).size(px(size::ICON_SMALL)).text_color(cx.colors().removed);
+        let line = Banner::new("pull-late", text).name(text).mark(mark).detail(why);
+        Some(line.child(Button::new("late-again", "Retry").small().on_click(again)))
     }
 
-    /// One line on what waits for the user in the comments, with the way to them.
-    pub(super) fn waits(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let talks = self.talks.read(cx).all().iter().filter(|talk| talk.waits).count();
-        let ready = self.ready(cx);
-        let mut parts = Vec::new();
-        match talks {
-            0 => {}
-            1 => parts.push("1 comment awaits your reply".to_string()),
-            count => parts.push(format!("{count} comments await your reply")),
-        }
-        match ready {
-            0 => {}
-            1 => parts.push("1 draft to review".to_string()),
-            count => parts.push(format!("{count} drafts to review")),
-        }
-        if parts.is_empty() {
-            return None;
-        }
-        let see = cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.filter = Filter::All;
-            this.visit(View::Comments, window, cx);
-        });
-        let line = div()
-            .id("pull-waits")
-            .test_support()
-            .row()
-            .gap(px(10.))
-            .child(Dot::new(Tone::Signal))
-            .child(div().min_w_0().truncate().child(parts.join(", ")))
-            .child(Button::new("see-comments", "Comments").small().quiet().on_click(see));
-        Some(line.into_any_element())
+    fn map_body(&self, has_bar: bool, cx: &mut Context<Self>) -> AnyElement {
+        let Some(map) = self.map.clone() else { return gpui_kit::Empty.into_any_element() };
+        map.update(cx, |map, cx| map.set_bar(has_bar, cx));
+        AnyView::from(map).cached(StyleRefinement::default().size_full()).into_any_element()
     }
 
-    fn comments_body(&self, pull: &Pull, cx: &mut Context<Self>) -> AnyElement {
-        if self.counts(cx).of(self.filter) == 0 && self.filter != Filter::All {
-            let (title, detail) = self.filter.nothing();
-            return Empty::new(Icon::Message, title, detail).into_any_element();
-        }
-        self.diff_body(pull, false, cx)
-    }
-
-    fn versions(&self, cx: &App) -> Option<Segmented> {
-        const VERSIONS: [(Version, &str); 3] =
-            [(Version::Before, "Before"), (Version::After, "After"), (Version::Change, "Changes")];
-        let map = self.map.clone()?;
-        let current = VERSIONS.iter().position(|(version, _)| *version == map.read(cx).version())?;
-        let choice = VERSIONS.iter().fold(Segmented::new("map-version", current), |all, (_, name)| all.option(*name));
-        Some(choice.on_pick(move |index, _, cx| {
-            if let Some((version, _)) = VERSIONS.get(index) {
-                map.update(cx, |map, cx| map.set_version(*version, cx));
-            }
-        }))
-    }
-
-    /// How many files the user read.
-    fn progress(&self, pull: &Pull, cx: &App) -> Option<Div> {
-        let files = self.diff.read(cx).files();
-        let read = files.iter().filter(|file| pull.review.read.iter().any(|path| *path == *file.path)).count();
-        let text = format!("{read}/{} viewed", files.len());
-        (!files.is_empty()).then(|| div().flex_none().text_color(cx.colors().text_faint).child(text))
-    }
-
-    /// The diff, with the tree of the files on its left when `with_files`.
-    fn diff_body(&self, pull: &Pull, with_files: bool, cx: &mut Context<Self>) -> AnyElement {
-        let c = *cx.colors();
+    /// The open file, with the tree of the others on its left.
+    fn files_body(&self, pull: &Pull, bar: Option<RoundBar>, cx: &mut Context<Self>) -> Div {
         match &self.load {
-            Load::Started => return gpui_kit::Empty.into_any_element(),
-            Load::Slow => {
-                return div()
-                    .row()
-                    .gap(px(8.))
-                    .p(px(14.))
-                    .text_color(c.text_faint)
-                    .child(Waves::new())
-                    .child("Loading diff…")
-                    .into_any_element();
-            }
+            Load::Started => return over_bar(gpui_kit::Empty, bar),
+            Load::Slow => return over_bar(loads("Loading the files…", cx), bar),
             Load::Failed(reason) => {
-                return Empty::new(Icon::Warning, "Diff didn’t load", reason.clone())
-                    .child(
-                        Button::new("load-again", "Retry")
-                            .before(Icon::Refresh)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.load_diff(cx))),
-                    )
-                    .into_any_element();
+                let again = Button::new("load-again", "Retry")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.load_diff(cx)));
+                return over_bar(board_nothing("The files did not load", reason.clone(), Some(again), cx), bar);
             }
             Load::Ready => {}
         }
-        if pull.files == 0 && self.diff.read(cx).files().is_empty() {
+        if self.diff.read(cx).files().is_empty() {
             let detail = "No file differs from the target branch.";
-            return Empty::new(Icon::File, "Empty PR", detail).into_any_element();
+            return over_bar(board_nothing("Empty PR", detail, None::<Button>, cx), bar);
         }
         let cached = || StyleRefinement::default().size_full();
+        let tree = self.has_tree().then(|| AnyView::from(self.files.clone()).cached(cached()));
         let diff = AnyView::from(self.diff.clone()).cached(cached());
-        if !with_files {
-            return div().size_full().child(diff).into_any_element();
-        }
-        div()
-            .flex()
-            .size_full()
-            .child(
-                div()
-                    .w(px(FILES))
-                    .min_w(px(132.))
-                    .flex_shrink(1.)
-                    .h_full()
-                    .border_r_1()
-                    .border_color(c.line)
-                    .child(AnyView::from(self.files.clone()).cached(cached())),
-            )
-            .child(div().flex_1().min_w(px(280.)).h_full().child(diff))
-            .into_any_element()
+        files_page(tree, self.file_head(pull, cx), over_bar(diff, bar), cx)
     }
 
-    pub(super) fn general_card(&self, cx: &App) -> Div {
-        let c = *cx.colors();
-        div()
-            .col()
-            .gap(px(8.))
-            .px(px(12.))
-            .pt(px(10.))
-            .pb(px(8.))
-            .border_1()
-            .border_color(c.line_strong)
-            .rounded(px(size::RADIUS_CARD))
-            .bg(c.raised)
-            .child(two_lines("General message", "Top of the review", cx))
-            .child(div().id("general").test_support().child(self.general.clone()))
+    /// The name of the open file, and the way to the others.
+    fn file_head(&self, pull: &Pull, cx: &mut Context<Self>) -> Div {
+        let (paths, at) = self.file_place(cx);
+        let open = at.and_then(|at| self.diff.read(cx).files().get(at).cloned());
+        let path = open.as_ref().map(|file| file.path.clone()).unwrap_or_default();
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
+        let has_tree = self.has_tree();
+        let tree = Button::icon("toggle-files", Icon::Rows, if has_tree { "Hide the files" } else { "Show the files" })
+            .quiet()
+            .selected(has_tree)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.tree = Some(!has_tree);
+                cx.notify();
+            }));
+        let head = FileHead {
+            name: name.to_string().into(),
+            folder: folder.to_string().into(),
+            added: open.as_ref().map_or(0, |file| file.added),
+            removed: open.as_ref().map_or(0, |file| file.removed),
+        };
+        let mut actions: Vec<AnyElement> = Vec::new();
+        if let Some(repo) = pull.repo.clone() {
+            let target = crate::go::Target::File { repo, path: path.to_string(), line: None };
+            let whole = Button::new("whole-file", "Whole file").quiet().on_click(crate::go::go(target));
+            actions.push(whole.into_any_element());
+        }
+        let is_read = pull.review.read.iter().any(|read| **read == *path);
+        let seen = Button::new("mark-viewed", if is_read { "Viewed" } else { "Mark viewed" })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.view_file(!is_read, window, cx)));
+        let seen = if is_read { seen.before(Icon::Check) } else { seen };
+        actions.push(seen.into_any_element());
+        if paths.len() > 1 {
+            let this = cx.weak_entity();
+            let step = move |back: bool, window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.walk_files(back, window, cx));
+            };
+            let pager = Pager::new("pull-pager", "file", at, paths.len())
+                .plain()
+                .keys(keys_of::<PreviousFile>(cx), keys_of::<NextFile>(cx))
+                .on_step(step);
+            actions.push(pager.into_any_element());
+        }
+        head.draw(tree, actions, cx)
+    }
+
+    /// A file that the user read leads to the next one.
+    fn view_file(&mut self, read: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (paths, Some(at)) = self.file_place(cx) else { return };
+        cx.command(Command::MarkRead { pull: self.pull.clone(), path: paths[at].to_string(), read });
+        if read && at + 1 < paths.len() {
+            self.walk_files(false, window, cx);
+        }
     }
 }

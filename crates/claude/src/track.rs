@@ -1,7 +1,7 @@
 //! What a line does not say alone: the call behind a subagent, and whether the equipment changed.
 
-use crate::{Event, Ready, ToolStart, wire::Wire};
-use protocol::ContextFill;
+use crate::{Event, MessageState, Ready, ToolStart, wire::Wire};
+use protocol::{ContextFill, SIGNED_OUT};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -16,6 +16,12 @@ pub enum Step {
     Reply {
         id: String,
         result: Result<Value, String>,
+    },
+    /// Claude waits for a word of the app between two steps. `unanswered`: the user wrote during the turn, and Claude
+    /// said nothing since.
+    Between {
+        id: String,
+        unanswered: bool,
     },
     /// A request to refuse, so that Claude Code does not wait.
     Refuse {
@@ -39,8 +45,15 @@ pub struct Tracker {
     size: u32,
     /// The last message of Claude in this turn.
     said: Option<String>,
+    /// The last message of Claude when it read the last message of the user in this turn.
+    said_before: Option<String>,
     /// The event of each hook at work, by its id.
     hooks: HashMap<String, String>,
+    /// The messages that started the turn. `None`: no turn runs.
+    started: Option<Vec<String>>,
+    /// The user wrote during the turn, and Claude said nothing since.
+    unanswered: bool,
+    signed_out: bool,
 }
 
 impl Tracker {
@@ -59,15 +72,35 @@ impl Tracker {
             Wire::Event(Event::TurnEnd(mut end)) => {
                 // A hook that the user stops does not always say that it ended.
                 self.hooks.clear();
+                (self.started, self.unanswered, self.said_before) = (None, false, None);
                 end.reply = self.said.take();
+                if std::mem::take(&mut self.signed_out) && end.error.is_some() {
+                    end.error = Some(SIGNED_OUT.into());
+                }
                 vec![Step::Show(Event::TurnEnd(end))]
             }
-            Wire::Event(event) => vec![Step::Show(event)],
+            Wire::Event(Event::Message { id, state: MessageState::Taken { .. } }) => {
+                let after = self.said.clone().filter(|said| self.said_before.as_ref() != Some(said));
+                self.said_before.clone_from(&self.said);
+                vec![Step::Show(Event::Message { id, state: MessageState::Taken { after } })]
+            }
+            Wire::Event(event) => {
+                if matches!(&event, Event::Text { text, parent: None } if !text.trim().is_empty()) {
+                    self.unanswered = false;
+                }
+                vec![Step::Show(event)]
+            }
+            Wire::SignedOut { text } => {
+                tracing::info!(text, "Claude Code has no login that works");
+                self.signed_out = true;
+                Vec::new()
+            }
             Wire::Said { uuid } => {
                 self.said = Some(uuid);
                 Vec::new()
             }
             Wire::Turn { ready, messages } => {
+                self.started = Some(messages.clone());
                 let start = Step::Show(Event::TurnStart { messages });
                 if self.ready.as_ref() == Some(&ready) {
                     return vec![start];
@@ -98,12 +131,21 @@ impl Tracker {
                 size => vec![Step::Show(Event::ContextFill(ContextFill { used: tokens, size }))],
             },
             Wire::Reply { id, result } => vec![Step::Reply { id, result }],
+            Wire::Between { id, agent } => {
+                vec![Step::Between { id, unanswered: self.unanswered && agent.is_none() }]
+            }
             Wire::Request { id, kind, json } => {
                 let show = Step::Show(Event::Unknown { kind: format!("control_request.{kind}"), json });
                 vec![show, Step::Refuse { id, kind }]
             }
             Wire::Refused { cause, text } => vec![Step::Refused { cause, text }],
         }
+    }
+
+    /// Claude reads a message of the user. One that starts a turn has its answer at the end of the turn at the latest.
+    pub fn reads(&mut self, message: &str) {
+        let joins = |started: &Vec<String>| started.iter().all(|id| id != message);
+        self.unanswered |= self.started.as_ref().is_some_and(joins);
     }
 
     /// A message to a subagent runs it again under the call of the message. It keeps the name of the subagent, so that
@@ -165,6 +207,63 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_joins_the_turn_waits_for_a_text_of_the_main_conversation() {
+        let mut tracker = Tracker::default();
+        let turn = |id: &str| json!({"type": "system", "subtype": "init", "user_message_uuids": [id]});
+        let between = |agent: Option<&str>| {
+            let input = json!({"hook_event_name": "PostToolBatch", "agent_id": agent});
+            let request = json!({"subtype": "hook_callback", "callback_id": crate::wire::BETWEEN, "input": input});
+            json!({"type": "control_request", "request_id": "r", "request": request})
+        };
+        let said = |text: &str, parent: Option<&str>| {
+            json!({"type": "assistant", "parent_tool_use_id": parent,
+                   "message": {"content": [{"type": "text", "text": text}]}})
+        };
+        let waits = |tracker: &mut Tracker, agent| match feed(tracker, between(agent)).as_slice() {
+            [Step::Between { id, unanswered }] if id == "r" => *unanswered,
+            other => panic!("{other:?}"),
+        };
+        tracker.reads("m0");
+        feed(&mut tracker, turn("m1"));
+        tracker.reads("m1");
+        assert!(!waits(&mut tracker, None), "the message that starts a turn has its answer at the end");
+        tracker.reads("m2");
+        assert!(waits(&mut tracker, None));
+        assert!(!waits(&mut tracker, Some("a1")), "a subagent does not answer the user");
+        feed(&mut tracker, said("I look at it.", Some("call_1")));
+        feed(&mut tracker, said("  ", None));
+        assert!(waits(&mut tracker, None), "the user has no answer from a subagent, or from an empty text");
+        feed(&mut tracker, said("Because of the cache.", None));
+        assert!(!waits(&mut tracker, None));
+        tracker.reads("m3");
+        feed(&mut tracker, json!({"type": "result", "subtype": "success", "usage": {}}));
+        feed(&mut tracker, turn("m4"));
+        assert!(!waits(&mut tracker, None), "the end of a turn answers");
+    }
+
+    #[test]
+    fn a_message_that_joins_the_turn_names_the_last_message_of_claude() {
+        let mut tracker = Tracker::default();
+        let said = |uuid: &str| json!({"type": "assistant", "uuid": uuid, "message": {"content": [{"type": "text", "text": "Yes."}]}});
+        let taken = |tracker: &mut Tracker| {
+            let started = json!({"type": "command_lifecycle", "command_uuid": "m", "state": "started"});
+            match feed(tracker, started).as_slice() {
+                [Step::Show(Event::Message { state: MessageState::Taken { after }, .. })] => after.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(taken(&mut tracker), None, "the message starts the turn");
+        feed(&mut tracker, said("a1"));
+        feed(&mut tracker, said("a2"));
+        assert_eq!(taken(&mut tracker).as_deref(), Some("a2"));
+        assert_eq!(taken(&mut tracker), None, "Claude said nothing between the two messages");
+        feed(&mut tracker, said("a3"));
+        assert_eq!(taken(&mut tracker).as_deref(), Some("a3"));
+        feed(&mut tracker, json!({"type": "result", "subtype": "success", "usage": {}}));
+        assert_eq!(taken(&mut tracker), None);
+    }
+
+    #[test]
     fn a_hook_of_the_end_shows_until_the_last_one_ends() {
         let mut tracker = Tracker::default();
         let mut hook = |subtype: &str, id: &str, event: &str| {
@@ -201,6 +300,24 @@ mod tests {
         assert_eq!(end.reply.as_deref(), Some("m2"), "a subagent does not count");
         let [Step::Show(Event::TurnEnd(next))] = &feed(&mut tracker, result)[..] else { panic!() };
         assert_eq!(next.reply, None, "a turn without a message of Claude has none");
+    }
+
+    #[test]
+    fn a_login_that_ended_gives_its_reason_one_time_and_no_command() {
+        let mut tracker = Tracker::default();
+        let told = "Failed to authenticate: this login reached its time limit. Run `claude auth login`";
+        let refused = |parent: Option<&str>| {
+            json!({"type": "assistant", "parent_tool_use_id": parent, "uuid": "u", "error": "authentication_failed",
+                   "message": {"content": [{"type": "text", "text": told}]}})
+        };
+        let result = |error: bool| json!({"type": "result", "subtype": "success", "is_error": error, "result": told, "usage": {}});
+        feed(&mut tracker, json!({"type": "assistant", "uuid": "m1", "message": {"content": []}}));
+        assert_eq!(feed(&mut tracker, refused(None)), [], "the end of the turn says it");
+        let [Step::Show(Event::TurnEnd(end))] = &feed(&mut tracker, result(true))[..] else { panic!() };
+        assert_eq!((end.error.as_deref(), end.reply.as_deref()), (Some(SIGNED_OUT), Some("m1")));
+        let [Step::Show(Event::TurnEnd(next))] = &feed(&mut tracker, result(true))[..] else { panic!() };
+        assert_eq!(next.error.as_deref(), Some(told), "another error keeps its text");
+        assert_eq!(feed(&mut tracker, refused(Some("call_1"))).len(), 1, "a subagent shows its own error");
     }
 
     #[test]

@@ -22,11 +22,14 @@ pub struct Replica {
     pub threads: BTreeMap<ThreadId, Thread>,
     pub decisions: BTreeMap<DecisionId, Decision>,
     pub pulls: BTreeMap<PullId, Pull>,
+    pub tickets: BTreeMap<TicketId, Ticket>,
+    pub works: BTreeMap<WorkId, Work>,
     pub faults: BTreeMap<FaultId, Fault>,
     pub settings: Settings,
     pub settings_file: SettingsFile,
     pub limits: Option<Limits>,
     pub claude: ClaudeHealth,
+    pub forge: ServiceRead,
     /// Empty until the engine looked.
     pub setup: Vec<SetupItem>,
     pub status: HashMap<RepoId, RepoStatus>,
@@ -72,15 +75,20 @@ pub enum Touch {
     Shell,
     Thread(ThreadId),
     Pull(PullId),
+    Ticket(TicketId),
+    Work(WorkId),
 }
 
-/// One group of the Reviews page.
+/// One group of the Reviews page, in its order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PullGroup {
+    /// Comments of Claude or answers wait for the user, or the review leaves.
     ToRead,
-    NotReviewed,
-    Mine,
-    Sent,
+    ToReview,
+    Yours,
+    /// The author has the comments of the user.
+    Waiting,
+    Done,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -101,6 +109,8 @@ impl Replica {
         self.threads = by_id(snapshot.threads, |t| t.id.clone());
         self.decisions = by_id(snapshot.decisions, |d| d.id.clone());
         self.pulls = by_id(snapshot.pulls, |p| p.id.clone());
+        self.tickets = by_id(snapshot.tickets, |t| t.id.clone());
+        self.works = by_id(snapshot.works, |work| work.id.clone());
         self.faults = by_id(snapshot.faults, |f| f.id.clone());
         self.settings = snapshot.settings;
         self.limits = snapshot.limits;
@@ -170,6 +180,24 @@ impl Replica {
                 self.pulls.remove(&id);
                 return Touch::Pull(id);
             }
+            Change::Ticket(t) => {
+                let id = t.id.clone();
+                self.tickets.insert(id.clone(), *t);
+                return Touch::Ticket(id);
+            }
+            Change::TicketGone(id) => {
+                self.tickets.remove(&id);
+                return Touch::Ticket(id);
+            }
+            Change::Work(work) => {
+                let id = work.id.clone();
+                self.works.insert(id.clone(), *work);
+                return Touch::Work(id);
+            }
+            Change::WorkGone(id) => {
+                self.works.remove(&id);
+                return Touch::Work(id);
+            }
             Change::Message(m) => {
                 let pull = m.pull.clone();
                 self.messages.insert(m.id.clone(), m);
@@ -188,6 +216,8 @@ impl Replica {
             Change::Turn(t) => {
                 let thread = t.thread.clone();
                 if let Some(open) = self.open.get_mut(&thread) {
+                    // The turn can move, and the engine can give another place to a message that the window shows first.
+                    open.turns.retain(|index, known| known.id != t.id || *index == t.index);
                     open.turns.insert(t.index, t);
                 }
                 return Touch::Thread(thread);
@@ -267,6 +297,10 @@ impl Replica {
                 self.claude = health.clone();
                 Some(Touch::Shell)
             }
+            Live::Forge(read) => {
+                self.forge = read.clone();
+                Some(Touch::Shell)
+            }
             Live::Setup(items) => {
                 self.setup = items.clone();
                 Some(Touch::Shell)
@@ -281,7 +315,7 @@ impl Replica {
             .threads
             .values()
             .filter(|t| &t.workspace == workspace && !t.archived)
-            .filter(|t| t.kind == ThreadKind::Work || (t.is_review() && !self.settings.review.apart))
+            .filter(|t| t.has_own_row())
             .filter(|t| self.group_of(t) == group)
             .collect();
         threads.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
@@ -290,15 +324,22 @@ impl Replica {
 
     pub fn group_of(&self, thread: &Thread) -> ThreadGroup {
         match thread.status {
-            ThreadStatus::Waiting | ThreadStatus::Interrupted { .. } | ThreadStatus::Failed { .. } => {
-                ThreadGroup::Yours
-            }
-            _ if self.next_decision(&thread.id).is_some() => ThreadGroup::Yours,
+            _ if self.waits_for_user(thread) => ThreadGroup::Yours,
             ThreadStatus::Working => ThreadGroup::Working,
-            ThreadStatus::Idle if matches!(thread.activity, Activity::ReadyToShip { .. }) => ThreadGroup::Yours,
-            ThreadStatus::Idle if self.failing_delivery(thread).is_some() => ThreadGroup::Yours,
-            ThreadStatus::Idle => ThreadGroup::Recent,
+            _ if thread.launched > 0 => ThreadGroup::Working,
+            _ if matches!(thread.activity, Activity::ReadyToShip { .. }) => ThreadGroup::Yours,
+            _ if self.failing_delivery(thread).is_some() => ThreadGroup::Yours,
+            _ => ThreadGroup::Recent,
         }
+    }
+
+    /// Claude cannot go on in this thread without the user.
+    pub fn waits_for_user(&self, thread: &Thread) -> bool {
+        let is_stopped = matches!(
+            thread.status,
+            ThreadStatus::Waiting | ThreadStatus::Interrupted { .. } | ThreadStatus::Failed { .. }
+        );
+        is_stopped || self.next_decision(&thread.id).is_some() || !thread.asks.is_empty()
     }
 
     /// The pull request that the thread delivered, while it is open and its checks fail.
@@ -316,6 +357,16 @@ impl Replica {
         latest_thread(self.threads.values(), workspace)
     }
 
+    /// The repositories of a new thread: those of the last thread that the user started, or all those of the workspace.
+    pub fn last_place(&self, workspace: &WorkspaceId) -> Vec<RepoId> {
+        let all = self.workspaces.get(workspace).map(|workspace| workspace.repos.as_slice()).unwrap_or_default();
+        let threads = self.threads.values().filter(|thread| &thread.workspace == workspace && thread.has_own_row());
+        match threads.max_by_key(|thread| thread.created_at) {
+            Some(last) => all.iter().filter(|repo| last.repos().any(|here| here == *repo)).cloned().collect(),
+            None => all.to_vec(),
+        }
+    }
+
     /// The oldest question of a thread. The banner shows one at a time.
     pub fn next_decision(&self, thread: &ThreadId) -> Option<&Decision> {
         self.decisions
@@ -324,18 +375,19 @@ impl Replica {
             .min_by_key(|d| d.created_at)
     }
 
-    pub fn pulls_in(&self, group: PullGroup) -> Vec<&Pull> {
-        let mut pulls: Vec<_> = self.pulls.values().filter(|p| group_of_pull(p) == Some(group)).collect();
-        pulls.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
-        pulls
+    /// Claude stopped in the middle of its turn for an answer. A proposed rule does not stop it.
+    pub fn holds_for_answer(&self, thread: &ThreadId) -> bool {
+        self.decisions.values().any(|decision| {
+            decision.is_open()
+                && decision.thread.as_ref() == Some(thread)
+                && matches!(decision.kind, DecisionKind::Question { .. } | DecisionKind::Permission { .. })
+        })
     }
 
-    /// The number beside Reviews.
-    pub fn pulls_waiting(&self) -> usize {
-        self.pulls
-            .values()
-            .filter(|p| matches!(group_of_pull(p), Some(PullGroup::ToRead | PullGroup::NotReviewed)))
-            .count()
+    pub fn pulls_in(&self, group: PullGroup) -> Vec<&Pull> {
+        let mut pulls: Vec<_> = self.pulls.values().filter(|p| group_of_pull(p) == group).collect();
+        pulls.sort_by_key(|p| std::cmp::Reverse(p.listed_at()));
+        pulls
     }
 
     /// The errors to show first: a correction waits, then the crashes, then the most frequent.
@@ -364,17 +416,19 @@ impl Replica {
     }
 }
 
-/// `None` for a pull request that is merged or closed.
-pub fn group_of_pull(pull: &Pull) -> Option<PullGroup> {
-    if pull.state != PullState::Open {
-        return None;
-    }
-    Some(match pull.review.stage {
+pub fn group_of_pull(pull: &Pull) -> PullGroup {
+    let is_open = pull.state == PullState::Open;
+    match pull.review.stage {
+        _ if pull.review.send != SendState::Idle => PullGroup::ToRead,
+        ReviewStage::Running => PullGroup::ToReview,
+        _ if !is_open => PullGroup::Done,
         ReviewStage::Ready => PullGroup::ToRead,
-        ReviewStage::Sent => PullGroup::Sent,
-        _ if pull.mine => PullGroup::Mine,
-        _ => PullGroup::NotReviewed,
-    })
+        _ if pull.mine => PullGroup::Yours,
+        ReviewStage::New => PullGroup::ToReview,
+        ReviewStage::Sent if pull.remarks > 0 => PullGroup::ToRead,
+        ReviewStage::Sent if pull.review.verdict == Verdict::Approve => PullGroup::Done,
+        ReviewStage::Sent => PullGroup::Waiting,
+    }
 }
 
 #[cfg(test)]
@@ -399,6 +453,20 @@ mod tests {
     }
 
     #[test]
+    fn only_an_answer_that_claude_needs_holds_its_turn() {
+        let mut replica = Replica::default();
+        let (thread, other) = (thread("a"), thread("b"));
+        let asked = decision("d", &thread);
+        replica.apply(Change::Decision(asked.clone()));
+        assert!(replica.holds_for_answer(&thread.id) && !replica.holds_for_answer(&other.id));
+        let arrived = DecisionKind::PullArrived { pull: "p".into() };
+        replica.apply(Change::Decision(Decision { kind: arrived, ..asked.clone() }));
+        assert!(!replica.holds_for_answer(&thread.id));
+        replica.apply(Change::Decision(Decision { expired: true, ..asked }));
+        assert!(!replica.holds_for_answer(&thread.id));
+    }
+
+    #[test]
     fn a_thread_with_an_open_decision_goes_to_the_user() {
         let mut replica = Replica::default();
         let thread = thread("a");
@@ -417,6 +485,45 @@ mod tests {
     }
 
     #[test]
+    fn a_new_thread_goes_where_the_last_one_went() {
+        let mut replica = Replica::default();
+        let of = |repo: &str| vec![Subject::Repo { repo: repo.into() }];
+        let first = Thread { subjects: of("one"), created_at: Timestamp(1), ..thread("a") };
+        let workspace = Workspace {
+            id: first.workspace.clone(),
+            name: "A workspace".into(),
+            repos: vec!["one".into(), "two".into()],
+            opened_at: Timestamp(0),
+            look: Default::default(),
+        };
+        replica.apply(Change::Workspace(workspace.clone()));
+        assert_eq!(replica.last_place(&workspace.id), workspace.repos, "without a thread, all the repositories");
+        replica.apply(Change::Thread(first));
+        assert_eq!(replica.last_place(&workspace.id), ["one".into()]);
+        let review = ThreadKind::Review { pull: "p".into() };
+        replica.apply(Change::Thread(Thread {
+            subjects: of("two"),
+            created_at: Timestamp(3),
+            kind: review,
+            ..thread("b")
+        }));
+        assert_eq!(replica.last_place(&workspace.id), ["one".into()], "a review is not a choice of the user");
+        replica.apply(Change::Thread(Thread { subjects: Vec::new(), created_at: Timestamp(4), ..thread("c") }));
+        assert!(replica.last_place(&workspace.id).is_empty(), "the last thread has no repository");
+    }
+
+    #[test]
+    fn a_thread_works_while_its_subagents_work_after_the_turn() {
+        let mut replica = Replica::default();
+        let thread = Thread { launched: 5, ..thread("a") };
+        replica.apply(Change::Thread(thread.clone()));
+        assert_eq!(replica.group_of(&thread), ThreadGroup::Working);
+        let done = Thread { launched: 0, ..thread };
+        replica.apply(Change::Thread(done.clone()));
+        assert_eq!(replica.group_of(&done), ThreadGroup::Recent);
+    }
+
+    #[test]
     fn a_review_thread_stays_out_of_the_sidebar() {
         let mut replica = Replica::default();
         let thread = Thread { kind: ThreadKind::Review { pull: "p".into() }, ..thread("a") };
@@ -426,21 +533,21 @@ mod tests {
     }
 
     #[test]
-    fn a_sent_review_leaves_the_count() {
-        let mut replica = Replica::default();
-        let mut pull = pull("p");
-        replica.apply(Change::Pull(Box::new(pull.clone())));
-        assert_eq!(replica.pulls_waiting(), 1);
-        assert_eq!(replica.pulls_in(PullGroup::NotReviewed).len(), 1);
-
-        pull.review.stage = ReviewStage::Sent;
-        replica.apply(Change::Pull(Box::new(pull.clone())));
-        assert_eq!(replica.pulls_waiting(), 0);
-        assert_eq!(replica.pulls_in(PullGroup::Sent).len(), 1);
-
-        pull.state = PullState::Merged;
-        replica.apply(Change::Pull(Box::new(pull)));
-        assert!(replica.pulls_in(PullGroup::Sent).is_empty());
+    fn a_pull_request_goes_from_group_to_group_until_it_ends() {
+        let mut pull = Pull { remarks: 0, mine: false, ..pull("p") };
+        let mut group = |change: &dyn Fn(&mut Pull)| {
+            change(&mut pull);
+            group_of_pull(&pull)
+        };
+        assert_eq!(group(&|_| {}), PullGroup::ToReview);
+        assert_eq!(group(&|pull| pull.review.stage = ReviewStage::Running), PullGroup::ToReview);
+        assert_eq!(group(&|pull| pull.review.stage = ReviewStage::Ready), PullGroup::ToRead);
+        assert_eq!(group(&|pull| pull.review.stage = ReviewStage::Sent), PullGroup::Waiting);
+        assert_eq!(group(&|pull| pull.remarks = 1), PullGroup::ToRead, "an answer comes back to the user");
+        assert_eq!(group(&|pull| (pull.remarks, pull.review.verdict) = (0, Verdict::Approve)), PullGroup::Done);
+        assert_eq!(group(&|pull| pull.review = Review::default()), PullGroup::ToReview);
+        assert_eq!(group(&|pull| pull.mine = true), PullGroup::Yours);
+        assert_eq!(group(&|pull| pull.state = PullState::Merged), PullGroup::Done);
     }
 
     #[test]
@@ -454,6 +561,19 @@ mod tests {
         assert_eq!(replica.open[&thread.id].live, "Bonjour");
         replica.apply_live(&Live::TextDone { thread: thread.id.clone(), turn: "t".into() });
         assert_eq!(replica.open[&thread.id].live, "");
+    }
+
+    #[test]
+    fn a_turn_that_moves_leaves_its_old_place() {
+        let mut replica = Replica::default();
+        let thread = thread("a");
+        replica.load_thread(ThreadPage { turns: vec![turn("one", &thread, 0)], ..page(thread.clone()) });
+        for (id, index) in [("two", 1), ("three", 2), ("two", 5), ("two", 5)] {
+            replica.apply(Change::Turn(turn(id, &thread, index)));
+        }
+        let turns = &replica.open[&thread.id].turns;
+        let order: Vec<_> = turns.iter().map(|(index, turn)| (*index, turn.id.as_str())).collect();
+        assert_eq!(order, [(0, "one"), (2, "three"), (5, "two")]);
     }
 
     #[test]

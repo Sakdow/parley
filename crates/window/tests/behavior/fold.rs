@@ -60,6 +60,22 @@ fn the_key_opens_a_hidden_panel_in_the_whole_width() {
 }
 
 #[test]
+fn the_keys_work_beside_an_empty_panel() {
+    let mut stage = open("code-same");
+    stage.press("ctrl-shift-m");
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, "thread-rail"));
+    stage.press("ctrl-k");
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, "palette"));
+    stage.press("escape");
+    assert!(!is_there(&mut stage, "palette"));
+    stage.press("ctrl-shift-m");
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, THREAD), "the same key brings the thread back");
+}
+
+#[test]
 fn the_rail_says_that_claude_works() {
     let mut stage = open("working");
     dispatch(&mut stage, ToggleThread);
@@ -74,7 +90,7 @@ fn a_thread_opens_without_the_panel() {
     stage.write("Find why the pages are cut");
     stage.press("enter");
     stage.wait(ANSWER);
-    assert!(!is_there(&mut stage, "new-thread"));
+    assert!(!is_there(&mut stage, "ask"));
     assert!(is_there(&mut stage, "stop"), "the new thread shows, and Claude works");
     assert!(!is_there(&mut stage, "lens-title"), "the user opens the panel when needed");
 

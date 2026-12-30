@@ -141,8 +141,10 @@ fn a_repository_has_its_own_text() {
 #[test]
 fn the_texts_for_the_app_itself_have_no_repository() {
     let mut stage = open("texts-repo");
+    stage.reach("prompts", "prompt-study");
     click(&mut stage, "prompt-study");
     assert!(stage.find("scope").is_none(), "the app does not read such a text");
+    stage.scroll("prompts", -100.);
     click(&mut stage, "prompt-review");
     stage.click("text");
     stage.press("ctrl-home");

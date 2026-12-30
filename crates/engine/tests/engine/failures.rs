@@ -187,6 +187,22 @@ fn a_claude_that_crashes_ends_the_turn_with_its_reason() {
 }
 
 #[test]
+fn a_claude_that_dies_in_the_middle_of_a_text_leaves_what_it_wrote() {
+    let piece = |text: &str| {
+        let delta = json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}});
+        json!({"type": "stream_event", "event": delta, "parent_tool_use_id": null})
+    };
+    let dies = Plays::on("Go").say("I start.").raw(piece("The cause is ")).raw(piece("the cache")).crash(7, "killed");
+    let app = App::new(Scenario::new().turn(dies));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Go");
+    window.end(&thread, &turn);
+    assert_eq!(window.story(&thread, &turn), ["say I start.", "say The cause is the cache"]);
+}
+
+#[test]
 fn a_second_engine_leaves_and_the_first_one_stops_after_its_work() {
     let mut app = App::new(Scenario::new().turn(Plays::new().run("sleep 0.8").say("Done.")));
     let second = app.engine().stdin(Stdio::null()).output().unwrap();

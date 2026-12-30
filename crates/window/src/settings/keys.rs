@@ -1,32 +1,11 @@
-//! The shortcuts. Each line is an action and its keys.
+//! The shortcuts. Each row is an action and its keys.
 
-use crate::keys::{ALL, Group, Key, Shortcuts};
+use super::row::{Group, Line, group};
+use crate::keys::{ALL, Key, Shortcuts};
 use ui::prelude::*;
 
-pub fn rows(cx: &App) -> Vec<AnyElement> {
-    ALL.iter().map(|group| rows_of(group, cx).into_any_element()).collect()
-}
-
-fn rows_of(group: &Group, cx: &App) -> Div {
-    let line = cx.colors().line;
+pub fn groups(cx: &App) -> Vec<Group> {
     let name = |key: &Key| cx.try_global::<Shortcuts>().and_then(|keys| keys.name(|other| other.id == key.id));
-    let column = |keys: &[Key]| {
-        div().col().fill().children(keys.iter().map(|key| {
-            div()
-                .row()
-                .justify_between()
-                .gap(px(12.))
-                .h(px(size::NAV_ROW))
-                .child(div().min_w_0().truncate().child(key.label))
-                .child(key_hint(name(key).unwrap_or_else(|| "None".into()), cx))
-        }))
-    };
-    let (left, right) = group.keys.split_at(group.keys.len().div_ceil(2));
-    div()
-        .col()
-        .pt(px(7.))
-        .border_t_1()
-        .border_color(line)
-        .when(ALL.len() > 1, |el| el.child(section_title(group.title, div(), cx).pb(px(4.))))
-        .child(div().flex().gap(px(48.)).child(column(left)).child(column(right)))
+    let row = |key: &Key| Line::new(key.label, "").control(key_hint(name(key).unwrap_or_else(|| "None".into()), cx));
+    ALL.iter().map(|known| group(known.title, known.keys.iter().map(row))).collect()
 }

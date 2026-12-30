@@ -53,6 +53,11 @@ pub struct Remark {
     pub body: String,
     pub resolver: Option<String>,
     pub at: i64,
+    /// The last edit, or the last push that changed the line.
+    pub changed: i64,
+    /// The commit that wrote the line. For a line of the old file, the last commit of the branch.
+    pub commit: String,
+    pub hunk: String,
 }
 
 pub struct Review {
@@ -71,6 +76,16 @@ pub struct Said {
     pub author: String,
     pub body: String,
     pub at: i64,
+    pub changed: i64,
+    pub assets: Vec<Asset>,
+}
+
+/// A file that someone attached.
+#[derive(Clone)]
+pub struct Asset {
+    pub uuid: String,
+    pub name: String,
+    pub bytes: Vec<u8>,
 }
 
 /// A request of review, for a user or for the members of a team.
@@ -95,9 +110,39 @@ pub struct Pull {
     pub asked: Vec<Asked>,
     pub reviews: Vec<Review>,
     pub said: Vec<Said>,
+    /// Each commit of the branch with the whole difference of the pull request at this commit, from the oldest.
+    pub history: Vec<(String, String)>,
 }
 
 impl Pull {
+    /// The commit and the hunk that Gitea keeps for a new comment on this line.
+    fn place(&self, path: &str, line: i64) -> (String, String) {
+        let hunk = diff::around(&self.spec.diff, path, line);
+        let code = diff::code(&self.spec.diff, path, line).filter(|_| line > 0);
+        let is_there = |diff: &str| code.is_some_and(|code| diff::has(diff, path, code));
+        let from = self.history.iter().rev().take_while(|(_, diff)| is_there(diff)).last();
+        (from.map_or_else(|| self.head_sha.clone(), |(sha, _)| sha.clone()), hunk)
+    }
+
+    /// The number of the run of its jobs.
+    pub fn run(&self) -> u64 {
+        self.id + 100
+    }
+
+    pub fn push(&mut self, sha: String, diff: &str, at: i64) {
+        for remark in self.reviews.iter_mut().flat_map(|review| &mut review.remarks).filter(|remark| remark.line > 0) {
+            if diff::code(diff, &remark.path, remark.line) != remark.hunk.lines().last().and_then(|line| line.get(1..))
+            {
+                remark.changed = at;
+            }
+        }
+        self.size = diff::size(diff);
+        self.spec.diff = diff.into();
+        self.spec.commits += 1;
+        self.history.push((sha.clone(), diff.into()));
+        self.head_sha = sha;
+    }
+
     /// Gitea never lists a pull request of the user here.
     pub fn waits_for(&self, login: &str) -> bool {
         self.spec.author != login
@@ -129,6 +174,8 @@ pub struct State {
     pub faults: Vec<Fault>,
     pub writes: Vec<Write>,
     pub requests: Vec<String>,
+    /// The files that a text links to.
+    pub files: Vec<Asset>,
     clock: i64,
     last_id: u64,
 }
@@ -196,7 +243,14 @@ impl State {
         let said = spec
             .talk
             .iter()
-            .map(|(author, body)| Said { id: self.next_id(), author: author.clone(), body: body.clone(), at: updated })
+            .map(|(author, body)| Said {
+                id: self.next_id(),
+                author: author.clone(),
+                body: body.clone(),
+                at: updated,
+                changed: updated,
+                assets: Vec::new(),
+            })
             .collect();
 
         let (head_sha, base_sha, merge_base) = match &spec.shas {
@@ -207,6 +261,7 @@ impl State {
         };
         let mut pull = Pull {
             id: self.next_id(),
+            history: vec![(head_sha.clone(), spec.diff.clone())],
             head_sha,
             base_sha,
             merge_base,
@@ -221,32 +276,35 @@ impl State {
             spec,
         };
         for remark in pull.spec.remarks.clone() {
-            let review = self.review_of(remark, &pull.head_sha, updated);
+            let place = pull.place(&remark.path, remark.line);
+            let review = self.review_of(remark, &pull.head_sha, place, updated);
             pull.reviews.push(review);
         }
         self.pulls.push(pull);
     }
 
-    fn review_of(&mut self, spec: RemarkSpec, commit: &str, at: i64) -> Review {
-        let mut remarks = vec![Remark {
-            id: self.next_id(),
-            author: spec.author.clone(),
-            path: spec.path.clone(),
-            line: spec.line,
-            body: spec.body,
-            resolver: spec.resolved_by,
-            at,
-        }];
-        for (author, body) in spec.replies {
-            let (id, path) = (self.next_id(), spec.path.clone());
-            remarks.push(Remark { id, author, path, line: spec.line, body, resolver: None, at });
+    fn review_of(&mut self, spec: RemarkSpec, head: &str, (commit, hunk): (String, String), at: i64) -> Review {
+        let mut remarks = Vec::new();
+        for (author, body) in std::iter::once((spec.author.clone(), spec.body)).chain(spec.replies) {
+            remarks.push(Remark {
+                id: self.next_id(),
+                author,
+                path: spec.path.clone(),
+                line: spec.line,
+                body,
+                resolver: spec.resolved_by.clone().filter(|_| remarks.is_empty()),
+                at,
+                changed: at,
+                commit: commit.clone(),
+                hunk: hunk.clone(),
+            });
         }
         Review {
             id: self.next_id(),
             author: spec.author,
             state: ReviewState::Comment,
             body: String::new(),
-            commit: commit.into(),
+            commit: head.into(),
             dismissed: false,
             at,
             remarks,
@@ -256,17 +314,46 @@ impl State {
     pub fn remark(&mut self, slug: &str, number: u32, spec: RemarkSpec) -> u64 {
         let now = self.tick();
         self.add_user(&spec.author);
-        let review = self.review_of(spec, "", now);
+        let Some(pull) = self.pull(slug, number) else { return 0 };
+        let (head, place) = (pull.head_sha.clone(), pull.place(&spec.path, spec.line));
+        let review = self.review_of(spec, &head, place, now);
         let id = review.remarks[0].id;
-        self.touch(slug, number, |pull, _| pull.reviews.push(Review { commit: pull.head_sha.clone(), ..review }));
+        self.touch(slug, number, |pull, _| pull.reviews.push(review));
         id
+    }
+
+    /// Changes the text of a comment, on a line or in the conversation.
+    pub fn edit(&mut self, slug: &str, number: u32, id: u64, body: &str) {
+        self.touch(slug, number, |pull, at| {
+            // An edit in the second of the comment does not show.
+            if let Some(remark) = pull.remark_mut(id) {
+                (remark.body, remark.changed) = (body.into(), at.max(remark.at + 60));
+            } else if let Some(said) = pull.said.iter_mut().find(|said| said.id == id) {
+                (said.body, said.changed) = (body.into(), at.max(said.at + 60));
+            }
+        });
+    }
+
+    /// Puts a file on a comment of the conversation. Without a comment, only a text can link to it.
+    pub fn attach(&mut self, comment: Option<(&str, u32, u64)>, name: &str, bytes: &[u8]) -> String {
+        let id = self.next_id();
+        let uuid = format!("{id:08x}-0000-4000-8000-000000000000");
+        let asset = Asset { uuid: uuid.clone(), name: name.into(), bytes: bytes.into() };
+        self.files.push(asset.clone());
+        if let Some((slug, number, comment)) = comment {
+            self.touch(slug, number, |pull, _| {
+                pull.said.iter_mut().filter(|said| said.id == comment).for_each(|said| said.assets.push(asset.clone()));
+            });
+        }
+        uuid
     }
 
     pub fn say(&mut self, slug: &str, number: u32, author: &str, body: &str) -> u64 {
         let id = self.next_id();
         self.add_user(author);
         self.touch(slug, number, |pull, at| {
-            pull.said.push(Said { id, author: author.into(), body: body.into(), at });
+            let (author, body) = (author.into(), body.into());
+            pull.said.push(Said { id, author, body, at, changed: at, assets: Vec::new() });
         });
         id
     }
@@ -298,7 +385,9 @@ impl State {
             let (path, line, body, author) = (path.clone(), *line, body.clone(), me.to_string());
             let commit = commit.clone();
             self.touch(slug, number, |pull, at| {
-                let remark = Remark { id, author, path, line, body, resolver: None, at };
+                let (written_by, hunk) = pull.place(&path, line);
+                let remark =
+                    Remark { id, author, path, line, body, resolver: None, at, changed: at, commit: written_by, hunk };
                 match pending(pull, me) {
                     Some(review) => review.remarks.push(remark),
                     None => pull.reviews.push(Review {

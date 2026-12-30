@@ -1,5 +1,12 @@
 use super::{Piece, ThreadView, ci, result::ResultView};
-use crate::{client::Ask as _, team, words};
+use crate::{
+    agents::name_in,
+    client::Ask as _,
+    go::{self, Target},
+    panel::pull::info::check_mark,
+    questions::say,
+    words,
+};
 use gpui_kit::component::text::TextViewState;
 use protocol::*;
 use ui::prelude::*;
@@ -10,7 +17,6 @@ const LINES: usize = 14;
 const MESSAGE_LINE: f32 = 24.;
 /// A message of the user stays on the right, narrower than the text of Claude.
 const BUBBLE: f32 = 0.8;
-const BUBBLE_RADIUS: f32 = 16.;
 
 impl ThreadView {
     pub(super) fn piece(&mut self, index: usize, piece: &Piece, cx: &mut Context<Self>) -> AnyElement {
@@ -32,7 +38,15 @@ impl ThreadView {
             Piece::Checks { pull } => self.checks_card(pull, cx),
             Piece::Joined { pull, .. } => self.joined(index, pull, cx),
             Piece::Point { turn, step } => self.point(*turn, *step, cx),
+            Piece::Asked { id, .. } => self.asked(id, cx),
             Piece::Team { turn } => self.team_row(*turn, cx),
+            Piece::Task => self.task(index, cx),
+            Piece::Step { turn } => self.step_start(*turn, cx),
+            Piece::Again { .. } => quiet_line(Icon::Refresh, "The step runs again".into(), cx).into_any_element(),
+            Piece::Note { at } => self.note(*at, cx),
+            Piece::Quiet => self.quiet(cx),
+            Piece::Did { at, accepted } => self.did(*at, *accepted, cx),
+            Piece::Read { asked } => self.read_ticket(*asked, cx),
         }
     }
 
@@ -48,15 +62,15 @@ impl ThreadView {
     /// `Post to Bench`, or `Post to all agents`.
     fn post_caption(&self, post: &PostId, cx: &App) -> String {
         let open = cx.replica().open.get(&self.id);
-        let to = open.and_then(|open| Some((open, open.posts.get(post)?.to.as_ref()?)));
+        let to = open.and_then(|open| Some((open, open.posts.get(post)?.to.as_ref()?, self.thread(cx)?)));
         match to {
-            Some((open, member)) => format!("Post to {}", team::name_of(member, &team::of(open))),
+            Some((open, member, thread)) => format!("Post to {}", name_in(member, open, thread, cx)),
             None => "Post to all agents".into(),
         }
     }
 
     fn you(&mut self, index: usize, at: u32, cx: &mut Context<Self>) -> AnyElement {
-        let Some(turn) = self.turn(at, cx).cloned() else { return div().into_any_element() };
+        let Some(turn) = self.turn(at, cx).cloned() else { return gpui_kit::Empty.into_any_element() };
         if let Some(editor) = self.edit_box(at, cx) {
             return editor;
         }
@@ -97,10 +111,10 @@ impl ThreadView {
             .self_end()
             .max_w(relative(BUBBLE))
             .gap(px(6.))
-            .bg(c.raised)
-            .rounded(px(BUBBLE_RADIUS))
-            .px(px(16.))
-            .py(px(10.))
+            .bg(c.hover)
+            .rounded(px(size::RADIUS_FLOATING))
+            .px(px(14.))
+            .py(px(9.))
             .when(turn.state == TurnState::Queued, |el| el.opacity(0.7))
             .children(caption.map(|(glyph, text)| {
                 div()
@@ -157,8 +171,22 @@ impl ThreadView {
             .into_any_element()
     }
 
+    /// A question of Claude and its answer. A click opens it where the user can change the answer.
+    fn asked(&self, id: &DecisionId, cx: &App) -> AnyElement {
+        let Some(decision) = cx.replica().decisions.get(id) else { return gpui_kit::Empty.into_any_element() };
+        let text = decision.question().map(|(text, ..)| text.to_string()).unwrap_or_default();
+        let (answer, given) = say::answer_of(decision);
+        let under = if given { format!("You answered: {answer}") } else { answer };
+        let at = say::moment(decision.answered_at.unwrap_or(decision.created_at), cx);
+        EventLine::new(SharedString::from(format!("asked-{id}")), Icon::Ask, text)
+            .under(under)
+            .at(Some(at))
+            .on_click(go::go(Target::Question(Box::new(decision.clone()))))
+            .into_any_element()
+    }
+
     fn event(&self, at: u32, cx: &mut Context<Self>) -> AnyElement {
-        let Some(turn) = self.turn(at, cx) else { return div().into_any_element() };
+        let Some(turn) = self.turn(at, cx) else { return gpui_kit::Empty.into_any_element() };
         if let Origin::Restored { checkpoint, block: Some(block), .. } = &turn.origin {
             return self.block_note(at, checkpoint.clone(), block.clone(), cx);
         }
@@ -205,7 +233,7 @@ impl ThreadView {
 
     fn text(&mut self, at: u32, step: u32, cx: &mut Context<Self>) -> AnyElement {
         let Some(Step { id, body: StepBody::Say { text, .. }, .. }) = self.step(at, step, cx).cloned() else {
-            return div().into_any_element();
+            return gpui_kit::Empty.into_any_element();
         };
         let state = self.prose.take(id.clone(), at, || cx.new(|cx| TextViewState::markdown(&text, cx)));
         self.watch_drawn(super::find::Place::Say(id), &state, cx);
@@ -240,13 +268,13 @@ impl ThreadView {
     fn live_text(&mut self, cx: &mut Context<Self>) -> AnyElement {
         match &self.live {
             Some((_, state)) => div().type_message().child(prose(state, cx)).into_any_element(),
-            None => div().into_any_element(),
+            None => gpui_kit::Empty.into_any_element(),
         }
     }
 
     fn think(&self, at: u32, step: u32, cx: &mut Context<Self>) -> AnyElement {
         let Some(Step { body: StepBody::Think { text, .. }, .. }) = self.step(at, step, cx) else {
-            return div().into_any_element();
+            return gpui_kit::Empty.into_any_element();
         };
         let c = *cx.colors();
         div()
@@ -261,7 +289,7 @@ impl ThreadView {
     /// A message that this version of the app does not know. It shows as it is.
     fn raw(&mut self, index: usize, at: u32, step: u32, cx: &mut Context<Self>) -> AnyElement {
         let Some(Step { id, body: StepBody::Raw { kind, json }, .. }) = self.step(at, step, cx).cloned() else {
-            return div().into_any_element();
+            return gpui_kit::Empty.into_any_element();
         };
         let c = *cx.colors();
         let opened = self.opened.contains(&(at, step));
@@ -282,11 +310,14 @@ impl ThreadView {
     }
 
     fn ended(&mut self, at: u32, cx: &mut Context<Self>) -> AnyElement {
-        let Some(turn) = self.turn(at, cx).cloned() else { return div().into_any_element() };
+        let Some(turn) = self.turn(at, cx).cloned() else { return gpui_kit::Empty.into_any_element() };
         if let Some(TurnFailure::NotSent(refusal)) = &turn.failure
             && let Some(card) = self.moved_card(at, refusal, cx)
         {
             return card;
+        }
+        if turn.state.is_signed_out() {
+            return self.signed_out(at, cx);
         }
         let c = *cx.colors();
         match &turn.state {
@@ -305,15 +336,25 @@ impl ThreadView {
                     .child(two_lines(title, detail, cx))
                     .into_any_element()
             }
-            TurnState::Interrupted => quiet_line(Icon::Pause, "Interrupted".into(), cx).into_any_element(),
-            _ => quiet_line(Icon::Stop, "Stopped by you".into(), cx).into_any_element(),
+            state => {
+                let (glyph, text) = match state {
+                    TurnState::Interrupted => (Icon::Pause, "Interrupted"),
+                    TurnState::Stopped if !turn.sent => (Icon::Stop, "Not sent. Claude did not read it."),
+                    _ => (Icon::Stop, "Stopped by you"),
+                };
+                quiet_line(glyph, text.into(), cx)
+                    .id(("ended", at as usize))
+                    .test_support()
+                    .aria_label(text)
+                    .into_any_element()
+            }
         }
     }
 
     fn delivery(&mut self, id: &DeliveryId, cx: &mut Context<Self>) -> AnyElement {
         let replica = cx.replica();
         let Some(delivery) = replica.open.get(&self.id).and_then(|open| open.deliveries.get(id)) else {
-            return div().into_any_element();
+            return gpui_kit::Empty.into_any_element();
         };
         let c = *cx.colors();
         let carded: Vec<&RepoId> = ci::opened(delivery, replica).map(|(repo, _)| repo).collect();
@@ -323,17 +364,29 @@ impl ThreadView {
             let (title, detail) = words::step(step, replica);
             let start = match &step.state {
                 DeliveryState::Waiting => Dot::new(Tone::Faint).hollow().into_any_element(),
+                DeliveryState::Running if step.kind == DeliveryKind::Follow => {
+                    let (mark, color) = check_mark(CheckState::Pending, cx);
+                    icon(mark).text_color(color).into_any_element()
+                }
                 DeliveryState::Running => Waves::new().into_any_element(),
                 DeliveryState::Done => icon(Icon::Check).text_color(c.added).into_any_element(),
                 DeliveryState::Failed { .. } => icon(Icon::Warning).text_color(c.removed).into_any_element(),
             };
-            Row::new(("delivery", index))
+            let row = Row::new(("delivery", index))
+                .name(words::join([title.clone(), detail.clone()]))
                 .rounded(px(0.))
                 .px(px(12.))
                 .gap(px(10.))
-                .start(div().w(px(size::ICON)).flex().justify_center().child(start))
-                .child(div().fill().truncate().child(title))
-                .end(div().max_w(px(320.)).truncate().type_small().text_color(c.text_faint).child(detail))
+                .start(div().w(px(size::ICON)).flex().justify_center().child(start));
+            if matches!(step.state, DeliveryState::Failed { .. }) {
+                let reason = result_note(detail, cx).type_code().line_clamp(6).into_any_element();
+                return row
+                    .items_start()
+                    .py(px(6.))
+                    .child(plain_rows([title.into_any_element(), reason]).gap(px(0.)).fill());
+            }
+            row.child(div().flex_none().child(title))
+                .child(div().fill().text_right().truncate().type_small().text_color(c.text_faint).child(detail))
         });
         card_rows(rows, cx).into_any_element()
     }

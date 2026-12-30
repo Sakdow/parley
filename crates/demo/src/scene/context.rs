@@ -40,8 +40,8 @@ pub fn models() -> Vec<ClaudeModel> {
     ]
 }
 
-/// `muted` are the servers that the user cut for the thread.
-pub fn equipment(muted: &[String]) -> Equipment {
+/// `muted` are the servers that the user cut for the thread. `charts` is the state of one of the servers.
+pub fn equipment(muted: &[String], charts: ServerStatus) -> Equipment {
     let plugin = |name: &str| SkillSource::Plugin { name: name.into() };
     let skills = [
         ("simple-english", "Docs and comments in English", plugin("writing"), 3, Some("writing.md")),
@@ -81,7 +81,7 @@ pub fn equipment(muted: &[String]) -> Equipment {
         server("logs", ServerStatus::Connected, 120, 170),
         server("messages", ServerStatus::NeedsAuth, 0, 90),
         server("tickets", ServerStatus::Connected, 31, 77),
-        server("charts", ServerStatus::Failed { reason: "connection refused".into() }, 0, 0),
+        server("charts", charts, 0, 0),
         server("docs", ServerStatus::Connected, 9, 61),
         server("calendar", ServerStatus::Connected, 7, 12),
         server("browser", ServerStatus::Connected, 26, 4),

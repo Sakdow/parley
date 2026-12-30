@@ -12,6 +12,7 @@ impl Draft<'_> {
                 | AgentFact::Backgrounded { .. }
                 | AgentFact::TaskEnd { .. }
                 | AgentFact::TurnEnd { .. }
+                | AgentFact::Unread { .. }
                 | AgentFact::Exited { .. }
         );
         self.agent_fact(id, fact)?;
@@ -34,22 +35,35 @@ impl Draft<'_> {
                     self.put(Change::Thread(Thread { session: Some(session.session), resume_at: None, ..thread }));
                 }
             }
-            AgentFact::Took { turn: next } => {
+            AgentFact::Took { turn: next, after } => {
                 let Some(next) = self.own_turn(id, &next) else { return Ok(()) };
                 if next.state == TurnState::Queued {
-                    self.join(thread, turn, next);
+                    // The conversation can go back to the end of the turn that this message ends.
+                    self.join(thread, turn.map(|turn| Turn { reply: after, ..turn }), next);
                 }
             }
             AgentFact::Dropped { turn } => {
                 let Some(turn) = self.own_turn(id, &turn) else { return Ok(()) };
                 if turn.state == TurnState::Queued {
-                    self.put(Change::Turn(Turn { state: TurnState::Stopped, ended_at: Some(self.now), ..turn }));
+                    self.put(Change::Turn(Turn {
+                        state: TurnState::Stopped,
+                        sent: false,
+                        ended_at: Some(self.now),
+                        ..turn
+                    }));
+                }
+            }
+            AgentFact::Unread { turn } => {
+                if let Some(turn) = self.own_turn(id, &turn).filter(|turn| turn.state == TurnState::Running) {
+                    self.unread(thread, turn)?;
                 }
             }
             AgentFact::Woke => {
                 if self.open_turns(id).iter().all(|turn| !turn.sent) {
                     let turn = self.new_turn(id, Origin::Background);
                     self.run(Effect::Checkpoint { thread: id.clone(), turn: turn.id.clone() });
+                    self.turn_joins_step(id, &turn.id);
+                    let turn = self.leaves(turn);
                     self.put(Change::Turn(Turn { state: TurnState::Running, sent: true, ended_at: None, ..turn }));
                     self.put(Change::Thread(at_work(thread)));
                     self.settle_status(id)?;
@@ -57,6 +71,8 @@ impl Draft<'_> {
             }
             AgentFact::Prompted { text } => {
                 let turn = self.new_turn(id, Origin::Remote);
+                self.turn_joins_step(id, &turn.id);
+                let turn = self.leaves(turn);
                 self.put(Change::Turn(Turn { text, state: TurnState::Queued, sent: true, ended_at: None, ..turn }));
             }
             // A late answer does not turn on what the user turned off.
@@ -101,6 +117,9 @@ impl Draft<'_> {
             AgentFact::ToolEnd { call, output, state } => {
                 if let Some(step) = self.open_call(id, &call) {
                     self.end_call(step, Some(output), state);
+                    if state == ToolState::Done {
+                        self.pass_posts(id, &call)?;
+                    }
                 }
             }
             AgentFact::Backgrounded { call } => {
@@ -117,6 +136,9 @@ impl Draft<'_> {
                     && matches!(&step.body, StepBody::Tool(tool) if tool.background)
                 {
                     self.end_call(step, Some(summary), state);
+                    if state == ToolState::Done {
+                        self.pass_posts(id, &call)?;
+                    }
                 }
             }
             AgentFact::SkillCause { call, cause } => {
@@ -171,7 +193,18 @@ impl Draft<'_> {
                         self.end_turn(thread, turn, state, None)?;
                     }
                     TurnState::Queued => {
-                        self.put(Change::Turn(Turn { state: TurnState::Stopped, ended_at: Some(self.now), ..turn }));
+                        let (state, failure) = (TurnState::Stopped, Some(TurnFailure::NotSent(refusal)));
+                        self.put(Change::Turn(Turn { state, sent: false, failure, ended_at: Some(self.now), ..turn }));
+                        if self.running_turn(id).is_none() {
+                            if thread.status == ThreadStatus::Working {
+                                let (status, activity) = (ThreadStatus::Idle, Activity::Quiet);
+                                self.put(Change::Thread(Thread { status, activity, ..thread }));
+                                self.start_next(id)?;
+                            }
+                            self.review_turn_ended(id, false)?;
+                            self.work_turn_ended(id, false)?;
+                            self.settle_status(id)?;
+                        }
                     }
                     _ => {}
                 }
@@ -186,7 +219,7 @@ impl Draft<'_> {
                     self.add_step(&turn, StepBody::Raw { kind, json });
                 }
             }
-            AgentFact::Exited { code, detail, memory } => {
+            AgentFact::Exited { code, detail, memory, stopped } => {
                 let thread = match thread.remote {
                     Remote::Off => thread,
                     _ => {
@@ -200,28 +233,53 @@ impl Draft<'_> {
                     self.put(Change::Turn(Turn { sent: false, ..turn }));
                 }
                 let Some(mut turn) = turn else {
+                    let waited = self.agents_work(id);
                     self.end_calls(id, |_| true);
                     self.expire_permissions(id);
-                    return self.start_next(id);
+                    self.start_next(id)?;
+                    if waited {
+                        self.review_turn_ended(id, false)?;
+                        self.work_turn_ended(id, false)?;
+                    }
+                    return self.study_ended(id);
                 };
+                if stopped {
+                    self.end_calls(id, |tool| tool.background);
+                    if self.is_unread(&turn) {
+                        self.unread(thread, turn)?;
+                    } else {
+                        self.end_turn(thread, turn, TurnState::Stopped, None)?;
+                    }
+                    // A step or a message that came after the stop starts a new process.
+                    return if self.running_turn(id).is_none() { self.start_next(id) } else { Ok(()) };
+                }
                 turn.failure = match (memory, code) {
                     (Some(stop), _) => Some(TurnFailure::Memory(stop)),
                     (None, Some(0) | None) => None,
                     (None, Some(code)) => Some(TurnFailure::Ended { code, detail }),
                 };
+                let is_fault = turn.failure.is_some();
+                if self.is_unread(&turn) {
+                    let why = turn.failure.as_ref().map(ToString::to_string);
+                    let why = why.unwrap_or_else(|| "Claude Code stopped before it read the message".into());
+                    turn.failure = Some(TurnFailure::NotSent(Refusal::new(RefusalCode::Failed, why)));
+                }
                 let state = match &turn.failure {
-                    Some(failure) => TurnState::Failed { reason: failure.to_string() },
-                    None => TurnState::Interrupted,
+                    Some(failure) if is_fault => TurnState::Failed { reason: failure.to_string() },
+                    _ => TurnState::Interrupted,
                 };
                 self.end_calls(id, |tool| tool.background);
+                let ended = turn.id.clone();
                 self.end_turn(thread, turn, state, None)?;
+                let ended = self.cut(self.turn(&ended)?);
+                self.put(Change::Turn(ended));
             }
         }
         Ok(())
     }
 
-    /// Counts the subagents and the background commands of the thread that work now.
-    fn settle_launched(&mut self, id: &ThreadId) -> Result<(), Refusal> {
+    /// Counts the subagents and the background commands of the thread that work now, and names the subagents.
+    pub fn settle_launched(&mut self, id: &ThreadId) -> Result<(), Refusal> {
         let thread = self.thread(id)?;
         let mut open: std::collections::BTreeMap<&StepId, &Step> =
             self.state.calls.iter().filter(|(_, step)| &step.thread == id).collect();
@@ -235,10 +293,18 @@ impl Draft<'_> {
                 };
             }
         }
-        let launched = open.values().filter(|step| matches!(&step.body, StepBody::Tool(tool) if tool.launches()));
-        let launched = u32::try_from(launched.count()).unwrap_or(u32::MAX);
-        if thread.launched != launched {
-            self.put(Change::Thread(Thread { launched, ..thread }));
+        let launches: Vec<&ToolStep> = open
+            .values()
+            .filter_map(|step| match &step.body {
+                StepBody::Tool(tool) if tool.launches() => Some(tool),
+                _ => None,
+            })
+            .collect();
+        let launched = u32::try_from(launches.len()).unwrap_or(u32::MAX);
+        let agents: Vec<String> =
+            launches.iter().filter(|tool| tool.verb == ToolVerb::Agent).map(|tool| tool.target.clone()).collect();
+        if thread.launched != launched || thread.agents != agents {
+            self.put(Change::Thread(Thread { launched, agents, ..thread }));
         }
         Ok(())
     }

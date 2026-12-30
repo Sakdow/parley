@@ -1,8 +1,8 @@
 //! The answers to the windows. A query changes nothing.
 
 use crate::{
-    Engine, Shared, blocking, checkpoints, code, config, delivery, failed, files, forge, not_found, previews, repos,
-    sessions,
+    Engine, Shared, blocking, checkpoints, code, config, copies, delivery, failed, files, forge, not_found, previews,
+    repos, sessions, tracker,
 };
 use protocol::*;
 use search::Cancel;
@@ -12,6 +12,8 @@ use store::limits::BLOB_BYTES;
 const MAX_FILES: usize = 60;
 const MAX_SESSIONS: usize = 60;
 const MAX_HITS: usize = 12;
+const MAX_QUESTIONS: u32 = 200;
+const MAX_NAMES: u32 = 100;
 /// The folders where people keep their repositories. The app looks there before the user says where.
 const USUAL_PLACES: [&str; 10] = ["dev", "Dev", "code", "Code", "src", "work", "projects", "Projects", "git", "repos"];
 
@@ -33,8 +35,13 @@ pub async fn answer(engine: &Shared, query: Query) -> Result<Reply, Refusal> {
         Query::Changes { thread } => Reply::Changes(checkpoints::changes(engine, &thread).await?),
         Query::ChangesSince { checkpoint } => Reply::Changes(checkpoints::since(engine, &checkpoint).await?),
         Query::AllChanges { thread } => Reply::Changes(checkpoints::all_changes(engine, &thread).await?),
+        Query::Copies { workspace } => Reply::Copies(copies::list(engine, &workspace).await?),
+        Query::CopyChanges { copy, all } => Reply::Changes(copies::changes(engine, &copy, all).await?),
+        Query::CopySize { copy } => Reply::Size(copies::size(engine, &copy).await?),
         Query::FindFile { workspace, text } => Reply::Files(repos::find(engine, &workspace, text, MAX_FILES).await?),
         Query::Grep(grep) => Reply::Places(run_grep(engine, grep).await?),
+        Query::Names { repo, text, limit } => Reply::Symbols(names(engine, &repo, text, limit).await?),
+        Query::Symbols { repo, path, text } => Reply::Symbols(symbols(engine, &repo, path, text).await?),
         Query::Blame { repo, path } => Reply::Blame(blame(engine, &repo, path).await?),
         Query::Tests { repo, path } => Reply::Tests(code::tests_of(engine, &repo, path).await?),
 
@@ -49,7 +56,11 @@ pub async fn answer(engine: &Shared, query: Query) -> Result<Reply, Refusal> {
         Query::PullDiff { pull } => Reply::Diff(Vec::clone(&*forge::diff(engine, &pull).await?)),
         Query::PullMap { pull } => Reply::Map(Box::new(forge::map(engine, &pull).await?)),
         Query::Talks { pull } => Reply::Talks(forge::talks(engine, &pull).await?),
+        Query::Ticket { ticket } => Reply::Ticket(Box::new(tracker::page(engine, &ticket).await?)),
+        Query::People { ticket, text } => Reply::People(tracker::people(engine, &ticket, &text).await?),
+        Query::Statuses => Reply::Statuses(tracker::statuses(engine).await?),
         Query::Prompts => Reply::Prompts(config::prompts(engine)?),
+        Query::SharedProfiles { workspace } => Reply::Profiles(shared_profiles(engine, &workspace).await?),
 
         Query::Equipment { thread } => Reply::Equipment(Box::new(equipment(engine, &thread).await?)),
         Query::FolderContext { repo, folder } => {
@@ -59,6 +70,10 @@ pub async fn answer(engine: &Shared, query: Query) -> Result<Reply, Refusal> {
         Query::Plan { thread } => Reply::Plan(delivery::plan(engine, &thread).await?),
         Query::RestorePlan { checkpoint } => Reply::RestorePlan(checkpoints::plan(engine, &checkpoint).await?),
         Query::Search { workspace, text } => Reply::Hits(palette(engine, &workspace, text).await?),
+        Query::Questions { workspace, thread, text, before, limit } => {
+            let (of, limit) = ((&workspace, thread.as_ref()), limit.min(MAX_QUESTIONS));
+            Reply::Questions(questions(engine, of, &text, before, limit)?)
+        }
         Query::EngineStats => Reply::Stats(stats(engine).await?),
         Query::Memory => {
             let (memory, window) = (engine.memory.clone(), engine.hub.window_memory());
@@ -137,6 +152,40 @@ async fn run_grep(engine: &Engine, grep: Grep) -> Result<Vec<Place>, Refusal> {
     found.map_err(|error| Refusal::new(RefusalCode::Invalid, error.to_string()))
 }
 
+async fn names(engine: &Engine, repo: &RepoId, text: String, limit: u32) -> Result<Vec<Symbol>, Refusal> {
+    let folder = graph::Folder(engine.place(repo)?.path);
+    let cancel = Cancel::default();
+    engine.repos.next_names(cancel.clone()).cancel();
+    let limit = limit.min(MAX_NAMES) as usize;
+    Ok(blocking(move || graph::find_symbols(&folder, &text, limit, &|| cancel.is_cancelled())).await)
+}
+
+async fn symbols(engine: &Shared, repo: &RepoId, path: String, text: Option<String>) -> Result<Vec<Symbol>, Refusal> {
+    let text = match text {
+        Some(text) => text,
+        None => files::read(engine, repo, path.clone(), None).await?.text,
+    };
+    Ok(blocking(move || graph::symbols(&path, &text)).await)
+}
+
+/// Each profile belongs to the workspace, so it stays out of the other ones.
+async fn shared_profiles(engine: &Engine, id: &WorkspaceId) -> Result<Vec<SharedProfile>, Refusal> {
+    let repos: Vec<Repo> = {
+        let state = engine.state();
+        let workspace = state.workspaces.get(id).ok_or_else(|| not_found("this workspace does not exist"))?;
+        workspace.repos.iter().filter_map(|id| state.repos.get(id)).cloned().collect()
+    };
+    let of = |(repo, profile): (RepoId, Profile)| SharedProfile {
+        repo,
+        profile: Profile { workspace: Some(id.clone()), ..profile },
+    };
+    let found = blocking(move || {
+        let read = |repo: Repo| context::profiles(&repo).into_iter().map(move |profile| (repo.id.clone(), profile));
+        repos.into_iter().flat_map(read).collect::<Vec<_>>()
+    });
+    Ok(found.await.into_iter().map(of).collect())
+}
+
 async fn blame(engine: &Engine, id: &RepoId, path: String) -> Result<Vec<BlameLine>, Refusal> {
     let repo = engine.place(id)?;
     files::inside(&repo.path, &path)?;
@@ -206,6 +255,27 @@ async fn palette(engine: &Shared, workspace: &WorkspaceId, text: String) -> Resu
     Ok(hits)
 }
 
+pub fn questions(
+    engine: &Shared,
+    (workspace, thread): (&WorkspaceId, Option<&ThreadId>),
+    text: &str,
+    before: Option<Timestamp>,
+    limit: u32,
+) -> Result<QuestionPage, Refusal> {
+    let words = search_words(text);
+    let state = engine.state();
+    let title = |thread: &ThreadId| state.threads.get(thread).map(|thread| thread.title.clone()).unwrap_or_default();
+    let wanted = |decision: &Decision| {
+        let title = || decision.thread.as_ref().map(title).unwrap_or_default();
+        (thread.is_none() || decision.thread.as_ref() == thread)
+            && (words.is_empty() || decision.holds(&words, &title()))
+    };
+    let mut questions = engine.readers.with(|reader| reader.questions(workspace, before, limit + 1, wanted))?;
+    let more = questions.len() > limit as usize;
+    questions.truncate(limit as usize);
+    Ok(QuestionPage { questions, more })
+}
+
 async fn stats(engine: &Shared) -> Result<EngineStats, Refusal> {
     let (blobs, database) = (engine.blobs.clone(), engine.readers.path.clone());
     let (blob_bytes, db_bytes) = blocking(move || {
@@ -240,7 +310,10 @@ async fn dump(engine: &Engine) -> Result<String, Refusal> {
 
 /// Only a remote service has the answer (the forge, or Claude Code and its API), so it takes the time of the network.
 pub fn is_remote(query: &Query) -> bool {
-    matches!(query, Query::Talks { .. } | Query::LimitsDetail)
+    matches!(
+        query,
+        Query::Talks { .. } | Query::Ticket { .. } | Query::People { .. } | Query::Statuses | Query::LimitsDetail
+    )
 }
 
 pub fn kind(query: &Query) -> &'static str {
@@ -259,8 +332,13 @@ pub fn kind(query: &Query) -> &'static str {
         Query::Changes { .. } => "changes",
         Query::ChangesSince { .. } => "changes_since",
         Query::AllChanges { .. } => "all_changes",
+        Query::Copies { .. } => "copies",
+        Query::CopyChanges { .. } => "copy_changes",
+        Query::CopySize { .. } => "copy_size",
         Query::FindFile { .. } => "find_file",
         Query::Grep(_) => "grep",
+        Query::Names { .. } => "names",
+        Query::Symbols { .. } => "symbols",
         Query::Blame { .. } => "blame",
         Query::Tests { .. } => "tests",
         Query::Hover { .. } => "hover",
@@ -273,7 +351,11 @@ pub fn kind(query: &Query) -> &'static str {
         Query::PullDiff { .. } => "pull_diff",
         Query::PullMap { .. } => "pull_map",
         Query::Talks { .. } => "talks",
+        Query::Ticket { .. } => "ticket",
+        Query::People { .. } => "people",
+        Query::Statuses => "statuses",
         Query::Prompts => "prompts",
+        Query::SharedProfiles { .. } => "shared_profiles",
         Query::Review { .. } => "review",
         Query::Equipment { .. } => "equipment",
         Query::FolderContext { .. } => "folder_context",
@@ -281,6 +363,7 @@ pub fn kind(query: &Query) -> &'static str {
         Query::Plan { .. } => "plan",
         Query::RestorePlan { .. } => "restore_plan",
         Query::Search { .. } => "search",
+        Query::Questions { .. } => "questions",
         Query::EngineStats => "engine_stats",
         Query::Memory => "memory",
         Query::Trace => "trace",

@@ -1,0 +1,21 @@
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,7 @@
+ {
+   "name": "nodes",
+   "scripts": {
+-    "test": "vitest run"
++    "test": "vitest run",
++    "types": "tsc --noEmit"
+   }
+ }
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -1,5 +1,6 @@
+ {
+   "compilerOptions": {
+-    "target": "ES2020"
++    "target": "ES2023",
++    "strict": true
+   }
+ }

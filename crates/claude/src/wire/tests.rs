@@ -29,10 +29,16 @@ fn a_line_that_is_not_known_is_shown() {
 }
 
 #[test]
-fn the_check_of_a_permission_shows_nothing() {
-    let check =
-        json!({"type": "system", "subtype": "permission_check_status", "tool_use_id": "c", "status": "checking"});
-    assert!(read(check).is_empty());
+fn the_notes_of_claude_code_for_itself_show_nothing() {
+    let notes = [
+        json!({"type": "system", "subtype": "permission_check_status", "tool_use_id": "c", "status": "checking"}),
+        json!({"type": "system", "subtype": "session_metadata", "metadata": {"artifacts": [
+            {"url": "https://claude.ai/artifact/a", "kind": "frame", "updated_at": "2026-12-23T21:05:48.383Z"}]}}),
+        json!({"type": "system", "subtype": "vcs_state_changed", "kind": "push", "cwd": "/work"}),
+    ];
+    for note in notes {
+        assert!(read(note.clone()).is_empty(), "{note}");
+    }
 }
 
 #[test]

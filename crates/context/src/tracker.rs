@@ -252,11 +252,15 @@ fn status(text: &str) -> ServerStatus {
     }
 }
 
-/// Claude Code replaces each special character of the name of a server by `_` in the names of its tools.
-fn is_tool_of(tool: &str, server: &str) -> bool {
+/// The start of the names of the tools of a server, which is also the rule for all of them. Claude Code replaces each
+/// special character of the name by `_`.
+pub fn tools_of(server: &str) -> String {
     let safe = |c: char| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' };
-    let prefix: String = "mcp__".chars().chain(server.chars().map(safe)).chain("__".chars()).collect();
-    tool.starts_with(&prefix)
+    "mcp__".chars().chain(server.chars().map(safe)).collect()
+}
+
+fn is_tool_of(tool: &str, server: &str) -> bool {
+    tool.strip_prefix(&tools_of(server)).is_some_and(|rest| rest.starts_with("__"))
 }
 
 /// The text names the skill. A name that is also a common word needs a mark next to it, because "run the tests" does
@@ -428,6 +432,14 @@ mod tests {
         ] {
             assert!(names(text, skill), "{text}");
         }
+    }
+
+    #[test]
+    fn the_tools_of_a_server_have_its_name_without_the_special_characters() {
+        assert_eq!(tools_of("claude.ai Logs"), "mcp__claude_ai_Logs");
+        assert_eq!(tools_of("my-server_2"), "mcp__my-server_2");
+        assert!(is_tool_of("mcp__claude_ai_Logs__search", "claude.ai Logs"));
+        assert!(!is_tool_of("mcp__claude_ai_Logs2__search", "claude.ai Logs"));
     }
 
     #[test]

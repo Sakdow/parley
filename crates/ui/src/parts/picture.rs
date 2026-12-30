@@ -1,17 +1,22 @@
 //! An image of the disk or a drawing in memory, that the user looks at: it fits its place, or it scrolls at its real
 //! size. A film moves only while the window draws it.
 
+mod copy;
 mod load;
 mod svg;
+mod viewer;
 
+pub use copy::SystemClipboard;
 pub(crate) use load::{UserPicture, level as picture_level, open as open_picture};
 pub use svg::SafeSvg;
+pub use viewer::PictureViewer;
 
 use crate::{Layout as _, Tokens as _, Type as _, motion};
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Corners, CursorStyle, Div, Entity, EventEmitter, HitboxBehavior,
-    Pixels, Point, RenderImage, ScrollHandle, SharedString, Size, Task, TestSupportExt as _, Window, accesskit::Role,
-    canvas, checkerboard, component::scroll::Scrollbar, div, fill, point, prelude::*, px, size,
+    AnyElement, App, Bounds, ClickEvent, Context, Corners, CursorStyle, DispatchPhase, Div, Entity, EventEmitter,
+    Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage,
+    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Size, Task, TestSupportExt as _, WeakEntity, Window,
+    accesskit::Role, canvas, checkerboard, component::scroll::Scrollbar, div, fill, point, prelude::*, px, size,
 };
 use load::{Film, Loaded};
 use std::{
@@ -33,6 +38,12 @@ const LINE: f32 = 32.;
 /// The tallest that a picture gets among the lines of a page, and the least room for a wide one at its real size.
 const TALLEST: f32 = 420.;
 const LEAST: f32 = 240.;
+/// The zoom of a viewer, and what one step of the wheel or of a key multiplies.
+const SMALLEST: f32 = 0.05;
+const LARGEST: f32 = 16.;
+const STEP: f32 = 1.25;
+/// The pixels of a touchpad that make one step of the wheel.
+const STEP_PIXELS: f32 = 50.;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PictureSource {
@@ -45,6 +56,22 @@ pub enum PictureSource {
 /// The picture is ready, it is broken, or its zoom is not the same.
 pub struct PictureChanged;
 
+/// What the mouse does on a picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PictureMouse {
+    /// A click switches between the fit size and the real size.
+    #[default]
+    Click,
+    /// A click opens the picture somewhere else, for example in a viewer. Set it with [`Picture::on_open`].
+    Open,
+    /// The wheel zooms around the pointer, a drag moves the image, and a double click switches the two sizes.
+    Viewer,
+}
+
+/// Where a drag started: the pointer and the offset of the scroll.
+type Opens = Rc<dyn Fn(&mut Window, &mut App)>;
+type Drag = Rc<Cell<Option<(Point<Pixels>, Point<Pixels>)>>>;
+
 pub struct Picture {
     name: SharedString,
     source: Option<PictureSource>,
@@ -53,7 +80,13 @@ pub struct Picture {
     margin: f32,
     shown: Option<Shown>,
     is_broken: bool,
-    is_full: bool,
+    handling: PictureMouse,
+    /// The part of its real size that the image shows. `None` fits it in its place.
+    zoom: Option<f32>,
+    /// The part of its real size that the image keeps when it fits, as the last frame measured it.
+    fitted: Rc<Cell<f32>>,
+    drag: Drag,
+    opens: Option<Opens>,
     is_larger: bool,
     /// The pixels are not those of the source. The next frame reads it, so a picture that nobody sees costs nothing.
     is_stale: bool,
@@ -89,7 +122,11 @@ impl Picture {
             margin: MARGIN,
             shown: None,
             is_broken: false,
-            is_full: false,
+            handling: PictureMouse::Click,
+            zoom: None,
+            fitted: Rc::new(Cell::new(1.)),
+            drag: Rc::default(),
+            opens: None,
             is_larger: false,
             is_stale: false,
             scale: 1.,
@@ -103,6 +140,18 @@ impl Picture {
     /// The place around the picture makes the margin.
     pub fn without_margin(mut self) -> Self {
         self.margin = 0.;
+        self
+    }
+
+    pub fn mouse(mut self, handling: PictureMouse) -> Self {
+        self.handling = handling;
+        self
+    }
+
+    /// A click opens the picture with `open`.
+    pub fn on_open(mut self, open: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.handling = PictureMouse::Open;
+        self.opens = Some(Rc::new(open));
         self
     }
 
@@ -143,9 +192,14 @@ impl Picture {
         self.shown.is_some()
     }
 
-    /// The image has its real size, and it scrolls. Else it fits its place.
+    /// The image has its real size or the zoom of the user, and it can scroll. Else it fits its place.
     pub fn is_full(&self) -> bool {
-        self.is_full
+        self.zoom.is_some()
+    }
+
+    /// The part of its real size that the image shows: 1 at its real size.
+    pub fn zoom(&self) -> f32 {
+        self.zoom.unwrap_or_else(|| self.fitted.get())
     }
 
     /// The place is too small for the real size, so the two sizes differ.
@@ -154,30 +208,71 @@ impl Picture {
     }
 
     pub fn set_full(&mut self, is_full: bool, cx: &mut Context<Self>) {
-        self.zoom(is_full, self.scroll.bounds().center(), point(0.5, 0.5), cx);
+        self.set_zoom(is_full.then_some(1.), cx);
+    }
+
+    /// `None` fits the image in its place. The part of the image in the middle of the place stays there.
+    pub fn set_zoom(&mut self, zoom: Option<f32>, cx: &mut Context<Self>) {
+        let middle = self.scroll.bounds().center();
+        self.zoom_at(zoom, middle, self.part_under(middle), cx);
+    }
+
+    /// Zooms in for a positive count of steps, and out for a negative one, around the middle of the place.
+    pub fn step(&mut self, steps: f32, cx: &mut Context<Self>) {
+        self.zoom_by(STEP.powf(steps), None, cx);
+    }
+
+    /// Multiplies the zoom `by`, around the point `to` of the window, or else around the middle of the place.
+    fn zoom_by(&mut self, by: f32, to: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let to = to.unwrap_or_else(|| self.scroll.bounds().center());
+        let zoom = (self.zoom() * by).clamp(SMALLEST, LARGEST);
+        self.zoom_at(Some(zoom), to, self.part_under(to), cx);
+    }
+
+    /// The part of the image under a point of the window, from 0 to 1 on each side.
+    fn part_under(&self, to: Point<Pixels>) -> Point<f32> {
+        let at = self.at.get();
+        let part = |by: Pixels, side: Pixels| (by / side.max(px(1.))).clamp(0., 1.);
+        point(part(to.x - at.origin.x, at.size.width), part(to.y - at.origin.y, at.size.height))
     }
 
     /// The part `of` the image, from 0 to 1, comes under the point `to` of the window.
-    fn zoom(&mut self, is_full: bool, to: Point<Pixels>, of: Point<f32>, cx: &mut Context<Self>) {
+    fn zoom_at(&mut self, zoom: Option<f32>, to: Point<Pixels>, of: Point<f32>, cx: &mut Context<Self>) {
         let room = self.scroll.bounds();
-        let offset = self.shown.as_ref().filter(|_| is_full).map(|shown| {
-            let page = page(room.size, shown.size, self.margin);
-            let at = to - room.origin - centered(page, shown.size);
-            let at = point(at.x - shown.size.width * of.x, at.y - shown.size.height * of.y);
+        let offset = self.shown.as_ref().zip(zoom).map(|(shown, zoom)| {
+            let own = scaled(shown.size, zoom);
+            let page = page(room.size, own, self.margin);
+            let at = to - room.origin - centered(page, own);
+            let at = point(at.x - own.width * of.x, at.y - own.height * of.y);
             let least = room.size - page;
             point(at.x.clamp(least.width, Pixels::ZERO), at.y.clamp(least.height, Pixels::ZERO))
         });
         self.scroll.set_offset(offset.unwrap_or_default());
-        self.is_full = is_full;
+        self.zoom = zoom;
         cx.emit(PictureChanged);
+        cx.notify();
+    }
+
+    /// The real size around the point `to`, or the fit size.
+    fn switch(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
+        let zoom = if self.zoom.is_some() { None } else { Some(1.) };
+        self.zoom_at(zoom, to, self.part_under(to), cx);
+    }
+
+    /// Moves the image under its place, as far as its edges.
+    fn move_to(&mut self, offset: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(shown) = &self.shown else { return };
+        let room = self.scroll.bounds().size;
+        let least = room - page(room, scaled(shown.size, self.zoom()), self.margin);
+        self.scroll
+            .set_offset(point(offset.x.clamp(least.width, Pixels::ZERO), offset.y.clamp(least.height, Pixels::ZERO)));
         cx.notify();
     }
 
     fn click(&mut self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (at, to) = (self.at.get(), event.position());
         if self.is_larger && at.contains(&to) {
-            let part = to - at.origin;
-            self.zoom(!self.is_full, to, point(part.x / at.size.width, part.y / at.size.height), cx);
+            self.switch(to, cx);
         }
     }
 
@@ -247,6 +342,10 @@ fn page(room: Size<Pixels>, image: Size<Pixels>, margin: f32) -> Size<Pixels> {
     size(room.width.max(image.width + margin), room.height.max(image.height + margin))
 }
 
+fn scaled(own: Size<Pixels>, zoom: f32) -> Size<Pixels> {
+    size(own.width * zoom, own.height * zoom)
+}
+
 fn centered(page: Size<Pixels>, image: Size<Pixels>) -> Point<Pixels> {
     point((page.width - image.width) / 2., (page.height - image.height) / 2.)
 }
@@ -281,11 +380,14 @@ impl Render for Picture {
                 el.child(motion::late(wait.child("Loading…"), "picture-wait", cx))
             });
         };
-        let (image, own, is_clear, is_full) = (shown.image.clone(), shown.size, shown.is_clear, self.is_full);
-        let margin = self.margin;
+        let (image, own, is_clear, zoom) = (shown.image.clone(), shown.size, shown.is_clear, self.zoom);
+        let (margin, handling, fitted, drag) = (self.margin, self.handling, self.fitted.clone(), self.drag.clone());
         let (this, scroll, last, was_larger) = (cx.weak_entity(), self.scroll.clone(), self.at.clone(), self.is_larger);
+        let (picture, room_of) = (this.clone(), self.scroll.clone());
         let place = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-            let part = fit(scroll.bounds().size, own, margin);
+            let room = scroll.bounds();
+            let part = fit(room.size, own, margin);
+            fitted.set(part);
             let is_larger = part < 1.;
             if is_larger != was_larger {
                 cx.defer(move |cx| {
@@ -296,16 +398,37 @@ impl Render for Picture {
                     });
                 });
             }
-            let shown = if is_full { own } else { size(own.width * part, own.height * part) };
+            let shown = scaled(own, zoom.unwrap_or(part));
             let at = Bounds::new(bounds.origin + centered(bounds.size, shown), shown);
             last.set(at);
-            (at, is_larger.then(|| window.insert_hitbox(at, HitboxBehavior::Normal)))
+            let hitbox = match handling {
+                PictureMouse::Click => is_larger.then(|| window.insert_hitbox(at, HitboxBehavior::Normal)),
+                PictureMouse::Open => Some(window.insert_hitbox(at, HitboxBehavior::Normal)),
+                PictureMouse::Viewer => Some(window.insert_hitbox(room, HitboxBehavior::Normal)),
+            };
+            let can_move =
+                shown.width + px(margin * 2.) > room.size.width || shown.height + px(margin * 2.) > room.size.height;
+            (at, hitbox, can_move)
         };
         // The pattern counts the pixels of the screen.
         let board = checkerboard(c.pane.blend(c.hover.opacity(BOARD)), SQUARE * scale);
-        let paint = move |_: Bounds<Pixels>, (at, hitbox): (Bounds<Pixels>, _), window: &mut Window, _: &mut App| {
-            if let Some(hitbox) = &hitbox {
-                window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+        let paint = move |_: Bounds<Pixels>,
+                          (at, hitbox, can_move): (Bounds<Pixels>, Option<Hitbox>, bool),
+                          window: &mut Window,
+                          _: &mut App| {
+            if let Some(hitbox) = hitbox {
+                let cursor = match handling {
+                    PictureMouse::Viewer if drag.get().is_some() => Some(CursorStyle::ClosedHand),
+                    PictureMouse::Viewer if can_move => Some(CursorStyle::OpenHand),
+                    PictureMouse::Viewer => None,
+                    PictureMouse::Click | PictureMouse::Open => Some(CursorStyle::PointingHand),
+                };
+                if let Some(cursor) = cursor {
+                    window.set_cursor_style(cursor, &hitbox);
+                }
+                if handling == PictureMouse::Viewer {
+                    listen(&hitbox, &picture, &room_of, &drag, window);
+                }
             }
             if is_clear {
                 window.paint_quad(fill(at, c.pane).corner_radii(px(RADIUS)));
@@ -317,8 +440,16 @@ impl Render for Picture {
             }
         };
         let page = canvas(place, paint).flex_none().size_full();
-        let page = page.when(is_full, |el| el.min_w(own.width + px(margin * 2.)).min_h(own.height + px(margin * 2.)));
-        area.on_click(cx.listener(Self::click)).child(page)
+        let page = page.when_some(zoom, |el, zoom| {
+            let own = scaled(own, zoom);
+            el.min_w(own.width + px(margin * 2.)).min_h(own.height + px(margin * 2.))
+        });
+        let area = match (handling, self.opens.clone()) {
+            (PictureMouse::Click, _) => area.on_click(cx.listener(Self::click)),
+            (PictureMouse::Open, Some(open)) => area.on_click(move |_, window, cx| open(window, cx)),
+            _ => area,
+        };
+        area.child(page)
     }
 }
 
@@ -346,7 +477,7 @@ pub fn picture_block(
         Some(own) => {
             let tallest = own.height.min(px(TALLEST));
             let shape = own.width.max(px(1.)) / own.height.max(px(1.));
-            area.aspect_ratio(shape).max_h(tallest).when(view.is_full, |el| el.min_h(tallest.min(px(LEAST))))
+            area.aspect_ratio(shape).max_h(tallest).when(view.is_full(), |el| el.min_h(tallest.min(px(LEAST))))
         }
         None => area.h(px(LINE)),
     };
@@ -362,8 +493,59 @@ pub fn picture_block(
 }
 
 fn bars(view: &Picture) -> Option<Div> {
-    let is_scrolling = view.is_full && view.is_larger;
+    let is_scrolling = view.zoom.is_some_and(|zoom| zoom > view.fitted.get());
     is_scrolling.then(|| div().absolute().top_0().left_0().size_full().child(Scrollbar::new(&view.scroll)))
+}
+
+/// The wheel zooms around the pointer, a drag moves the image, and a double click switches the fit size and the
+/// real size. The wheel comes first, so the place does not scroll.
+fn listen(hitbox: &Hitbox, picture: &WeakEntity<Picture>, scroll: &ScrollHandle, drag: &Drag, window: &mut Window) {
+    let (over, this) = (hitbox.clone(), picture.clone());
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+        if phase != DispatchPhase::Capture || !over.is_hovered(window) {
+            return;
+        }
+        let steps = match event.delta {
+            ScrollDelta::Lines(lines) => lines.y.clamp(-3., 3.),
+            ScrollDelta::Pixels(moved) => f32::from(moved.y) / STEP_PIXELS,
+        };
+        let to = event.position;
+        let _ = this.update(cx, |picture, cx| picture.zoom_by(STEP.powf(steps), Some(to), cx));
+        cx.stop_propagation();
+    });
+    let (over, this, scroll, grab) = (hitbox.clone(), picture.clone(), scroll.clone(), drag.clone());
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left || !over.is_hovered(window) {
+            return;
+        }
+        if event.click_count == 2 {
+            let to = event.position;
+            let _ = this.update(cx, |picture, cx| picture.switch(to, cx));
+        } else {
+            grab.set(Some((event.position, scroll.offset())));
+        }
+        window.refresh();
+    });
+    let (this, grab) = (picture.clone(), drag.clone());
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+        let Some((from, offset)) = grab.get() else { return };
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            grab.set(None);
+            window.refresh();
+            return;
+        }
+        let to = offset + (event.position - from);
+        let _ = this.update(cx, |picture, cx| picture.move_to(to, cx));
+    });
+    let grab = drag.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
+        if phase == DispatchPhase::Bubble && event.button == MouseButton::Left && grab.take().is_some() {
+            window.refresh();
+        }
+    });
 }
 
 fn line_of(facts: impl IntoIterator<Item = impl Into<SharedString>>, cx: &App) -> impl IntoElement {

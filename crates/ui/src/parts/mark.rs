@@ -1,37 +1,23 @@
-//! The mark of the app: two voices that send waves to each other. The user is on the left, and Claude is on the
-//! right.
+//! The mark of the app: an owl made of two waves. The left one is the voice of the user, and the right one the voice
+//! of Claude.
 
 use crate::{Edition, Layout as _, PRODUCT, Tokens as _, Type as _, motion};
 use gpui_kit::{App, Easing, Hsla, TimedTransformation, Transformation, Window, div, prelude::*, px, svg};
 use std::time::Duration;
 
-/// Under this size the mark has two waves on each side, with a thicker line.
-const SMALL: f32 = 32.;
 /// The waves go out and come back in this time.
 const WAVES: Duration = Duration::from_millis(1600);
-/// A wave: its two sides, and its light at both ends of the motion.
-type Layer = ([&'static str; 2], f32, f32, Easing);
-
-/// From the source to the middle: the near wave lights first, the far one last. The far waves cross in the middle.
-const LAYERS: [Layer; 3] = [
-    (["brand/wave_you_1.svg", "brand/wave_claude_1.svg"], 0.3, 1., Easing::EaseOutQuint),
-    (["brand/wave_you_2.svg", "brand/wave_claude_2.svg"], 0.12, 0.9, Easing::EaseInOut),
-    (["brand/wave_you_3.svg", "brand/wave_claude_3.svg"], 0., 0.75, Easing::Quadratic),
+/// From the source out: the drawing, its light at both ends of the motion, and its rhythm. The near wave lights first.
+const LAYERS: [(&str, f32, f32, Easing); 3] = [
+    ("brand/wave_1.svg", 0.45, 1., Easing::EaseOutQuint),
+    ("brand/wave_2.svg", 0.25, 1., Easing::EaseInOut),
+    ("brand/wave_3.svg", 0.12, 0.9, Easing::Quadratic),
 ];
-const DOTS: [&str; 2] = ["brand/wave_you_dot.svg", "brand/wave_claude_dot.svg"];
 
-/// Under this size three waves on each side make one blur, so a wait has two thicker ones.
-const SMALL_WAVES: f32 = 20.;
-const SMALL_LAYERS: [Layer; 2] = [
-    (["brand/wave_small_you_1.svg", "brand/wave_small_claude_1.svg"], 0.3, 1., Easing::EaseOutQuint),
-    (["brand/wave_small_you_2.svg", "brand/wave_small_claude_2.svg"], 0., 0.8, Easing::Quadratic),
-];
-const SMALL_DOTS: [&str; 2] = ["brand/wave_small_you_dot.svg", "brand/wave_small_claude_dot.svg"];
-
-/// The color of each voice. A build for development gives Claude another color.
-fn voices(edition: Edition, you: Hsla, cx: &App) -> (Hsla, Hsla) {
+/// The voice of Claude in the mark. A build for development gives it another color.
+fn claude(edition: Edition, cx: &App) -> Hsla {
     let c = cx.colors();
-    (you, if edition == Edition::Dev { c.dev_build } else { c.claude })
+    if edition == Edition::Dev { c.dev_build } else { c.claude }
 }
 
 fn layer(path: &'static str, size: f32, color: Hsla) -> gpui_kit::Svg {
@@ -60,17 +46,12 @@ impl Mark {
 impl RenderOnce for Mark {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let edition = self.edition.unwrap_or_else(|| Edition::of(cx));
-        let (you, claude) = voices(edition, cx.colors().text, cx);
-        let (left, right) = match self.size <= SMALL {
-            true => ("brand/you_small.svg", "brand/claude_small.svg"),
-            false => ("brand/you.svg", "brand/claude.svg"),
-        };
         div()
             .relative()
             .flex_none()
             .size(px(self.size))
-            .child(layer(left, self.size, you))
-            .child(layer(right, self.size, claude))
+            .child(layer("brand/you.svg", self.size, cx.colors().text))
+            .child(layer("brand/claude.svg", self.size, claude(edition, cx)))
     }
 }
 
@@ -131,20 +112,26 @@ pub fn dev_badge(cx: &App) -> gpui_kit::Div {
         .child("DEV")
 }
 
-/// A wait. The two voices send waves that meet in the middle. The graphics card lights the waves, so a wait costs
-/// no layout and no render of the page.
+/// Claude at work: its waves go out. The graphics card lights them, so a wait costs no layout and no render of the page.
 #[derive(IntoElement)]
 pub struct Waves {
     size: f32,
+    quiet: Option<Hsla>,
 }
 
 impl Waves {
     pub fn new() -> Self {
-        Self { size: 14. }
+        Self { size: 14., quiet: None }
     }
 
     pub fn size(mut self, size: f32) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Claude wrote this and is not at work: the waves stand still, in this color.
+    pub fn quiet(mut self, color: Hsla) -> Self {
+        self.quiet = Some(color);
         self
     }
 }
@@ -157,35 +144,21 @@ impl Default for Waves {
 
 impl RenderOnce for Waves {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (you, claude) = voices(Edition::of(cx), cx.colors().text_soft, cx);
-        let still = motion::is_still(cx);
-        let size = self.size;
-        let (dots, layers): ([&str; 2], &[Layer]) = match size <= SMALL_WAVES {
-            true => (SMALL_DOTS, &SMALL_LAYERS),
-            false => (DOTS, &LAYERS),
-        };
-        let waves = layers.iter().flat_map(|&([left, right], low, high, easing)| {
-            [(left, you), (right, claude)].map(|(path, color)| {
-                let wave = layer(path, size, color);
-                match still {
-                    true => wave.with_transformation(Transformation::alpha(high * 0.6)),
-                    false => wave.with_timed_transformation(
-                        TimedTransformation::new(WAVES)
-                            .from(Transformation::alpha(low))
-                            .to(Transformation::alpha(high))
-                            .with_alpha_easing(easing)
-                            .alternate()
-                            .with_max_fps(30.),
-                    ),
-                }
-            })
-        });
-        div()
-            .relative()
-            .flex_none()
-            .size(px(size))
-            .child(layer(dots[0], size, you))
-            .child(layer(dots[1], size, claude))
-            .children(waves)
+        let color = self.quiet.unwrap_or(cx.colors().claude);
+        let still = self.quiet.is_some() || motion::is_still(cx);
+        div().relative().flex_none().size(px(self.size)).children(LAYERS.map(|(path, low, high, easing)| {
+            let wave = layer(path, self.size, color);
+            match still {
+                true => wave.with_transformation(Transformation::alpha(high * 0.7)),
+                false => wave.with_timed_transformation(
+                    TimedTransformation::new(WAVES)
+                        .from(Transformation::alpha(low))
+                        .to(Transformation::alpha(high))
+                        .with_alpha_easing(easing)
+                        .alternate()
+                        .with_max_fps(30.),
+                ),
+            }
+        }))
     }
 }

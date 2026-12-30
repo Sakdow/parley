@@ -1,7 +1,8 @@
 use crate::cache::Cache;
+use crate::code::{self, Code};
 use crate::import::{self, Imports};
 use crate::outline::{self, Outline};
-use crate::part::{Lang, Part, part};
+use crate::part::{Lang, Part, by_name, part};
 use crate::resolver::unit;
 use crate::source::Source;
 use crate::syntax;
@@ -24,6 +25,8 @@ pub struct Read {
     pub text: Arc<str>,
     pub imports: Imports,
     pub outline: Outline,
+    /// The functions and the calls. A test has them too.
+    pub code: Code,
 }
 
 #[tracing::instrument(skip_all, fields(files = diffs.len()))]
@@ -63,6 +66,7 @@ impl Read {
             lang: None,
             imports: Arc::default(),
             outline: Outline::default(),
+            code: Code::default(),
             text: text.clone(),
         };
         match part(path) {
@@ -75,6 +79,13 @@ impl Read {
                     }
                     read.imports = cache.store(lang, &text, imports);
                     read.outline = outline::read_tree(lang, tree.root_node(), &text);
+                    read.code = code::read_tree(lang, tree.root_node(), &text);
+                }
+            }
+            Part::Test => {
+                if let Some(tree) = by_name(path).and_then(|lang| Some((lang, syntax::parse(lang, &text)?))) {
+                    read.code = code::read_tree(tree.0, tree.1.root_node(), &text);
+                    read.imports = Arc::new(import::read_tree(tree.0, tree.1.root_node(), &text));
                 }
             }
             Part::Sql => read.outline = outline::read_sql(&text),

@@ -39,6 +39,40 @@ impl Repo {
         found.ok_or(Error::NotRepo { path })
     }
 
+    /// Makes a folder under `under` on a branch that exists and that no other folder has.
+    #[tracing::instrument(skip_all, fields(repo = %self.name()))]
+    pub fn worktree_on(&self, under: &Path, branch: &str) -> Result<Worktree> {
+        check_rev(branch)?;
+        let path = under.join(format!("{}-{}", self.name(), branch.replace('/', "-")));
+        fs::create_dir_all(under).map_err(Error::io("make the folder of the worktrees"))?;
+        self.write("worktree").args(["add", "--quiet"]).arg(&path).arg(branch).done()?;
+        let found = self.worktrees()?.into_iter().find(|tree| tree.branch.as_deref() == Some(branch));
+        found.ok_or(Error::NotRepo { path })
+    }
+
+    /// Makes the worktree `path` again after its removal, on the branch that gave the folder its name. If another folder
+    /// has this branch, the new branch `other` starts at its last commit. If the branch is gone, `other` starts at the
+    /// last commit of the clone.
+    #[tracing::instrument(skip_all, fields(repo = %self.name()))]
+    pub fn worktree_again(&self, path: &Path, other: &str) -> Result<()> {
+        self.write("worktree").args(["prune"]).done()?;
+        let listed = self.read("for-each-ref").args(["--format=%(refname:lstrip=2)", "refs/heads"]).text()?;
+        let is_named = |branch: &&str| path.ends_with(format!("{}-{}", self.name(), branch.replace('/', "-")));
+        let branch = listed.lines().find(is_named);
+        let is_held = self.worktrees()?.iter().any(|tree| tree.branch.is_some() && tree.branch.as_deref() == branch);
+        let add = self.write("worktree").args(["add", "--quiet"]);
+        match branch {
+            Some(branch) if !is_held => add.arg(path).arg(branch).done(),
+            _ => add.args(["--no-track", "-b", check_rev(other)?]).arg(path).arg(branch.unwrap_or("HEAD")).done(),
+        }
+    }
+
+    /// Moves the branch of this folder to `commit`, if the commit is after its last one. A file that is not committed
+    /// stays, and Git refuses the move if it overwrites this file.
+    pub fn fast_forward(&self, commit: &str) -> Result<()> {
+        self.write("merge").args(["--quiet", "--ff-only", check_rev(commit)?]).done()
+    }
+
     /// Puts the folder `path` on `commit`, without a branch. A folder that is already a worktree of the clone moves to
     /// the commit. Git refuses the move if it overwrites a file that is not committed.
     #[tracing::instrument(skip_all, fields(repo = %self.name()))]

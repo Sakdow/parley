@@ -3,6 +3,11 @@ use crate::{
     error::{Error, Result},
     run::{Call, check_rev},
 };
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{Condvar, Mutex, PoisonError},
+};
 
 /// Hidden references, so Git keeps the commits and no branch of the user moves.
 const PULL_REFS: &str = "refs/forge-pulls";
@@ -13,6 +18,16 @@ pub struct FetchedPull {
     pub head: String,
     /// The last commit of the base branch.
     pub base: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullCommit {
+    pub sha: String,
+    pub author: String,
+    /// In seconds since the Unix epoch.
+    pub at: i64,
+    /// The whole message.
+    pub message: String,
 }
 
 impl Repo {
@@ -40,6 +55,30 @@ impl Repo {
         Ok(FetchedPull { head: head.into(), base: base.into() })
     }
 
+    /// The commits that `head` has and `base` does not have, from the oldest. The list has the `max` newest ones, and the
+    /// number counts all of them.
+    #[tracing::instrument(skip_all, fields(repo = %self.name()))]
+    pub fn commits_between(&self, base: &str, head: &str, max: usize) -> Result<(Vec<PullCommit>, usize)> {
+        let range = format!("{}..{}", check_rev(base)?, check_rev(head)?);
+        let count = self.read("rev-list").args(["--count", &range, "--"]).text()?;
+        let max = format!("--max-count={max}");
+        let text = self.read("log").args(["-z", "--format=%H%x1f%an%x1f%ct%x1f%B", &max, &range, "--"]).text()?;
+        let commit = |item: &str| {
+            let mut parts = item.splitn(4, '\x1f');
+            let mut next = || parts.next().map(str::trim);
+            let (sha, author, at, message) = (next()?, next()?, next()?, next()?);
+            Some(PullCommit {
+                sha: sha.into(),
+                author: author.into(),
+                at: at.parse().unwrap_or_default(),
+                message: message.into(),
+            })
+        };
+        let mut commits: Vec<PullCommit> = text.split('\0').filter_map(commit).collect();
+        commits.reverse();
+        Ok((commits, count.trim().parse().unwrap_or_default()))
+    }
+
     /// Removes the references of a pull request that is closed. Git deletes the commits later.
     #[tracing::instrument(skip_all, fields(repo = %self.name()))]
     pub fn forget_pull(&self, number: u32) -> Result<()> {
@@ -47,7 +86,14 @@ impl Repo {
         self.write("update-ref").arg("--stdin").input(format!("delete {head}\ndelete {base}\n")).done()
     }
 
+    /// Moves `origin/{name}` to the last commit of the remote.
+    pub(crate) fn fetch_branch(&self, name: &str) -> Result<()> {
+        let name = check_rev(name)?;
+        self.fetch(&[&format!("+refs/heads/{name}:refs/remotes/origin/{name}")])
+    }
+
     fn fetch(&self, refs: &[&str]) -> Result<()> {
+        let _turn = self.git.fetches.take(&self.root, refs);
         let call = self.write("fetch").args([
             "--quiet",
             "--no-tags",
@@ -72,6 +118,35 @@ impl Repo {
         }
         let ssh = "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3";
         call.env("GIT_SSH_COMMAND", ssh)
+    }
+}
+
+/// The fetches that run. Git refuses the second of two fetches that move the same reference at the same time.
+#[derive(Debug, Default)]
+pub(crate) struct Fetches {
+    running: Mutex<HashSet<String>>,
+    end: Condvar,
+}
+
+struct FetchTurn<'a> {
+    fetches: &'a Fetches,
+    key: String,
+}
+
+impl Fetches {
+    fn take(&self, root: &Path, refs: &[&str]) -> FetchTurn<'_> {
+        let key = format!("{} {}", root.display(), refs.join(" "));
+        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let wait = self.end.wait_while(running, |running| running.contains(&key));
+        wait.unwrap_or_else(PoisonError::into_inner).insert(key.clone());
+        FetchTurn { fetches: self, key }
+    }
+}
+
+impl Drop for FetchTurn<'_> {
+    fn drop(&mut self) {
+        self.fetches.running.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.key);
+        self.fetches.end.notify_all();
     }
 }
 

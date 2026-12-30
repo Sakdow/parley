@@ -1,6 +1,7 @@
 use super::{DAY, HOUR, MINUTE, ago};
 use crate::Demo;
 use protocol::*;
+use std::collections::BTreeMap;
 
 /// A build before the one of the reports.
 const OLDER: &str = "0.0.9+1c4e8b0";
@@ -239,12 +240,21 @@ fn maintain(demo: &mut Demo) {
         muted: Vec::new(),
         fill: None,
         launched: 0,
+        asks: Vec::new(),
+        agents: Vec::new(),
+        folders: BTreeMap::new(),
+        busy_since: None,
+        named: false,
         created_at: ago(2 * DAY),
         updated_at: ago(HOUR),
         archived: false,
+        pinned: false,
         branched_from: None,
+        work: None,
         draft: None,
         resume_at: None,
+        unseen: Vec::new(),
+        left: Vec::new(),
         delivered: None,
         remote: Remote::Off,
     };

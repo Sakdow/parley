@@ -1,6 +1,6 @@
 //! What the windows show of a workspace, so the user knows where they are at a glance.
 
-use crate::{client::Ask as _, settings::choice};
+use crate::client::Ask as _;
 use protocol::{Art, Command, ImageSlot, Picture, Workspace, WorkspaceId, WorkspaceLook};
 use std::rc::Rc;
 use ui::prelude::*;
@@ -95,28 +95,31 @@ pub fn controls(workspace: &WorkspaceId, look: &WorkspaceLook, now: &Sign, chang
             change(Box::new(move |look| look.hue = hue), cx);
         }
     });
-    let arts = ARTS.map(|(art, label)| (Some(art), label));
-    let shown = ARTS.iter().map(|(art, _)| *art).find(|art| drawing(*art) == now.drawing);
-    let shown = shown.filter(|_| look.band_image.is_none());
-    let art = choice("look-art", &arts, shown, {
+    let shown = ARTS.iter().position(|(art, _)| drawing(*art) == now.drawing);
+    let shown = shown.filter(|_| look.band_image.is_none()).unwrap_or(usize::MAX);
+    let arts = ARTS.iter().fold(Segmented::new("look-art", shown), |arts, (_, name)| arts.option(*name));
+    let art = arts.on_pick({
         let change = change.clone();
-        move |art: Option<Art>, _, cx| {
+        move |at, _, cx| {
             change(
                 Box::new(move |look| {
-                    look.art = art;
+                    look.art = Some(ARTS[at].0);
                     look.band_image = None;
                 }),
                 cx,
             );
         }
     });
-    let mut rows = vec![label_line("Color", [hue], cx), label_line("Band", [art], cx)];
-    rows.push(label_line("", image_buttons(workspace, ImageSlot::Band, look, change), cx));
+    let image = image_button(workspace, ImageSlot::Band);
+    let mut rows = vec![
+        label_line("Color", [hue], cx),
+        label_line("Band", [art.into_any_element(), image.into_any_element()], cx),
+    ];
     rows.extend(
         look.band_image.as_ref().map(|picture| frame(ImageSlot::Band, picture, change, cx)).into_iter().flatten(),
     );
     let emblem = if look.emblem_image.is_some() {
-        image_buttons(workspace, ImageSlot::Emblem, look, change)
+        vec![image_button(workspace, ImageSlot::Emblem)]
     } else {
         let shuffle = Button::new("look-shuffle", "Shuffle")
             .small()
@@ -127,9 +130,7 @@ pub fn controls(workspace: &WorkspaceId, look: &WorkspaceLook, now: &Sign, chang
             .quiet()
             .disabled(look.emblem == 0)
             .on_click(click(|look| look.emblem = 0));
-        let mut buttons = vec![shuffle, reset];
-        buttons.extend(image_buttons(workspace, ImageSlot::Emblem, look, change));
-        buttons
+        vec![shuffle, reset, image_button(workspace, ImageSlot::Emblem)]
     };
     rows.push(label_line("Emblem", emblem, cx));
     rows.extend(
@@ -150,25 +151,13 @@ fn slot_name(slot: ImageSlot) -> &'static str {
     }
 }
 
-/// "Image…" opens the dialog of the system. With an image, "Remove" brings back what the name gives.
-fn image_buttons(workspace: &WorkspaceId, slot: ImageSlot, look: &WorkspaceLook, change: &Change) -> Vec<Button> {
-    let name = slot_name(slot);
+/// Opens the dialog of the system.
+fn image_button(workspace: &WorkspaceId, slot: ImageSlot) -> Button {
     let workspace = workspace.clone();
-    let pick = Button::new(SharedString::from(format!("look-{name}-image")), "Image…")
+    Button::new(SharedString::from(format!("look-{}-image", slot_name(slot))), "Image…")
         .small()
         .quiet()
-        .on_click(move |_, _, cx| pick_image(workspace.clone(), slot, cx));
-    let mut buttons = vec![pick];
-    if look.image(slot).is_some() {
-        let change = change.clone();
-        buttons.push(
-            Button::new(SharedString::from(format!("look-{name}-remove")), "Remove")
-                .small()
-                .quiet()
-                .on_click(move |_, _, cx| change(Box::new(move |look| *look.image_mut(slot) = None), cx)),
-        );
-    }
-    buttons
+        .on_click(move |_, _, cx| pick_image(workspace.clone(), slot, cx))
 }
 
 /// Asks the system for an image. The engine keeps a copy, then the look shows it.
@@ -183,7 +172,7 @@ fn pick_image(workspace: WorkspaceId, slot: ImageSlot, cx: &mut App) {
     .detach();
 }
 
-/// The zoom and the move of an image, a step at a time. A step of the zoom is 5 %, a step of a move is a point.
+/// The zoom and the move of an image, a step at a time, and the button that brings back what the name gives. A step of the zoom is 5 %, a step of a move is a point.
 fn frame(slot: ImageSlot, picture: &Picture, change: &Change, cx: &App) -> [Div; 2] {
     let name = slot_name(slot);
     // The image can leave its frame by its width at most: past that, the frame is empty.
@@ -212,7 +201,12 @@ fn frame(slot: ImageSlot, picture: &Picture, change: &Change, cx: &App) -> [Div;
     let y = Stepper::new(id("y"), "Y", format!("Y {} px", signed(picture.y))).on_step(step(|picture, step, reach| {
         picture.y = i16::try_from((i32::from(picture.y) + step).clamp(-reach, reach)).unwrap_or(picture.y);
     }));
-    [sub_line("Zoom", [zoom], cx), sub_line("Move", [x, y], cx)]
+    let clear = change.clone();
+    let remove = Button::new(id("remove"), "Remove")
+        .small()
+        .quiet()
+        .on_click(move |_, _, cx| clear(Box::new(move |look| *look.image_mut(slot) = None), cx));
+    [sub_line("Zoom", [zoom.into_any_element(), remove.into_any_element()], cx), sub_line("Move", [x, y], cx)]
 }
 
 /// A number with a true minus sign, which has the width of a plus.

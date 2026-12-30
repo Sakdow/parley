@@ -18,7 +18,7 @@ mod tools;
 mod world;
 
 pub use harness::{Fake, bin_path};
-pub use scenario::{Action, Scenario, Turn, edit_file, mcp, run, tool, write_file};
+pub use scenario::{Action, Scenario, SignIn, Turn, edit_file, mcp, run, tool, write_file};
 
 /// The version that `--version` gives.
 pub const VERSION: &str = "2.1.348";
@@ -26,6 +26,22 @@ pub const VERSION: &str = "2.1.348";
 pub const SCENARIO_VAR: &str = "FAKE_CLAUDE_SCENARIO";
 /// Where the program writes its arguments and all that it receives.
 pub const LOG_VAR: &str = "FAKE_CLAUDE_LOG";
+
+/// Says what `claude auth login` says, and opens no browser.
+fn sign_in(plays: &SignIn) -> i32 {
+    println!("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.test/oauth");
+    print!("Paste code here if prompted > ");
+    match plays {
+        SignIn::Works => 0,
+        SignIn::Fails { text } => {
+            eprintln!("{text}");
+            1
+        }
+        SignIn::Waits => loop {
+            std::thread::park();
+        },
+    }
+}
 
 /// The program. `args` is without the name of the program. Returns the exit code.
 pub fn main(args: &[String]) -> i32 {
@@ -40,5 +56,8 @@ pub fn main(args: &[String]) -> i32 {
             return 2;
         }
     };
+    if args.starts_with(&["auth".into(), "login".into()]) {
+        return sign_in(&scenario.sign_in);
+    }
     play::play(options::Options::parse(args), scenario)
 }

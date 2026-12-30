@@ -69,7 +69,7 @@ mod tests {
     use super::*;
 
     fn file(path: &str, added: u32) -> FileStat {
-        FileStat { repo: "repo".into(), path: path.into(), added, removed: 0 }
+        FileStat { repo: "repo".into(), path: path.into(), old_path: None, added, removed: 0 }
     }
 
     #[test]

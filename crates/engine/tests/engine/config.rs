@@ -5,7 +5,7 @@ use crate::{
     remote::{Remote, SLUG},
 };
 use fake_claude::Scenario;
-use protocol::*;
+use protocol::{wire::ToEngine, *};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
@@ -19,15 +19,6 @@ impl App {
 
     fn file(&self) -> Value {
         serde_json::from_str(&fs::read_to_string(self.settings_file()).unwrap()).unwrap()
-    }
-
-    /// The texts that Claude received, from the oldest.
-    fn asked(&self) -> Vec<String> {
-        let text = |message: Value| {
-            let content = &message.get("message")?["content"];
-            Some(content.as_str().map_or_else(|| content[0]["text"].to_string(), String::from))
-        };
-        self.claude.received().into_iter().filter_map(text).collect()
     }
 }
 
@@ -194,6 +185,37 @@ fn a_change_of_the_file_without_the_app_applies_at_the_next_start() {
     assert!(starts.last().unwrap().windows(2).any(|pair| pair == ["--effort", "low"]), "{starts:?}");
 }
 
+/// The settings file of an app without tickets and steps, with a setting that only that app knows.
+#[test]
+fn an_update_keeps_the_forge_its_token_and_the_choices_of_the_user() {
+    let mut app = App::new(Scenario::new());
+    let remote = Remote::new(&app, &[BEFORE]);
+    let mut window = app.window();
+    window.workspace("Work", &[&remote.clone]);
+    remote.connect(&mut window, 1);
+    let url = window.replica.settings.forge.url.clone().unwrap();
+    until("the settings file", || app.settings_file().exists().then_some(()));
+    window.tell(ToEngine::Shutdown { when_idle: false, by: None });
+    assert!(app.ends());
+
+    let file = json!({ "forge": { "url": url }, "claude": { "model": "opus", "effort": "xhigh", "limits_mins": 0 },
+                       "review": { "hold_secs": 0, "apart": true }, "detail": "detailed" });
+    fs::write(app.settings_file(), file.to_string()).unwrap();
+    remote.pull(&app, 7, "feat: change the value", &[AFTER]);
+
+    app.start();
+    let mut window = app.window();
+    let settings = window.replica.settings.clone();
+    assert_eq!((settings.forge.url.as_ref(), settings.forge.has_token), (Some(&url), true));
+    assert_eq!((settings.claude.model.as_deref(), settings.claude.effort), (Some("opus"), Some(Effort::Xhigh)));
+    assert_eq!((settings.review.hold_secs, settings.detail), (0, Detail::Detailed));
+    assert_eq!((settings.tracker, settings.crew), (TrackerSettings::default(), CrewSettings::default()));
+    assert_eq!(app.file()["review"]["apart"], true, "a setting that this app does not know stays in the file");
+    window.until("a pull request, read with the token of before", |window| {
+        window.replica.pulls.values().next().map(drop)
+    });
+}
+
 #[test]
 fn the_models_of_a_new_claude_code_reach_the_windows_before_a_thread_and_stay_for_the_next_engine() {
     let mut app = App::new(Scenario::new());
@@ -240,6 +262,17 @@ fn the_explorer_makes_moves_and_removes() {
     assert!(!folder.join("src/new").exists());
     let kept = app.path("home/.local/share/Trash/files/new/a.ts");
     assert_eq!(fs::read_to_string(kept).unwrap(), BEFORE.1, "the trash of the system keeps the files");
+
+    let restore = |path: &str| Command::RestoreEntry { repo: repo.clone(), path: path.into() };
+    window.command(restore("src/new")).unwrap();
+    assert_eq!(fs::read_to_string(folder.join("src/new/a.ts")).unwrap(), BEFORE.1);
+    assert_eq!(window.command(restore("src/new")).unwrap_err().code, RefusalCode::WrongState, "it is back already");
+    window.command(remove("src/b.ts")).unwrap();
+    fs::write(folder.join("src/b.ts"), "another").unwrap();
+    assert_eq!(window.command(restore("src/b.ts")).unwrap_err().code, RefusalCode::WrongState);
+    assert_eq!(fs::read_to_string(folder.join("src/b.ts")).unwrap(), "another", "a new file stays");
+    assert_eq!(window.command(restore("never.ts")).unwrap_err().code, RefusalCode::NotFound);
+
     assert!(window.command(remove("../repos")).is_err());
     assert!(window.command(remove("")).is_err(), "the repository itself stays");
 }

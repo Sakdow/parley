@@ -57,9 +57,25 @@ fn only_the_chosen_steps_leave() {
 }
 
 #[test]
+fn a_ship_on_an_open_pull_request_says_that_it_pushes() {
+    let mut stage = open("deliver-again");
+    assert_eq!(label(&mut stage, ("push", 0usize)), "Push to PR #4");
+    assert_eq!(label(&mut stage, "deliver-now"), "Commit and push");
+    stage.click(("push", 0usize));
+    assert_eq!(label(&mut stage, "deliver-now"), "Commit");
+    stage.press("enter");
+    stage.wait(ANSWER);
+    assert_eq!(kinds(&mut stage), [DeliveryKind::Commit], "the commit stays here");
+
+    let mut stage = open("deliver-again");
+    stage.press("enter");
+    stage.wait(ANSWER);
+    assert_eq!(kinds(&mut stage), [DeliveryKind::Commit, DeliveryKind::Push, DeliveryKind::Follow]);
+}
+
+#[test]
 fn the_title_of_the_pull_request_follows_the_message_until_the_user_writes_it() {
     let mut stage = open("deliver");
-    stage.click(("read", 0usize));
     let message = "fix(search): read all the parts";
     write(&mut stage, "message", message);
     assert_eq!(value(&mut stage, "title"), message);
@@ -83,7 +99,11 @@ fn a_secret_stops_the_key_and_not_the_button() {
     assert_eq!(last(&mut stage), None, "Enter does not send a secret");
 
     stage.click(("commit", 0usize));
-    assert!(label(&mut stage, ("risk", 0usize)).starts_with("No tests"), "the secret leaves only with the commit");
+    let left = label(&mut stage, ("risk", 0usize));
+    assert!(
+        left.starts_with("Tests ran at") && left.ends_with("before the last change"),
+        "only the commit has it: {left}"
+    );
     stage.click(("commit", 0usize));
     stage.click("deliver-now");
     stage.wait(ANSWER);
@@ -124,13 +144,66 @@ fn the_steps_run_then_the_pull_request_has_a_link() {
     });
     stage.wait(ANSWER);
     assert_eq!(label(&mut stage, ("sent", 2usize)), "PR #4 opened", "the delivery went on without the sheet");
-    assert!(is_there(&mut stage, "open-pull") && !is_there(&mut stage, "again"));
+    assert!(is_there(&mut stage, "open-pull"));
 
     stage.wait(SENT);
     assert_eq!(label(&mut stage, ("sent", 3usize)), "3 checks passed");
     stage.click("again");
     stage.wait(ANSWER);
     assert!(is_there(&mut stage, "deliver-now"));
+}
+
+#[test]
+fn the_sheet_takes_back_the_keyboard_of_a_button_that_leaves() {
+    let mut stage = open("deliver");
+    stage.in_window(|window, cx| window.blur(cx));
+    stage.wait(ANSWER);
+    stage.press("enter");
+    stage.wait(ANSWER);
+    assert!(last(&mut stage).is_some(), "Enter is for the sheet, not for the message box behind it");
+    stage.press("escape");
+    assert!(!is_there(&mut stage, "deliver-sheet"));
+}
+
+#[test]
+fn the_user_ships_again_while_the_checks_run() {
+    let mut stage = open("deliver-running");
+    assert!(!is_there(&mut stage, "again"), "the change itself still leaves");
+    let mut stage = open("deliver-checks");
+    assert!(last(&mut stage).is_some_and(|last| last.is_open() && !last.is_sending()));
+    stage.click("again");
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, "deliver-now"));
+}
+
+#[test]
+fn the_texts_of_a_plan_stay_until_they_leave() {
+    let mut stage = open("deliver");
+    let proposed = value(&mut stage, "message");
+    write(&mut stage, "message", "fix(search): read all the parts");
+    write(&mut stage, "body", "Each part has its own page.");
+    let again = |stage: &mut Stage| {
+        stage.press("escape");
+        assert!(!is_there(stage, "deliver-sheet"));
+        dispatch(stage, window::go::Open(window::go::Overlay::Deliver));
+        stage.wait(ANSWER);
+    };
+    again(&mut stage);
+    assert_eq!(value(&mut stage, "message"), "fix(search): read all the parts");
+    assert_eq!(value(&mut stage, "title"), "fix(search): read all the parts", "the title followed the message");
+    assert_eq!(value(&mut stage, "body"), "Each part has its own page.");
+
+    write(&mut stage, "message", "fix(search): read them");
+    assert_eq!(value(&mut stage, "title"), "fix(search): read them", "it still follows");
+
+    stage.click("deliver-now");
+    stage.press("escape");
+    stage.wait(SENT);
+    dispatch(&mut stage, window::go::Open(window::go::Overlay::Deliver));
+    stage.wait(ANSWER);
+    stage.click("again");
+    stage.wait(ANSWER);
+    assert_eq!(value(&mut stage, "message"), proposed, "the texts left with the change");
 }
 
 #[test]
@@ -168,6 +241,13 @@ fn the_thread_shows_the_checks_and_claude_corrects_the_red_one() {
     stage.wait(ANSWER);
     let said = said(&mut stage);
     assert!(said.contains("integration / postgres") && said.contains("feature-4"), "{said}");
+}
+
+#[test]
+fn the_thread_says_why_a_push_failed() {
+    let mut stage = open("chat-push-failed");
+    let push = label(&mut stage, ("delivery", 1usize));
+    assert!(push.starts_with("Push nodes") && push.ends_with("behind its remote counterpart."), "{push}");
 }
 
 #[test]

@@ -40,7 +40,7 @@ impl Talk {
     }
 
     fn send(&self, text: &str) -> String {
-        self.session.send(text, &[]).unwrap()
+        self.session.send(text, &[], true).unwrap()
     }
 
     async fn until<T>(&mut self, mut found: impl FnMut(&Event) -> Option<T>) -> (T, Vec<Event>) {
@@ -138,7 +138,7 @@ async fn a_turn_gives_the_live_text_then_the_blocks() {
     assert_eq!(fill.size, 200_000);
     talk.session.close().await;
     assert_eq!(talk.exited().await, Exited { code: Some(0), ..Exited::default() });
-    assert_eq!(talk.session.send("more", &[]), Err(Error::Gone));
+    assert_eq!(talk.session.send("more", &[], true), Err(Error::Gone));
 }
 
 #[tokio::test]
@@ -249,8 +249,36 @@ async fn a_message_joins_the_turn_that_runs_a_tool() {
     talk.session.answer_permission(&asked.id, Answer::allow()).unwrap();
     let (end, events) = talk.turn().await;
     assert_eq!(end.messages, [first, second.clone()]);
-    assert!(events.contains(&Event::Message { id: second, state: MessageState::Taken }));
+    let after = events.iter().find_map(|event| match event {
+        Event::Message { id, state: MessageState::Taken { after } } if *id == second => after.clone(),
+        _ => None,
+    });
+    assert!(after.is_some() && after != end.reply, "Claude spoke before the message and after it");
     assert_eq!(texts(&events), ["done", "yellow"]);
+}
+
+/// Claude works with three tools. A message comes during the first one.
+async fn during_the_work(asks: bool, answer: Turn) -> Vec<Event> {
+    let read = || tool("Read", json!({"file_path": "/a"}), "text");
+    let first = Turn::new().ask(read(), |t| t, |t| t).run("true").run("true").say("done");
+    let scenario = [first, answer, Turn::on("No answer yet").say("reminded")].into_iter();
+    let scenario = scenario.fold(Scenario::new(), Scenario::turn);
+    let mut talk = Talk::with(&scenario, |launch| launch.unanswered = Some("No answer yet.".into()));
+    talk.send("go");
+    let asked = talk.permission().await;
+    let id = talk.session.send("banana", &[], asks).unwrap();
+    talk.until(|event| matches!(event, Event::Message { state: MessageState::Queued, .. }).then_some(())).await;
+    talk.session.answer_permission(&asked.id, Answer::allow()).unwrap();
+    let (end, events) = talk.turn().await;
+    assert!(end.messages.contains(&id), "the message joined the turn");
+    events
+}
+
+#[tokio::test]
+async fn a_message_without_an_answer_comes_back_at_the_next_step() {
+    let silent = Turn::on("banana");
+    assert_eq!(texts(&during_the_work(true, silent.clone()).await), ["done", "reminded"]);
+    assert_eq!(texts(&during_the_work(false, silent).await), ["done"], "a message of the app wants no answer");
 }
 
 #[tokio::test]
@@ -503,7 +531,7 @@ async fn the_model_and_the_servers_change_during_the_session() {
 async fn an_image_goes_with_the_text() {
     let mut talk = Talk::start([]);
     let image = claude::Image::new(b"\x89PNG\r\n\x1a\n".to_vec()).unwrap();
-    talk.session.send("look", &[image]).unwrap();
+    talk.session.send("look", &[image], true).unwrap();
     assert_eq!(texts(&talk.turn().await.1), ["look"]);
     let message = talk.fake.received().into_iter().find(|message| message["type"] == "user").unwrap();
     let source = &message["message"]["content"][1]["source"];

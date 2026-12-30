@@ -6,15 +6,20 @@
 
 mod answers;
 mod claude;
+mod copies;
 mod debugger;
 mod diff;
 mod disk;
+mod names;
 mod outside;
 mod scene;
 mod texts;
+mod tracker;
 
-use core_logic::{AgentFact, Context, Effect, Fact, Input, State, decide};
+use answers::answer_changed;
+use core_logic::{Again, AgentFact, Context, Effect, Fact, Input, State, decide};
 use protocol::{wire::*, *};
+pub use scene::{Moment, map};
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
@@ -48,6 +53,8 @@ pub struct Demo {
     closed: BTreeMap<DecisionId, Decision>,
     /// What people wrote on each pull request.
     talks: BTreeMap<PullId, Vec<Talk>>,
+    /// The folders of the repositories, those of one repository together.
+    pub copies: Vec<RepoCopy>,
 }
 
 /// What a screen or a test changes in the answers of the engine.
@@ -57,6 +64,10 @@ pub struct Twist {
     pub map: Option<ArchMap>,
     /// Each send fails with this reason.
     pub send_fails: Option<String>,
+    /// Each merge and each close fails with this reason.
+    pub end_fails: Option<String>,
+    /// The forge does not answer since this time.
+    pub offline: Option<Timestamp>,
     /// The diff never comes.
     pub no_diff: Option<Refusal>,
     /// A pasted link gives no pull request.
@@ -77,6 +88,8 @@ pub struct Twist {
     pub check: Option<ClaudeHealth>,
     /// The whole texts of the outputs that the engine keeps apart, by their hash.
     pub blobs: BTreeMap<String, String>,
+    /// A server of tools does not start.
+    pub no_charts: bool,
     /// The process of a thread does not start again.
     pub no_reload: Option<Refusal>,
     /// More folders with the same files, for a search with many results.
@@ -89,6 +102,8 @@ pub struct Twist {
     pub no_talks: Option<Refusal>,
     /// The forge refuses each answer with this reason.
     pub answer_fails: Option<Refusal>,
+    /// The tracker refuses each read, each search and each write with this reason.
+    pub tracker_fails: Option<Refusal>,
 }
 
 /// The time that the forge takes to answer.
@@ -114,6 +129,7 @@ impl Demo {
         let mut demo = Self::empty();
         scene::fill(&mut demo);
         demo.setup = scene::setup();
+        demo.copies = copies::fill();
         demo
     }
 
@@ -128,6 +144,48 @@ impl Demo {
     pub fn full_context() -> Self {
         let mut demo = Self::new();
         scene::full_context(&mut demo);
+        demo
+    }
+
+    /// Two questions of Claude wait for the user.
+    pub fn asking() -> Self {
+        let mut demo = Self::new();
+        scene::asks(&mut demo);
+        demo
+    }
+
+    /// The same kind of conversation, with a question that waits in the message box.
+    pub fn trip() -> Self {
+        let mut demo = Self::new();
+        scene::trip(&mut demo);
+        demo
+    }
+
+    /// The agents of a work, with a profile, a step and a list of the user.
+    pub fn at_work() -> Self {
+        let mut demo = Self::new();
+        scene::at_work(&mut demo);
+        demo
+    }
+
+    /// Claude works on a ticket.
+    pub fn on_ticket(moment: Moment) -> Self {
+        let mut demo = Self::new();
+        scene::on_ticket(&mut demo, moment);
+        demo
+    }
+
+    /// Claude asks the user in the middle of its plan of a ticket.
+    pub fn held_on_ticket() -> Self {
+        let mut demo = Self::new();
+        scene::held(&mut demo);
+        demo
+    }
+
+    /// Claude works on many tickets, each one at another step.
+    pub fn on_tickets() -> Self {
+        let mut demo = Self::on_ticket(Moment::Review);
+        scene::others(&mut demo);
         demo
     }
 
@@ -221,11 +279,13 @@ impl Demo {
                 wanted: "2.1".into(),
                 ok: true,
                 models: scene::models(),
+                login: Login::Fine,
             },
             setup: scene::first_start(),
             reloads: BTreeMap::new(),
             closed: BTreeMap::new(),
             talks: BTreeMap::new(),
+            copies: Vec::new(),
         }
     }
 
@@ -234,7 +294,10 @@ impl Demo {
             ToEngine::Hello { .. } => {
                 vec![FromEngine::Welcome { version: VERSION, engine: "demo".into(), pid: 0 }]
             }
-            ToEngine::Follow { .. } => vec![FromEngine::Live(Live::Setup(self.setup.clone()))],
+            ToEngine::Follow { .. } => vec![
+                FromEngine::Live(Live::Setup(self.setup.clone())),
+                FromEngine::Live(Live::Forge(self.forge_read())),
+            ],
             ToEngine::Focus { .. }
             | ToEngine::Shutdown { .. }
             | ToEngine::Bridge { .. }
@@ -278,6 +341,9 @@ impl Demo {
                     {
                         page.live.push_str(text);
                     }
+                    if let Live::Claude(health) = &*live {
+                        self.claude = health.clone();
+                    }
                     frames.push(FromEngine::Live(*live));
                 }
             }
@@ -319,7 +385,7 @@ impl Demo {
         self.state.apply(&change);
         let thread = match &change {
             Change::Thread(thread) => {
-                let page = self.pages.entry(thread.id.clone()).or_insert_with(|| empty_page(thread.clone()));
+                let page = self.pages.entry(thread.id.clone()).or_insert_with(|| answers::empty_page(thread.clone()));
                 page.thread = thread.clone();
                 return;
             }
@@ -327,7 +393,16 @@ impl Demo {
             Change::Step(step) => step.thread.clone(),
             Change::Checkpoint(checkpoint) => checkpoint.thread.clone(),
             Change::Delivery(delivery) => delivery.thread.clone(),
-            Change::Post(post) => post.thread.clone(),
+            Change::Post(post) => {
+                let asks = self.state.questions_of(&post.thread);
+                if let Some(thread) = self.state.threads.get_mut(&post.thread) {
+                    thread.asks.clone_from(&asks);
+                }
+                if let Some(page) = self.pages.get_mut(&post.thread) {
+                    page.thread.asks = asks;
+                }
+                post.thread.clone()
+            }
             Change::TurnGone(thread, turn) => {
                 if let Some(page) = self.pages.get_mut(thread) {
                     page.turns.retain(|old| old.id != *turn);
@@ -335,8 +410,11 @@ impl Demo {
                 }
                 return;
             }
-            Change::Decision(decision) if !decision.is_open() => {
-                self.closed.insert(decision.id.clone(), decision.clone());
+            Change::Decision(decision) => {
+                match decision.is_live() {
+                    true => self.closed.remove(&decision.id),
+                    false => self.closed.insert(decision.id.clone(), decision.clone()),
+                };
                 return;
             }
             _ => return,
@@ -356,6 +434,11 @@ impl Demo {
             Change::Post(post) => set(&mut page.posts, post, |a, b| a.id == b.id),
             _ => {}
         }
+    }
+
+    fn forge_read(&self) -> ServiceRead {
+        let refusal = |_| Refusal::new(RefusalCode::Offline, "no answer from the forge");
+        ServiceRead { at: self.twist.offline.or(Some(self.now)), refusal: self.twist.offline.map(refusal) }
     }
 
     fn find_pull(&mut self, url: String) {
@@ -419,8 +502,34 @@ impl Demo {
                 self.after(delay, Later::Fact(Box::new(Fact::HoldElapsed { pull })));
                 return Vec::new();
             }
+            Effect::HoldEnd { pull, at } => {
+                self.after(at.since(self.now), Later::Fact(Box::new(Fact::EndElapsed { pull })));
+                return Vec::new();
+            }
+            Effect::EndPull { pull, .. } if self.twist.end_fails.is_some() => {
+                Fact::EndFailed { pull, reason: self.twist.end_fails.clone().unwrap_or_default() }
+            }
+            Effect::EndPull { pull, how } => Fact::PullEnded { pull, how },
+            Effect::AskReviewer { pull, login } => {
+                let Some(known) = self.state.pulls.get(&pull) else { return Vec::new() };
+                let mut pull = known.clone();
+                pull.reviewers.push(Reviewer { login, state: ReviewerState::Asked, at: None, old: false });
+                Fact::PullSeen { pull, notice: None, workspace: None }
+            }
+            Effect::HoldAnswer { decision, at } => {
+                let text = self.state.decisions.get(&decision).map(answer_changed).unwrap_or_default();
+                let delay = at.since(self.now);
+                self.after(delay, Later::Fact(Box::new(Fact::AnswerHeld { decision, text })));
+                return Vec::new();
+            }
             Effect::SendReview { pull, messages } if self.twist.send_fails.is_some() => {
                 Fact::SendFailed { pull, messages, reason: self.twist.send_fails.clone().unwrap_or_default() }
+            }
+            Effect::PollPulls => {
+                self.twist.offline = None;
+                let read = self.forge_read();
+                self.after(FORGE, Later::Live(Box::new(Live::Forge(read))));
+                return Vec::new();
             }
             Effect::FindPull { url } => {
                 self.find_pull(url);
@@ -444,6 +553,10 @@ impl Demo {
                 self.deliver(&delivery, &plan);
                 return Vec::new();
             }
+            Effect::Ship { thread, .. } => {
+                let plan = self.plan(thread);
+                return self.decide(Input::Command(Command::Deliver(plan))).0;
+            }
             Effect::Summarize { thread } => {
                 Fact::Summarized { thread, summary: "The node reads the whole page. Tests remain.".into() }
             }
@@ -461,10 +574,10 @@ impl Demo {
                 self.after(Duration::from_millis(320), Later::Live(Box::new(changed)));
                 Fact::Restored { checkpoint, files: 1, block: Some(block) }
             }
-            Effect::Rewind { thread, turn, files: _, text } => self.rewound(thread, &turn, text),
+            Effect::Rewind { thread, turn, text, .. } => self.rewound(thread, &turn, text),
             Effect::Branch { id, thread, turn } => {
                 let index = self.page_turn(&thread, &turn).map_or(0, |turn| turn.index);
-                Fact::Branched { at: format!("said_{thread}"), id, thread, turn: index }
+                Fact::Branched { at: format!("said_{thread}"), id, thread, turn: index, answered: index }
             }
             Effect::StoreToken { token } => Fact::TokenStored { present: !token.is_empty() },
             Effect::Remote { thread, on: true } => {
@@ -484,7 +597,10 @@ impl Demo {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 Fact::RepoRead { repo: Repo { name, path, ..old } }
             }
-            _ => return Vec::new(),
+            other => match self.run_tracker(other) {
+                Some(fact) => fact,
+                None => return Vec::new(),
+            },
         };
         self.after(Duration::from_millis(300), Later::Fact(Box::new(fact)));
         Vec::new()
@@ -496,14 +612,17 @@ impl Demo {
 
     /// The turns from the one that goes first. The conversation keeps the turns before it.
     fn rewound(&self, thread: ThreadId, turn: &TurnId, text: Option<String>) -> Fact {
-        let Some(index) = self.page_turn(&thread, turn).map(|turn| turn.index) else {
-            return Fact::Rewound { thread, at: None, dropped: Vec::new(), text };
+        let old = self.page_turn(&thread, turn);
+        let attachments = old.map(|turn| turn.attachments.clone()).unwrap_or_default();
+        let next = text.map(|text| Again { text, attachments, step: None });
+        let Some(index) = old.map(|turn| turn.index) else {
+            return Fact::Rewound { thread, at: None, dropped: Vec::new(), next, stay: Vec::new() };
         };
-        let first_gone = if text.is_none() { index + 1 } else { index };
+        let first_gone = if next.is_none() { index + 1 } else { index };
         let turns = self.pages.get(&thread).map(|page| page.turns.as_slice()).unwrap_or_default();
         let dropped = turns.iter().filter(|turn| turn.index >= first_gone).map(|turn| turn.id.clone()).collect();
         let at = turns.iter().any(|turn| turn.index < first_gone).then(|| format!("said_{thread}"));
-        Fact::Rewound { thread, at, dropped, text }
+        Fact::Rewound { thread, at, dropped, next, stay: Vec::new() }
     }
 
     fn plan(&self, thread: ThreadId) -> DeliveryPlan {
@@ -511,7 +630,9 @@ impl Demo {
         if let Some(change) = self.twist.plan {
             change(&mut plan);
         }
-        plan
+        let is_late = plan.risks.iter().any(|risk| matches!(risk, DeliveryRisk::NotTested { .. }));
+        let minutes = if is_late { 40 } else { 6 };
+        DeliveryPlan { tested: Some(Timestamp(self.now.0 - minutes * 60_000)), ..plan }
     }
 
     fn deliver(&mut self, delivery: &DeliveryId, plan: &DeliveryPlan) {
@@ -570,21 +691,6 @@ impl Demo {
     }
 }
 
-fn empty_page(thread: Thread) -> ThreadPage {
-    ThreadPage {
-        thread,
-        turns: Vec::new(),
-        steps: Vec::new(),
-        decisions: Vec::new(),
-        checkpoints: Vec::new(),
-        deliveries: Vec::new(),
-        posts: Vec::new(),
-        messages: Vec::new(),
-        live: String::new(),
-        more: false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -631,11 +737,30 @@ mod tests {
     }
 
     #[test]
+    fn a_work_goes_from_its_plan_to_its_end() {
+        let mut demo = Demo::on_ticket(Moment::Plan);
+        for step in ["plan", "pr"] {
+            for _ in 0..600 {
+                demo.tick(Duration::from_millis(100));
+            }
+            let work = &demo.state.works[&WorkId::from("work_214")];
+            assert_eq!(work.now().map(|now| (now.key.as_str(), now.state)), Some((step, StepState::Asks)));
+            let go = Command::GoOn { work: "work_214".into(), note: String::new() };
+            demo.handle(ToEngine::Command { id: CommandId::new(), command: go });
+        }
+        let work = &demo.state.works[&WorkId::from("work_214")];
+        assert!(work.is_done() && !work.is_left());
+        assert!(work.steps.iter().all(|step| step.result.is_some()));
+    }
+
+    #[test]
     fn a_review_goes_after_its_delay() {
         let mut demo = Demo::new();
         let message = MessageId::from("rm_text");
-        let send = Command::SendReview { pull: "pr_7".into() };
-        demo.handle(ToEngine::Command { id: CommandId::new(), command: send });
+        let keep = Command::KeepMessages { messages: vec![message.clone()] };
+        for command in [keep, Command::SendReview { pull: "pr_7".into() }] {
+            demo.handle(ToEngine::Command { id: CommandId::new(), command });
+        }
         assert!(matches!(demo.state.messages[&message].state, MessageState::Held { .. }));
         demo.tick(Duration::from_secs(2));
         assert!(matches!(demo.state.messages[&message].state, MessageState::Held { .. }));

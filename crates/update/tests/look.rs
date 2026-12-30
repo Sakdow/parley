@@ -17,6 +17,7 @@ use update::{Found, Source, archive_name, look};
 
 const RUNNING: &str = "2026.12.18.6";
 const NEXT: &str = "2026.12.19.7";
+const EXPERIMENTAL: &str = "2026.12.20.1130";
 
 struct Fake {
     base: String,
@@ -38,6 +39,7 @@ async fn github(sum: Option<&str>) -> Arc<Fake> {
     });
     let app = Router::new()
         .route("/repos/you/app/releases/latest", get(latest))
+        .route("/repos/you/app/releases", get(all))
         .route("/assets/archive", get(archive_asset))
         .route(
             "/assets/sum",
@@ -48,15 +50,26 @@ async fn github(sum: Option<&str>) -> Arc<Fake> {
     fake
 }
 
-async fn latest(State(fake): State<Arc<Fake>>) -> String {
+fn release(fake: &Fake, version: &str, draft: bool) -> serde_json::Value {
     serde_json::json!({
-        "tag_name": format!("v{NEXT}"),
+        "tag_name": format!("v{version}"),
+        "draft": draft,
+        "prerelease": version == EXPERIMENTAL,
         "assets": [
             { "name": archive_name(), "url": format!("{}/assets/archive", fake.base) },
             { "name": format!("{}.sha256", archive_name()), "url": format!("{}/assets/sum", fake.base) },
         ],
     })
-    .to_string()
+}
+
+async fn latest(State(fake): State<Arc<Fake>>) -> String {
+    release(&fake, NEXT, false).to_string()
+}
+
+/// The order of GitHub is the one of the commits, and the owner of the repository also sees the drafts.
+async fn all(State(fake): State<Arc<Fake>>) -> String {
+    let all = [(NEXT, false), ("2026.12.21.900", true), (EXPERIMENTAL, false), (RUNNING, false), ("nightly", false)];
+    serde_json::Value::from_iter(all.map(|(version, draft)| release(&fake, version, draft))).to_string()
 }
 
 async fn archive_asset(State(fake): State<Arc<Fake>>, headers: HeaderMap) -> Vec<u8> {
@@ -95,7 +108,7 @@ async fn a_new_release_waits_for_the_next_launch() {
     let fake = github(None).await;
     let root = tempfile::tempdir().unwrap();
     let install = installed(root.path());
-    let source = Source { api: &fake.base, repo: "you/app", token: Some("the-token") };
+    let source = Source { api: &fake.base, repo: "you/app", token: Some("the-token"), experimental: false };
     let client = reqwest::Client::new();
 
     assert_eq!(look(&client, &source, &install, RUNNING).await.unwrap(), Found::Ready(NEXT.into()));
@@ -110,11 +123,28 @@ async fn a_new_release_waits_for_the_next_launch() {
 }
 
 #[tokio::test]
+async fn only_the_users_who_ask_for_it_get_an_experimental_version() {
+    let fake = github(None).await;
+    let client = reqwest::Client::new();
+    let source = |experimental| Source { api: &fake.base, repo: "you/app", token: Some("the-token"), experimental };
+    for (experimental, wanted) in [(false, NEXT), (true, EXPERIMENTAL)] {
+        let root = tempfile::tempdir().unwrap();
+        let install = installed(root.path());
+        let found = look(&client, &source(experimental), &install, RUNNING).await.unwrap();
+        assert_eq!(found, Found::Ready(wanted.into()));
+        assert_eq!(install.current().as_deref(), Some(wanted));
+    }
+    let root = tempfile::tempdir().unwrap();
+    let back = look(&client, &source(false), &installed(root.path()), EXPERIMENTAL).await.unwrap();
+    assert_eq!(back, Found::Latest, "the app stays on its version until a newer one comes for everyone");
+}
+
+#[tokio::test]
 async fn a_new_release_is_on_trial_and_one_that_did_not_start_stays_out() {
     let fake = github(None).await;
     let root = tempfile::tempdir().unwrap();
     let install = installed(root.path());
-    let source = Source { api: &fake.base, repo: "you/app", token: Some("the-token") };
+    let source = Source { api: &fake.base, repo: "you/app", token: Some("the-token"), experimental: false };
     let client = reqwest::Client::new();
 
     look(&client, &source, &install, RUNNING).await.unwrap();
@@ -133,7 +163,7 @@ async fn an_archive_with_another_sum_changes_nothing() {
     let fake = github(Some(&"0".repeat(64))).await;
     let root = tempfile::tempdir().unwrap();
     let install = installed(root.path());
-    let source = Source { api: &fake.base, repo: "you/app", token: Some("the-token") };
+    let source = Source { api: &fake.base, repo: "you/app", token: Some("the-token"), experimental: false };
 
     let error = look(&reqwest::Client::new(), &source, &install, RUNNING).await.unwrap_err();
     assert!(error.to_string().contains("sum"), "{error:#}");
@@ -146,7 +176,7 @@ async fn an_archive_with_another_sum_changes_nothing() {
 async fn a_missing_release_says_why() {
     let fake = github(None).await;
     let root = tempfile::tempdir().unwrap();
-    let source = Source { api: &fake.base, repo: "you/other", token: None };
+    let source = Source { api: &fake.base, repo: "you/other", token: None, experimental: false };
     let error = look(&reqwest::Client::new(), &source, &installed(root.path()), RUNNING).await.unwrap_err();
     assert!(error.to_string().contains("404"), "{error:#}");
 }

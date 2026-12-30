@@ -1,12 +1,12 @@
-//! What the panel puts beside the tabs: the thread that the review is joined to, and a new review.
+//! The works that can take the review of a pull request.
 
-use super::{PullPanel, View};
+use super::{PullPanel, Shown};
 use crate::{
     client::Ask as _,
-    go::{self, Go, Overlay, Target},
+    go::{self, Go, Target},
     words,
 };
-use protocol::{Command, PullId, Refusal, RepoId, Thread, ThreadId, ThreadKind, WorkspaceId};
+use protocol::{Command, PullId, RepoId, Thread, ThreadId, WorkspaceId};
 use ui::prelude::*;
 
 const WIDTH: f32 = 340.;
@@ -39,9 +39,8 @@ pub fn other_repos(pull: &PullId, workspace: &WorkspaceId, cx: &App) -> Vec<(Rep
 
 fn threads<'a>(workspace: &WorkspaceId, cx: &'a App) -> Vec<&'a Thread> {
     let threads = cx.replica().threads.values();
-    let mut threads: Vec<_> = threads
-        .filter(|thread| thread.workspace == *workspace && thread.kind == ThreadKind::Work && !thread.archived)
-        .collect();
+    let mut threads: Vec<_> =
+        threads.filter(|thread| thread.workspace == *workspace && thread.has_own_row() && !thread.archived).collect();
     threads.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at));
     threads.truncate(THREADS);
     threads
@@ -75,140 +74,62 @@ pub fn threads_menu(
     })
 }
 
-/// Opens the thread when the engine accepts the command.
-pub fn follow(answer: Task<Result<(), Refusal>>, thread: ThreadId, window: &mut Window, cx: &mut App) {
-    window
-        .spawn(cx, async move |cx| {
-            if answer.await.is_ok() {
-                let _ = cx.update(|window, cx| window.dispatch_action(Box::new(Go(Target::Thread(thread))), cx));
-            }
-        })
-        .detach();
-}
-
 impl PullPanel {
+    /// The buttons of the panel of a work thread. The page of the pull request has its own.
     pub(super) fn head_actions(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(pull) = cx.replica().pulls.get(&self.pull) else { return Vec::new() };
+        let Some(pull) = self.shown(cx) else { return Vec::new() };
         let joined = pull.review.joined.clone();
-        if self.host.is_some() && self.host == joined {
-            let detach = {
-                let pull = self.pull.clone();
-                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    cx.command(Command::DetachReview { pull: pull.clone() })
-                }
-            };
-            return vec![
+        let id = self.pull.clone();
+        let link = match self.host.is_some() && self.host == joined {
+            true => {
+                let detach = Command::DetachReview { pull: id.clone() };
                 Button::new("detach", "Detach")
                     .quiet()
                     .tip("Removes the review from this thread. It stays in Reviews.")
-                    .on_click(detach)
-                    .into_any_element(),
-                Button::new("open-review", "Open in Reviews")
-                    .on_click(go::go(Target::Review(self.pull.clone())))
-                    .into_any_element(),
-            ];
-        }
-        vec![
-            self.join_button(joined, pull.number, cx).into_any_element(),
-            Button::new("launch-review", "Start review")
-                .before(Icon::Goal)
-                .on_click(go::open(Overlay::Launch(self.pull.clone())))
-                .into_any_element(),
-        ]
-    }
-
-    fn join_button(&self, joined: Option<ThreadId>, number: u32, cx: &mut Context<Self>) -> Div {
-        let thread = joined.as_ref().and_then(|thread| cx.replica().threads.get(thread));
-        let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.joining = !this.joining;
-            cx.notify();
-        });
-        let button = match thread {
-            Some(thread) => Button::new("join", shortened(&thread.title))
-                .before(Icon::Message)
-                .after(Icon::ChevronDown)
-                .tip(format!("Added to “{}”", thread.title)),
-            None => Button::new("join", "Add to thread"),
+                    .on_click(move |_, _, cx| cx.command(detach.clone()))
+                    .into_any_element()
+            }
+            false => {
+                let toggle = cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_menu(Shown::Join, window, cx));
+                let button = Button::new("join", "Add to a work").quiet().on_click(toggle);
+                with_menu(button.selected(self.menu.is(&Shown::Join)), self.join_menu(cx)).into_any_element()
+            }
         };
-        let menu = self.joining.then(|| {
-            let this = cx.weak_entity();
-            let close = move |_: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    this.joining = false;
-                    cx.notify();
-                });
-            };
-            floating(Place::BelowRight, self.join_menu(joined, number, close.clone(), cx), close)
-        });
-        div().relative().child(button.selected(self.joining).on_click(toggle)).children(menu)
+        let open = Button::new("open-review", "Open in Reviews").on_click(go::go(Target::Review(id)));
+        vec![link, open.into_any_element()]
     }
 
-    fn join_menu(
-        &self,
-        joined: Option<ThreadId>,
-        number: u32,
-        close: impl Fn(&mut Window, &mut App) + Clone + 'static,
-        cx: &App,
-    ) -> Menu {
-        let pull = self.pull.clone();
-        let done = close.clone();
-        let menu = threads_menu("join-menu".into(), format!("Add PR #{number} review to"), &pull, cx, {
-            let pull = pull.clone();
-            move |picked, window, cx| {
-                done(window, cx);
-                let pull = pull.clone();
-                match picked {
-                    Picked::Thread(thread) => cx.command(Command::JoinReview { pull, thread }),
-                    Picked::New(workspace) => treat(pull, workspace, window, cx),
-                }
-            }
-        });
-        let c = *cx.colors();
-        let note = "Claude reads its goals, answers and messages there. The review stays in Reviews too.";
-        let note = div().px(px(8.)).py(px(4.)).type_small().text_color(c.text_faint).child(note);
-        let Some(thread) = joined else { return menu.footer(note) };
-        let detach = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            close(window, cx);
-            cx.command(Command::DetachReview { pull: pull.clone() });
-        };
-        menu.footer(
-            div().col().child(note).child(
-                div()
-                    .row()
-                    .gap(px(4.))
-                    .px(px(2.))
-                    .pb(px(2.))
-                    .child(
-                        Button::new("open-thread", "Open thread")
-                            .small()
-                            .quiet()
-                            .on_click(go::go(Target::Thread(thread))),
-                    )
-                    .child(Button::new("detach", "Detach").small().quiet().on_click(detach)),
-            ),
-        )
-    }
-
-    /// The files and the comments share one diff: the comments show only the parts around them.
-    pub(super) fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
-        match view {
-            View::Map => self.open_map(window, cx),
-            // The forge does not move the date of a pull request for a check, so the poll can skip it.
-            View::Sections if self.view != View::Sections => {
-                if let Some(url) = cx.replica().pulls.get(&self.pull).map(|pull| pull.url.clone()) {
-                    cx.command(Command::WatchPull { url });
-                }
-            }
-            View::Files if self.view != View::Files => self.diff.update(cx, |diff, cx| diff.set_short(None, cx)),
-            View::Comments => {
-                let items = self.comment_items(cx);
-                self.diff.update(cx, |diff, cx| diff.set_short(Some(items), cx));
-            }
-            View::Sections | View::Files | View::Review => {}
+    /// The works that can take the review. The page of the pull request opens it too.
+    pub(super) fn join_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.menu.is(&Shown::Join) {
+            return None;
         }
-        self.view = view;
-        cx.notify();
+        let number = self.shown(cx)?.number;
+        let this = cx.weak_entity();
+        let close = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.menu.close(window, cx);
+                cx.notify();
+            });
+        };
+        let menu = join_menu(&self.pull, number, close, cx).keyboard(self.menu.focus());
+        self.floating(&Shown::Join, Place::BelowRight, menu, cx)
     }
+}
+
+/// The works that can take the review of a pull request. `done` closes the menu.
+pub fn join_menu(pull: &PullId, number: u32, done: impl Fn(&mut Window, &mut App) + Clone + 'static, cx: &App) -> Menu {
+    let id = pull.clone();
+    let menu = threads_menu("join-menu".into(), format!("Add PR #{number} to"), pull, cx, move |picked, window, cx| {
+        done(window, cx);
+        let pull = id.clone();
+        match picked {
+            Picked::Thread(thread) => cx.command(Command::JoinReview { pull, thread }),
+            Picked::New(workspace) => treat(pull, workspace, window, cx),
+        }
+    });
+    let note = "Claude reads its goals, answers and messages there. The review stays in Reviews too.";
+    menu.footer(menu_note(note, cx))
 }
 
 /// Makes a work thread for the pull request, joins its review, then opens the thread.
@@ -227,12 +148,4 @@ pub fn treat(pull: PullId, workspace: WorkspaceId, window: &mut Window, cx: &mut
             });
         })
         .detach();
-}
-
-fn shortened(title: &str) -> String {
-    const LONGEST: usize = 24;
-    match title.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", title[..end].trim_end()),
-        None => title.to_string(),
-    }
 }

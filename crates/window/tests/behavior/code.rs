@@ -1,15 +1,20 @@
 //! The code panel: the tree, the editor, its language services, and what happens when a file changes twice.
 
-use crate::common::*;
+use crate::{
+    common::*,
+    engine::{Does, Engine},
+};
+use demo::Demo;
 use gpui_kit::{
     MouseMoveEvent, PlatformInput,
     test::{ClickOptions, TestWindowExt as _},
 };
-use protocol::{Command, Query, Reply, Settings, TestState};
+use protocol::{Command, Query, Reply, Settings, TestState, wire::ToEngine};
 use stage::Stage;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use ui::prelude::*;
 use window::{
+    Page,
     client::Ask as _,
     go::{Go, Target},
 };
@@ -71,7 +76,7 @@ fn letter(line: f32, column: f32) -> Point<Pixels> {
 
 #[test]
 fn a_click_in_the_tree_opens_a_file_and_a_folder() {
-    let mut stage = open("code");
+    let mut stage = open("code-files");
     assert!(!is_there(&mut stage, "path"), "the panel starts with the changes of the thread");
     assert!(label(&mut stage, ("change", 0usize)).starts_with("search/db.ts"));
 
@@ -89,26 +94,69 @@ fn a_click_in_the_tree_opens_a_file_and_a_folder() {
 }
 
 #[test]
-fn the_changes_go_from_what_is_not_committed_to_all_that_the_thread_changed() {
-    let mut stage = open("code");
+fn the_changes_go_from_all_that_the_thread_changed_to_what_is_not_committed() {
+    let mut stage = open("code-files");
     let rows = |stage: &mut Stage| -> Vec<String> {
         (0..6_usize).filter_map(|index| stage.find(("change", index))?.label().map(str::to_string)).collect()
     };
+    let all = rows(&mut stage);
+    assert_eq!(all.len(), 4, "{all:?}");
+    assert!(all[3].starts_with("search/db.test.ts") && all[3].ends_with("changed by Claude"), "{all:?}");
+    assert_eq!(label(&mut stage, "changed-file-place"), "1 of 4", "the pager counts the same files");
+
+    stage.click(ElementId::NamedInteger("changes-since".into(), 0));
+    stage.wait(LOAD);
     let now = rows(&mut stage);
     assert_eq!(now.len(), 3, "{now:?}");
     assert!(now[0].starts_with("search/db.ts") && now[0].ends_with("changed by Claude"), "{now:?}");
     assert!(!now[2].contains("Claude"), "the user changed the last file: {now:?}");
+    assert_eq!(label(&mut stage, "changed-file-place"), "1 of 3");
 
-    stage.click(ElementId::NamedInteger("changes-since".into(), 1));
+    stage.click("toggle-files");
+    stage.click("whole-change");
     stage.wait(LOAD);
-    let all = rows(&mut stage);
-    assert_eq!(all.len(), 4, "{all:?}");
-    assert!(all[3].starts_with("search/db.test.ts") && all[3].ends_with("changed by Claude"), "{all:?}");
+    assert_eq!(label(&mut stage, "changed-file-place"), "1 of 4", "one click gives the whole change back");
+    assert!(!is_there(&mut stage, "whole-change"));
+}
+
+#[test]
+fn one_changed_file_shows_and_its_menu_opens_the_others() {
+    let mut stage = open("code");
+    assert!(!is_there(&mut stage, "explorer"), "the tree waits for the user");
+    let shown = |stage: &mut Stage| label(stage, "change-name").split(". ").next().unwrap_or_default().to_string();
+    assert_eq!(shown(&mut stage), "search/db.ts");
+    stage.press("f7");
+    stage.wait(LOAD);
+    assert_eq!(shown(&mut stage), "search/page.ts");
+
+    stage.click("change-name");
+    let test = item(&mut stage, "changed-files", "db.test.ts");
+    stage.click(test);
+    stage.wait(LOAD);
+    assert_eq!(shown(&mut stage), "search/db.test.ts");
+    assert!(!is_there(&mut stage, ElementId::NamedInteger("changed-files".into(), 0)), "a choice closes the menu");
+    stage.press("alt-left");
+    stage.wait(LOAD);
+    assert_eq!(shown(&mut stage), "search/page.ts", "the way back knows the file");
+
+    stage.click("change-name");
+    stage.press("escape");
+    assert!(!is_there(&mut stage, ElementId::NamedInteger("changed-files".into(), 0)));
+    stage.click("change-name");
+    let whole = item(&mut stage, "changed-files", "Open the file");
+    stage.click(whole);
+    stage.wait(LOAD);
+    assert_eq!(path(&mut stage), "search/page.ts");
+    stage.click("path");
+    let see = item(&mut stage, "recent", "See the change");
+    stage.click(see);
+    stage.wait(LOAD);
+    assert_eq!(shown(&mut stage), "search/page.ts");
 }
 
 #[test]
 fn the_keyboard_filters_the_tree_and_opens_the_best_file() {
-    let mut stage = open("code");
+    let mut stage = open("code-files");
     let folder = node(&mut stage, "credentials");
     stage.click(folder);
     stage.write("operations");
@@ -303,6 +351,32 @@ fn a_save_formats_the_text_if_the_user_wants_it() {
 }
 
 #[test]
+fn a_new_name_that_the_engine_refuses_says_why_and_can_go_again() {
+    let (engine, mut stage) = Engine::open(Demo::new(), Page::Thread("th_bug".into()));
+    let path = "search/db.ts".to_string();
+    dispatch(&mut stage, Go(Target::File { repo: REPO.into(), path, line: Some(133) }));
+    (0..3).for_each(|_| stage.wait(LOAD));
+    right(&mut stage, 17);
+    let rename = |stage: &mut Stage, name: &str| {
+        stage.press("ctrl-a");
+        stage.write(name);
+        stage.press("enter");
+        (0..3).for_each(|_| stage.wait(LOAD));
+    };
+    stage.press("f2");
+    engine.on.set(|frame| match frame {
+        ToEngine::Query { query: Query::RenameEdits { .. }, .. } => Does::Refuses,
+        _ => Does::Answers,
+    });
+    rename(&mut stage, "joinParts");
+    assert_eq!(label(&mut stage, "rename-help"), "The disk is full.");
+    engine.on.set(|_| Does::Answers);
+    rename(&mut stage, "joinAll");
+    assert!(!is_there(&mut stage, "rename-field"));
+    assert!(disk(&mut stage, "search/page.ts").contains("joinAll("));
+}
+
+#[test]
 fn a_new_name_goes_in_all_the_files() {
     let mut stage = open("file-rename");
     assert!(is_there(&mut stage, "rename-field"));
@@ -408,8 +482,10 @@ fn a_file_that_cannot_open_says_why() {
     for (name, button) in [("binary", "copy-path"), ("huge", "copy-path")] {
         let mut stage = open(name);
         assert!(is_there(&mut stage, button), "{name}");
+        assert!(!is_there(&mut stage, "problems"), "{name} has no line for a problem");
     }
     let mut stage = open("file-gone");
+    assert!(!is_there(&mut stage, "problems"));
     assert_eq!(path(&mut stage), "search/old.ts");
     assert!(!is_there(&mut stage, "save"));
 }

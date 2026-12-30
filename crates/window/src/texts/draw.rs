@@ -51,7 +51,7 @@ impl Texts {
             .px(px(8.))
             .rounded(px(size::RADIUS))
             .border_1()
-            .border_color(if on && has_keyboard { c.link } else { c.line.opacity(0.) })
+            .border_color(if on && has_keyboard { c.text_strong } else { c.line.opacity(0.) })
             .cursor_pointer()
             .text_color(if on { c.text } else { c.text_soft })
             .when_else(on, |el| el.bg(c.active), |el| el.hover(move |s| s.bg(c.hover)))

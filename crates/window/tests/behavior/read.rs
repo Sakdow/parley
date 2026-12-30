@@ -1,4 +1,5 @@
-//! A click on what Claude read outside the repositories shows it under the line: the image, or all the text.
+//! A click on what Claude read outside the repositories shows it under the line: the image, or all the text. A click on
+//! the image opens it at the size of the window.
 
 #![allow(clippy::unwrap_used, reason = "a test stops at the first surprise")]
 
@@ -76,4 +77,50 @@ fn the_full_detail_shows_the_start_of_a_text_and_an_image_after_a_click() {
     assert!(!is_there(&mut stage, "picture"));
     click(&mut stage, IMAGE);
     assert!(is_there(&mut stage, "picture"));
+}
+
+fn viewer() -> Stage {
+    let mut stage = with_the_steps_open();
+    click(&mut stage, IMAGE);
+    stage.click("picture");
+    stage.wait(EFFECT);
+    stage
+}
+
+#[test]
+fn a_click_on_the_image_opens_it_and_escape_closes_it() {
+    let mut stage = viewer();
+    assert!(is_there(&mut stage, "image-viewer"));
+    stage.press("escape");
+    stage.wait(EFFECT);
+    assert!(!is_there(&mut stage, "image-viewer"));
+    assert!(is_there(&mut stage, "picture"), "the image stays open in the thread");
+}
+
+#[test]
+fn the_viewer_zooms_with_its_buttons_its_keys_and_the_wheel() {
+    let mut stage = viewer();
+    let fits = label(&mut stage, "zoom-level");
+    stage.click("zoom-real");
+    stage.wait(EFFECT);
+    assert_eq!(label(&mut stage, "zoom-level"), "100 %");
+    stage.click("zoom-in");
+    stage.wait(EFFECT);
+    assert_eq!(label(&mut stage, "zoom-level"), "125 %");
+    stage.press("0");
+    stage.wait(EFFECT);
+    assert_eq!(label(&mut stage, "zoom-level"), fits);
+    stage.scroll("image-viewer", -5.);
+    stage.wait(EFFECT);
+    assert_ne!(label(&mut stage, "zoom-level"), fits, "the wheel zooms and does not scroll");
+}
+
+#[test]
+fn copy_puts_the_image_on_the_clipboard() {
+    let mut stage = viewer();
+    stage.click("copy-image");
+    stage.wait(EFFECT);
+    let copied = stage.update(|cx| cx.read_from_clipboard()).unwrap();
+    assert!(copied.entries().iter().any(|entry| matches!(entry, ClipboardEntry::Image(_))));
+    assert_eq!(label(&mut stage, "copy-image"), "Copied");
 }

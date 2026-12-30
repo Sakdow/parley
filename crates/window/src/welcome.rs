@@ -6,7 +6,7 @@ use crate::{
     health::{self, Health},
     words,
 };
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use protocol::{Command, FoundRepo, Query, Reply, WorkspaceId, replica::Touch};
 use std::{collections::BTreeSet, path::PathBuf};
 use ui::prelude::*;
@@ -23,9 +23,11 @@ pub struct WelcomePage {
     picked: BTreeSet<PathBuf>,
     known: BTreeSet<WorkspaceId>,
     waiting: bool,
+    /// The user asked for the workspace without a repo in it.
+    needs_repo: bool,
     health: Entity<Health>,
     focus: FocusHandle,
-    _watch: [Subscription; 2],
+    _watch: [Subscription; 3],
 }
 
 impl WelcomePage {
@@ -33,21 +35,28 @@ impl WelcomePage {
         cx.new(|cx| {
             let client = cx.client();
             let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
+            let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name, for example Support"));
             let mut this = Self {
-                name: cx.new(|cx| InputState::new(window, cx).placeholder("Name, for example Support")),
                 found: None,
                 looking: false,
                 picked: BTreeSet::new(),
                 known: cx.replica().workspaces.keys().cloned().collect(),
                 waiting: false,
+                needs_repo: false,
                 health: Health::new(cx),
                 focus: cx.focus_handle(),
                 _watch: [
+                    cx.subscribe(&name, |this: &mut Self, _, event, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. }) {
+                            this.create(cx);
+                        }
+                    }),
                     cx.observe(&filter, |_, _, cx| cx.notify()),
                     cx.subscribe_in(&client, window, |this: &mut Self, _, news, window, cx| {
                         this.hear(news, window, cx)
                     }),
                 ],
+                name,
                 filter,
             };
             this.look(Vec::new(), cx);
@@ -92,12 +101,28 @@ impl WelcomePage {
     }
 
     fn create(&mut self, cx: &mut Context<Self>) {
+        self.needs_repo = self.picked.is_empty();
+        if self.waiting {
+            return;
+        }
+        if self.needs_repo {
+            return cx.notify();
+        }
         let typed = self.name.read(cx).value().trim().to_string();
         let first =
             self.picked.first().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned());
         let Some(name) = Some(typed).filter(|name| !name.is_empty()).or(first) else { return };
         self.waiting = true;
-        cx.command(Command::CreateWorkspace { name, roots: Vec::new() });
+        let made = cx.command_result(Command::CreateWorkspace { name, roots: Vec::new() });
+        cx.spawn(async move |this, cx| {
+            if made.await.is_err() {
+                let _ = this.update(cx, |this, cx| {
+                    this.waiting = false;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -206,6 +231,11 @@ impl Render for WelcomePage {
         let c = *cx.colors();
         let needs_claude = health::need(&cx.replica().claude).is_some();
         let first = self.known.is_empty();
+        let (says, tone) = match (self.picked.len(), self.needs_repo) {
+            (0, true) => ("Choose a repo first".into(), c.text_strong),
+            (0, false) => (String::new(), c.text_faint),
+            (count, _) => (words::count(count, "repo"), c.text_faint),
+        };
         let title = if first { "Choose your first repos" } else { "New workspace" };
         div()
             .id("welcome")
@@ -225,14 +255,14 @@ impl Render for WelcomePage {
                     .gap(px(16.))
                     .when(first, |el| el.child(div().flex().pb(px(12.)).child(Wordmark::new(40.))))
                     .child(
-                        div().col().gap(px(4.)).child(div().type_page().child(title)).child(
+                        div().col().gap(px(4.)).child(div().type_page().text_color(c.text_strong).child(title)).child(
                             div()
                                 .text_color(c.text_soft)
                                 .child("A workspace groups the repos of one topic. Each window shows one."),
                         ),
                     )
                     .when(needs_claude, |el| el.child(self.health.clone()))
-                    .child(Field::new(&self.name, "Workspace name"))
+                    .child(Field::new(&self.name, "Workspace name").id("workspace-name"))
                     .child(div().card(cx).child(self.repos(cx)))
                     .child(
                         div()
@@ -244,16 +274,11 @@ impl Render for WelcomePage {
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_folder(cx))),
                             )
                             .child(div().fill())
-                            .child(div().text_color(c.text_faint).child(if self.picked.is_empty() {
-                                String::new()
-                            } else {
-                                words::count(self.picked.len(), "repo")
-                            }))
+                            .child(div().text_color(tone).child(says))
                             .child(
                                 Button::new("create", "Create workspace")
                                     .primary()
                                     .busy(self.waiting)
-                                    .disabled(self.picked.is_empty())
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.create(cx))),
                             ),
                     ),

@@ -24,15 +24,15 @@ impl Repo {
         })
     }
 
-    /// Makes a commit in this repository that moves its submodule `path` to `commit`. Nothing else goes in it.
+    /// Makes a commit in this repository that moves its submodule `path` to `commit`, a commit of `module`. Nothing else
+    /// goes in it. The submodule of a new worktree is empty, so its commits are read in `module`.
     #[tracing::instrument(skip_all, fields(repo = %self.name()))]
-    pub fn bump_submodule(&self, path: &str, commit: &str, message: &str) -> Result<String> {
-        let folder = self.inside(path)?;
+    pub fn bump_submodule(&self, path: &str, module: &Self, commit: &str, message: &str) -> Result<String> {
+        self.inside(path)?;
         let path = path.trim_end_matches('/');
         if !self.read("ls-tree").args(["HEAD", "--", path]).text()?.starts_with("160000 ") {
             return Err(Error::NotSubmodule { path: path.into() });
         }
-        let module = self.git.repo(folder);
         let object = format!("{}^{{commit}}", check_rev(commit)?);
         let mut full = module.read("rev-parse").args(["--verify", "--quiet", &object]);
         let full = full.run()?;

@@ -15,7 +15,7 @@ impl Spot {
     /// The same page, at any line.
     fn is_near(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Diff(_), Self::Diff(_)) => true,
+            (Self::Diff(None), Self::Diff(_)) | (Self::Diff(_), Self::Diff(None)) => true,
             (Self::File(a, Some((here, _))), Self::File(b, Some((there, _)))) => a == b && here.abs_diff(*there) < 10,
             (Self::File(a, _), Self::File(b, _)) => a == b,
             (a, b) => a == b,
@@ -125,6 +125,17 @@ mod tests {
         assert_eq!(nav.step(true), None);
         nav.go(file("a.ts", 90));
         assert_eq!(nav.step(true), Some(file("a.ts", 6)));
+    }
+
+    #[test]
+    fn each_changed_file_is_a_step() {
+        let diff = |path: &str| Spot::Diff(Some(("repo".into(), path.into())));
+        let mut nav = Nav::new(Spot::Diff(None));
+        nav.go(diff("a.ts"));
+        nav.go(diff("b.ts"));
+        nav.go(diff("b.ts"));
+        assert_eq!(nav.step(true), Some(diff("a.ts")));
+        assert_eq!(nav.step(true), None);
     }
 
     #[test]

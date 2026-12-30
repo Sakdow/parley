@@ -11,6 +11,9 @@ pub struct DeliveryPlan {
     /// What the user must know before the send.
     #[serde(default)]
     pub risks: Vec<DeliveryRisk>,
+    /// When the tests ran for the last time, by Claude or by the user in the app. They can have failed.
+    #[serde(default)]
+    pub tested: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,8 +41,12 @@ pub struct RepoDelivery {
     pub branch: String,
     pub base: String,
     pub files: Vec<String>,
+    /// How many of `files` are the old place of a file that has a new name.
+    #[serde(default)]
+    pub moved: usize,
     /// Empty if the user removes the step.
     pub commit: Option<String>,
+    /// The words of the new pull request. With `push`, they are the new words of the open one.
     pub pull: Option<PullDraft>,
     /// Sends the branch without a new pull request, because one is already open for it.
     #[serde(default)]
@@ -66,6 +73,12 @@ impl Delivery {
     pub fn is_open(&self) -> bool {
         self.steps.iter().any(|s| matches!(s.state, DeliveryState::Waiting | DeliveryState::Running))
             && !self.steps.iter().any(|s| matches!(s.state, DeliveryState::Failed { .. }))
+    }
+
+    /// The change itself still leaves. When only the checks run, another delivery can start.
+    pub fn is_sending(&self) -> bool {
+        let is_left = |s: &DeliveryStep| matches!(s.state, DeliveryState::Waiting | DeliveryState::Running);
+        self.is_open() && self.steps.iter().any(|s| s.kind != DeliveryKind::Follow && is_left(s))
     }
 }
 

@@ -106,6 +106,10 @@ impl Tree {
         self.folders.insert(key, folder);
     }
 
+    pub fn waits(&self, key: &Key) -> bool {
+        matches!(self.folders.get(key), None | Some(Folder::Loading))
+    }
+
     pub fn has(&self, key: &Key, name: &str) -> bool {
         matches!(self.folders.get(key), Some(Folder::Ready(entries)) if entries.iter().any(|entry| entry.name == name))
     }
