@@ -21,6 +21,8 @@ Read [docs/architecture.md](docs/architecture.md) before you change a crate boun
 | `./dev test [crate] [name]` | Unit tests and integration tests of one crate, or of all crates. A name keeps the tests that contain it. |
 | `./dev run` | Starts the engine and opens the window. |
 | `./dev install` | Installs a build of the sources as Parley Dev, beside Parley. Both apps use the same data. |
+| `./dev clean` | Deletes the builds of this folder, up to 100 GB. Names the other worktrees and says which ones can go. |
+| `./dev inside <command>` | Runs a command of `./dev` in the image of `packaging/build`, as the CI does: `./dev inside test`. Its files are in `target/inside`. Needs Docker. |
 | `./dev package` | Makes the archive of a release in `target/package`. The workflow `release` on GitHub makes a release, started by hand. |
 | `./dev demo [screen]` | Opens the window on demonstration data, without the engine and without Claude. |
 | `./dev shot <screen> [out.png]` | Draws a screen on the GPU without a display. Writes a PNG. |
@@ -103,6 +105,19 @@ Each step of an agent costs time, and the gate takes minutes. These rules keep a
 4. If the change corrects or replaces an entry of the same day, change that entry. Do not add a second one.
 
 `./dev quick` and `./dev check` say when the sources changed and the changelog did not.
+
+## Disk space
+
+The builds of one worktree take 30 to 120 GB, and nothing deletes them alone.
+
+1. Run `./dev clean` when the work of a conversation is on `main`, or when `df -h .` shows less than 50 GB. The next build
+   then takes some minutes more.
+2. Do not run it while a build or a test runs.
+3. Remove a worktree with `git worktree remove <path>` when `./dev clean` says that its work is in `main`. Never use
+   `--force`. The folders under `worktrees` of the state folder belong to threads of the app: archive the thread, and the
+   app removes them.
+4. Ask before you delete `.data`, `target/notes` or a worktree with changes: they are nowhere else.
+5. At the end, delete your temporary files, and stop the programs that you started.
 
 ## Releases
 

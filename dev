@@ -32,6 +32,30 @@ sysroot() {
     done
 }
 
+cmd_sysroot() { sysroot; }
+
+# Runs a command of this file in the image of packaging/build, as the CI does. Its files are in target/inside, because a
+# program of a newer system does not run there. The toolchain and the sources of the crates come from the computer.
+cmd_inside() {
+    has docker || fail "Docker is missing"
+    [ $# -gt 0 ] || fail "usage: ./dev inside <command> [arguments]"
+    local image=app-build here="$root/target/inside" crates="${CARGO_HOME:-$HOME/.cargo}" repository name options=()
+    mkdir -p "$here/home/.cargo" "$here/sysroot" .sysroot "$crates/registry" "$crates/git"
+    docker build --quiet --build-arg "USER_ID=$(id -u)" --tag "$image" packaging/build >/dev/null
+    # A worktree has its history in another folder.
+    repository=$(realpath "$(git rev-parse --git-common-dir)")
+    case "$repository" in "$root"/*) ;; *) options+=(--volume "$repository:$repository:ro") ;; esac
+    for name in APP_BUILD APP_UPDATE_REPO APP_RELEASE_ENGINE APP_IMAGES BUILD_JOBS CARGO_INCREMENTAL CARGO_TERM_COLOR CI; do
+        options+=(--env "$name")
+    done
+    # A container is out of the memory group of tools/gently, so it has its own limit.
+    nice -n 15 docker run --rm --init --user "$(id -u):$(id -g)" --memory "${BUILD_MEMORY:-10G}" --cpu-shares 200 --ulimit nofile=65536 \
+        --volume "$root:$root" --volume "$here:$root/target" --volume "$here/sysroot:$root/.sysroot" --workdir "$root" \
+        --volume "${RUSTUP_HOME:-$HOME/.rustup}:/rustup" --env RUSTUP_HOME=/rustup --env "HOME=$root/target/home" \
+        --volume "$crates/registry:$root/target/home/.cargo/registry" --volume "$crates/git:$root/target/home/.cargo/git" \
+        "${options[@]}" "$image" bash -c './dev sysroot && exec ./dev "$@"' inside "$@"
+}
+
 cmd_setup() {
     has cargo || fail "Rust is missing. Install it from https://rustup.rs"
     sysroot
@@ -110,6 +134,24 @@ changelog_note() {
     [ -z "$(git status --porcelain -- CHANGELOG.md)" ] || return 0
     printf '\033[33m· %s\n  %s\033[0m\n' "changelog: the sources changed and CHANGELOG.md did not." \
         "Add an entry if a user or a contributor notices the change." >&2
+}
+
+# Deletes what the builds made in this folder. The notes stay. It only names the other worktrees, because one can hold
+# work that is nowhere else.
+cmd_clean() {
+    local tree branch work
+    pgrep -f "$root/(target|tools)/" >/dev/null && fail "A build or a test runs in this folder. Clean after it."
+    step "target had $(du -sh target 2>/dev/null | cut -f1)"
+    rm -rf target/{debug,release,inside,package,images,tmp,drive}
+    has docker && docker image prune --force --filter label=app-build >/dev/null
+    git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r tree; do
+        [ "$tree" != "$root" ] && [ -d "$tree" ] || continue
+        branch=$(git -C "$tree" branch --show-current)
+        work="its work is in main: git worktree remove $tree"
+        git merge-base --is-ancestor "$(git -C "$tree" rev-parse HEAD)" origin/main || work="it has commits that main has not"
+        [ -z "$(git -C "$tree" status --porcelain)" ] || work="it has changes without a commit"
+        step "$(du -sh "$tree" | cut -f1) ${branch:-no branch}: $work"
+    done
 }
 
 cmd_fix() {
@@ -281,6 +323,8 @@ usage() {
 ./dev test [crate] [..]  the tests of one crate, or of all crates
 ./dev run                starts the engine if necessary and opens the window
 ./dev install            installs a build of these sources as Parley Dev, beside the app of the releases
+./dev clean              deletes the builds of this folder, names the worktrees that can go
+./dev inside <command>   the same command in the system that builds a release, with Docker
 ./dev package            the archive of a release in target/package, as the CI makes it
 ./dev demo [screen]      opens the window on demonstration data, without the engine
 ./dev shot <screen> [f]  draws a screen without a display, writes a PNG. Options: --light, --small

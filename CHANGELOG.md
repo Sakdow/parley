@@ -12,8 +12,14 @@ day ship in the first release after them. The newest day comes first.
 - **Sign in from the app.** When the login of Claude Code ends, a card says "Claude is signed out", with a button that
   opens the browser. After the sign-in, the threads and the reviews that stopped for it go on.
 
+### Changed
+
+- **The app needs Ubuntu 24.04 or newer**, or another system with glibc 2.39 or newer.
+
 ### Development
 
+- `./dev clean` deletes the builds of a folder and names the worktrees whose work is in `main`.
+- `./dev inside <command>` runs a command of `./dev` in a container of Ubuntu 24.04. The CI builds and tests there.
 - The workflow `release` has the input `experimental`, and the workflow `promote` gives an experimental release to
   everyone.
 

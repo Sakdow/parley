@@ -37,9 +37,14 @@ fn sign_in(plays: &SignIn) -> i32 {
             eprintln!("{text}");
             1
         }
-        SignIn::Waits => loop {
-            std::thread::park();
-        },
+        // A test that kills its engine leaves no program behind.
+        SignIn::Waits => {
+            let engine = std::os::unix::process::parent_id();
+            while std::os::unix::process::parent_id() == engine {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            1
+        }
     }
 }
 

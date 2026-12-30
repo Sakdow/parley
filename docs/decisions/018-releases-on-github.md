@@ -1,7 +1,7 @@
 # Releases on GitHub, and an app that updates itself
 
 Decided on 2026-12-18. Built. Decision [021](021-releases-start-by-hand.md) replaces the release on each push and
-the run in the number.
+the run in the number. Decision [023](023-build-in-a-container.md) replaces the system of the build.
 
 ## Context
 

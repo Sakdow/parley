@@ -19,7 +19,7 @@ You need these on your computer:
 
 | What | Note |
 |---|---|
-| Linux x86_64 with a desktop | Ubuntu 22.04 or newer, or a system with glibc 2.35 or newer |
+| Linux x86_64 with a desktop | Ubuntu 24.04 or newer, or a system with glibc 2.39 or newer |
 | A Vulkan graphics driver | The Mesa drivers of your system have one |
 | Git | |
 | [Claude Code](https://claude.com/claude-code) | The `claude` command works in a terminal, and you are logged in |
@@ -95,6 +95,7 @@ You need Linux, [Rust](https://rustup.rs), Git and Claude Code. Rustup installs 
 |---|---|
 | `./dev demo` | Opens the app on false data, without Claude Code and without a change on the computer |
 | `./dev install` | Installs a build of your sources as Parley Dev, beside Parley. Both use the same settings and threads. Parley Dev does not update itself |
+| `./dev inside <command>` | Runs a command of `./dev` on the system that builds a release, with Docker |
 | `./dev package` | Makes the archive of a release in `target/package`, as the CI does |
 | `./dev` | Lists all the commands |
 
@@ -141,7 +142,7 @@ again.
 You can also click **Run workflow** on the page of the workflow `release` in the Actions tab. The workflow is in
 [.github/workflows/release.yml](.github/workflows/release.yml). It does these steps:
 
-1. It runs the lint and the tests on Ubuntu 22.04, unless you turn off `checks`. One test opens the data of the new
+1. It runs the lint and the tests on Ubuntu 24.04, unless you turn off `checks`. One test opens the data of the new
    build with the last release.
 2. At the same time, it builds the archive and puts it in a draft release.
 3. If the checks pass, or if you turned them off, the draft becomes the latest release. If they fail, the CI deletes

@@ -1,4 +1,5 @@
-# The lint and the tests, on each push on main and on each pull request. The release workflow calls it too.
+# The lint and the tests, on each push on main and on each pull request. The release workflow calls it too. The image of
+# packaging/build gives the system, so the runner can change.
 name: checks
 
 on:
@@ -18,33 +19,24 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # tools/gently gives this number of jobs to cargo.
+  # tools/gently gives this number of jobs to cargo, and `./dev inside` this memory to its container.
   BUILD_JOBS: "4"
+  BUILD_MEMORY: 14G
 
 jobs:
   check:
     name: Lint and tests
-    # The oldest system that the release supports. A build on a newer system needs a newer glibc.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
-      - name: Install the system libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 libwayland-client0 libwayland-cursor0 \
-            libwayland-egl1 mesa-vulkan-drivers gnome-keyring dbus
-          # No graphics card: the screens of the tests draw with the software driver of Mesa.
-          echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >>"$GITHUB_ENV"
       - name: Install Rust
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest,cargo-deny,cargo-machete,typos
-      - run: ./dev setup
-      - run: ./dev lint
+          workspaces: ". -> target/inside"
+          key: ${{ hashFiles('packaging/build/Dockerfile') }}
+      - run: ./dev inside lint
       # The test of the shared data opens the data of this build with the engine of the last release. A release
       # without this test does not follow the rules of the shared data, so it has nothing to prove.
       - name: Download the last release
@@ -58,18 +50,19 @@ jobs:
             echo "::notice::The release $tag has no $test, so it does not open the data of this build"
             exit 0
           fi
-          folder="$RUNNER_TEMP/last-release"
+          folder=target/inside/last-release
           mkdir -p "$folder"
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.tar.gz*' --dir "$folder"
           (cd "$folder" && sha256sum -c ./*.sha256 && tar -xzf ./*.tar.gz)
-          echo "APP_RELEASE_ENGINE=$folder/engine" >>"$GITHUB_ENV"
+          # `./dev inside` shows target/inside as target.
+          echo "APP_RELEASE_ENGINE=$PWD/target/last-release/engine" >>"$GITHUB_ENV"
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: ./dev test
+      - run: ./dev inside test
       - name: Keep the images that differ
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: images
-          path: target/images
+          path: target/inside/images
           if-no-files-found: ignore

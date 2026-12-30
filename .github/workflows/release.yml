@@ -27,8 +27,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # tools/gently gives this number of jobs to cargo.
+  # tools/gently gives this number of jobs to cargo, and `./dev inside` this memory to its container.
   BUILD_JOBS: "4"
+  BUILD_MEMORY: 14G
 
 jobs:
   check:
@@ -39,7 +40,7 @@ jobs:
   package:
     name: Build the release
     if: github.ref == 'refs/heads/main' || inputs.experimental
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
       contents: write
@@ -47,26 +48,24 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v6
-      - name: Install the system libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 libwayland-client0 libwayland-cursor0 libwayland-egl1
       - name: Install Rust
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target/inside"
+          key: ${{ hashFiles('packaging/build/Dockerfile') }}
       - name: Choose the number of the release
         id: version
         # The run counter belongs to one workflow. The time grows in each day, whatever workflow makes the release.
         run: echo "version=$(date -u +%Y.%m.%d.%H%M)" >>"$GITHUB_OUTPUT"
       - name: Build the archive
-        run: ./dev package
+        run: ./dev inside package
         env:
           APP_BUILD: ${{ steps.version.outputs.version }}
           APP_UPDATE_REPO: ${{ github.repository }}
       - name: Put the archive in a draft release
         run: |
-          gh release create "v$VERSION" target/package/*.tar.gz target/package/*.tar.gz.sha256 --repo "$GITHUB_REPOSITORY" \
+          gh release create "v$VERSION" target/inside/package/*.tar.gz{,.sha256} --repo "$GITHUB_REPOSITORY" \
             --draft --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
