@@ -375,6 +375,14 @@ impl Tray {
         cx.command(Command::MuteServer { thread: self.thread.clone(), server: server.into(), muted });
     }
 
+    /// The new threads start with the servers of this one.
+    fn mute_by_default(&mut self, cx: &mut Context<Self>) {
+        let mut settings = cx.settings().clone();
+        settings.claude.muted.clone_from(&self.muted);
+        settings.claude.muted.sort();
+        cx.command(Command::UpdateSettings(settings.into()));
+    }
+
     fn start_fresh(&mut self, cx: &mut Context<Self>) {
         limits::start_fresh(self.thread.clone(), cx);
     }

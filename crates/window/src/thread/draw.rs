@@ -129,7 +129,7 @@ impl ThreadView {
                 div()
                     .type_message()
                     .when(long && !opened, |el| el.max_h(px(MESSAGE_LINE * LINES as f32)).overflow_hidden())
-                    .child(prose(&text, cx)),
+                    .child(prose(&text, &turn.text, cx)),
             )
             .when(long, |el| {
                 let label = if opened { "Collapse" } else { "Show all" };
@@ -244,7 +244,7 @@ impl ThreadView {
             .group("say")
             .relative()
             .type_message()
-            .child(prose(&state, cx))
+            .child(prose(&state, &text, cx))
             .child(
                 div()
                     .id(SharedString::from(format!("copy-over-{at}-{step}")))
@@ -267,7 +267,10 @@ impl ThreadView {
 
     fn live_text(&mut self, cx: &mut Context<Self>) -> AnyElement {
         match &self.live {
-            Some((_, state)) => div().type_message().child(prose(state, cx)).into_any_element(),
+            Some((_, state)) => {
+                let text = cx.replica().open.get(&self.id).map(|open| open.live.as_str()).unwrap_or_default();
+                div().type_message().child(prose(state, text, cx)).into_any_element()
+            }
             None => gpui_kit::Empty.into_any_element(),
         }
     }

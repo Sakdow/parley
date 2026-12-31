@@ -1,6 +1,6 @@
 //! The list of the page: its tabs, and the lines of each one.
 
-use super::{AgentsPage, Shown, Tab, team_room::agent_line};
+use super::{AgentsPage, Now, Shown, Tab, team_room::agent_line};
 use crate::{client::Ask as _, crew, go};
 use protocol::{Command, Profile, StepList, StepModel, WorkId, WorkspaceId};
 use ui::prelude::*;
@@ -101,10 +101,27 @@ impl AgentsPage {
             agent_line(row, selected, cx).on_click(self.pick(of, cx))
         };
         let mut lines = Vec::new();
-        for (at, room) in self.rooms.iter().enumerate() {
-            let id = SharedString::from(format!("room-{}", room.thread));
-            let title = room_title(id, room.place.mark.clone(), room.place.title.clone(), at == 0, cx);
-            lines.push(title.on_click(go::go(room.place.target.clone())).into_any_element());
+        let mut tight = true;
+        for room in &self.rooms {
+            let (id, folded, now) = (room.thread.clone(), self.folded.contains(&room.thread), Now::of(room));
+            let fold = cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if !this.folded.remove(&id) {
+                    this.folded.insert(id.clone());
+                }
+                cx.notify();
+            });
+            let title = RoomTitle::new(room.thread.to_string(), room.place.mark.clone(), room.place.title.clone())
+                .count(room.rows().count())
+                .folded(folded)
+                .works(now == Now::Works)
+                .asks(now == Now::Asks)
+                .tight(std::mem::replace(&mut tight, folded))
+                .on_click(go::go(room.place.target.clone()))
+                .on_fold(fold);
+            lines.push(title.into_any_element());
+            if folded {
+                continue;
+            }
             lines.push(line(&room.lead).into_any_element());
             lines.extend(room.helpers.iter().map(|row| line(row).helper(true).into_any_element()));
         }

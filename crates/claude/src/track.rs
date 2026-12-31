@@ -1,6 +1,6 @@
 //! What a line does not say alone: the call behind a subagent, and whether the equipment changed.
 
-use crate::{Event, MessageState, Ready, ToolStart, wire::Wire};
+use crate::{BackgroundTask, Event, MessageState, Ready, wire::Wire};
 use protocol::{ContextFill, SIGNED_OUT};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -39,8 +39,8 @@ pub enum Step {
 #[derive(Debug, Default)]
 pub struct Tracker {
     calls: HashMap<String, String>,
-    /// The name of each subagent, by its call.
-    names: HashMap<String, String>,
+    /// What runs in the background. Claude Code tells a new task before the call that started it.
+    tasks: Vec<BackgroundTask>,
     ready: Option<Box<Ready>>,
     size: u32,
     /// The last message of Claude in this turn.
@@ -63,11 +63,8 @@ impl Tracker {
                 for task in &mut tasks {
                     task.call = self.calls.get(&task.id).cloned();
                 }
+                self.tasks.clone_from(&tasks);
                 vec![Step::Show(Event::Background { tasks })]
-            }
-            Wire::Event(Event::ToolStart(mut start)) => {
-                self.name(&mut start);
-                vec![Step::Show(Event::ToolStart(start))]
             }
             Wire::Event(Event::TurnEnd(mut end)) => {
                 // A hook that the user stops does not always say that it ended.
@@ -113,8 +110,13 @@ impl Tracker {
                 vec![Step::Show(Event::Permission(permission))]
             }
             Wire::Task { task, call } => {
-                self.calls.insert(task, call);
-                Vec::new()
+                self.calls.insert(task.clone(), call.clone());
+                let mut steps = vec![Step::Show(Event::Task { call: call.clone(), task: task.clone() })];
+                if let Some(known) = self.tasks.iter_mut().find(|known| known.id == task && known.call.is_none()) {
+                    known.call = Some(call);
+                    steps.push(Step::Show(Event::Background { tasks: self.tasks.clone() }));
+                }
+                steps
             }
             Wire::Hook { id, event, open } => {
                 let before = self.waiting();
@@ -148,25 +150,6 @@ impl Tracker {
         self.unanswered |= self.started.as_ref().is_some_and(joins);
     }
 
-    /// A message to a subagent runs it again under the call of the message. It keeps the name of the subagent, so that
-    /// its posts and its row say who writes.
-    fn name(&mut self, start: &mut ToolStart) {
-        match start.name.as_str() {
-            "Agent" | "Task" => {}
-            "SendMessage" => {
-                let to = start.input.get("to").and_then(Value::as_str).unwrap_or_default();
-                let known = self.calls.get(to).and_then(|call| self.names.get(call));
-                match known {
-                    Some(name) => start.target = name.clone(),
-                    None if self.names.values().any(|name| name == to) => start.target = to.to_owned(),
-                    None => {}
-                }
-            }
-            _ => return,
-        }
-        self.names.insert(start.call.clone(), start.target.clone());
-    }
-
     fn waiting(&self) -> Option<String> {
         self.hooks.values().min().cloned()
     }
@@ -195,7 +178,8 @@ mod tests {
     fn the_permission_of_a_subagent_points_to_its_call() {
         let mut tracker = Tracker::default();
         let started = json!({"type": "system", "subtype": "task_started", "task_id": "a1", "tool_use_id": "call_1"});
-        assert!(feed(&mut tracker, started).is_empty());
+        let task = Event::Task { call: "call_1".into(), task: "a1".into() };
+        assert_eq!(feed(&mut tracker, started), [Step::Show(task)]);
         let ask = json!({"type": "control_request", "request_id": "r", "request": {
             "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}, "tool_use_id": "call_2", "agent_id": "a1"}});
         let [Step::Show(Event::Permission(permission))] = &feed(&mut tracker, ask)[..] else { panic!() };
@@ -203,6 +187,17 @@ mod tests {
         let tasks = json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
             {"task_id": "a1", "task_type": "local_agent", "description": "Look"}]});
         let [Step::Show(Event::Background { tasks })] = &feed(&mut tracker, tasks)[..] else { panic!() };
+        assert_eq!(tasks[0].call.as_deref(), Some("call_1"));
+    }
+
+    #[test]
+    fn a_background_task_gets_its_call_when_claude_code_tells_it_after_the_task() {
+        let mut tracker = Tracker::default();
+        let tasks = json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
+            {"task_id": "b1", "task_type": "local_bash", "description": "Watch"}]});
+        feed(&mut tracker, tasks);
+        let started = json!({"type": "system", "subtype": "task_started", "task_id": "b1", "tool_use_id": "call_1"});
+        let [_, Step::Show(Event::Background { tasks })] = &feed(&mut tracker, started)[..] else { panic!() };
         assert_eq!(tasks[0].call.as_deref(), Some("call_1"));
     }
 
@@ -345,25 +340,5 @@ mod tests {
         let shown = feed(&mut tracker, call);
         assert_eq!(shown, [Step::Show(Event::ContextFill(ContextFill { used: 100, size: 1000 }))]);
         assert_eq!(tracker.fill(&json!({})), None);
-    }
-
-    #[test]
-    fn a_message_to_a_subagent_keeps_its_name() {
-        let mut tracker = Tracker::default();
-        let start = |id: &str, name: &str, input: Value| json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}});
-        feed(&mut tracker, start("call_1", "Agent", json!({"description": "Code the icons", "prompt": "Go"})));
-        feed(
-            &mut tracker,
-            json!({"type": "system", "subtype": "task_started", "task_id": "a1", "tool_use_id": "call_1"}),
-        );
-        let send =
-            |id: &str, to: &str| start(id, "SendMessage", json!({"to": to, "summary": "Go on", "message": "Now"}));
-        let target = |steps: Vec<Step>| match &steps[..] {
-            [Step::Show(Event::ToolStart(start))] => start.target.clone(),
-            _ => panic!("{steps:?}"),
-        };
-        assert_eq!(target(feed(&mut tracker, send("call_2", "a1"))), "Code the icons");
-        assert_eq!(target(feed(&mut tracker, send("call_3", "Code the icons"))), "Code the icons");
-        assert_eq!(target(feed(&mut tracker, send("call_4", "a9"))), "Go on", "an unknown agent keeps the summary");
     }
 }

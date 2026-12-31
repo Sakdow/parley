@@ -82,6 +82,34 @@ fn the_thread_shows_what_is_not_committed_and_all_that_it_changed() {
 }
 
 #[test]
+fn a_pull_in_a_turn_leaves_nothing_to_ship() {
+    let plays = Plays::on("Pull").run("git merge --quiet --ff-only theirs").say("Up to date.");
+    let app = App::new(Scenario::new().turn(plays));
+    let folder = app.repo("nodes", &[FILE]);
+    app.git(&folder, &["checkout", "-q", "-b", "theirs"]);
+    fs::write(folder.join("src/theirs.ts"), "export const theirs = 1;\n").unwrap();
+    app.git(&folder, &["add", "-A"]);
+    let commit = ["commit", "-q", "-m", "feat: theirs"];
+    let old =
+        app.program("git").args(commit).current_dir(&folder).env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z").output();
+    assert!(old.unwrap().status.success());
+    app.git(&folder, &["checkout", "-q", "-"]);
+
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[&folder]);
+    let repo = window.repo("nodes");
+    let thread = window.thread(&workspace, vec![Subject::Repo { repo }]);
+    let turn = window.send(&thread, "Pull");
+    window.end(&thread, &turn);
+    window.status(&thread, ThreadStatus::Idle);
+    assert!(folder.join("src/theirs.ts").exists(), "the pull is done");
+    let turn = window.turn(&thread, &turn).unwrap();
+    assert!(turn.changed.is_empty(), "{:?}", turn.changed);
+    let activity = &window.replica.threads[&thread].activity;
+    assert!(!matches!(activity, Activity::ReadyToShip { .. }), "{activity:?}");
+}
+
+#[test]
 fn one_block_of_a_turn_goes_out_and_comes_back_and_claude_hears_of_it() {
     let lines: String = (1..=30).map(|n| format!("line {n}\n")).collect();
     let plays = Plays::new().edit_file("src/a.ts", "line 2\n", "line 2\nfirst\n").edit_file(
@@ -624,6 +652,32 @@ fn one_subagent_of_the_background_stops_then_all_of_them_and_the_thread_goes_on(
     window.until("the end of the second agent", |window| agents(window)[1].ended_at);
     assert!(agents(&window).iter().all(|tool| (tool.state, tool.stopped) == (ToolState::Failed, true)));
     assert_eq!(asked(), 2);
+}
+
+#[test]
+fn a_command_goes_on_after_its_turn_and_the_user_stops_it() {
+    let plays = Plays::new().watch("make watch", 60_000, |then| then.say("Over.")).say("Started.");
+    let app = App::new(Scenario::new().turn(plays));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Watch");
+    window.end(&thread, &turn);
+    let command = |window: &Window| -> Option<ToolStep> {
+        window.replica.open[&thread].steps_of(&turn).find_map(|step| match &step.body {
+            StepBody::Tool(tool) if tool.verb == ToolVerb::Run => Some(tool.clone()),
+            _ => None,
+        })
+    };
+    let watch = window.until("the command in the background", |window| command(window).filter(|tool| tool.background));
+    let launched = |window: &Window| window.replica.threads[&thread].launched;
+    window.until("the command counts", |window| (launched(window) == 1).then_some(()));
+    let stop = |agent: Option<String>| Command::StopAgents { thread: thread.clone(), agent };
+    assert!(window.command(stop(None)).is_err(), "it is not an agent");
+    window.command(stop(Some(watch.call))).unwrap();
+    let ended = window.until("the end of the command", |window| command(window).filter(|tool| tool.ended_at.is_some()));
+    assert_eq!((ended.state, ended.stopped), (ToolState::Failed, true));
+    window.until("nothing works", |window| (launched(window) == 0).then_some(()));
 }
 
 #[test]

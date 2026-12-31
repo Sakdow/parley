@@ -3,6 +3,36 @@
 A release starts by hand and takes the number `vYYYY.MM.DD.HHMM` from the UTC time of its build. The entries of a
 day ship in the first release after them. The newest day comes first.
 
+## 2026-12-31
+
+### Added
+
+- **Claude knows your profiles.** In a thread with code, Claude can start an agent with one of the profiles of the page
+  Agents when it fits the task. It reads only the line of each profile. The profile page says so under this line.
+- **Servers for the new threads.** "Claude's context" has "Use for new threads" beside the title of the tools. The new
+  threads then start with the same servers off.
+- **What still runs after the answer.** When a command or an agent goes on after the turn, a line above the message box
+  says what Claude waits for and since when. "Stop" ends it.
+- **Fold a conversation in the page Agents.** The arrow at the end of its title hides its agents. The title then shows
+  how many there are, and if one works or waits for you.
+
+### Changed
+
+- **An agent keeps one line.** When Claude asks an agent again, the agent keeps its line and its conversation, with each
+  request and each report in order. Claude is told to go on with an agent instead of starting a new one.
+- While Claude writes a long file, the thread says "Writing a file".
+- A command shows without the `cd` at its start, also in the lists, and a file outside the repositories shows its name first.
+
+### Fixed
+
+- What Claude says between two actions shows in the thread. Some of these messages were hidden, and Claude then got a
+  reminder to answer you.
+- A pull or a merge in a turn does not count as changes of the thread any more.
+- In the page Agents, a click on an agent in the conversation of its leader opens the agent there. A click on a file
+  opens the thread with the file. The page Code does not stay on "No subject yet".
+- "Stop" on an agent that works alone in the background stops it. It showed as stopped and went on.
+- A wide table of a message wraps its cells instead of leaving the screen on the right.
+
 ## 2026-12-30
 
 ### Added

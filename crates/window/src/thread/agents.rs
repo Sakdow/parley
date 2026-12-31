@@ -12,33 +12,31 @@ use protocol::*;
 use ui::prelude::*;
 
 impl ThreadView {
-    /// The steps of a subagent, in all the turns.
-    fn agent_steps(&self, call: &str, cx: &App) -> usize {
-        let Some(open) = cx.replica().open.get(&self.id) else { return 0 };
-        let steps = open.turns.values().flat_map(|turn| open.steps_of(&turn.id));
-        steps.filter(|step| step.parent() == Some(call) && matches!(step.body, StepBody::Tool(_))).count()
-    }
-
-    /// The line of one subagent, in the detailed modes. It opens the agent in the panel.
+    /// The line of one subagent, or of a message to it, in the detailed modes. It opens the agent in the panel.
     pub(super) fn agent_line(&mut self, step: &Step, tool: &ToolStep, cx: &mut Context<Self>) -> AnyElement {
+        let team = cx.replica().open.get(&self.id).map(team::of).unwrap_or_default();
+        let is_told = |agent: &&team::Agent| agent.sent.iter().any(|sent| sent.tool.call == tool.call);
+        let agent = team.iter().find(|agent| agent.call() == tool.agent()).or_else(|| team.iter().find(is_told));
+        let call = agent.map_or(tool.agent(), team::Agent::call).to_string();
         let end = match tool.state {
-            ToolState::Done => words::count(self.agent_steps(&tool.call, cx), "step"),
+            _ if !tool.launches() => String::new(),
             _ if tool.stopped => "stopped".to_string(),
             ToolState::Failed | ToolState::Refused => "failed".to_string(),
-            ToolState::Running => words::count(self.agent_steps(&tool.call, cx), "step"),
+            ToolState::Done | ToolState::Running => {
+                words::count(agent.map_or(0, |agent| agent.tools_of(&tool.call)), "step")
+            }
         };
-        work::tool_row(step, tool, None, cx)
-            .end(end)
-            .end(icon(Icon::ChevronRight).size(px(size::ICON_SMALL)))
-            .on_click(go::go(Target::Agent(tool.call.clone())))
+        let row = work::tool_row(step, tool, None, cx);
+        let row = if end.is_empty() { row } else { row.end(end) };
+        row.end(icon(Icon::ChevronRight).size(px(size::ICON_SMALL)))
+            .on_click(go::go(Target::Agent(call)))
             .into_any_element()
     }
 
     /// The subagents of a turn on one line: how many, what they do, their faces. It opens the team in the panel.
     pub(super) fn team_row(&mut self, turn: u32, cx: &mut Context<Self>) -> AnyElement {
         let Some(open) = cx.replica().open.get(&self.id) else { return gpui_kit::Empty.into_any_element() };
-        let mut agents = team::of(open);
-        agents.retain(|agent| agent.turn == turn);
+        let agents: Vec<_> = team::of(open).into_iter().filter_map(|agent| agent.in_turn(turn)).collect();
         let Some(thread) = cx.replica().threads.get(&self.id) else { return gpui_kit::Empty.into_any_element() };
         let rows: Vec<_> = agents.iter().map(|agent| row(agent, 1, thread, cx)).collect();
         let who = match rows.as_slice() {
@@ -80,8 +78,9 @@ impl ThreadView {
     pub(super) fn agents_now(&self, cx: &App) -> Option<String> {
         let open = cx.replica().open.get(&self.id)?;
         let steps = open.turns.values().flat_map(|turn| open.steps_of(&turn.id));
-        let is_at_work =
-            |tool: &ToolStep| tool.verb == ToolVerb::Agent && tool.state == ToolState::Running && !tool.stopped;
+        let is_at_work = |tool: &ToolStep| {
+            tool.verb == ToolVerb::Agent && tool.launches() && tool.state == ToolState::Running && !tool.stopped
+        };
         let count = steps.filter(|step| matches!(&step.body, StepBody::Tool(tool) if is_at_work(tool))).count();
         (count > 0).then(|| words::count(count, "agent"))
     }

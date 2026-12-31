@@ -58,6 +58,14 @@ pub struct Room {
     pub helpers: Vec<Row>,
 }
 
+impl Now {
+    /// What a whole conversation does, from its agents. A question for the user comes first.
+    pub fn of(room: &Room) -> Self {
+        let has = |now: Now| room.rows().any(|row| row.now == now);
+        [Now::Asks, Now::Works].into_iter().find(|now| has(*now)).unwrap_or(Now::Still)
+    }
+}
+
 /// Claude works in the thread, or something that it started does.
 pub fn is_at_work(thread: &Thread) -> bool {
     matches!(thread.status, ThreadStatus::Working | ThreadStatus::Waiting) || thread.launched > 0
@@ -103,8 +111,8 @@ fn near(team: &[Agent], open: &OpenThread, thread: &Thread, cx: &App) -> Vec<Row
     let last = open.last_turn().map(|turn| turn.index);
     let is_near = |agent: &Agent| {
         agent.state() == AgentState::Working
-            || Some(agent.turn) == last
-            || agent.tool.ended_at.is_some_and(|at| words::same_day(now, at, zone))
+            || Some(agent.last_turn()) == last
+            || agent.ended_at().is_some_and(|at| words::same_day(now, at, zone))
     };
     let near: Vec<&Agent> = team.iter().filter(|agent| is_near(agent)).collect();
     let ended = near.iter().filter(|agent| agent.state() != AgentState::Working).count();
@@ -159,7 +167,7 @@ pub fn row(agent: &Agent, number: usize, thread: &Thread, cx: &App) -> Row {
             (true, 0) => Now::Works,
             (true, _) => Now::Asks,
         },
-        ended: agent.tool.ended_at,
+        ended: agent.ended_at(),
         kind,
     }
 }
@@ -204,7 +212,9 @@ fn lead(thread: &Thread, helpers: &[Row], cx: &App) -> Row {
             Some(pull) => format!("Reads PR #{}", pull.number),
             None => "Reads a PR".into(),
         },
-        _ if thread.status != ThreadStatus::Working => "Waits for a command".into(),
+        _ if thread.status != ThreadStatus::Working => {
+            format!("Waits for {}", words::launched(0, thread.launched as usize))
+        }
         _ => words::sentence(&words::doing(&thread.activity)),
     };
     let profile = crew::profile(LEAD, cx);
@@ -239,7 +249,7 @@ impl Act {
             let open = replica.open.get(&who.thread)?;
             let team = crate::team::of(open);
             let agent = team.iter().find(|agent| agent.call() == call)?;
-            let stops = agent.state() == AgentState::Working && agent.tool.background;
+            let stops = agent.state() == AgentState::Working && agent.run().background;
             let stop = Command::StopAgents { thread: who.thread.clone(), agent: Some(call.clone()) };
             return stops.then_some(Self::Stop(stop));
         }

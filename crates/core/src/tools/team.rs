@@ -103,7 +103,7 @@ impl Draft<'_> {
             let id: PostId = self.id();
             said = "Posted.".into();
             let author = match &from {
-                Member::Agent(call) => self.call_of(|_, tool| tool.call == *call).map(agent_name).unwrap_or_default(),
+                Member::Agent(call) => self.run_of(call).map(|(_, tool)| agent_name(tool)).unwrap_or_default(),
                 Member::You | Member::Claude => "",
             };
             let (author, thread, from, at, read_by) =
@@ -169,7 +169,15 @@ impl Draft<'_> {
 
     /// Whether the subagent of this call works and reads its posts.
     pub(crate) fn works(&self, call: &str) -> bool {
-        self.call_of(|_, tool| tool.call == call && is_at_work(tool)).is_some()
+        self.run_of(call).is_some_and(|(_, tool)| is_at_work(tool))
+    }
+
+    /// The call that runs a subagent now: its start, or a message that runs it again.
+    fn run_of(&self, agent: &str) -> Option<(&Step, &ToolStep)> {
+        self.state.calls.values().find_map(|step| match &step.body {
+            StepBody::Tool(tool) if tool.agent() == agent && tool.launches() => Some((step, tool)),
+            _ => None,
+        })
     }
 
     fn written(&self, thread: &Thread, tool: AppTool) -> Result<Option<Written>, Refusal> {
@@ -215,14 +223,12 @@ impl Draft<'_> {
             "claude" | "main" => Some(Member::Claude),
             _ => {
                 let agent = self.call_of(|step, tool| {
-                    step.thread == thread.id
-                        && tool.verb == ToolVerb::Agent
-                        && agent_name(tool).eq_ignore_ascii_case(name)
+                    step.thread == thread.id && is_at_work(tool) && agent_name(tool).eq_ignore_ascii_case(name)
                 });
                 let agent = agent.ok_or_else(|| {
                     Refusal::new(RefusalCode::Invalid, format!("no agent named {name} works now. Use team or claude."))
                 })?;
-                Some(Member::Agent(agent.call.clone()))
+                Some(Member::Agent(agent.agent().to_owned()))
             }
         })
     }
@@ -243,11 +249,7 @@ impl Draft<'_> {
         let Member::Agent(call) = member else {
             return self.running_turn(&thread.id).and_then(|turn| step(&turn.id)).unwrap_or_default();
         };
-        let started =
-            self.state.calls.values().find(|step| {
-                step.thread == thread.id && matches!(&step.body, StepBody::Tool(tool) if tool.call == *call)
-            });
-        let Some(started) = started else { return Timestamp::default() };
+        let Some((started, _)) = self.run_of(call) else { return Timestamp::default() };
         let turn = || self.turn(&started.turn).map(|turn| turn.started_at);
         step(&started.turn).or_else(|| turn().ok()).unwrap_or(started.at)
     }
@@ -290,7 +292,9 @@ impl Draft<'_> {
     fn questions_of(&self, thread: &ThreadId) -> Vec<Post> {
         let changed = |call: &str| {
             self.out.changes.iter().rev().find_map(|change| match change {
-                Change::Step(Step { body: StepBody::Tool(tool), .. }) if tool.call == call => Some(is_at_work(tool)),
+                Change::Step(Step { body: StepBody::Tool(tool), .. }) if tool.agent() == call && tool.launches() => {
+                    Some(is_at_work(tool))
+                }
                 _ => None,
             })
         };
@@ -329,7 +333,7 @@ impl Draft<'_> {
 
 /// A subagent that the user did not stop. It reads its posts.
 fn is_at_work(tool: &ToolStep) -> bool {
-    tool.verb == ToolVerb::Agent && tool.state == ToolState::Running && !tool.stopped
+    tool.verb == ToolVerb::Agent && tool.launches() && tool.state == ToolState::Running && !tool.stopped
 }
 
 /// The questions to the user without an answer, the oldest first. An agent that ended reads no answer, so its question
@@ -350,7 +354,7 @@ impl State {
         let works = |call: &str| {
             self.calls
                 .values()
-                .any(|step| matches!(&step.body, StepBody::Tool(tool) if tool.call == call && is_at_work(tool)))
+                .any(|step| matches!(&step.body, StepBody::Tool(tool) if tool.agent() == call && is_at_work(tool)))
         };
         questions(thread, self.posts.values(), works)
     }

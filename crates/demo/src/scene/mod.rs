@@ -16,7 +16,7 @@ mod work;
 use crate::{Demo, NOW};
 use protocol::*;
 
-pub use chat::{drafted, failed_command, live, moved, proposed_plan, queued, read_files, remote, team, trip};
+pub use chat::{drafted, failed_command, live, moved, proposed_plan, queued, read_files, remote, team, trip, waits};
 pub use context::{equipment, folder, limits, models};
 pub use crew::{asks, at_work};
 pub use map::map;

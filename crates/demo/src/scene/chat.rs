@@ -40,6 +40,7 @@ pub fn proposed_plan(demo: &mut Demo) {
             cause: None,
             background: false,
             stopped: false,
+            resumes: None,
         }));
     let kind = DecisionKind::Permission {
         call: "call_plan".into(),
@@ -133,7 +134,14 @@ pub fn trip(demo: &mut Demo) {
             2 * HOUR + MINUTE,
             None,
         )
-        .say("It works in two days, with a night on the way. The longest train takes 3 h 40.");
+        .say(
+            "It works in two days, with a night on the way. The longest train takes 3 h 40.\n\n\
+             | Day | Train | Time | What the children do | What can go wrong |\n|---|---|---|---|---|\n\
+             | Friday | From home to the old town, without a change | 3 h 40 | There is a car for the families, with \
+             games and a place to sleep | The seats of this car go fast, so buy them in February |\n\
+             | Saturday | From the old town to the coast, with one change of 25 minutes | 2 h 50 | A picnic at the \
+             station of the change | The second train does not wait for the first one |",
+        );
     let choices = [
         ("Near the lake (Recommended)", "Two trains on the first day, only one on the second."),
         ("In the old town, a shorter day", "3 h 10 on the first day, about 6 h on the second."),
@@ -185,6 +193,7 @@ pub fn live(demo: &mut Demo) {
             cause: None,
             background: false,
             stopped: false,
+            resumes: None,
         }))
         .tool("Edit", ToolVerb::Edit, "crates/window/src/words.rs", "+38 −0")
         .tool("Edit", ToolVerb::Edit, "crates/window/src/thread/draw.rs", "+71 −22")
@@ -272,9 +281,39 @@ error: could not compile `window` (lib) due to 2 previous errors";
             cause: None,
             background: false,
             stopped: false,
+            resumes: None,
         }))
         .say("Clippy rejects an unwrap in draw.rs. I replace it with a let else.")
         .call("Edit", ToolVerb::Edit, "crates/window/src/thread/draw.rs", None, None);
+}
+
+/// The turn is over. A command goes on in the background, and Claude waits for its end.
+pub fn waits(demo: &mut Demo) {
+    let thread = Thread {
+        launched: 1,
+        busy_since: Some(ago(9 * MINUTE)),
+        ..thread("th_waits", "Check the retry of the webhooks", vec![repo("repo_nodes")], 6 * MINUTE)
+    };
+    let command = "cd /home/you/dev/nodes && npm run test:all -- --retries 2";
+    Script::new(demo, thread)
+        .ask(Origin::You, "Run all the tests on the retry.", 9 * MINUTE, Some(6 * MINUTE))
+        .tool("Edit", ToolVerb::Edit, "nodes/webhooks/retry.ts", "+6 −2")
+        .step(StepBody::Tool(ToolStep {
+            call: "call_all_tests".into(),
+            name: "Bash".into(),
+            verb: ToolVerb::Run,
+            target: command.into(),
+            input: json!({ "command": command, "description": "Run all the tests", "run_in_background": true }),
+            output: None,
+            state: ToolState::Running,
+            ended_at: None,
+            parent: None,
+            cause: None,
+            background: true,
+            stopped: false,
+            resumes: None,
+        }))
+        .say("All the tests run now. I give you the result when they end.");
 }
 
 /// Claude reads files outside the repositories: an image, a long text, and an image that the app did not keep.

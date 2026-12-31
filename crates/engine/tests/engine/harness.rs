@@ -480,7 +480,33 @@ fn a_changed_setting_reaches_a_thread_whose_process_runs() {
     let agents: Value = serde_json::from_str(&flag(&starts[1], "--agents")[0]).unwrap();
     let judge = json!({ "description": "Reads the change", "prompt": "Read, and change nothing.",
                         "tools": ["Read", "Grep", "Glob", "Skill", "mcp__app__*"] });
-    assert_eq!(agents, json!({ "judge": judge }), "no agent of the app, and only the tools that the profile accepts");
+    assert_eq!(agents["judge"], judge, "only the tools that the profile accepts");
+}
+
+#[test]
+fn a_thread_with_code_knows_the_profiles_and_the_agents_of_the_user_come_first() {
+    let mut desk = Desk::new(Scenario::new());
+    let folder = desk.app.path("repos/nodes/.claude/agents");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("reviewer.md"), "---\nname: reviewer\ndescription: The one of the team\n---\nRead.").unwrap();
+    let mut settings = desk.window.replica.settings.clone();
+    let judge = Profile { id: "judge".into(), name: "Judge".into(), does: "Reads. ".repeat(100), ..Profile::default() };
+    settings.crew.profiles.push(judge);
+    desk.window.command(Command::UpdateSettings(settings.into())).unwrap();
+    let agents = |desk: &Desk, at: usize| -> Value {
+        serde_json::from_str(&flag(&desk.app.claude.starts()[at], "--agents")[0]).unwrap()
+    };
+    let names = |agents: &Value| agents.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+
+    let code = desk.thread(&["nodes"]);
+    desk.say(&code, "Go");
+    let known = agents(&desk, 0);
+    assert_eq!(names(&known), ["planner", "writer", "tester", "reader", "judge"], "without the reviewer of the app");
+    let line = known["judge"]["description"].as_str().unwrap();
+    assert!(line.ends_with('…') && line.chars().count() <= 201, "each thread sends the line: {line}");
+    let talk = desk.thread(&[]);
+    desk.say(&talk, "Go");
+    assert_eq!(names(&agents(&desk, 1)), ["judge"], "a talk without code has only the ones of the user");
 }
 
 #[test]

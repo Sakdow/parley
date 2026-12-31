@@ -243,12 +243,47 @@ impl Checkpoints<'_> {
     }
 
     /// The changes of the files since the checkpoint. A file that the checkpoint skipped is not in the list.
+    ///
+    /// A pull or another branch brings commits that existed before the checkpoint. They are not work of the thread, so
+    /// their files count only for what differs from the last commit.
     #[tracing::instrument(skip_all, fields(repo = %self.repo.name()))]
     pub fn changes_since(&self, id: &str, paths: Option<&[String]>) -> Result<Vec<FileDiff>> {
         let saved = self.find(id)?.ok_or_else(|| Error::NoCheckpoint { id: id.into() })?;
         let mut files = self.repo.working_diff(Some(&saved.commit), paths)?;
         files.retain(|file| !saved.note.skipped.iter().any(|skipped| skipped.path == file.path));
+        let brought = self.brought(&saved)?;
+        if brought.is_empty() {
+            return Ok(files);
+        }
+        let is_brought = |file: &FileDiff| file.old_path.iter().chain([&file.path]).all(|path| brought.contains(path));
+        let (from_elsewhere, mut files): (Vec<_>, Vec<_>) = files.into_iter().partition(is_brought);
+        if !from_elsewhere.is_empty() {
+            let since_head = self.repo.working_diff(Some("HEAD"), paths)?;
+            files.extend(since_head.into_iter().filter(|file| brought.contains(&file.path)));
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+        }
         Ok(files)
+    }
+
+    /// The files of the commits that `HEAD` gained or lost since the checkpoint and that are older than it. A file that a
+    /// newer commit changes too stays out.
+    fn brought(&self, saved: &Saved) -> Result<HashSet<String>> {
+        let (Some(old), Some(new)) = (&saved.head, self.repo.head()?) else { return Ok(HashSet::new()) };
+        if *old == new {
+            return Ok(HashSet::new());
+        }
+        let at = self.repo.read("show").args(["--no-patch", "--format=%ct", &saved.commit]).text()?;
+        let named = |merges: &str, limit: String| -> Result<HashSet<String>> {
+            let log = self.repo.read("log").args(["--format=", "--name-only", "--no-renames", "-z", merges, &limit]);
+            let names = log.arg(format!("{old}...{new}")).bytes()?;
+            let names = names.split(|byte| *byte == 0).map(|name| lossy(name).trim().to_string());
+            Ok(names.filter(|name| !name.is_empty()).collect())
+        };
+        // `-c` gives the files of a merge that differ from all its parents, such as a conflict that the thread solves.
+        let own = named("-c", format!("--since={at}"))?;
+        let mut brought = named("--no-merges", format!("--until={}", at.parse::<i64>().unwrap_or_default() - 1))?;
+        brought.retain(|name| !own.contains(name));
+        Ok(brought)
     }
 
     /// One hunk of the changes since the checkpoint, as [`Repo::hunk_patch`] gives it. A rename needs both its paths.

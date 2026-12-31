@@ -233,10 +233,11 @@ pub(super) fn own(demo: &mut Demo) {
     demo.put(Change::Settings(settings.into()));
 }
 
-/// Four agents share a task, and two others ended in another thread.
+/// Four agents share a task, another thread waits for a command, and two agents ended in a third one.
 pub fn at_work(demo: &mut Demo) {
     own(demo);
     done(demo);
+    super::waits(demo);
     let offline = Thread {
         status: ThreadStatus::Working,
         activity: Activity::Thinking,

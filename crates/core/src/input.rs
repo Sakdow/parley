@@ -295,6 +295,15 @@ pub enum AgentFact {
     Hook {
         event: Option<String>,
     },
+    /// The name that Claude Code gives to what the call started.
+    Task {
+        call: String,
+        task: String,
+    },
+    /// Claude writes a call of this tool. A long file takes minutes.
+    Draft {
+        tool: String,
+    },
     TurnEnd {
         usage: Usage,
         stopped: bool,

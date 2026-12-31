@@ -54,4 +54,5 @@ mod tickets;
 mod top_bar;
 mod tray;
 mod update;
+mod waits;
 mod works;

@@ -319,6 +319,11 @@ impl Shell {
         }
     }
 
+    /// The thread whose conversation is on the page of the agents.
+    fn led(&self, cx: &App) -> Option<ThreadId> {
+        self.agents.as_ref().filter(|_| self.page == Page::Agents)?.read(cx).thread(cx)
+    }
+
     /// The steps of the open ticket, when Claude works on it.
     fn steps(&self, cx: &App) -> Option<Entity<StepsView>> {
         match &self.page {

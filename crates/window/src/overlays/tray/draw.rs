@@ -18,7 +18,7 @@ impl Tray {
         match line {
             Line::Context => self.context(cx),
             Line::Rules => self.rules(cx),
-            Line::Skills => panel_group(Some("Skills"), Vec::new(), cx).into_any_element(),
+            Line::Skills => panel_group("Skills", None, Vec::new(), cx).into_any_element(),
             Line::Find => self.find(cx),
             Line::Skill(at) => self.skill(*at, cx),
             Line::NoSkill => panel_inside(panel_note(self.no_skill(cx), cx)).into_any_element(),
@@ -87,7 +87,7 @@ impl Tray {
         if self.all_later {
             lines.extend(rules.later.iter().enumerate().map(|(at, rule)| self.rule(("rule-later", at), rule, cx)));
         }
-        panel_group(Some("Rules"), lines, cx).into_any_element()
+        panel_group("Rules", None, lines, cx).into_any_element()
     }
 
     fn find(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -190,7 +190,12 @@ impl Tray {
             let line = PanelLine::new("more-servers", name).faint().chevron(turned(false));
             lines.push(line.on_click(more).into_any_element());
         }
-        panel_group(Some("Tools"), lines, cx).into_any_element()
+        let keep = facts::differ(&self.muted, &cx.settings().claude.muted).then(|| {
+            let keep = cx.listener(|this, _: &ClickEvent, _, cx| this.mute_by_default(cx));
+            let link = text_link("servers-default", "Use for new threads", None, cx);
+            link.tooltip(tip("New threads start with these tools on and off")).on_click(keep).into_any_element()
+        });
+        panel_group("Tools", keep, lines, cx).into_any_element()
     }
 
     /// The servers that wait for a sign-in. One server has its own line, many of them share one.

@@ -895,6 +895,41 @@ fn stop_all_marks_the_subagents_of_the_background_and_asks_claude_code_to_end_th
 }
 
 #[test]
+fn a_command_of_the_background_stops_by_its_call_and_never_with_the_agents() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    play.agent("a", tool_start("watch", None));
+    let stop = |call: Option<&str>| Command::StopAgents { thread: "a".into(), agent: call.map(String::from) };
+    assert_eq!(play.refused(stop(Some("watch"))), RefusalCode::WrongState, "the turn has this one");
+    play.agent("a", AgentFact::Backgrounded { call: "watch".into() });
+    assert_eq!(play.refused(stop(None)), RefusalCode::WrongState, "no agent works");
+    play.command(stop(Some("watch")));
+    assert!(play.took(|effect| matches!(effect, Effect::StopAgents { agent: Some(call), .. } if call == "watch")));
+    let end = AgentFact::TaskEnd { call: "watch".into(), state: ToolState::Failed, summary: Blob::inline("Stopped") };
+    play.agent("a", end);
+    assert_eq!(play.thread("a").launched, 0);
+}
+
+#[test]
+fn a_running_command_shows_from_what_it_does() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    let folder = "/home/you/".to_string() + &"long/".repeat(30);
+    let start = AgentFact::ToolStart {
+        call: "test".into(),
+        name: "Bash".into(),
+        verb: ToolVerb::Run,
+        target: format!("cd {folder} && cargo test"),
+        input: json!({}),
+        parent: None,
+    };
+    play.agent("a", start);
+    assert_eq!(play.thread("a").activity, Activity::Running { command: "cargo test".into() });
+}
+
+#[test]
 fn a_turn_that_claude_starts_alone_does_not_end_the_turn_of_a_message() {
     let mut play = Play::new();
     play.open_thread("a");
@@ -2995,4 +3030,80 @@ fn an_engine_that_stopped_before_claude_answered_keeps_the_message_to_send() {
         let is_first = |e: &Effect| matches!(e, Effect::Prompt { turn, .. } if turn.as_str() == "t1");
         assert_eq!(play.took(is_first), sent_again);
     }
+}
+
+#[test]
+fn a_message_that_runs_an_agent_again_keeps_its_name_its_posts_and_its_stop() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "Measure", SendWhen::Now);
+    let start = |call: &str, name: &str, target: &str, input: Value| AgentFact::ToolStart {
+        call: call.into(),
+        name: name.into(),
+        verb: ToolVerb::Agent,
+        target: target.into(),
+        input,
+        parent: None,
+    };
+    play.agent("a", start("bench", "Agent", "Bench big files", json!({})));
+    play.agent("a", AgentFact::Task { call: "bench".into(), task: "a1".into() });
+    let done =
+        |call: &str| AgentFact::ToolEnd { call: call.into(), output: Blob::inline("40 MB"), state: ToolState::Done };
+    play.agent("a", done("bench"));
+
+    play.agent("a", start("again", "SendMessage", "Go on", json!({ "to": "a1", "message": "Measure 1k too." })));
+    assert_eq!(play.thread("a").launched, 0, "a message alone runs nothing");
+    play.agent("a", AgentFact::Task { call: "again".into(), task: "a1".into() });
+    play.agent("a", AgentFact::Backgrounded { call: "again".into() });
+    assert_eq!(play.thread("a").agents, ["Bench big files"]);
+    assert_eq!(play.thread("a").helpers.len(), 1, "it is the same agent");
+
+    let bench = Member::Agent("bench".into());
+    play.team("a", Some("bench"), "ask", json!({ "text": "Which size?" }));
+    let asks = &play.thread("a").asks;
+    assert_eq!(
+        asks.iter().map(|post| (&post.from, post.author.as_str())).collect::<Vec<_>>(),
+        [(&bench, "Bench big files")]
+    );
+    let post = Command::Post { thread: "a".into(), to: Some(bench.clone()), text: "1k.".into(), answers: None };
+    play.command(post);
+    assert!(play.team("a", Some("bench"), "read_team", json!({})).contains("fact from the user: 1k."));
+    play.team("a", None, "share", json!({ "text": "Use the new disk.", "to": "Bench big files" }));
+    assert!(play.team("a", Some("bench"), "read_team", json!({})).contains("Use the new disk."));
+
+    // A message to an agent that works ends at once. The agent goes on.
+    play.agent("a", start("note", "SendMessage", "Hurry", json!({ "to": "Bench big files", "message": "Hurry." })));
+    play.agent("a", done("note"));
+    assert_eq!((play.thread("a").asks.len(), play.thread("a").launched), (1, 1));
+
+    play.command(Command::StopAgents { thread: "a".into(), agent: Some("bench".into()) });
+    let is_the_run =
+        |effect: &Effect| matches!(effect, Effect::StopAgents { agent: Some(call), .. } if call == "again");
+    assert!(play.took(is_the_run), "Claude Code knows the call that runs now");
+    assert!(play.thread("a").asks.is_empty());
+}
+
+#[test]
+fn a_new_thread_starts_without_the_servers_that_the_user_turned_off() {
+    let mut play = Play::new();
+    let mut settings = play.state.settings.clone();
+    settings.claude.muted = vec!["logs".into()];
+    play.command(Command::UpdateSettings(settings.into()));
+    play.open_thread("a");
+    assert_eq!(play.thread("a").muted, ["logs"]);
+    play.command(Command::MuteServer { thread: "a".into(), server: "logs".into(), muted: false });
+    assert!(play.thread("a").muted.is_empty(), "the thread has its own choice");
+}
+
+#[test]
+fn a_file_that_claude_writes_shows_before_its_call_is_whole() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.agent("a", AgentFact::Draft { tool: "Write".into() });
+    assert_eq!(play.thread("a").activity, Activity::Quiet, "no turn runs");
+    play.say("a", "t1", "Write the page", SendWhen::Now);
+    play.agent("a", AgentFact::Draft { tool: "Bash".into() });
+    assert_ne!(play.thread("a").activity, Activity::Editing { files: 0 });
+    play.agent("a", AgentFact::Draft { tool: "Write".into() });
+    assert_eq!(play.thread("a").activity, Activity::Editing { files: 0 });
 }

@@ -293,6 +293,8 @@ pub struct ClaudeSettings {
     /// The gauges of the plan are read again after this time while a window is open. Claude Code used in another
     /// place changes them too. Zero reads them only after a turn.
     pub limits_mins: u32,
+    /// The MCP servers that are off in a new thread. The tools of a server take room in each conversation.
+    pub muted: Vec<String>,
 }
 
 impl Default for ClaudeSettings {
@@ -308,6 +310,7 @@ impl Default for ClaudeSettings {
             idle_mins: 10,
             memory: MemoryLimit::Percent(50),
             limits_mins: 5,
+            muted: Vec::new(),
         }
     }
 }

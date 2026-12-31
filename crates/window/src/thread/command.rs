@@ -5,9 +5,9 @@ use protocol::{ToolState, ToolStep, ToolVerb};
 /// The last lines of an output that go into the message box.
 const QUOTED_LINES: usize = 60;
 
-/// A command that failed shows its output without a click.
+/// A command that failed shows its output without a click. One that the user stopped did not fail.
 pub(super) fn opens_alone(tool: &ToolStep) -> bool {
-    tool.verb == ToolVerb::Run && tool.state == ToolState::Failed
+    tool.verb == ToolVerb::Run && tool.state == ToolState::Failed && !tool.stopped
 }
 
 /// Claude Code starts the result of a command that fails with its exit code.

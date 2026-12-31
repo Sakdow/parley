@@ -44,11 +44,12 @@ pub fn context(cx: &App) -> impl IntoElement {
         Switch::new("panel-switch", "tickets in this thread", true),
         cx,
     );
+    let keep = text_link("panel-keep", "Use for new threads", None, cx);
     let content = div()
         .col()
         .child(context_bar(parts, Button::new("panel-fresh", "Start fresh").small(), cx))
-        .child(panel_group(Some("Rules"), rules, cx))
-        .child(panel_group(Some("Tools"), vec![server.into_any_element()], cx));
+        .child(panel_group("Rules", None, rules, cx))
+        .child(panel_group("Tools", Some(keep.into_any_element()), vec![server.into_any_element()], cx));
     div().relative().h(px(420.)).w(px(420.)).child(side_panel("panel", "Claude’s context", |_, _, _| {}, content, cx))
 }
 

@@ -14,7 +14,7 @@ use crate::client::{Ask as _, News, THREAD_PAGE};
 use list::ListPage;
 use profile::ProfilePage;
 use protocol::{Profile, Query, StepList, StepModel, ThreadId, WorkspaceId, replica::Touch};
-use room::{Now, Room, Who};
+use room::{Now, Room};
 use sheet::Open;
 use std::collections::HashSet;
 use step::StepPage;
@@ -22,7 +22,7 @@ use talk::{AgentTalk, Pick};
 use ui::prelude::*;
 
 pub use place::Place;
-pub use room::{Row, name_in, row};
+pub use room::{Row, Who, name_in, row};
 pub use sheet::step_text;
 pub use team_room::TeamRoom;
 
@@ -72,6 +72,8 @@ pub struct AgentsPage {
     side: Option<(Side, Subscription)>,
     /// The conversations where Claude works.
     rooms: Vec<Room>,
+    /// The conversations that the user folded.
+    folded: HashSet<ThreadId>,
     /// The agents that ended today in the other conversations, with the title of their work.
     ended: Vec<(Row, String)>,
     /// The threads that this page keeps in the replica.
@@ -99,6 +101,7 @@ impl AgentsPage {
             picked: [const { None }; 3],
             side: None,
             rooms: Vec::new(),
+            folded: HashSet::new(),
             ended: Vec::new(),
             watched: HashSet::new(),
             stale: true,
@@ -129,6 +132,14 @@ impl AgentsPage {
         self.stale = true;
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// The thread of the conversation on the side.
+    pub fn thread(&self, cx: &App) -> Option<ThreadId> {
+        match &self.side {
+            Some((Side::Agent(talk), _)) => Some(talk.read(cx).who().thread.clone()),
+            _ => None,
+        }
     }
 
     /// The page leaves the screen. It keeps what the user picked, and no conversation.
@@ -203,8 +214,15 @@ impl AgentsPage {
         let picked = self.picked[self.tab as usize].clone();
         match self.tab {
             Tab::Work => {
-                let is_here =
-                    |shown: &Shown| matches!(shown, Shown::Agent(who) if self.rows().any(|row| row.who == *who));
+                // The list leaves out the old agents. A line of the conversation of their leader still opens them.
+                let is_known = |who: &Who| {
+                    let open = cx.replica().open.get(&who.thread).zip(who.call.as_deref());
+                    open.is_some_and(|(open, call)| crate::team::of(open).iter().any(|agent| agent.call() == call))
+                };
+                let is_here = |shown: &Shown| match shown {
+                    Shown::Agent(who) => self.rows().any(|row| row.who == *who) || is_known(who),
+                    _ => false,
+                };
                 // The page does not turn under a message that the user writes.
                 let written = || match &self.side {
                     Some((Side::Agent(talk), _)) if talk.read(cx).is_written(cx) => {
@@ -340,7 +358,11 @@ impl AgentsPage {
     fn lines(&self, cx: &App) -> Vec<Shown> {
         let crew = &cx.replica().settings.crew;
         match self.tab {
-            Tab::Work => self.rows().map(|row| Shown::Agent(row.who.clone())).collect(),
+            Tab::Work => {
+                let rooms = self.rooms.iter().filter(|room| !self.folded.contains(&room.thread));
+                let rows = rooms.flat_map(Room::rows).chain(self.ended.iter().map(|(row, _)| row));
+                rows.map(|row| Shown::Agent(row.who.clone())).collect()
+            }
             Tab::Profiles => {
                 let (own, app) =
                     draw::parted(crew.profiles(self.workspace.as_ref()), |one| &one.id, Profile::is_of_the_app);
@@ -389,8 +411,9 @@ impl AgentsPage {
     fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let lines = self.lines(cx);
         let shown = self.shown(cx);
-        let here = lines.iter().position(|line| Some(line) == shown.as_ref()).unwrap_or_default();
-        let next = here.saturating_add_signed(by).min(lines.len().saturating_sub(1));
+        let here = lines.iter().position(|line| Some(line) == shown.as_ref());
+        // The agent on the side can be in a folded conversation.
+        let next = here.map_or(0, |here| here.saturating_add_signed(by).min(lines.len().saturating_sub(1)));
         if let Some(line) = lines.into_iter().nth(next) {
             self.show(line, window, cx);
         }

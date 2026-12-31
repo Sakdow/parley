@@ -256,11 +256,25 @@ pub fn working(thread: &Thread) -> String {
     }
 }
 
+/// What a thread waits for after its turn: "a command", "2 agents and a command".
+pub fn launched(agents: usize, commands: usize) -> String {
+    let some = |number: usize, one: &str, article: &str| match number {
+        1 => format!("{article} {one}"),
+        _ => count(number, one),
+    };
+    match (agents, commands) {
+        (0, _) => some(commands, "command", "a"),
+        (_, 0) => some(agents, "agent", "an"),
+        _ => format!("{} and {}", some(agents, "agent", "an"), some(commands, "command", "a")),
+    }
+}
+
 /// What Claude does at this moment.
 pub fn doing(activity: &Activity) -> String {
     match activity {
         Activity::Quiet | Activity::Thinking | Activity::ReadyToShip { .. } | Activity::Shipped => "thinking".into(),
         Activity::Reading { files } => format!("reading {}", count(*files as usize, "file")),
+        Activity::Editing { files: 0 } => "writing a file".into(),
         Activity::Editing { files } => format!("editing {}", count(*files as usize, "file")),
         Activity::Running { command } => format!("running {command}"),
         Activity::Searching => "searching".into(),

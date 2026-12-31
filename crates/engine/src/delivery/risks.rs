@@ -153,6 +153,7 @@ mod tests {
             cause: None,
             background: false,
             stopped: false,
+            resumes: None,
         };
         Step {
             id: StepId::from(at.to_string().as_str()),

@@ -50,9 +50,16 @@ impl Body {
     }
 }
 
-/// A text that Claude writes. The state stays in the view, so a scroll does not parse the text again.
-pub fn prose(state: &Entity<TextViewState>, cx: &App) -> TextView {
-    dressed(TextView::new(state), Body::Message, Design::global(cx).palette.text, cx)
+/// A text that Claude writes. The state stays in the view, so a scroll does not parse the text again. `text` is the text
+/// of the state.
+pub fn prose(state: &Entity<TextViewState>, text: &str, cx: &App) -> TextView {
+    dressed(TextView::new(state), Body::Message, Design::global(cx).palette.text, has_wide_table(text), cx)
+}
+
+/// A table with more columns than a page can show. The columns of the others share the width, so all of them show.
+fn has_wide_table(text: &str) -> bool {
+    const MOST: usize = 9;
+    text.lines().any(|line| line.trim_start().starts_with('|') && line.matches('|').count() > MOST + 1)
 }
 
 /// A short text in Markdown.
@@ -76,17 +83,18 @@ fn folded(id: impl Into<ElementId>, text: impl Into<SharedString>, body: Body, i
         Cow::Borrowed(_) => text,
         Cow::Owned(text) => text.into(),
     };
-    dressed(TextView::markdown(id, text), body, ink, cx)
+    let wide = has_wide_table(&text);
+    dressed(TextView::markdown(id, text), body, ink, wide, cx)
 }
 
-fn dressed(text: TextView, body: Body, ink: Hsla, cx: &App) -> TextView {
+fn dressed(text: TextView, body: Body, ink: Hsla, wide: bool, cx: &App) -> TextView {
     // The toolkit parses the text again when the parsers change, so all the texts share one set.
     static BLOCKS: LazyLock<MarkdownExtensions> = LazyLock::new(|| {
         fold::install(notes::install(diagram::install(MarkdownExtensions::default()))).plugin(WebImage)
     });
     let place = place::here(cx);
     let images = place.clone();
-    text.style(text_style(body, ink, Design::global(cx)))
+    text.style(text_style(body, ink, wide, Design::global(cx)))
         .selectable(true)
         .markdown_extensions(BLOCKS.clone())
         .code_block_actions(code::corner)
@@ -94,10 +102,11 @@ fn dressed(text: TextView, body: Body, ink: Hsla, cx: &App) -> TextView {
         .on_link_click(place::on_click(place))
 }
 
-fn text_style(body: Body, ink: Hsla, design: &Design) -> TextViewStyle {
+fn text_style(body: Body, ink: Hsla, wide: bool, design: &Design) -> TextViewStyle {
     let c = design.palette;
     let mut table = StyleRefinement::default().bg(transparent_black()).border_0();
-    table.overflow.x = Some(Overflow::Scroll);
+    // A table that scrolls gives a wide floor to each column, so its last ones start out of the page.
+    table.overflow.x = wide.then_some(Overflow::Scroll);
     let mut cell = StyleRefinement::default().border_color(transparent_black()).py(px(6.)).pl_0().pr(px(20.));
     cell.text.line_height = Some(AbsoluteLength::from(px(20.)).into());
     TextViewStyle::default()
@@ -138,4 +147,17 @@ fn title(body: Body, level: u8, c: &Palette) -> StyleRefinement {
         .line_height(px(line))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.text_strong)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_table_with_many_columns_scrolls() {
+        let row = |columns: usize| format!("Text\n\n|{}", " a |".repeat(columns));
+        assert!(!has_wide_table(&row(9)));
+        assert!(has_wide_table(&row(10)));
+        assert!(!has_wide_table("a | b | c | d | e | f | g | h | i | j | k | l"), "this line is not a row");
+    }
 }

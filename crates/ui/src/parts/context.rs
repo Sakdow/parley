@@ -37,10 +37,10 @@ pub fn side_panel(
         .child(div().flex_1().min_h_0().child(content))
 }
 
-/// A group of lines of the panel.
-pub fn panel_group(title: Option<&'static str>, lines: Vec<AnyElement>, cx: &App) -> Div {
-    let title = title.map(|title| section_title(title, div(), cx).px(px(8.)).pb(px(4.)));
-    div().col().w_full().px(px(10.)).pt(px(16.)).children(title).children(lines)
+/// A group of lines of the panel. `end` acts on all of them.
+pub fn panel_group(title: &'static str, end: Option<AnyElement>, lines: Vec<AnyElement>, cx: &App) -> Div {
+    let title = section_title(title, div().children(end), cx).px(px(8.)).pb(px(4.));
+    div().col().w_full().px(px(10.)).pt(px(16.)).child(title).children(lines)
 }
 
 /// The three greys of the bar, from the part that a new thread removes to the ones that always stay.

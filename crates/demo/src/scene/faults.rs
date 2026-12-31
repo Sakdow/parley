@@ -242,6 +242,7 @@ fn maintain(demo: &mut Demo) {
         launched: 0,
         asks: Vec::new(),
         agents: Vec::new(),
+        helpers: Vec::new(),
         folders: BTreeMap::new(),
         busy_since: None,
         named: false,

@@ -37,6 +37,9 @@ pub struct Thread {
     /// The names of the subagents that work now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<String>,
+    /// The last subagents, the oldest first. A message can start each one again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub helpers: Vec<Helper>,
     /// Since when Claude, or what it launched, works without a pause.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub busy_since: Option<Timestamp>,
@@ -624,6 +627,15 @@ pub struct Checkpoint {
     pub turn: TurnId,
     pub repos: Vec<(RepoId, String)>,
     pub at: Timestamp,
+}
+
+/// A subagent that Claude can write to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Helper {
+    /// The name that Claude Code gives it.
+    pub id: String,
+    pub call: String,
+    pub name: String,
 }
 
 #[cfg(test)]

@@ -81,6 +81,7 @@ without code. A thread gets a pull request later, with the button + beside its s
 | Remote Control | The thread in claude.ai and in the Claude app | "Remote" in the line under the message box turns it on for the thread, and Claude Code starts if it does not run. The Claude app then lists the thread under its title. A message from there starts a turn here, with "From the Claude app" above it. "Remote on" opens a menu: "Open in claude.ai", "Copy link" and "Turn off". While the link is on, Claude Code stays on, also without work. The link ends when Claude Code stops or the app starts again. It needs a login to claude.ai, not an API key |
 | Sign-in | Claude Code has no login that works | A card above the message box says "Claude is signed out". "Sign in" opens the browser with `claude auth login`, and "Cancel" stops it. Then the threads, the steps and the reviews that stopped for the login go on. After a login from a terminal, the last turn of a thread proposes "Continue" |
 | Messages that wait | The messages that start after the turn, in their order | Above the message box, not in the thread. Each one changes, goes, or leaves now until Claude Code has it |
+| Work after the turn | The command or the agents that go on after the turn, since when, and "Stop" | Above the message box, while Claude does nothing else. Claude starts again when they end |
 | Failed command | The end of the output of a command that failed, and its exit code | Opens by itself. One click puts its error in the message box |
 | End notification | The thread is over, with the files to read and what Claude did not do | Only when no window of the app is in front of the user. A click opens the thread |
 | Context line | Skills, rules, MCP servers, the plan of the turn and how full the context is | Always visible. Orange from 80 %. While a turn runs, "done / all" opens the plan above the message box |
@@ -122,11 +123,14 @@ answer can change: Claude reads the new one with the next turn.
 
 | Tab | What it shows |
 |---|---|
-| At work | The agents that work now and the ones that ended, by conversation. A click shows what the agent got, its texts, its tools and what it found. A box writes to it |
-| Profiles | Who works: a name, a face, a prompt of its own, a model and its rights |
+| At work | The agents that work now and the ones that ended, by conversation. A click shows what the agent got, its texts, its tools and what it found. A box writes to it. A conversation folds to its title |
+| Profiles | Who works: a name, a face, one line, a prompt of its own, a model and its rights. Claude reads the line in each thread with code, and it can start an agent with the profile |
 | Steps | What a ticket goes through: the lists of steps, and each step with its prompt, its profile and what it gives |
 
 The app has a few profiles and steps. The user changes them, or makes others.
+
+When Claude asks an agent again, the agent keeps its line and its conversation. Each request and each report shows at its
+time.
 
 ## Reviews
 

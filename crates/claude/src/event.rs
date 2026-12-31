@@ -58,6 +58,11 @@ pub enum Event {
     },
     ToolStart(Box<ToolStart>),
     ToolEnd(ToolEnd),
+    /// The call started a subagent or a command in the background. `task` is its name for Claude Code.
+    Task {
+        call: String,
+        task: String,
+    },
     /// The call goes on in the background after its result. `TaskEnd` ends it.
     Backgrounded {
         call: String,

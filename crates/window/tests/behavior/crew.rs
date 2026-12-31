@@ -201,3 +201,51 @@ fn a_message_for_an_agent_waits_while_the_user_reads_another_one() {
     stage.wait(EFFECT);
     assert_eq!(posted(&mut stage), [Some(Member::Agent("call_tester".into()))]);
 }
+
+/// The leader of the four agents is on the side, with a line for each agent.
+fn with_the_leader() -> Stage {
+    let mut stage = page("tab-work");
+    stage.in_window(|window, cx| window.dispatch_action(Box::new(NextDetail), cx));
+    stage.wait(EFFECT);
+    click(&mut stage, "lead-th_offline");
+    stage.wait(ANSWER);
+    stage
+}
+
+#[test]
+fn an_agent_in_the_conversation_of_its_leader_opens_on_the_same_page() {
+    let mut stage = with_the_leader();
+    let line = (0..40usize).find(|at| {
+        let line = stage.find(("step", *at)).and_then(|row| row.label().map(|label| label.to_string()));
+        line.is_some_and(|label| label.ends_with("Keep the last pages"))
+    });
+    stage.click(("step", line.expect("the line of the writer")));
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, "agent-task"), "the page shows its conversation");
+    assert!(is_there(&mut stage, "tab-work"), "it is still the page of the agents");
+}
+
+#[test]
+fn a_folded_conversation_hides_its_agents_and_keeps_the_side() {
+    let mut stage = page("tab-work");
+    click(&mut stage, "agent-call_tester");
+    click(&mut stage, "fold-th_offline");
+    assert!(!has(&mut stage, "agent-call_tester") && !has(&mut stage, "lead-th_offline"));
+    assert!(has(&mut stage, "room-th_offline") && has(&mut stage, "lead-th_waits"), "the other one stays open");
+    assert!(has(&mut stage, "agent-task"), "the side still shows the agent");
+    assert_eq!(label(&mut stage, "fold-th_offline"), "Unfold Read the pages without a network");
+    click(&mut stage, "fold-th_offline");
+    assert!(has(&mut stage, "agent-call_tester"));
+}
+
+#[test]
+fn the_arrows_pass_over_a_folded_conversation() {
+    let mut stage = page("tab-work");
+    click(&mut stage, "agent-call_tester");
+    click(&mut stage, "fold-th_offline");
+    click(&mut stage, "tab-work");
+    stage.press("down");
+    stage.wait(EFFECT);
+    let on = |stage: &mut Stage| stage.find("lead-th_readme").is_some_and(|row| row.selected() == Some(true));
+    assert!(on(&mut stage), "the first line that shows");
+}

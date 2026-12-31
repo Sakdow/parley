@@ -266,3 +266,20 @@ fn the_state_of_the_link_of_remote_control_is_shown() {
         json!({"type": "system", "subtype": "bridge_state", "state": "failed", "failure_kind": "ended_elsewhere"});
     assert_eq!(event(failed), Event::Bridge { state: "failed".into(), detail: Some("ended_elsewhere".into()) });
 }
+
+#[test]
+fn a_thought_that_says_its_kind_is_narration_is_a_text_for_the_user() {
+    let thought = |head: &[u8], indexes: Value| {
+        let signature = BASE64_STANDARD.encode([head, &[7; 200]].concat());
+        let block = json!({"type": "thinking", "thinking": " I found the cause. ", "signature": signature});
+        event(json!({"type": "assistant", "message": {"content": [block]}, "narration_block_indexes": indexes}))
+    };
+    let said = Event::Text { text: "I found the cause.".into(), parent: None };
+    let hidden = Event::Thinking { text: "I found the cause.".into(), parent: None };
+    assert_eq!(thought(b"\x12\x0bmodel\x32\x09narration", json!(null)), said);
+    assert_eq!(thought(b"\x12\x0bmodel\x32\x08thinking", json!(null)), hidden);
+    assert_eq!(thought(b"\x12\x0bmodel", json!([0])), said, "the message lists it");
+    assert_eq!(thought(b"\x12\x0bmodel", json!([1])), hidden);
+    let without = json!({"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "Hm"}]}});
+    assert_eq!(event(without), Event::Thinking { text: "Hm".into(), parent: None });
+}

@@ -60,8 +60,8 @@ pub mod prelude {
         side_notice_over,
     };
     pub use crate::{
-        AgentLine, FacePicker, ListChip, PageTab, PickLine, TalkCard, WriteBox, agent_about, agent_head, agent_place,
-        choice_grid, choice_line, detail_field, icon_picker, name_field, prompt_box, prompt_foot, room_title,
+        AgentLine, FacePicker, ListChip, PageTab, PickLine, RoomTitle, TalkCard, WriteBox, agent_about, agent_head,
+        agent_place, choice_grid, choice_line, detail_field, icon_picker, name_field, noted, prompt_box, prompt_foot,
         sheet_chips, sheet_choices, sheet_face, sheet_foot, sheet_head, sheet_lines, sheet_name, sheet_page, sheet_sum,
         sheet_title, split_head, split_list, split_none, split_page, split_side, split_title, step_tile, switch_line,
         talk_line, talk_now, talk_page, talk_room, talk_still, talk_text, talk_title, talk_tools, talk_yours,

@@ -90,6 +90,12 @@ impl Call {
                                    "run_in_background": background});
                 call("Agent", input, Effect::Agent { label, background, actions, then })
             }
+            Action::Watch { command, ms, then } => {
+                let label = format!("Run {command}");
+                let input = json!({"command": command, "description": label, "run_in_background": true});
+                let actions = vec![Action::Wait { ms }];
+                call("Bash", input, Effect::Agent { label, background: true, actions, then })
+            }
             _ => None,
         }
     }

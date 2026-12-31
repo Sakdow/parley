@@ -159,21 +159,31 @@ impl Work {
         text
     }
 
+    /// A commit made at `date`, as one that a pull brings.
+    pub fn run_at(&self, date: &str, args: &[&str]) {
+        let status = self.git(args).env("GIT_COMMITTER_DATE", date).status().unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
     pub fn try_run(&self, args: &[&str]) -> (bool, String) {
-        let output = Command::new("git")
-            .current_dir(&self.root)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .env("LC_ALL", "C")
-            .envs(env(&self.home, "plain"))
-            .args(args)
-            .output()
-            .unwrap();
+        let output = self.git(args).output().unwrap();
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         (
             output.status.success(),
             if output.status.success() { text } else { String::from_utf8_lossy(&output.stderr).into() },
         )
+    }
+
+    fn git(&self, args: &[&str]) -> Command {
+        let mut command = Command::new("git");
+        command
+            .current_dir(&self.root)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("LC_ALL", "C")
+            .envs(env(&self.home, "plain"))
+            .args(args);
+        command
     }
 
     pub fn write(&self, path: &str, content: impl AsRef<[u8]>) {

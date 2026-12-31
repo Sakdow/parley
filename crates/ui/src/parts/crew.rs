@@ -141,33 +141,127 @@ pub fn split_title(name: impl Into<SharedString>, first: bool, cx: &App) -> Div 
     div().px(px(10.)).pt(px(above)).pb(px(4.)).text_color(cx.colors().text_soft).child(name.into())
 }
 
-/// The work that a group of agents does.
-pub fn room_title(
-    id: impl Into<ElementId>,
+/// The conversation of a group of agents. The title opens it, and the button at its end folds the group.
+#[derive(IntoElement)]
+pub struct RoomTitle {
+    id: SharedString,
     mark: WorkMark,
-    title: impl Into<SharedString>,
-    first: bool,
-    cx: &App,
-) -> ObservedElement<Stateful<Div>> {
-    let c = *cx.colors();
-    let title = title.into();
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Link)
-        .aria_label(title.clone())
-        .tab_index(0)
-        .row()
-        .gap(px(10.))
-        .px(px(10.))
-        .pt(px(if first { 0. } else { 18. }))
-        .pb(px(4.))
-        .cursor_pointer()
-        .text_color(c.text)
-        .hover(move |s| s.text_color(c.text_strong))
-        .focus_visible(move |s| s.text_color(c.link))
-        .child(mark.size(22.))
-        .child(div().fill().type_title().strong().truncate().child(title))
+    title: SharedString,
+    folded: bool,
+    count: usize,
+    works: bool,
+    asks: bool,
+    tight: bool,
+    on_click: Option<OnClick>,
+    on_fold: Option<OnClick>,
+}
+
+impl RoomTitle {
+    pub fn new(id: impl Into<SharedString>, mark: WorkMark, title: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            mark,
+            title: title.into(),
+            folded: false,
+            count: 0,
+            works: false,
+            asks: false,
+            tight: false,
+            on_click: None,
+            on_fold: None,
+        }
+    }
+
+    /// The number of its agents. It shows when the group is folded.
+    pub fn count(mut self, count: usize) -> Self {
+        self.count = count;
+        self
+    }
+
+    pub fn folded(mut self, folded: bool) -> Self {
+        self.folded = folded;
+        self
+    }
+
+    /// One of its agents works. A folded group still shows it.
+    pub fn works(mut self, works: bool) -> Self {
+        self.works = works;
+        self
+    }
+
+    /// One of its agents waits for the user. A folded group still shows it.
+    pub fn asks(mut self, asks: bool) -> Self {
+        self.asks = asks;
+        self
+    }
+
+    /// No agent is above it: it is the first one, or the group before it is folded.
+    pub fn tight(mut self, tight: bool) -> Self {
+        self.tight = tight;
+        self
+    }
+
+    pub fn on_click(mut self, action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(action));
+        self
+    }
+
+    pub fn on_fold(mut self, action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_fold = Some(Rc::new(action));
+        self
+    }
+}
+
+impl RenderOnce for RoomTitle {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = *cx.colors();
+        let title = div()
+            .id(SharedString::from(format!("room-{}", self.id)))
+            .test_support()
+            .role(Role::Link)
+            .aria_label(self.title.clone())
+            .tab_index(0)
+            .row()
+            .fill()
+            .gap(px(10.))
+            .cursor_pointer()
+            .text_color(c.text)
+            .hover(move |s| s.text_color(c.text_strong))
+            .focus_visible(move |s| s.text_color(c.link))
+            .child(self.mark.size(22.))
+            .child(div().fill().type_title().strong().truncate().child(self.title.clone()))
+            .when_some(self.on_click, |el, action| el.on_click(move |event, window, cx| action(event, window, cx)));
+        let state = match (self.asks, self.works) {
+            (true, _) => Some(super::Dot::new(super::Tone::Signal).into_any_element()),
+            (_, true) => Some(Waves::new().into_any_element()),
+            _ => None,
+        };
+        let count = div().type_small().text_color(c.text_faint).child(self.count.to_string());
+        let state = self.folded.then(|| div().row().flex_none().gap(px(8.)).child(count).children(state));
+        let fold = self.on_fold.map(|fold| {
+            let (glyph, verb) = if self.folded { (Icon::ChevronRight, "Unfold") } else { (Icon::ChevronDown, "Fold") };
+            super::Button::icon(
+                SharedString::from(format!("fold-{}", self.id)),
+                glyph,
+                format!("{verb} {}", self.title),
+            )
+            .quiet()
+            .small()
+            .fine()
+            .tip(verb)
+            .on_click(move |event, window, cx| fold(event, window, cx))
+        });
+        div()
+            .row()
+            .gap(px(8.))
+            .pl(px(10.))
+            .pr(px(5.))
+            .pt(px(if self.tight { 0. } else { 18. }))
+            .pb(px(4.))
+            .child(title)
+            .children(state)
+            .children(fold)
+    }
 }
 
 /// One agent: its face, its name, what it does now, and since when it is still.

@@ -504,6 +504,7 @@ mod tests {
                 cause: None,
                 background: false,
                 stopped: false,
+                resumes: None,
             }),
         };
         let steps = [

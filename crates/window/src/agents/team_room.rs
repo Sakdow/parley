@@ -151,7 +151,7 @@ impl PanelView for TeamRoom {
     /// "Stop all" while an agent works in the background. Claude goes on with its turn.
     fn actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let open = cx.replica().open.get(&self.thread);
-        let stops = |agent: &team::Agent| agent.state() == AgentState::Working && agent.tool.background;
+        let stops = |agent: &team::Agent| agent.state() == AgentState::Working && agent.run().background;
         if !open.is_some_and(|open| team::of(open).iter().any(stops)) {
             return Vec::new();
         }

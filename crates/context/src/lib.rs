@@ -27,7 +27,7 @@ mod tracker;
 mod tree;
 pub mod weight;
 
-pub use agents::profiles;
+pub use agents::{agent_names, profiles};
 pub use folder::{folder_context, marks};
 pub use glob::Globs;
 pub use inventory::{Inventory, KnownRule, inventory, inventory_of};

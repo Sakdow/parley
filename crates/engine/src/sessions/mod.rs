@@ -9,7 +9,7 @@ pub use alone::{ask, check, keep_limits, limits};
 pub use launch::THREAD_VARIABLE;
 
 use crate::{Shared, blocking, brief, failed, forge, login, prompt};
-use claude::{Answer, ContextUsage, Session, Stopped};
+use claude::{Answer, BackgroundTask, ContextUsage, Session, Stopped};
 use context::Tracker;
 use core_logic::{AgentFact, Fact};
 use prompts::Values;
@@ -56,8 +56,8 @@ struct Inner {
     /// The text that Claude writes now. The finished text takes its place.
     draft: String,
     background: bool,
-    /// The tasks of the subagents that work in the background, each with the call that started it.
-    agents: Vec<(String, Option<String>)>,
+    /// The subagents and the commands that work in the background.
+    tasks: Vec<BackgroundTask>,
     /// The folders or the servers changed. The process must start again before the next message.
     stale: bool,
     stopping: bool,
@@ -212,7 +212,7 @@ impl Sessions {
                     working: false,
                     draft: String::new(),
                     background: false,
-                    agents: Vec::new(),
+                    tasks: Vec::new(),
                     stale: false,
                     stopping: false,
                     lost: false,
@@ -566,7 +566,7 @@ async fn close(slot: &Slot) {
         inner.asks.clear();
         (inner.working, inner.background, inner.stopping, inner.remote) = (false, false, false, false);
         inner.named = None;
-        inner.agents.clear();
+        inner.tasks.clear();
         inner.unclaimed.clear();
         inner.running.take()
     };

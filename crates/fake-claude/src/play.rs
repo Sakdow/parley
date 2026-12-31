@@ -52,7 +52,13 @@ struct Agent {
     task: String,
     call: String,
     label: String,
+    /// `AGENT` or `COMMAND`.
+    kind: &'static str,
 }
+
+/// The kinds of a background task, in the words of Claude Code.
+const AGENT: &str = "local_agent";
+const COMMAND: &str = "local_bash";
 
 pub(crate) fn play(options: Options, mut scenario: Scenario) -> i32 {
     let resumed = options.resumed;
@@ -322,7 +328,8 @@ impl Speaker<'_> {
         let launched = matches!(call.effect, Effect::Agent { background: true, .. });
         let output = match &mut call.effect {
             Effect::Agent { label, background, actions, then } => {
-                let agent = Agent { task: self.world.id("task"), call: id.clone(), label: std::mem::take(label) };
+                let kind = if call.name == "Bash" { COMMAND } else { AGENT };
+                let agent = Agent { task: self.world.id("task"), call: id.clone(), label: std::mem::take(label), kind };
                 let (actions, then) = (std::mem::take(actions), std::mem::take(then));
                 match background {
                     true => Ok(self.start_task(agent, actions, then)),
@@ -337,7 +344,10 @@ impl Speaker<'_> {
                 match launched {
                     true => {
                         let mut line = result_line(&id, &output, note);
-                        line["tool_use_result"] = json!({"isAsync": true, "status": "async_launched"});
+                        line["tool_use_result"] = match call.name.as_str() {
+                            "Bash" => json!({"stdout": "", "stderr": "", "backgroundTaskId": "bash_1"}),
+                            _ => json!({"isAsync": true, "status": "async_launched"}),
+                        };
                         self.emit(line);
                     }
                     false => self.result(&id, &output, note),
@@ -485,8 +495,11 @@ impl Speaker<'_> {
     }
 
     fn start_task(&self, agent: Agent, actions: Vec<Action>, then: Vec<Action>) -> Output {
-        let row = json!({"task_id": agent.task, "task_type": "local_agent", "description": agent.label,
-                         "subagent_type": "general-purpose", "tool_use_id": agent.call});
+        let mut row = json!({"task_id": agent.task, "task_type": agent.kind, "description": agent.label,
+                             "tool_use_id": agent.call});
+        if agent.kind == AGENT {
+            row["subagent_type"] = "general-purpose".into();
+        }
         let turns = self.world.change(|state| {
             state.tasks.push(row);
             state.turns
@@ -508,7 +521,7 @@ impl Speaker<'_> {
                 world.change(|state| state.wakeups.push_back(then));
             }
         });
-        Output { content: json!([{"type": "text", "text": "Async agent launched successfully."}]), fails: false }
+        Output { content: json!([{"type": "text", "text": "Launched in the background."}]), fails: false }
     }
 
     fn finish(&mut self, played: Result<(), End>, alone: bool, start: Instant) -> bool {
@@ -565,7 +578,7 @@ impl Speaker<'_> {
 
 fn started(world: &World, agent: &Agent, background: bool) {
     world.emit(json!({"type": "system", "subtype": "task_started", "task_id": agent.task, "tool_use_id": agent.call,
-        "description": agent.label, "task_type": "local_agent", "is_backgrounded": background}));
+        "description": agent.label, "task_type": agent.kind, "is_backgrounded": background}));
 }
 
 fn ended(world: &World, agent: &Agent, finished: bool, said: &str) {

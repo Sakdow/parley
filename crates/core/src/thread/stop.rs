@@ -36,25 +36,31 @@ impl Draft<'_> {
         Ok(())
     }
 
-    /// The subagents in the background show as stopped at once. Claude Code ends each one after it.
+    /// Stops the subagents in the background, or the call that `only` names: a subagent or a command. They show as
+    /// stopped at once. Claude Code ends each one after it.
     pub fn stop_agents(&mut self, id: &ThreadId, only: Option<String>) -> Result<(), Refusal> {
         let is_wanted = |tool: &ToolStep| {
-            let is_named = only.as_ref().is_none_or(|call| *call == tool.call);
-            is_named && tool.verb == ToolVerb::Agent && tool.background && !tool.stopped
+            let is_named = match &only {
+                Some(call) => call == tool.agent(),
+                None => tool.verb == ToolVerb::Agent,
+            };
+            is_named && tool.background && !tool.stopped
         };
         let working =
             |step: &&Step| &step.thread == id && matches!(&step.body, StepBody::Tool(tool) if is_wanted(tool));
         let steps: Vec<Step> = self.state.calls.values().filter(working).cloned().collect();
         if steps.is_empty() {
-            return Err(wrong_state("no subagent works in the background"));
+            return Err(wrong_state("nothing to stop works in the background"));
         }
+        let mut agent = None;
         for step in steps {
             if let StepBody::Tool(tool) = &step.body {
+                agent = only.as_ref().map(|_| tool.call.clone());
                 let tool = ToolStep { stopped: true, ..tool.clone() };
                 self.put(Change::Step(Step { body: StepBody::Tool(tool), ..step }));
             }
         }
-        self.run(Effect::StopAgents { thread: id.clone(), agent: only });
+        self.run(Effect::StopAgents { thread: id.clone(), agent });
         Ok(())
     }
 

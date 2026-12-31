@@ -409,3 +409,30 @@ fn a_block_that_the_file_lost_changes_nothing() {
     assert!(matches!(&error, Error::HunkDoesNotFit { path, .. } if path == "a.txt"), "{error}");
     assert_eq!(work.read("a.txt"), "one\nTWO\nthree\n");
 }
+
+#[test]
+fn a_pull_after_the_checkpoint_is_not_a_change_of_the_turn() {
+    let sandbox = Sandbox::new();
+    let work = sandbox.repo("work");
+    let old = ["-c", "user.name=Other", "commit", "--quiet", "--date=2020-01-01T00:00:00Z", "-m"];
+    work.run(&["checkout", "--quiet", "-b", "theirs"]);
+    work.write("theirs.txt", "from another person\n");
+    work.write("a.txt", "one\ntwo\nthree\nfour\n");
+    work.run(&["add", "-A"]);
+    work.run_at("2020-01-01T00:00:00Z", &[&old[..], &["theirs"]].concat());
+    work.run(&["checkout", "--quiet", "main"]);
+    points(&work).save("cp_1").unwrap();
+    let found = || -> Vec<(String, u32, u32)> {
+        let diff = points(&work).changes_since("cp_1", None).unwrap();
+        diff.into_iter().map(|file| (file.path, file.added, file.removed)).collect()
+    };
+    work.run(&["merge", "--quiet", "--ff-only", "theirs"]);
+    assert!(found().is_empty(), "{:?}", found());
+    work.write("a.txt", "one\ntwo\nthree\nfour\nfive\n");
+    assert_eq!(found(), [("a.txt".into(), 1, 0)], "only what comes after the pull");
+    work.write("own.txt", "by claude\n");
+    work.run(&["add", "-A"]);
+    work.run(&["commit", "--quiet", "-m", "own"]);
+    let names: Vec<_> = found().into_iter().map(|(path, ..)| path).collect();
+    assert_eq!(names, ["a.txt", "own.txt"], "a commit of the turn stays its work");
+}

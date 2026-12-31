@@ -34,6 +34,20 @@ fn a_server_stops_for_this_thread_only() {
 }
 
 #[test]
+fn a_thread_gives_its_servers_to_the_new_ones() {
+    let mut stage = open("tray");
+    let logs = server(&mut stage, "logs");
+    stage.click(("server", logs));
+    stage.wait(ANSWER);
+    stage.click("servers-default");
+    stage.wait(EFFECT);
+    let mut here = muted(&mut stage);
+    here.sort();
+    assert_eq!(replica(&mut stage, |replica| replica.settings.claude.muted.clone()), here);
+    assert!(!is_there(&mut stage, "servers-default"), "the new threads start like this one");
+}
+
+#[test]
 fn a_skill_goes_in_the_message() {
     let mut stage = open("tray-skills");
     let first = label(&mut stage, ("skill", 0usize));

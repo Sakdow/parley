@@ -2,7 +2,7 @@
 
 use super::{Sent, Slot, alone};
 use crate::{Shared, blocking, brief, login, not_found, prompt};
-use claude::{Answer, BackgroundTask, Event, MessageState, Ready};
+use claude::{Answer, Event, MessageState, Ready};
 use context::{Session as Started, SessionServer};
 use core_logic::{AgentFact, Fact, SessionFacts};
 use protocol::*;
@@ -99,6 +99,7 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
         Event::Bridge { state, detail } => bridge(engine, slot, &state, detail),
         Event::Message { id, state: MessageState::Taken { after } } => slot.take(engine, &id, after).await,
         Event::Message { id, state: MessageState::Cancelled } => slot.cancel(engine, &id),
+        Event::ToolDraft { name, parent: None, .. } => tell(AgentFact::Draft { tool: name }),
         Event::Message { .. } | Event::ToolDraft { .. } | Event::ThinkingStart { .. } => {}
         Event::TextDelta { text, parent: None } => {
             slot.inner().draft.push_str(&text);
@@ -141,6 +142,7 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
             let output = keep(engine, end.output, end.images).await;
             tell(AgentFact::ToolEnd { call: end.call, output, state: end.state });
         }
+        Event::Task { call, task } => tell(AgentFact::Task { call, task }),
         Event::Backgrounded { call } => tell(AgentFact::Backgrounded { call }),
         Event::Hook { event } => tell(AgentFact::Hook { event }),
         Event::TaskEnd { call, state, summary } => {
@@ -190,8 +192,7 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
         Event::Background { tasks } => {
             let mut inner = slot.inner();
             inner.background = !tasks.is_empty();
-            let agents = tasks.into_iter().filter(BackgroundTask::is_agent);
-            inner.agents = agents.map(|task| (task.id, task.call)).collect();
+            inner.tasks = tasks;
             inner.last_used = Instant::now();
         }
         Event::Notice { kind, .. } if kind == COMPACTED => compacted(engine, slot).await,
@@ -370,7 +371,7 @@ async fn ended(engine: &Shared, slot: &Arc<Slot>, exited: claude::Exited) {
         inner.asks.clear();
         inner.current = None;
         (inner.working, inner.background) = (false, false);
-        inner.agents.clear();
+        inner.tasks.clear();
         (std::mem::take(&mut inner.sent), std::mem::take(&mut inner.stopping))
     };
     slot.save_tracker();

@@ -14,8 +14,8 @@ use crate::{
 };
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use protocol::{
-    Command, Member, PlanState, Post, PostId, PostKind, Step, StepBody, StepId, Timestamp, ToolState, ToolStep, TurnId,
-    replica::OpenThread,
+    Command, HANDBACK, Member, PlanState, Post, PostId, PostKind, Step, StepBody, StepId, Timestamp, ToolState,
+    ToolStep, TurnId, replica::OpenThread,
 };
 use std::collections::{HashMap, HashSet};
 use ui::{AgentState, prelude::*};
@@ -61,8 +61,9 @@ enum Line {
         text: String,
         read: bool,
     },
-    /// What it gives back to Claude.
+    /// What a run gives back to Claude. `run` counts from zero.
     Result {
+        run: usize,
         text: String,
         at: Option<Timestamp>,
     },
@@ -226,8 +227,8 @@ impl AgentTalk {
         if !tasks.is_empty() {
             lines.push(Line::Tasks(tasks));
         }
-        let until = agent.tool.ended_at;
-        let mut around: Vec<&&Post> = posts
+        let until = agent.ended_at();
+        let around: Vec<&&Post> = posts
             .iter()
             .filter(|post| post.kind != PostKind::Report)
             .filter(|post| {
@@ -235,7 +236,6 @@ impl AgentTalk {
                 post.from == member || post.to.as_ref() == Some(&member) || to_all
             })
             .collect();
-        around.reverse();
         let name = |of: &Member| match of {
             of if *of == member => row.name.clone(),
             Member::Agent(call) => {
@@ -263,18 +263,41 @@ impl AgentTalk {
                 asks: self.asked.as_ref() == Some(&post.id),
             }
         };
-        let result = agent.result().map(str::trim);
+        let results: Vec<_> = agent.results().map(|(_, (text, at))| (text.trim(), at)).collect();
+        let result = |(run, (text, at)): (usize, &(&str, Option<Timestamp>))| Line::Result {
+            run,
+            text: (*text).into(),
+            at: *at,
+        };
+        // Claude reads the result of a run before it writes again.
+        let ended = agent.result().map_or(results.len(), |_| results.len() - 1);
+        let mut aside: Vec<(Timestamp, Line)> = around.into_iter().map(|post| (post.at, said(post))).collect();
+        aside.extend(
+            results.iter().enumerate().take(ended).map(|(run, one)| (one.1.unwrap_or_default(), result((run, one)))),
+        );
+        aside.extend(agent.sent.iter().filter_map(|sent| {
+            let line = Line::Post {
+                id: sent.head.id.as_str().into(),
+                from: Member::Claude,
+                title: format!("Claude to {}", row.name),
+                text: team::message(sent.tool)?.trim().into(),
+                at: sent.head.at,
+                asks: false,
+            };
+            Some((sent.head.at, line))
+        }));
+        aside.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         // The last line says what the agent does now.
         let now = if self.asked.is_none() { running(agent).map(|(step, _)| &step.id) } else { None };
         for step in agent.steps.iter().filter(|step| Some(&step.id) != now) {
-            while around.last().is_some_and(|post| post.at < step.at) {
-                lines.extend(around.pop().map(|post| said(post)));
+            while aside.last().is_some_and(|(at, _)| *at < step.at) {
+                lines.extend(aside.pop().map(|(_, line)| line));
             }
             match &step.body {
-                StepBody::Say { text, .. } if Some(text.trim()) != result => {
+                StepBody::Say { text, .. } if results.iter().all(|(result, _)| *result != text.trim()) => {
                     lines.push(Line::Said { step: step.index, text: text.clone() });
                 }
-                StepBody::Tool(_) => {
+                StepBody::Tool(tool) if tool.name != HANDBACK => {
                     let at = (step.turn.clone(), step.index);
                     match lines.last_mut() {
                         Some(Line::Tools { steps, .. }) => steps.push(at),
@@ -289,13 +312,13 @@ impl AgentTalk {
                 _ => {}
             }
         }
-        lines.extend(around.into_iter().rev().map(|post| said(post)));
+        lines.extend(aside.into_iter().rev().map(|(_, line)| line));
         for line in &mut lines {
             if let Line::Tools { steps, text, .. } = line {
                 *text = work::sum_of(steps.iter().filter_map(|at| step_of(open, at)));
             }
         }
-        lines.extend(result.map(|text| Line::Result { text: text.into(), at: until }));
+        lines.extend(results.iter().enumerate().skip(ended).map(result));
         lines
     }
 
@@ -468,11 +491,12 @@ impl AgentTalk {
                 let note = (!read).then_some("Not read yet");
                 talk_yours(SharedString::from(format!("yours-{id}")), text, note, cx)
             }
-            Line::Result { text, at } => {
+            Line::Result { run, text, at } => {
                 let name = self.row.as_ref().map(|row| row.name.clone()).unwrap_or_default();
-                let text = markdown("agent-result", text, cx);
+                let text = markdown(("agent-result", run), text, cx);
                 let at = at.map(|at| words::time(at, &zone)).unwrap_or_default();
-                let card = TalkCard::new("agent-end", format!("{name} to Claude"), text).at(at);
+                let id = if run == 0 { "agent-end".into() } else { format!("agent-end-{run}") };
+                let card = TalkCard::new(SharedString::from(id), format!("{name} to Claude"), text).at(at);
                 self.row.iter().fold(card, |card, row| card.face(row.face())).into_any_element()
             }
             Line::Now(text) => talk_now(text, cx).into_any_element(),
@@ -543,7 +567,7 @@ fn step_of<'a>(open: &'a OpenThread, (turn, index): &At) -> Option<&'a Step> {
 
 /// What the agent does now, or how it ended.
 fn ending(agent: &Agent, asks: bool, cx: &App) -> Line {
-    let at = agent.tool.ended_at.map(|at| format!(" at {}", words::time(at, cx.zone()))).unwrap_or_default();
+    let at = agent.ended_at().map(|at| format!(" at {}", words::time(at, cx.zone()))).unwrap_or_default();
     match agent.state() {
         AgentState::Working if asks => Line::Still("Waits for your answer.".into()),
         AgentState::Working => Line::Now(doing(agent)),

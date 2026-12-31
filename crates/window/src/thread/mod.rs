@@ -21,6 +21,7 @@ pub(crate) mod result;
 mod review;
 pub(crate) mod rewind;
 mod texts;
+mod waits;
 pub(crate) mod work;
 
 pub use decision::finding;
@@ -541,6 +542,7 @@ impl ThreadView {
                 .child(Button::new("restore", "Restore").small().on_click(restore))
         });
         let lead = if waits { None } else { self.part.as_ref().and_then(|part| (part.lead)(cx)) };
+        let launched = if waits || team_ask.is_some() || lead.is_some() { None } else { self.waits(cx) };
         let focused = self.composer.focus_handle(cx).contains_focused(window, cx);
         let card = message_card(focused, cx)
             .children(archived)
@@ -548,6 +550,7 @@ impl ThreadView {
             .children(banner)
             .children(team_ask)
             .children(lead)
+            .children(launched)
             .children(self.address(cx))
             .child(self.composer.clone());
         let margin = if self.is_beside() { 14. } else { 24. };

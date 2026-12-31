@@ -55,11 +55,11 @@ impl ThreadView {
         let (spent, text) = if told {
             (None, capital(&sentence(&tally, 3)))
         } else if running && steps.is_empty() {
-            let hook = self
-                .thread(cx)
-                .map(|thread| &thread.activity)
-                .filter(|activity| matches!(activity, Activity::Hook { .. }));
-            (None, capital(&words::doing(hook.unwrap_or(&Activity::Thinking))))
+            // These two have no step. The activity of an old step says nothing of now.
+            let is_now =
+                |activity: &&Activity| matches!(activity, Activity::Hook { .. } | Activity::Editing { files: 0 });
+            let now = self.thread(cx).map(|thread| &thread.activity).filter(is_now);
+            (None, capital(&words::doing(now.unwrap_or(&Activity::Thinking))))
         } else if running {
             (None, self.thread(cx).map(|thread| capital(&words::doing(&thread.activity))).unwrap_or_default())
         } else {
@@ -234,9 +234,14 @@ pub(crate) fn tool_row(step: &Step, tool: &ToolStep, place: Option<&(RepoId, Str
             let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
             (name.to_string(), Some(folder.to_string()))
         }
+        None if is_file(tool) && tool.target.starts_with('/') => {
+            let folder = Path::new(&tool.target).parent().map(words::path);
+            (words::file_name(&tool.target).to_string(), folder)
+        }
         None => (target(tool), None),
     };
     let state = match tool.state {
+        _ if tool.stopped => LineState::Done,
         ToolState::Failed => LineState::Failed,
         ToolState::Refused => LineState::Declined,
         ToolState::Running => LineState::Running,
@@ -247,6 +252,7 @@ pub(crate) fn tool_row(step: &Step, tool: &ToolStep, place: Option<&(RepoId, Str
         .place(folder)
         .state(state);
     match (&tool.state, &tool.cause) {
+        _ if tool.stopped => row = row.end("stopped"),
         (ToolState::Failed, _) => {
             let code = tool.output.as_ref().and_then(|blob| super::command::exit_code(&blob.head).0);
             row = row.end(code.map_or_else(|| "failed".to_string(), |code| format!("failed, code {code}")));
@@ -361,6 +367,8 @@ pub(crate) fn verb(tool: &ToolStep) -> String {
         ToolVerb::Search => ("Searching", "Searched"),
         ToolVerb::Fetch => ("Fetching", "Fetched"),
         ToolVerb::Skill => ("Loading skill", "Loaded skill"),
+        ToolVerb::Agent if tool.name == TO_AGENT && tool.launches() => ("Asking again", "Asked again"),
+        ToolVerb::Agent if tool.name == TO_AGENT => ("Writing to", "Wrote to"),
         ToolVerb::Agent => ("Delegating", "Delegated"),
         ToolVerb::Plan => ("Planning", "Planned"),
         ToolVerb::Server => ("Calling", "Called"),
@@ -376,8 +384,11 @@ fn target(tool: &ToolStep) -> String {
     {
         return words::count(todos.len(), "step");
     }
-    let own = tool.verb == ToolVerb::App && own_tool(&tool.name).is_some();
-    if own { String::new() } else { first_line(&tool.target) }
+    match tool.verb {
+        ToolVerb::App if own_tool(&tool.name).is_some() => String::new(),
+        ToolVerb::Run => gist(&first_line(&tool.target)).to_string(),
+        _ => first_line(&tool.target),
+    }
 }
 
 /// What Claude does with a tool of the app, then what it did.

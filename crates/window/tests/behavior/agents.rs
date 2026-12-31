@@ -32,6 +32,7 @@ fn with_an_agent(running: bool) -> Stage {
         cause: None,
         background: false,
         stopped: false,
+        resumes: None,
     };
     let prompt =
         (1..=20).map(|n| format!("{n}. Look in the file number {n} for the key.")).collect::<Vec<_>>().join("\n");

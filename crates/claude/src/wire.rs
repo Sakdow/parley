@@ -11,6 +11,12 @@ use std::{path::Path, time::Duration};
 /// The name of the hook that Claude Code calls between the results of some calls and the next step of Claude.
 pub(crate) const BETWEEN: &str = "between";
 
+/// Claude Code gives as a thought what Claude writes to the user before a call. The signature of the thought starts with
+/// the kind of its block.
+const NARRATION: &[u8] = b"narration";
+/// The kind is in the first bytes. A signature has thousands of letters.
+const SIGNATURE_HEAD: usize = 80;
+
 /// The error of a message that Claude Code writes when its login does not work.
 const NO_LOGIN: &str = "authentication_failed";
 
@@ -114,12 +120,26 @@ fn partial(event: &Value, parent: Option<String>) -> Vec<Wire> {
     }
 }
 
+/// A thought that is a text for the user.
+fn is_said(message: &Value, at: usize, block: &Value) -> bool {
+    let listed = message.get("narration_block_indexes").and_then(Value::as_array);
+    let is_listed = listed.is_some_and(|all| all.iter().any(|one| one.as_u64() == Some(at as u64)));
+    let signature = block.get("signature").and_then(Value::as_str).unwrap_or_default();
+    // Base64 reads its letters by four.
+    let head = signature.get(..signature.len().min(SIGNATURE_HEAD) / 4 * 4).unwrap_or_default();
+    let head = BASE64_STANDARD.decode(head).unwrap_or_default();
+    is_listed || head.windows(NARRATION.len()).any(|part| part == NARRATION)
+}
+
 fn blocks(message: &Value, parent: Option<String>, cwd: &Path) -> Vec<Wire> {
     let mut found = Vec::new();
-    for block in message["message"]["content"].as_array().into_iter().flatten() {
+    for (at, block) in message["message"]["content"].as_array().into_iter().flatten().enumerate() {
         let parent = parent.clone();
         let event = match block["type"].as_str().unwrap_or_default() {
             "text" => Event::Text { text: text(block, "text"), parent },
+            "thinking" if is_said(message, at, block) => {
+                Event::Text { text: text(block, "thinking").trim().to_owned(), parent }
+            }
             "thinking" => Event::Thinking { text: text(block, "thinking").trim().to_owned(), parent },
             "redacted_thinking" => continue,
             "tool_use" | "server_tool_use" | "mcp_tool_use" => {

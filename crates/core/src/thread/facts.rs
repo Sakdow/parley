@@ -3,6 +3,9 @@
 use super::at_work;
 use crate::*;
 
+/// The subagents that a thread remembers, so that a message to one of them finds it.
+const HELPERS: usize = 50;
+
 impl Draft<'_> {
     pub(super) fn agent(&mut self, id: &ThreadId, fact: AgentFact) -> Result<(), Refusal> {
         let launches = matches!(
@@ -88,9 +91,22 @@ impl Draft<'_> {
                     self.add_step(&turn, StepBody::Think { text, parent });
                 }
             }
+            AgentFact::Draft { tool } => {
+                let writes = matches!(tool.as_str(), "Write" | "Edit" | "MultiEdit" | "NotebookEdit");
+                let is_new = thread.activity != Activity::Editing { files: 0 };
+                if writes && is_new && turn.is_some_and(|turn| turn.state.is_open()) {
+                    self.put(Change::Thread(Thread { activity: Activity::Editing { files: 0 }, ..thread }));
+                }
+            }
             AgentFact::ToolStart { call, name, verb, target, input, parent } => {
                 let Some(turn) = turn.or_else(|| self.last_turn(id).filter(|_| parent.is_some())) else {
                     return Ok(());
+                };
+                let to = input.get("to").and_then(serde_json::Value::as_str).filter(|_| name == TO_AGENT);
+                let helper = to.and_then(|to| thread.helpers.iter().rfind(|one| one.id == to || one.name == to));
+                let (target, resumes) = match helper {
+                    Some(helper) => (helper.name.clone(), Some(helper.call.clone())),
+                    None => (target, None),
                 };
                 let activity = self.activity_of(verb, &target, &thread);
                 self.add_step(
@@ -108,6 +124,7 @@ impl Draft<'_> {
                         cause: None,
                         background: false,
                         stopped: false,
+                        resumes,
                     }),
                 );
                 if thread.activity != activity && turn.state.is_open() {
@@ -116,10 +133,25 @@ impl Draft<'_> {
             }
             AgentFact::ToolEnd { call, output, state } => {
                 if let Some(step) = self.open_call(id, &call) {
+                    let agent = agent_of(&step);
                     self.end_call(step, Some(output), state);
-                    if state == ToolState::Done {
-                        self.pass_posts(id, &call)?;
+                    if let Some(agent) = agent.filter(|_| state == ToolState::Done) {
+                        self.pass_posts(id, &agent)?;
                     }
+                }
+            }
+            AgentFact::Task { call, task } => {
+                let step = self.open_call(id, &call);
+                let is_known = thread.helpers.iter().any(|helper| helper.id == task);
+                if let Some(StepBody::Tool(tool)) = step.map(|step| step.body)
+                    && tool.verb == ToolVerb::Agent
+                    && tool.name != TO_AGENT
+                    && !is_known
+                {
+                    let mut helpers = thread.helpers.clone();
+                    helpers.push(Helper { id: task, call, name: tool.target });
+                    helpers.drain(..helpers.len().saturating_sub(HELPERS));
+                    self.put(Change::Thread(Thread { helpers, ..thread }));
                 }
             }
             AgentFact::Backgrounded { call } => {
@@ -135,9 +167,10 @@ impl Draft<'_> {
                 if let Some(step) = self.open_call(id, &call)
                     && matches!(&step.body, StepBody::Tool(tool) if tool.background)
                 {
+                    let agent = agent_of(&step);
                     self.end_call(step, Some(summary), state);
-                    if state == ToolState::Done {
-                        self.pass_posts(id, &call)?;
+                    if let Some(agent) = agent.filter(|_| state == ToolState::Done) {
+                        self.pass_posts(id, &agent)?;
                     }
                 }
             }
@@ -319,10 +352,18 @@ impl Draft<'_> {
         match verb {
             ToolVerb::Read => Activity::Reading { files },
             ToolVerb::Edit | ToolVerb::Write => Activity::Editing { files },
-            ToolVerb::Run => Activity::Running { command: target.chars().take(80).collect() },
+            ToolVerb::Run => Activity::Running { command: gist(target).chars().take(80).collect() },
             ToolVerb::Search | ToolVerb::Fetch => Activity::Searching,
             ToolVerb::App => thread.activity.clone(),
             _ => Activity::Using { tool: target.into() },
         }
+    }
+}
+
+/// The subagent that works until the end of this call.
+fn agent_of(step: &Step) -> Option<String> {
+    match &step.body {
+        StepBody::Tool(tool) if tool.launches() => Some(tool.agent().to_owned()),
+        _ => None,
     }
 }

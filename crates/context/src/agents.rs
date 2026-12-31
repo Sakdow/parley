@@ -2,7 +2,11 @@
 
 use crate::{front, sources::markdown_files};
 use protocol::{Effort, Profile, Repo, Rights, kebab};
-use std::{fs, path::Path};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
 use yaml_rust2::Yaml;
 
 /// The model of the conversation, in the words of Claude Code.
@@ -13,6 +17,16 @@ const INHERIT: &str = "inherit";
 #[tracing::instrument(name = "context.profiles", skip_all)]
 pub fn profiles(repo: &Repo) -> Vec<Profile> {
     markdown_files(&repo.path.join(".claude/agents")).iter().filter_map(|file| read(&repo.name, file)).collect()
+}
+
+/// The names of the agents that Claude Code finds in the `.claude` of these folders.
+pub fn agent_names<'a>(folders: impl IntoIterator<Item = &'a Path>) -> HashSet<String> {
+    let files = folders.into_iter().flat_map(|folder| markdown_files(&folder.join(".claude/agents")));
+    let name = |file: PathBuf| {
+        let text = fs::read_to_string(file).ok()?;
+        front::scalar(&front::split(&text).0.and_then(front::load)?["name"])
+    };
+    files.filter_map(name).collect()
 }
 
 fn read(repo: &str, file: &Path) -> Option<Profile> {
@@ -107,6 +121,13 @@ mod tests {
         let found =
             found(&[(".claude/agents/a.md", "---\nname: a\ndisallowedTools: [Bash, WebFetch, WebSearch]\n---\n")]);
         assert_eq!(found[0].rights, Rights { edit: true, own_copy: true, run: false, web: false, tools: true });
+    }
+
+    #[test]
+    fn the_names_of_the_agents_come_from_all_the_folders() {
+        let one = Files::new(&[(".claude/agents/a.md", "---\nname: writer\n---\n")]);
+        let two = Files::new(&[(".claude/agents/b.md", "---\nname: Judge\n---\n"), (".claude/agents/c.md", "No name")]);
+        assert_eq!(agent_names([one.path(), two.path()]), ["writer", "Judge"].map(String::from).into());
     }
 
     #[test]

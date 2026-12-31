@@ -71,6 +71,7 @@ fn talk() -> Vec<Screen> {
             steps: |stage| stage.click(("queued-edit", 0usize)),
             ..screen("chat-queued-edit", Demo::queued, || Page::Thread("th_live".into()))
         },
+        screen("chat-waits", Demo::waits, || Page::Thread("th_waits".into())),
         screen("chat-failed", Demo::failed_command, || Page::Thread("th_failed".into())),
         Screen {
             steps: |stage| {

@@ -63,10 +63,10 @@ pub enum Command {
     Stop {
         thread: ThreadId,
     },
-    /// Stops the subagents of the thread that work in the background. The turn goes on.
+    /// Stops the subagents of the thread that work in the background, or one call of the background. The turn goes on.
     StopAgents {
         thread: ThreadId,
-        /// The call that started one of them. `None` stops them all.
+        /// The call that started a subagent or a command. `None` stops all the subagents.
         #[serde(default)]
         agent: Option<String>,
     },

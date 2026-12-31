@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, reason = "a test stops at the first surprise")]
 
 use claude::{
-    Event, MessageState, Permission, ToolEnd, ToolStart, TurnEnd, questions,
+    BackgroundTask, Event, MessageState, Permission, ToolEnd, ToolStart, TurnEnd, questions,
     track::{Step, Tracker},
     wire::decode,
 };
@@ -173,7 +173,9 @@ fn a_background_agent_asks_after_the_end_of_the_turn() {
     assert_eq!(inner.parent.as_ref(), Some(&agent.call));
     let tasks: Vec<_> =
         events.iter().filter_map(|e| if let Event::Background { tasks } = e { Some(tasks) } else { None }).collect();
-    assert_eq!(tasks.iter().map(|tasks| tasks.len()).collect::<Vec<_>>(), [1, 0]);
+    let calls = |tasks: &Vec<BackgroundTask>| tasks.iter().map(|task| task.call.clone()).collect::<Vec<_>>();
+    let told: Vec<_> = tasks.into_iter().map(calls).collect();
+    assert_eq!(told, [vec![None], vec![Some(agent.call.clone())], vec![]], "Claude Code tells the call after the task");
     let alone = ends(&events).into_iter().find(|end| end.alone).unwrap();
     assert!(alone.messages.is_empty() && alone.error.is_none());
 }

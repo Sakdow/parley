@@ -7,10 +7,13 @@ use core_logic::Fact;
 use prompts::Values;
 use protocol::*;
 use serde_json::{Map, Value, json};
+use std::{collections::HashSet, path::PathBuf};
 
 /// The tools that an agent has without any right.
 const READERS: [&str; 4] = ["Read", "Grep", "Glob", "Skill"];
 const RUNNERS: [&str; 2] = ["Bash", "BashOutput"];
+/// Each thread with code sends the line of each profile.
+const DOES_CHARS: usize = 200;
 const WEB: [&str; 2] = ["WebFetch", "WebSearch"];
 
 pub fn of(engine: &Engine, thread: &Thread) -> Option<Work> {
@@ -122,8 +125,9 @@ fn prompt_of(engine: &Engine, profile: &Profile, scope: Option<&str>) -> Result<
     }
 }
 
-/// The agents that Claude can start in a thread, as `--agents` reads them. A work has all the profiles. Another thread
-/// has the ones of the user, so the app hides no agent that the repository has under the same name.
+/// The agents that Claude can start in a thread, as `--agents` reads them: the profiles of the user, and the ones of
+/// the app if the thread has code. Without a work, an agent that the user keeps in a `.claude` folder comes before the
+/// profile of the app that has its name. The main conversation reads only the name, the line and the tools of each one.
 pub fn agents(engine: &Engine, thread: &Thread) -> Result<Value, Refusal> {
     if thread.kind != ThreadKind::Work {
         return Ok(Value::Null);
@@ -136,9 +140,11 @@ pub fn agents(engine: &Engine, thread: &Thread) -> Result<Value, Refusal> {
         known.unwrap_or_default()
     });
     let agent = |profile: &Profile| agent(engine, profile, ticket.as_deref(), scope.as_deref());
+    let hidden = if work.is_some() { HashSet::new() } else { agents_of_folders(engine, thread) };
+    let has_code = thread.repos().next().is_some();
     let mut agents = Map::new();
     for profile in crew.profiles(Some(&thread.workspace)) {
-        let is_offered = work.is_some() || !Profile::is_of_the_app(&profile.id);
+        let is_offered = !Profile::is_of_the_app(&profile.id) || has_code && !hidden.contains(&profile.id);
         if profile.id != LEAD && is_offered {
             agents.insert(profile.id.clone(), agent(&profile)?);
         }
@@ -156,6 +162,22 @@ pub fn agents(engine: &Engine, thread: &Thread) -> Result<Value, Refusal> {
     Ok(if agents.is_empty() { Value::Null } else { Value::Object(agents) })
 }
 
+fn agents_of_folders(engine: &Engine, thread: &Thread) -> HashSet<String> {
+    let state = engine.state();
+    let repos = thread.repos().filter_map(|id| state.repos.get(id));
+    let folders: Vec<PathBuf> = repos.map(|repo| repo.path.clone()).chain([engine.options.home.clone()]).collect();
+    drop(state);
+    context::agent_names(folders.iter().map(PathBuf::as_path))
+}
+
+/// The first `most` letters of a line, with a sign where it is cut.
+fn short(line: &str, most: usize) -> String {
+    match line.char_indices().nth(most) {
+        Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
+        None => line.into(),
+    }
+}
+
 /// `ticket` is the key of the ticket of a work. Its agents learn there how to read it.
 fn agent(engine: &Engine, profile: &Profile, ticket: Option<&str>, scope: Option<&str>) -> Result<Value, Refusal> {
     // Claude Code refuses all the agents when one of them has an empty text.
@@ -167,7 +189,7 @@ fn agent(engine: &Engine, profile: &Profile, ticket: Option<&str>, scope: Option
         let values = Values::default().with("prompt", &prompt).with("key", key).flag("run", profile.rights.run);
         prompt = engine.write(&prompts::WORKER, scope, &values)?.trim().into();
     }
-    let mut agent = json!({ "description": does, "prompt": prompt });
+    let mut agent = json!({ "description": short(&does, DOES_CHARS), "prompt": prompt });
     let Some(fields) = agent.as_object_mut() else { return Ok(agent) };
     if let Some(model) = &profile.model {
         fields.insert("model".into(), json!(model));

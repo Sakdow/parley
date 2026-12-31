@@ -154,6 +154,7 @@ that started it continues. The app shows what stopped. The limits need systemd, 
 | `claude.args` | `[]` | Arguments to add to the command |
 | `claude.env` | `{}` | Variables to add to the environment |
 | `claude.tasks` | `true` | Claude keeps a task list, which the tab Agents of the thread shows. Claude Code gives its task tools only to some models by itself |
+| `claude.muted` | `[]` | The MCP servers that are off in a new thread. The panel "Claude’s context" of a thread gives its own choice to the new threads |
 | `claude.memory` | `50%` | The memory of one Claude Code process, with the commands that it starts |
 | `claude.idle_mins` | 10 | Minutes without work before the process stops. The next message starts it again |
 | `claude.limits_mins` | 5 | Minutes between two reads of the gauges of the plan while a window is open. Zero reads them only after a turn |

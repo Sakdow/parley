@@ -2,13 +2,14 @@
 
 use super::{Grip, PANEL_MIN, Page, SIDEBAR_MAX, SIDEBAR_MIN, Shell, THREAD_MIN};
 use crate::{
-    agents::{Place, Shown},
+    agents::{Place, Shown, Who},
     client::Ask as _,
     go::*,
     overlays::{self, AskView, Scope},
     sidebar::Sidebar,
     thread::{ThreadView, work},
 };
+use protocol::{Member, ThreadId};
 use std::path::{Path, PathBuf};
 use ui::{OpenPath, prelude::*};
 
@@ -83,6 +84,16 @@ impl Shell {
         if let Some(steps) = self.steps(cx) {
             return steps.update(cx, |steps, cx| steps.show(target, window, cx));
         }
+        if let Some(thread) = self.led(cx)
+            && !matches!(target, Target::Pull { .. })
+        {
+            return self.show_from_agents(&thread, target, focus, window, cx);
+        }
+        // An agent shows with its thread, and this page has none.
+        let is_of_a_thread = matches!(target, Target::Team | Target::Agent(_) | Target::Answer(_));
+        if is_of_a_thread && !matches!(self.page, Page::Thread(_) | Page::Review(_)) {
+            return;
+        }
         if !self.has_panel() && self.page != Page::Files && self.review().is_none() {
             let page = match &target {
                 Target::Pull { pull, .. } => Page::Review(pull.clone()),
@@ -104,10 +115,39 @@ impl Shell {
         cx.notify();
     }
 
+    /// The page of the agents has no panel. An agent shows on the page, and the rest shows beside the conversation.
+    fn show_from_agents(
+        &mut self,
+        thread: &ThreadId,
+        target: Target,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let replica = cx.replica();
+        let call = match &target {
+            Target::Team => return,
+            Target::Agent(call) => Some(call.clone()),
+            Target::Answer(post) => {
+                let from = replica.open.get(thread).and_then(|open| open.posts.get(post)).map(|post| &post.from);
+                from.and_then(|from| if let Member::Agent(call) = from { Some(call.clone()) } else { None })
+            }
+            _ => None,
+        };
+        if call.is_some() {
+            return self.show_crew(Shown::Agent(Who { thread: thread.clone(), call }), window, cx);
+        }
+        let Some(place) = replica.threads.get(thread).map(|thread| Place::of(thread, cx).target) else { return };
+        self.go(&Go(place), window, cx);
+        if self.page != Page::Agents {
+            self.show_in_panel(target, focus, window, cx);
+        }
+    }
+
     /// A link of a text names a file, or a folder with a `/` at its end. A file that the system opens can be outside the
     /// repositories, such as a page that Claude wrote in a temporary folder.
     pub(super) fn open_path(&mut self, link: &OpenPath, window: &mut Window, cx: &mut Context<Self>) {
-        let place = match self.thread(cx) {
+        let place = match self.thread(cx).or_else(|| self.led(cx)) {
             Some(thread) => work::place_of(&thread, &link.path, cx),
             None => work::repo_of(&link.path, cx),
         };
@@ -206,7 +246,7 @@ impl Shell {
         }
         let thread = match self.page {
             Page::Files => self.pane(window, cx).panel.clone().read(cx).copy_thread(cx),
-            _ => self.thread(cx),
+            _ => self.thread(cx).or_else(|| self.led(cx)),
         };
         if *overlay == Overlay::Ask
             && let (None, Some(workspace)) = (&self.ask, &self.workspace)

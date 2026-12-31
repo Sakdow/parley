@@ -79,7 +79,7 @@ pub use context::{
 };
 pub use control::{Dot, Meter, Segmented, Stepper, Switch, Tag, Tone, edge_grip, icon, key_hint, whole_label};
 pub use crew::{
-    AgentLine, PageTab, PickLine, agent_about, agent_head, agent_place, room_title, split_head, split_list, split_none,
+    AgentLine, PageTab, PickLine, RoomTitle, agent_about, agent_head, agent_place, split_head, split_list, split_none,
     split_page, split_side, split_title,
 };
 pub use crumbs::Crumbs;
@@ -124,9 +124,9 @@ pub use picture::{
 };
 pub(crate) use picture::{open_picture, picture_level};
 pub use profile::{
-    FacePicker, ListChip, choice_grid, choice_line, detail_field, icon_picker, name_field, prompt_box, prompt_foot,
-    sheet_chips, sheet_choices, sheet_face, sheet_foot, sheet_head, sheet_lines, sheet_name, sheet_page, sheet_sum,
-    sheet_title, step_tile, switch_line,
+    FacePicker, ListChip, choice_grid, choice_line, detail_field, icon_picker, name_field, noted, prompt_box,
+    prompt_foot, sheet_chips, sheet_choices, sheet_face, sheet_foot, sheet_head, sheet_lines, sheet_name, sheet_page,
+    sheet_sum, sheet_title, step_tile, switch_line,
 };
 pub use pull::{
     NowCard, PropRow, PullRow, board_heads, board_nothing, board_search, board_tools, board_under, prop_group,

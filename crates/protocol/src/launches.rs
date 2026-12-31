@@ -53,13 +53,6 @@ impl Launches {
     }
 }
 
-impl ToolStep {
-    /// A subagent, or a call that goes on in the background. `SendMessage` only writes to a subagent.
-    pub fn launches(&self) -> bool {
-        (self.verb == ToolVerb::Agent && self.name != "SendMessage") || self.background
-    }
-}
-
 /// A launch in the order of the steps, with the turn of its step.
 struct Found<'a> {
     turn: &'a TurnId,
@@ -247,6 +240,7 @@ mod tests {
             cause: None,
             background: false,
             stopped: false,
+            resumes: None,
         }
     }
 

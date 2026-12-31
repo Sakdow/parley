@@ -1,7 +1,7 @@
 //! A file in Markdown, as a page that scrolls. The toolkit draws only the blocks on screen.
 
 use super::{
-    Body, dressed,
+    Body, dressed, has_wide_table,
     place::{self, Folder, PageImage, Place},
     source,
 };
@@ -152,11 +152,12 @@ impl Document {
             let this = this.read(cx);
             (this.state.clone(), this.folder.clone(), this.images.clone())
         };
+        let wide = has_wide_table(&this.read(cx).text);
         let list = state.read(cx).list_state().clone();
         let before = list.logical_scroll_top();
         place::enter(Some(Place { page: this.downgrade(), folder, images }), cx);
         let side = ((view.size.width - px(size::READING)) / 2.).max(px(MARGIN));
-        let text = dressed(TextView::new(&state), Body::Page, cx.colors().text, cx).scrollable(true).px(side);
+        let text = dressed(TextView::new(&state), Body::Page, cx.colors().text, wide, cx).scrollable(true).px(side);
         let mut page = div().size_full().type_page_text().child(text).into_any_element();
         page.layout_as_root(view.size.map(Into::into), window, cx);
         // A new text puts the list at its top.

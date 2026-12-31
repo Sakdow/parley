@@ -57,6 +57,11 @@ pub fn step_tile(glyph: Icon, cx: &App) -> Div {
         .child(icon(glyph).size(px(20.)))
 }
 
+/// A field with what its text is for.
+pub fn noted(field: impl IntoElement, note: impl Into<SharedString>, cx: &App) -> Div {
+    div().col().gap(px(2.)).child(field).child(div().type_small().text_color(cx.colors().text_faint).child(note.into()))
+}
+
 /// A name that the user writes, at the size of a title.
 pub fn name_field(state: &Entity<InputState>, name: impl Into<SharedString>, window: &Window, cx: &App) -> Div {
     line_field(state, name, (34., 22.), window, cx).type_page().text_color(cx.colors().text_strong)

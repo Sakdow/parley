@@ -12,7 +12,7 @@ impl ThreadView {
         let StepBody::Tool(tool) = &found.body else { return div().into_any_element() };
         let text = tool.input.get("plan").and_then(|plan| plan.as_str()).unwrap_or_default().to_string();
         let state = self.prose.take(found.id.clone(), at, || cx.new(|cx| TextViewState::markdown(&text, cx)));
-        let body = div().type_message().child(prose(&state, cx));
+        let body = div().type_message().child(prose(&state, &text, cx));
         let waits = self
             .decision(cx)
             .filter(|decision| matches!(&decision.kind, DecisionKind::Permission { call, .. } if *call == tool.call));

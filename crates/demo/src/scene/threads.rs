@@ -114,6 +114,7 @@ impl<'a> Script<'a> {
             cause: cause.map(String::from),
             background: false,
             stopped: false,
+            resumes: None,
         }))
     }
 
@@ -132,6 +133,7 @@ impl<'a> Script<'a> {
             cause: None,
             background: false,
             stopped: false,
+            resumes: None,
         }))
     }
 
@@ -152,6 +154,7 @@ impl<'a> Script<'a> {
             cause: None,
             background: true,
             stopped: false,
+            resumes: None,
         }))
     }
 
@@ -173,6 +176,7 @@ impl<'a> Script<'a> {
             cause: None,
             background: false,
             stopped: false,
+            resumes: None,
         }))
     }
 
@@ -223,6 +227,7 @@ impl<'a> Script<'a> {
             cause: None,
             background: false,
             stopped: false,
+            resumes: None,
         }))
     }
 
@@ -249,6 +254,7 @@ impl<'a> Script<'a> {
             cause: None,
             background: false,
             stopped: false,
+            resumes: None,
         }))
     }
 
@@ -300,6 +306,7 @@ pub(super) fn thread(id: &str, title: &str, subjects: Vec<Subject>, updated: i64
         launched: 0,
         asks: Vec::new(),
         agents: Vec::new(),
+        helpers: Vec::new(),
         folders: BTreeMap::new(),
         busy_since: None,
         named: false,

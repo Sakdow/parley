@@ -217,6 +217,11 @@ fn fix(server: &Server) -> Option<Fix> {
     }
 }
 
+/// Whether a thread and the new ones start with other servers off.
+pub fn differ(here: &[String], others: &[String]) -> bool {
+    here.len() != others.len() || here.iter().any(|server| !others.contains(server))
+}
+
 pub fn servers(servers: &[Server], muted: &[String], heavy: &[Share]) -> Vec<ServerRow> {
     let rows = servers.iter().map(|server| {
         let on = !muted.contains(&server.name);

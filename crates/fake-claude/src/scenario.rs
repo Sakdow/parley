@@ -104,6 +104,12 @@ pub enum Action {
         actions: Vec<Action>,
         then: Vec<Action>,
     },
+    /// A command that goes on for `ms` after the end of the turn, then Claude starts a turn with `then`.
+    Watch {
+        command: String,
+        ms: u64,
+        then: Vec<Action>,
+    },
     /// Runs the hooks of an event with these fields, such as `InstructionsLoaded`.
     Hook {
         event: String,
@@ -281,6 +287,11 @@ impl Turn {
     pub fn background(self, label: &str, work: impl Fn(Turn) -> Turn, then: impl Fn(Turn) -> Turn) -> Self {
         let [actions, then] = [work(Turn::new()).actions, then(Turn::new()).actions];
         self.then(Action::Agent { label: label.into(), background: true, actions, then })
+    }
+
+    pub fn watch(self, command: &str, ms: u64, then: impl Fn(Turn) -> Turn) -> Self {
+        let then = then(Turn::new()).actions;
+        self.then(Action::Watch { command: command.into(), ms, then })
     }
 
     /// `reason` is `session_start` or `nested_traversal`. `trigger` is the file that Claude read.

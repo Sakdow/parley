@@ -61,7 +61,27 @@ pub fn agents(cx: &App) -> impl IntoElement {
         .child(PickLine::add("pick-add", "New step"))
         .child(split_none("No step uses it yet.", cx))
         .child(split_title("At work", false, cx))
-        .child(room_title("room", WorkMark::ticket(Icon::Bug, "nodes"), "Retry the webhooks once", false, cx))
+        .child(
+            RoomTitle::new("folded", WorkMark::thread(), "Bench of the big files")
+                .count(3)
+                .folded(true)
+                .works(true)
+                .tight(true)
+                .on_fold(|_, _, _| {}),
+        )
+        .child(
+            RoomTitle::new("folded-asks", WorkMark::thread(), "Read the pages without a network")
+                .count(5)
+                .folded(true)
+                .asks(true)
+                .tight(true)
+                .on_fold(|_, _, _| {}),
+        )
+        .child(
+            RoomTitle::new("open", WorkMark::ticket(Icon::Bug, "nodes"), "Retry the webhooks once")
+                .tight(true)
+                .on_fold(|_, _, _| {}),
+        )
         .child(AgentLine::new("line-lead", lead, "Claude").line("Leads 2 agents").works(true))
         .child(
             AgentLine::new("line-writer", writer().awake(true), "Writer")

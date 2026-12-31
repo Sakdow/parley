@@ -387,7 +387,6 @@ impl ProfilePage {
     fn foot(&self, cx: &mut Context<Self>) -> Div {
         let id = self.id().to_string();
         let is_own = self.is_own();
-        // A conversation without a ticket knows only the profiles of the user.
         let talk = (is_own && !self.kept.now.name.is_empty()).then(|| {
             let ask = go::Target::Ask(format!("Use the agent `{id}` to "));
             Button::new("talk-to", "Talk to it").on_click(go::go(ask)).into_any_element()
@@ -419,7 +418,13 @@ impl Render for ProfilePage {
         let _span = tracing::debug_span!("render.profile").entered();
         let profile = self.kept.now.clone();
         let name = name_field(&self.name, "Name of the agent", window, cx);
-        let does = detail_field(&self.does, "What it is for", window, cx).into_any_element();
+        let does = detail_field(&self.does, "What it is for", window, cx);
+        // Nobody chooses the leader.
+        let does = match profile.id == LEAD {
+            true => does,
+            false => noted(does, "Claude reads this line when it wants an agent. Keep it short.", cx),
+        };
+        let does = does.into_any_element();
         let file = words::path(&cx.replica().settings_file.path);
         let mut parts = vec![
             sheet_head(sheet_face(crew::face(&profile)), name, Some(does)).into_any_element(),
