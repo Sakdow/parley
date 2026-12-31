@@ -40,7 +40,7 @@ cmd_inside() {
     has docker || fail "Docker is missing"
     [ $# -gt 0 ] || fail "usage: ./dev inside <command> [arguments]"
     local image=app-build here="$root/target/inside" crates="${CARGO_HOME:-$HOME/.cargo}" repository name options=()
-    mkdir -p "$here/home/.cargo" "$here/sysroot" .sysroot "$crates/registry" "$crates/git"
+    mkdir -p "$here/home/.cargo" "$here/sysroot" .sysroot "$crates"/{registry,git,advisory-dbs}
     docker build --quiet --build-arg "USER_ID=$(id -u)" --tag "$image" packaging/build >/dev/null
     # A worktree has its history in another folder.
     repository=$(realpath "$(git rev-parse --git-common-dir)")
@@ -48,11 +48,14 @@ cmd_inside() {
     for name in APP_BUILD APP_UPDATE_REPO APP_RELEASE_ENGINE APP_IMAGES BUILD_JOBS CARGO_INCREMENTAL CARGO_TERM_COLOR CI; do
         options+=(--env "$name")
     done
+    # The cache of the CI keeps the folders of target without their files, so what cargo downloads stays out of it.
+    for name in registry git advisory-dbs; do
+        options+=(--volume "$crates/$name:$root/target/home/.cargo/$name")
+    done
     # A container is out of the memory group of tools/gently, so it has its own limit.
     nice -n 15 docker run --rm --init --user "$(id -u):$(id -g)" --memory "${BUILD_MEMORY:-10G}" --cpu-shares 200 --ulimit nofile=65536 \
         --volume "$root:$root" --volume "$here:$root/target" --volume "$here/sysroot:$root/.sysroot" --workdir "$root" \
         --volume "${RUSTUP_HOME:-$HOME/.rustup}:/rustup" --env RUSTUP_HOME=/rustup --env "HOME=$root/target/home" \
-        --volume "$crates/registry:$root/target/home/.cargo/registry" --volume "$crates/git:$root/target/home/.cargo/git" \
         "${options[@]}" "$image" bash -c './dev sysroot && exec ./dev "$@"' inside "$@"
 }
 
