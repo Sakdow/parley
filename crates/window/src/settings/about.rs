@@ -58,6 +58,13 @@ fn setup_line(cx: &App) -> Line {
     Line::new("Setup", detail).control(Button::new("open-setup", "Open").on_click(go::go(Target::Setup)))
 }
 
+fn how_often(hours: u32) -> String {
+    match hours {
+        1 => "The app looks every hour".into(),
+        _ => format!("The app looks every {}", words::count(hours as usize, "hour")),
+    }
+}
+
 /// The engine of an installed app puts a new version beside the current one. The next launch opens it.
 fn updates(update: &Entity<Update>, cx: &App) -> Line {
     let state = update.read(cx);
@@ -82,9 +89,20 @@ fn updates(update: &Entity<Update>, cx: &App) -> Line {
         None if settings.check_hours == 0 || settings.repo.is_empty() => {
             line("Off in the file of the settings".into()).id("update-off")
         }
-        None => line("The app looks for them alone".into()).id("update-auto"),
+        None => line(how_often(settings.check_hours).into()).id("update-auto"),
     };
     let entity = update.clone();
     let ask = move |_: &ClickEvent, _: &mut Window, cx: &mut App| entity.update(cx, |update, cx| update.ask(cx));
     line.control(Button::new("update-check", "Check now").busy(state.is_asking()).on_click(ask))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_updates_say_how_often_the_app_looks() {
+        assert_eq!(how_often(1), "The app looks every hour");
+        assert_eq!(how_often(6), "The app looks every 6 hours");
+    }
 }

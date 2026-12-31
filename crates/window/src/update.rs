@@ -13,7 +13,7 @@ use std::{
 };
 use ui::prelude::*;
 
-/// The engine looks for a version every few hours. A look at the link of the installation costs almost nothing.
+/// How often the window looks at the link of the installation, which the engine moves. It costs almost nothing.
 const LOOK: Duration = Duration::from_secs(15);
 /// A new window that does not draw lets this one go after this time.
 const OPENING: Duration = Duration::from_secs(10);

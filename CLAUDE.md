@@ -126,7 +126,7 @@ A release starts by hand on GitHub, and only when the user asks for it. Read
 
 | Command | Who gets it |
 |---|---|
-| `gh workflow run release.yml` | Everyone, in the next 6 hours. It starts from `main` |
+| `gh workflow run release.yml` | Everyone, in the next hour. It starts from `main` |
 | `gh workflow run release.yml -f experimental=true` | Only the apps with "Experimental versions" in Settings, About. `--ref <branch>` starts it from a branch |
 | `gh workflow run promote.yml` | Everyone gets the last experimental release, with the same archive and the same number |
 

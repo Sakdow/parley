@@ -224,10 +224,10 @@ The trial does not cover a window that the system cannot load, for example when 
 An experimental release is a prerelease of GitHub. The engine looks at it only with `update.experimental`, and then takes
 the highest number of the two kinds (decision [022](decisions/022-experimental-releases.md)).
 
-The engine of an installed app looks at the latest release every `update.check_hours`. It downloads the archive, checks
-its SHA-256, unpacks it beside the current version and moves the link. The next launch opens the new version. The
-engine and the installer keep the running version and the new one, and delete the others. Parley Dev never updates
-itself.
+The engine of an installed app looks at the latest release every `update.check_hours`. It compares dates, so the time
+that the computer sleeps counts. It downloads the archive, checks its SHA-256, unpacks it beside the current version and
+moves the link. The next launch opens the new version. The engine and the installer keep the running version and the new
+one, and delete the others. Parley Dev never updates itself.
 
 Before a migration of the database, the store keeps a copy of it as `state-v<version>.db`. The file
 `state-v<version>.db.maker` names the program that made the migration.

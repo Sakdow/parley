@@ -22,6 +22,8 @@ day ship in the first release after them. The newest day comes first.
   request and each report in order. Claude is told to go on with an agent instead of starting a new one.
 - While Claude writes a long file, the thread says "Writing a file".
 - A command shows without the `cd` at its start, also in the lists, and a file outside the repositories shows its name first.
+- **New versions arrive sooner.** The app looks for a new version every hour instead of every 6 hours. Settings, About
+  says how often.
 
 ### Fixed
 
@@ -32,6 +34,7 @@ day ship in the first release after them. The newest day comes first.
   opens the thread with the file. The page Code does not stay on "No subject yet".
 - "Stop" on an agent that works alone in the background stops it. It showed as stopped and went on.
 - A wide table of a message wraps its cells instead of leaving the screen on the right.
+- After the computer sleeps, the app looks for a new version in the next minute. The sleep delayed the look by hours.
 
 ## 2026-12-30
 

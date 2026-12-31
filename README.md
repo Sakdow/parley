@@ -45,7 +45,7 @@ Then do these steps:
 
 Parley updates itself. You have nothing to do.
 
-- Every 6 hours, the app looks for a new release. It downloads it in the background and checks its SHA-256.
+- Every hour, the app looks for a new release. It downloads it in the background and checks its SHA-256.
 - The new version opens at the next launch. When you close the last window, Parley stops after 30 seconds.
 - **Settings > About** shows your version, and the version that waits for the next launch.
 - **Settings > About > Experimental versions** gives you the new versions before the other users. They can have faults.

@@ -488,7 +488,7 @@ pub struct UpdateSettings {
     pub repo: String,
     /// The app also takes the experimental versions, before the other users.
     pub experimental: bool,
-    /// Zero turns the updates off.
+    /// Hours between two looks. Zero turns the updates off.
     pub check_hours: u32,
     /// The program that gives a GitHub token, for a private repository. Empty sends no token.
     pub token_command: Vec<String>,
@@ -499,7 +499,7 @@ impl Default for UpdateSettings {
         Self {
             repo: option_env!("APP_UPDATE_REPO").unwrap_or_default().to_string(),
             experimental: false,
-            check_hours: 6,
+            check_hours: 1,
             token_command: vec!["gh".into(), "auth".into(), "token".into()],
         }
     }

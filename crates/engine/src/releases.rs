@@ -3,15 +3,16 @@
 //! serves.
 
 use crate::{Shared, blocking};
-use protocol::{Refusal, RefusalCode};
+use protocol::{Refusal, RefusalCode, Timestamp};
 use std::{process::Stdio, time::Duration};
 use update::{Found, GITHUB, Source};
 
 /// The first look waits, so the start of the app has the network and the disk for itself. The start takes less than
 /// a second, and the user expects the notice soon after the launch.
 const FIRST_LOOK: Duration = Duration::from_secs(15);
-/// When the updates are off, the engine reads the settings again after this time.
-const OFF_PAUSE: Duration = Duration::from_secs(3600);
+/// How often the engine compares the date with the one of the last look. One long wait would stop while the computer
+/// sleeps, and the look would come hours late.
+const TICK: Duration = Duration::from_secs(60);
 const TOKEN_LIMIT: Duration = Duration::from_secs(5);
 
 /// One look at a time, so the look that the user asks for and the regular look never write the same version.
@@ -24,17 +25,24 @@ pub async fn keep(engine: Shared) {
         Err(error) => return tracing::warn!(%error, "the app cannot look for a new version"),
     };
     tokio::time::sleep(FIRST_LOOK).await;
+    let mut last = None;
     loop {
         let settings = engine.state().settings.update.clone();
-        if settings.check_hours == 0 || settings.repo.is_empty() {
-            tokio::time::sleep(OFF_PAUSE).await;
-            continue;
+        let now = Timestamp::now();
+        if !settings.repo.is_empty() && is_due(settings.check_hours, last, now) {
+            last = Some(now);
+            if let Err(error) = look(&engine, &client, &install).await {
+                tracing::warn!(error = format!("{error:#}"), "the app did not get its new version");
+            }
         }
-        if let Err(error) = look(&engine, &client, &install).await {
-            tracing::warn!(error = format!("{error:#}"), "the app did not get its new version");
-        }
-        tokio::time::sleep(Duration::from_secs(u64::from(settings.check_hours) * 3600)).await;
+        tokio::time::sleep(TICK).await;
     }
+}
+
+/// `true` when the time between two looks is over. A last look in the future comes from a clock that went back.
+fn is_due(hours: u32, last: Option<Timestamp>, now: Timestamp) -> bool {
+    let every = Duration::from_secs(u64::from(hours) * 3600);
+    hours > 0 && last.is_none_or(|last| now < last || now.since(last) >= every)
 }
 
 /// A look that the user asks for, without the wait of the regular looks. The windows then see the new version.
@@ -103,4 +111,22 @@ async fn token(engine: &Shared, command: &[String]) -> Option<String> {
     let output = tokio::time::timeout(TOKEN_LIMIT, run).await.ok()?.ok()?;
     let token = String::from_utf8(output.stdout).ok()?.trim().to_string();
     (output.status.success() && !token.is_empty()).then_some(token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_look_follows_the_date_and_the_settings_of_now() {
+        let now = Timestamp::from_secs(1_000_000);
+        let ago = |minutes: u64| Some(now - Duration::from_secs(minutes * 60));
+        assert!(is_due(1, None, now), "the first look");
+        assert!(!is_due(1, ago(59), now));
+        assert!(is_due(1, ago(60), now));
+        assert!(is_due(1, ago(9 * 60), now), "the computer slept");
+        assert!(is_due(1, Some(now + Duration::from_secs(60)), now), "the clock went back");
+        assert!(!is_due(6, ago(60), now) && is_due(1, ago(60), now), "a shorter time in the settings applies at once");
+        assert!(!is_due(0, None, now) && !is_due(0, ago(9 * 60), now), "zero turns the updates off");
+    }
 }

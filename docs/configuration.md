@@ -287,7 +287,7 @@ Only an app that its installer put in place updates itself. The new version open
 |---|---|---|
 | `update.repo` | the repository of the build | The GitHub repository of the releases, as `owner/name`. Empty turns the updates off |
 | `update.experimental` | off | Take the experimental versions too, before the other users. Settings, About has the switch |
-| `update.check_hours` | 6 | Hours between two looks at the latest release. `0` turns the updates off |
+| `update.check_hours` | 1 | Hours between two looks at the latest release. `0` turns the updates off |
 | `update.token_command` | `["gh", "auth", "token"]` | The program that gives a GitHub token, for a private repository. `[]` sends no token |
 
 ## What is not a setting

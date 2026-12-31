@@ -20,7 +20,7 @@ update must need no action.
 - **One archive.** It has the two programs without their debug data, the installer, the launcher and the icons. It
   has a `.sha256` file beside it.
 - **Versions side by side.** The installer and the engine put each version in its own folder, and a link `current`
-  shows the version that the launcher opens. The engine of an installed app looks at the latest release every 6 hours.
+  shows the version that the launcher opens. The engine of an installed app looks at the latest release every hour.
   It downloads the archive, checks the sum and moves the link. The next launch opens the new version.
 - **A copy before a migration.** The store copies the database before it changes its schema.
 
