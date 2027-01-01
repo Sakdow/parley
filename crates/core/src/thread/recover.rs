@@ -32,10 +32,14 @@ impl Draft<'_> {
         let threads: Vec<ThreadId> = self.state.threads.keys().cloned().collect();
         for thread in threads {
             self.expire_permissions(&thread);
+            let _ = self.settle_launched(&thread);
         }
-        let linked: Vec<Thread> = self.state.threads.values().filter(|t| !t.remote.is_off()).cloned().collect();
+        let linked: Vec<ThreadId> =
+            self.state.threads.values().filter(|t| !t.remote.is_off()).map(|thread| thread.id.clone()).collect();
         for thread in linked {
-            self.put(Change::Thread(Thread { remote: Remote::Off, ..thread }));
+            if let Ok(thread) = self.thread(&thread) {
+                self.put(Change::Thread(Thread { remote: Remote::Off, ..thread }));
+            }
         }
         self.release_messages();
         self.release_comments();

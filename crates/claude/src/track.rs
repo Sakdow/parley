@@ -3,7 +3,7 @@
 use crate::{BackgroundTask, Event, MessageState, Ready, wire::Wire};
 use protocol::{ContextFill, SIGNED_OUT};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The events of the hooks that the turn waits for with no tool at work. A hook of a tool shows as its tool.
 const WAITS: [&str; 2] = ["Stop", "UserPromptSubmit"];
@@ -41,6 +41,10 @@ pub struct Tracker {
     calls: HashMap<String, String>,
     /// What runs in the background. Claude Code tells a new task before the call that started it.
     tasks: Vec<BackgroundTask>,
+    /// The calls that go on in the background.
+    background: HashSet<String>,
+    /// The ends of the other calls. A command that ends while Claude Code moves it to the background tells its end first.
+    early: HashMap<String, Event>,
     ready: Option<Box<Ready>>,
     size: u32,
     /// The last message of Claude in this turn.
@@ -80,6 +84,25 @@ impl Tracker {
                 let after = self.said.clone().filter(|said| self.said_before.as_ref() != Some(said));
                 self.said_before.clone_from(&self.said);
                 vec![Step::Show(Event::Message { id, state: MessageState::Taken { after } })]
+            }
+            Wire::Event(Event::Backgrounded { call }) => {
+                let end = self.early.remove(&call);
+                if end.is_none() {
+                    self.background.insert(call.clone());
+                }
+                std::iter::once(Event::Backgrounded { call }).chain(end).map(Step::Show).collect()
+            }
+            Wire::Event(event @ Event::TaskEnd { .. }) => {
+                if let Event::TaskEnd { call, .. } = &event
+                    && !self.background.remove(call)
+                {
+                    self.early.insert(call.clone(), event.clone());
+                }
+                vec![Step::Show(event)]
+            }
+            Wire::Event(Event::ToolEnd(end)) => {
+                self.early.remove(&end.call);
+                vec![Step::Show(Event::ToolEnd(end))]
             }
             Wire::Event(event) => {
                 if matches!(&event, Event::Text { text, parent: None } if !text.trim().is_empty()) {
@@ -199,6 +222,26 @@ mod tests {
         let started = json!({"type": "system", "subtype": "task_started", "task_id": "b1", "tool_use_id": "call_1"});
         let [_, Step::Show(Event::Background { tasks })] = &feed(&mut tracker, started)[..] else { panic!() };
         assert_eq!(tasks[0].call.as_deref(), Some("call_1"));
+    }
+
+    #[test]
+    fn a_command_that_ends_while_it_moves_to_the_background_is_over() {
+        let moved = json!({"type": "user", "tool_use_result": {"backgroundTaskId": "b1"}, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "c", "content": "The command was moved to the background."}]}});
+        let ended = json!({"type": "system", "subtype": "task_notification", "task_id": "b1", "tool_use_id": "c",
+            "status": "completed", "summary": "Completed (exit code 0)"});
+        let moves = Step::Show(Event::Backgrounded { call: "c".into() });
+        let summary = "Completed (exit code 0)".into();
+        let ends = Step::Show(Event::TaskEnd { call: "c".into(), state: protocol::ToolState::Done, summary });
+
+        let mut tracker = Tracker::default();
+        assert_eq!(feed(&mut tracker, ended.clone()), std::slice::from_ref(&ends));
+        assert_eq!(feed(&mut tracker, moved.clone()), [moves.clone(), ends.clone()], "the end comes again");
+
+        let mut tracker = Tracker::default();
+        assert_eq!(feed(&mut tracker, moved), [moves]);
+        assert_eq!(feed(&mut tracker, ended), [ends]);
+        assert!(tracker.early.is_empty() && tracker.background.is_empty());
     }
 
     #[test]

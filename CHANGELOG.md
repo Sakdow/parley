@@ -3,6 +3,16 @@
 A release starts by hand and takes the number `vYYYY.MM.DD.HHMM` from the UTC time of its build. The entries of a
 day ship in the first release after them. The newest day comes first.
 
+## 2027-01-01
+
+### Fixed
+
+- The number beside Agents counts the agents only. It counted the commands in the background too.
+- A command that ends at the moment when it moves to the background ends in the app too. It counted as running until
+  the next start of Claude.
+- After a stop of the computer, the agents and the commands that ran in the background are over. The line under the
+  message box could say "1 agent" with no agent at work.
+
 ## 2026-12-31
 
 ### Added

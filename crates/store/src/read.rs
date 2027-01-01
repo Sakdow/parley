@@ -49,6 +49,13 @@ impl Reader {
             "SELECT data FROM step WHERE turn IN (SELECT id FROM turn WHERE open) ORDER BY turn, idx",
             Change::Step,
         )?);
+        // What a turn that is over left in the background.
+        changes.extend(
+            self.rows(
+                "SELECT data FROM step WHERE open AND turn NOT IN (SELECT id FROM turn WHERE open)",
+                Change::Step,
+            )?,
+        );
         changes.extend(self.all("decision", Change::Decision)?);
         changes.extend(self.all("checkpoint", Change::Checkpoint)?);
         changes.extend(self.all("pull", Change::Pull)?);

@@ -274,9 +274,7 @@ impl Replica {
                 .count(),
             questions: self.decisions.values().filter(is_question).count()
                 + threads().map(|thread| thread.asks.len()).sum::<usize>(),
-            agents: threads()
-                .map(|thread| usize::from(thread.status == ThreadStatus::Working) + thread.launched as usize)
-                .sum(),
+            agents: threads().map(Thread::agents_at_work).sum(),
         }
     }
 
@@ -383,7 +381,8 @@ mod tests {
 
     #[test]
     fn a_question_of_a_subagent_puts_its_thread_with_what_waits_for_the_user() {
-        let busy = Thread { status: ThreadStatus::Working, launched: 1, ..fixtures::thread("a") };
+        let agents = vec!["Fix the reader".to_owned()];
+        let busy = Thread { status: ThreadStatus::Working, launched: 1, agents, ..fixtures::thread("a") };
         let of = |thread: &Thread| {
             let replica = with([Change::Thread(thread.clone())]);
             let counts = replica.counts(&thread.workspace);
@@ -404,6 +403,20 @@ mod tests {
         };
         let asks = Thread { asks: vec![question], ..busy };
         assert_eq!(of(&asks), (vec![(RowKind::Thread, Stand::Yours)], 1, 1, 2), "Claude still works");
+    }
+
+    #[test]
+    fn the_number_of_agents_leaves_out_the_commands() {
+        let count = |status: ThreadStatus, launched: u32, agents: &[&str]| {
+            let agents = agents.iter().map(ToString::to_string).collect();
+            let thread = Thread { status, launched, agents, ..fixtures::thread("a") };
+            with([Change::Thread(thread.clone())]).counts(&thread.workspace).agents
+        };
+        assert_eq!(count(ThreadStatus::Working, 2, &[]), 1, "Claude and two commands");
+        assert_eq!(count(ThreadStatus::Working, 2, &["Read"]), 2, "Claude, an agent and a command");
+        assert_eq!(count(ThreadStatus::Idle, 1, &[]), 1, "Claude waits for its command");
+        assert_eq!(count(ThreadStatus::Waiting, 1, &["Read"]), 1, "Claude waits for the user");
+        assert_eq!(count(ThreadStatus::Idle, 0, &[]), 0);
     }
 
     #[test]

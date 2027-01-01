@@ -86,6 +86,31 @@ fn an_engine_that_dies_loses_no_message() {
 }
 
 #[test]
+fn what_ran_in_the_background_of_an_engine_that_died_is_over() {
+    let plays = Plays::new()
+        .watch("make watch", 60_000, |then| then.say("Over."))
+        .background("Look", |agent| agent.wait(60_000).say("Seen."), |then| then.say("Over."))
+        .say("Started.");
+    let mut app = App::new(Scenario::new().turn(plays));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Watch");
+    window.end(&thread, &turn);
+    window.until("the command and the agent", |window| (window.replica.threads[&thread].launched == 2).then_some(()));
+    app.kill();
+    app.start();
+
+    let mut window = app.window();
+    window.show(&thread);
+    let now = &window.replica.threads[&thread];
+    assert_eq!((now.launched, now.agents.len()), (0, 0));
+    let running = |step: &&Step| matches!(&step.body, StepBody::Tool(tool) if tool.state == ToolState::Running);
+    let left: Vec<_> = window.replica.open[&thread].steps_of(&turn).filter(running).collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
 fn a_command_that_comes_twice_counts_once() {
     let mut app = App::new(Scenario::new());
     let mut window = app.window();

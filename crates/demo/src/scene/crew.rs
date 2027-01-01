@@ -242,6 +242,9 @@ pub fn at_work(demo: &mut Demo) {
         status: ThreadStatus::Working,
         activity: Activity::Thinking,
         launched: 3,
+        agents: ["Keep the last pages", "Prove it without a network", "Write the guide of the checks"]
+            .map(String::from)
+            .into(),
         ..thread("th_offline", "Read the pages without a network", vec![repo("repo_pages")], MINUTE)
     };
     let (reader, writer, tester, qa) = ("call_reader", "call_writer", "call_tester", "call_qa");

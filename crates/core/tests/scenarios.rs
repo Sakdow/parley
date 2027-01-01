@@ -815,6 +815,20 @@ fn remote_control_follows_the_thread_and_a_message_from_the_claude_app_is_a_turn
 }
 
 #[test]
+fn a_new_engine_stops_the_turn_and_the_background_of_a_thread_with_a_link() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    play.agent("a", tool_start("sleep", None));
+    play.agent("a", AgentFact::Backgrounded { call: "sleep".into() });
+    play.command(Command::SetRemote { thread: "a".into(), on: true });
+    play.fact(Fact::EngineStarted);
+    let thread = play.thread("a");
+    assert!(matches!(thread.status, ThreadStatus::Interrupted { .. }), "{:?}", thread.status);
+    assert_eq!((&thread.remote, thread.launched), (&Remote::Off, 0));
+}
+
+#[test]
 fn a_call_in_the_background_works_after_its_turn_until_its_task_ends() {
     let mut play = Play::new();
     play.open_thread("a");

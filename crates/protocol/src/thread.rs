@@ -224,6 +224,17 @@ impl Thread {
         }
     }
 
+    /// Claude and its subagents that work now. Claude works too while it waits for what it started. The commands in the
+    /// background are not agents.
+    pub fn agents_at_work(&self) -> usize {
+        let leads = match self.status {
+            ThreadStatus::Working => true,
+            ThreadStatus::Waiting => false,
+            _ => self.launched > 0,
+        };
+        usize::from(leads) + self.agents.len()
+    }
+
     /// The work that the conversation is about: its own, or the one of the conversation that it copies.
     pub fn worked(&self) -> Option<&WorkId> {
         self.work.as_ref().or_else(|| self.branched_from.as_ref()?.work.as_ref())
