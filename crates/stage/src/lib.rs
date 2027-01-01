@@ -9,12 +9,13 @@ pub use measure::{BUDGET, Frames};
 
 use anyhow::{Context as _, Result};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ElementId, Entity, HeadlessAppContext, MouseButton, Render, ScrollDelta,
-    Window, point, px, size,
+    AnyWindowHandle, App, AppContext as _, ElementId, Entity, HeadlessAppContext, MouseButton, PlatformTextSystem,
+    Render, ScrollDelta, Window, point, px, size,
     test::{ClickOptions, ElementSnapshot, TestWindowExt as _},
 };
 use image::RgbaImage;
 use std::{
+    cell::OnceCell,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
@@ -27,6 +28,23 @@ pub const SIZE: (f32, f32) = (1440., 900.);
 /// The most turns of the wheel to reach an element of a list.
 const REACH: usize = 60;
 
+thread_local! {
+    static TEXT: OnceCell<Arc<dyn PlatformTextSystem>> = const { OnceCell::new() };
+}
+
+/// The text of one platform, with the fonts of the app. The platform starts a thread for each core and never stops them,
+/// so the stages share it.
+fn text() -> Result<Arc<dyn PlatformTextSystem>> {
+    TEXT.with(|shared| {
+        if let Some(text) = shared.get() {
+            return Ok(text.clone());
+        }
+        let text = gpui_kit::platform::current_platform(true).text_system();
+        text.add_fonts(ui::fonts())?;
+        Ok(shared.get_or_init(|| text).clone())
+    })
+}
+
 pub struct Stage {
     cx: HeadlessAppContext,
     /// The one that gets the clicks and the keys.
@@ -36,12 +54,9 @@ pub struct Stage {
 impl Stage {
     /// No movement, so two images of the same screen are the same.
     pub fn new(look: Look) -> Result<Self> {
-        let mut cx = HeadlessAppContext::with_platform(
-            gpui_kit::platform::current_platform(true).text_system(),
-            Arc::new(Assets),
-            gpui_kit::platform::current_headless_renderer,
-        );
-        cx.update(|cx| ui::init(Look { still: true, ..look }, cx))?;
+        let mut cx =
+            HeadlessAppContext::with_platform(text()?, Arc::new(Assets), gpui_kit::platform::current_headless_renderer);
+        cx.update(|cx| ui::init_with_fonts(Look { still: true, ..look }, cx));
         Ok(Self { cx, window: None })
     }
 
@@ -225,5 +240,22 @@ impl Stage {
             self.cx.run_until_parked();
         }
         Frames::new(times)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stage_leaves_no_thread_behind() {
+        let threads = || std::fs::read_dir("/proc/self/task").map(Iterator::count).unwrap_or_default();
+        let open = || drop(Stage::new(Look::default()).expect("a stage opens"));
+        open();
+        let first = threads();
+        for _ in 0..4 {
+            open();
+        }
+        assert!(threads() <= first, "{first} threads after one stage, {} after five", threads());
     }
 }

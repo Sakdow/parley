@@ -16,7 +16,7 @@ mod prose;
 mod style;
 mod tokens;
 
-pub use assets::{Assets, FileIcon, Icon};
+pub use assets::{Assets, FileIcon, Icon, fonts};
 pub use parts::*;
 pub use prose::{
     DiagramView, Document, ExpandDiagram, Folder, OpenPath, is_diagram, markdown, markdown_message, markdown_soft,
@@ -152,12 +152,17 @@ pub mod prelude {
 
 use gpui_kit::App;
 
-/// Installs the fonts, the components and the colors. Each process and each test calls it one time.
+/// Installs the fonts, the components and the colors. Each process calls it one time.
 pub fn init(look: Look, cx: &mut App) -> anyhow::Result<()> {
+    cx.text_system().add_fonts(fonts())?;
+    init_with_fonts(look, cx);
+    Ok(())
+}
+
+/// Installs the components and the colors of an app whose text system has the [`fonts`].
+pub fn init_with_fonts(look: Look, cx: &mut App) {
     gpui_kit::init(cx);
     code::context::install(cx);
     gpui_kit::component::set_locale("en");
-    cx.text_system().add_fonts(assets::fonts())?;
     look.apply(cx);
-    Ok(())
 }

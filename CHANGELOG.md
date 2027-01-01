@@ -15,6 +15,11 @@ day ship in the first release after them. The newest day comes first.
 - The libraries that talk to the Linux desktop have the corrections of two security faults that became public on
   2026-12-31.
 
+### Development
+
+- The tests of the interface do not leave threads behind. Each screen that a test opened left 15 threads, and a test that
+  opens all the screens had 5 000 of them.
+
 ## 2026-12-31
 
 ### Added
