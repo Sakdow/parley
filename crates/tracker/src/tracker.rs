@@ -1,7 +1,8 @@
 use crate::{Token, jira::Jira, watch::Search};
 use async_trait::async_trait;
 use protocol::{
-    Person, RefusalCode, Ticket, TicketComment, TicketEdit, TicketEvent, TicketId, TicketPage, TicketRef, TicketStatus,
+    Person, RefusalCode, Sprint, Ticket, TicketComment, TicketEdit, TicketEvent, TicketId, TicketPage, TicketRef,
+    TicketStatus, TrackerBoard,
 };
 use std::sync::Arc;
 use tokio::time::Instant;
@@ -51,7 +52,7 @@ impl FullTicket {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Followed {
-    /// The newest first. If the search is cut, the ones of the user come after.
+    /// The newest first. If the search is cut, the ones of the user and of the sprints come after.
     pub tickets: Vec<Ticket>,
     /// The search has more tickets than the app reads.
     pub is_cut: bool,
@@ -91,6 +92,10 @@ pub trait Tracker: Send + Sync {
     async fn people(&self, key: &str, text: &str) -> Result<Vec<Person>>;
     /// The statuses of the tickets of a project, with each name one time.
     async fn statuses(&self, project: &str) -> Result<Vec<TicketStatus>>;
+    /// The boards whose name has `text`, or the first ones without a text.
+    async fn boards(&self, text: &str) -> Result<Vec<TrackerBoard>>;
+    /// The open sprints of a board, then the first ones that did not start. `None` for a board that never has a sprint.
+    async fn sprints(&self, board: u64) -> Result<Option<Vec<Sprint>>>;
     /// The tracker does not give the new ticket back: read it after.
     async fn edit(&self, key: &str, edit: &TicketEdit) -> Result<()>;
     /// `@[Name](account)` in the Markdown calls a person.
@@ -118,6 +123,8 @@ pub enum TrackerError {
     Forbidden(String),
     #[error("The tracker has no such ticket, or your account cannot read it.")]
     NotFound,
+    #[error("The tracker has no such board, or your account cannot read it.")]
+    NoBoard,
     #[error("The tracker refused the request: {0}")]
     Refused(String),
     #[error("The tracker answers from another address. Correct the address in the settings.")]
@@ -137,7 +144,7 @@ impl TrackerError {
         match self {
             Self::Offline(_) | Self::Unsure(_) => RefusalCode::Offline,
             Self::Unauthorized | Self::Forbidden(_) | Self::Moved => RefusalCode::NotConfigured,
-            Self::NotFound => RefusalCode::NotFound,
+            Self::NotFound | Self::NoBoard => RefusalCode::NotFound,
             Self::Invalid(_) => RefusalCode::Invalid,
             _ => RefusalCode::Failed,
         }

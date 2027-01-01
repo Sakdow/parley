@@ -53,7 +53,7 @@ pub fn said(ticket: &Ticket, cx: &App) -> Said {
     if let Some(work) = cx.replica().work_on(&ticket.id) {
         return work_says(work, cx);
     }
-    if ticket.status.stage == TicketStage::Done {
+    if cx.replica().is_over(ticket) {
         return Said::default();
     }
     if let Some(person) = ticket.assignee.as_ref().filter(|_| !ticket.mine) {
@@ -96,7 +96,11 @@ fn work_says(work: &Work, cx: &App) -> Said {
             },
         },
         (Stand::Working, step) => {
-            let doing = thread.map(|thread| words::sentence(&words::doing(&thread.activity))).unwrap_or_default();
+            let doing = thread.map(|thread| {
+                let doing = || words::sentence(&words::doing(&thread.activity));
+                crate::limits::back(thread, cx).unwrap_or_else(doing)
+            });
+            let doing = doing.unwrap_or_default();
             if doing.is_empty() { step.map(|(name, _)| name).unwrap_or_default() } else { doing }
         }
         (Stand::Paused, Some((name, _))) => format!("Paused before {name}"),
@@ -194,13 +198,19 @@ pub fn start(start: Start, cx: &mut App) -> Task<Result<(), Refusal>> {
     })
 }
 
-/// The ticket that a text names: the address of its page, or its key.
-pub fn key_in(text: &str) -> Option<String> {
+/// The ticket that a text names: the address of its page on `site`, or its key.
+pub fn key_in(text: &str, site: Option<&str>) -> Option<String> {
     let text = text.trim();
     if is_link(text) {
-        return text.split(['/', '?', '=', '&', '#']).rev().find_map(key_of);
+        let is_here = site.is_none_or(|site| host(site) == host(text));
+        return text.split(['/', '?', '=', '&', '#']).rev().find_map(key_of).filter(|_| is_here);
     }
     key_of(text)
+}
+
+fn host(link: &str) -> String {
+    let address = link.split_once("://").map_or(link, |(_, address)| address);
+    address.split(['/', '?', '#']).next().unwrap_or_default().to_lowercase()
 }
 
 pub fn is_link(text: &str) -> bool {
@@ -225,11 +235,12 @@ mod tests {
         for text in
             ["https://tracker.test/browse/SHOP-12", "https://tracker.test/jira/x?selectedIssue=SHOP-12", "shop-12"]
         {
-            assert_eq!(key_in(text).as_deref(), Some("SHOP-12"), "{text}");
+            assert_eq!(key_in(text, Some("https://Tracker.test/")).as_deref(), Some("SHOP-12"), "{text}");
         }
         for text in ["search of a page", "https://tracker.test/browse", "x-1", "shop-", "one-two"] {
-            assert_eq!(key_in(text), None, "{text}");
+            assert_eq!(key_in(text, None), None, "{text}");
         }
+        assert_eq!(key_in("https://elsewhere.test/browse/SHOP-12", Some("https://tracker.test")), None);
     }
 
     #[test]

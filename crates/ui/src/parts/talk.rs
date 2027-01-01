@@ -1,7 +1,11 @@
 //! The conversation of one agent: its task, what it says and does, and what the agents say to each other.
 
 use super::{AgentFace, OnClick, Waves, icon};
-use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
+use crate::{
+    Icon, Layout as _, Tokens as _, Type as _,
+    pixel::{Cover, STEM_JOINS, Stem, StemRow, cover, spot, stem},
+    size,
+};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, FocusHandle, Focusable as _, ScrollHandle, SharedString,
     Stateful, TestSupportExt as _, Window, accesskit::Role, base::ObservedElement, component::input::TextareaState,
@@ -12,6 +16,21 @@ use std::rc::Rc;
 /// A line of the conversation in its column, in the middle of the page.
 pub fn talk_line(content: impl IntoElement) -> Div {
     div().w_full().flex().justify_center().px(px(18.)).child(div().w_full().max_w(px(size::TALK)).child(content))
+}
+
+/// How long the row of a merge takes to come, once the light of the branch is there.
+const MERGE_COMES: f32 = 0.36;
+
+/// A row of the conversation in its column, with its part of the branch in the margin.
+pub fn stem_row(row: Option<StemRow>, content: impl IntoElement, window: &mut Window, cx: &mut App) -> Div {
+    let joins = row.filter(|row| row.part == Stem::Joins);
+    let light = joins.and_then(|row| row.light);
+    let waits = light.is_some_and(|light| light.is_on_its_way());
+    let comes = light.filter(|_| !waits);
+    let comes = comes.and_then(|_| cover("merge", Cover::Shows, MERGE_COMES, cx.colors().pane, window, cx));
+    let content = div().relative().when(waits, |el| el.opacity(0.)).child(content).children(comes);
+    let line = div().relative().w_full().max_w(px(size::TALK)).child(content);
+    line.children(joins.map(|_| spot(STEM_JOINS))).children(row.map(stem))
 }
 
 /// The title of a plain thread over its conversation, then what the thread holds.

@@ -1,7 +1,7 @@
 //! What a line does not say alone: the call behind a subagent, and whether the equipment changed.
 
 use crate::{BackgroundTask, Event, MessageState, Ready, wire::Wire};
-use protocol::{ContextFill, SIGNED_OUT};
+use protocol::{ContextFill, LIMIT_REACHED, SIGNED_OUT};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -58,6 +58,10 @@ pub struct Tracker {
     /// The user wrote during the turn, and Claude said nothing since.
     unanswered: bool,
     signed_out: bool,
+    /// A limit refused the message of this turn.
+    limited: bool,
+    /// The last event of the limits said that the plan has nothing left and that nothing else pays.
+    has_no_room: bool,
 }
 
 impl Tracker {
@@ -78,12 +82,24 @@ impl Tracker {
                 if std::mem::take(&mut self.signed_out) && end.error.is_some() {
                     end.error = Some(SIGNED_OUT.into());
                 }
+                // A limit of the API or of one model keeps the words of Claude Code.
+                if std::mem::take(&mut self.limited) && self.has_no_room && end.error.is_some() {
+                    end.error = Some(LIMIT_REACHED.into());
+                }
                 vec![Step::Show(Event::TurnEnd(end))]
             }
             Wire::Event(Event::Message { id, state: MessageState::Taken { .. } }) => {
                 let after = self.said.clone().filter(|said| self.said_before.as_ref() != Some(said));
                 self.said_before.clone_from(&self.said);
                 vec![Step::Show(Event::Message { id, state: MessageState::Taken { after } })]
+            }
+            Wire::Limited => {
+                self.limited = true;
+                Vec::new()
+            }
+            Wire::Event(Event::Limits(limits)) => {
+                self.has_no_room = limits.reached.is_some_and(|reached| !reached.paid);
+                vec![Step::Show(Event::Limits(limits))]
             }
             Wire::Event(Event::Backgrounded { call }) => {
                 let end = self.early.remove(&call);
@@ -356,6 +372,33 @@ mod tests {
         let [Step::Show(Event::TurnEnd(next))] = &feed(&mut tracker, result(true))[..] else { panic!() };
         assert_eq!(next.error.as_deref(), Some(told), "another error keeps its text");
         assert_eq!(feed(&mut tracker, refused(Some("call_1"))).len(), 1, "a subagent shows its own error");
+    }
+
+    #[test]
+    fn a_limit_of_the_plan_gives_its_reason_and_another_limit_keeps_its_text() {
+        let told = "You reached a limit";
+        let refused = json!({"type": "assistant", "uuid": "u", "error": "rate_limit",
+                             "message": {"content": [{"type": "text", "text": told}]}});
+        let result = json!({"type": "result", "subtype": "success", "is_error": true, "result": told, "usage": {}});
+        let event = |kind: &str, paid: bool| {
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": kind,
+                   "resetsAt": 30, "isUsingOverage": paid}})
+        };
+        for (kind, paid, reason) in [
+            ("five_hour", false, LIMIT_REACHED),
+            ("seven_day", false, LIMIT_REACHED),
+            ("seven_day_opus", false, told),
+            ("five_hour", true, told),
+        ] {
+            let mut tracker = Tracker::default();
+            feed(&mut tracker, event(kind, paid));
+            assert_eq!(feed(&mut tracker, refused.clone()), [], "the end of the turn says it");
+            let [Step::Show(Event::TurnEnd(end))] = &feed(&mut tracker, result.clone())[..] else { panic!() };
+            assert_eq!(end.error.as_deref(), Some(reason), "{kind}, paid: {paid}");
+            feed(&mut tracker, refused.clone());
+            let [Step::Show(Event::TurnEnd(next))] = &feed(&mut tracker, result.clone())[..] else { panic!() };
+            assert_eq!(next.error.as_deref(), Some(reason), "Claude Code tells a limit one time only");
+        }
     }
 
     #[test]

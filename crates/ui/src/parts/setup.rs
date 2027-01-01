@@ -1,48 +1,27 @@
 //! The page of what the app needs on the computer: one row for each part.
 
-use super::{Dot, Tone, Waves, icon};
-use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
+use super::{Dot, Tone, icon};
+use crate::{Icon, Layout as _, Tokens as _, Type as _};
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, SharedString, Stateful, TestSupportExt as _, Window, div, prelude::*, px,
+    AnyElement, App, Div, ElementId, SharedString, TestSupportExt as _, Window, accesskit::Role, div, prelude::*, px,
 };
 
-const COLUMN: f32 = 680.;
-const ROW: f32 = 58.;
+const ROW: f32 = 52.;
 const MARK: f32 = 18.;
 const GAP: f32 = 12.;
 
-/// A column that scrolls. The caller gives it the keyboard.
-pub fn setup_page(id: impl Into<ElementId>, parts: impl IntoIterator<Item = AnyElement>) -> Stateful<Div> {
-    let column = div().col().w_full().max_w(px(COLUMN)).mx_auto().pt(px(26.)).pb(px(48.)).children(parts);
-    div().id(id.into()).size_full().overflow_y_scroll().px(px(28.)).child(column)
-}
-
-/// The title, what it can do at its right, and where the setup is, under it.
-pub fn setup_head(
-    title: impl Into<SharedString>,
-    say: impl Into<SharedString>,
-    action: impl IntoElement,
-    cx: &App,
-) -> Div {
+/// Where the setup is, in one or two sentences.
+pub fn setup_status(say: impl Into<SharedString>, cx: &App) -> AnyElement {
     let say = say.into();
-    let title = div()
-        .row()
-        .min_h(px(size::BUTTON_TEXT))
-        .child(div().fill().type_page().text_color(cx.colors().text_strong).child(title.into()));
-    let say = div()
+    div()
         .id("setup-status")
         .test_support()
-        .role(gpui_kit::accesskit::Role::Status)
+        .role(Role::Status)
         .aria_label(say.clone())
         .type_row()
         .text_color(cx.colors().text_soft)
-        .child(say);
-    div().col().pb(px(16.)).child(title.child(action)).child(say)
-}
-
-/// Claude or the engine works on it now.
-pub fn setup_wait(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().row().gap(px(9.)).type_body().text_color(cx.colors().text_soft).child(Waves::new()).child(text.into())
+        .child(say)
+        .into_any_element()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,13 +80,13 @@ impl RenderOnce for SetupRow {
         let text = div()
             .col()
             .fill()
-            .child(div().type_row().strong().text_color(c.text_strong).child(self.name.clone()))
-            .child(div().type_body().text_color(c.text_soft).child(self.detail));
+            .child(div().type_row().text_color(c.text_strong).child(self.name.clone()))
+            .child(div().type_body().text_color(c.text_faint).child(self.detail));
         let line = div()
             .row()
             .gap(px(GAP))
             .min_h(px(ROW))
-            .py(px(7.))
+            .py(px(6.))
             .child(div().row().justify_center().flex_none().w(px(MARK)).child(mark))
             .child(text)
             .child(div().row().flex_none().gap(px(6.)).children(self.actions));
@@ -118,23 +97,11 @@ impl RenderOnce for SetupRow {
             .test_support()
             .aria_label(self.name)
             .col()
-            .border_t_1()
+            .border_b_1()
             .border_color(c.line)
             .child(line)
             .children(below)
     }
-}
-
-/// The button that shows the parts that are ready. Its icon is on the edge of the column.
-pub fn setup_more(button: impl IntoElement) -> Div {
-    div().flex().pt(px(10.)).pb(px(6.)).ml(px(-11.)).child(button)
-}
-
-/// The end of the page: what works now, and the way to it.
-pub fn setup_end(text: impl Into<SharedString>, action: impl IntoElement, cx: &App) -> Div {
-    let c = cx.colors();
-    let text = div().fill().type_body().text_color(c.text_soft).child(text.into());
-    div().row().gap(px(16.)).mt(px(14.)).pt(px(14.)).border_t_1().border_color(c.line).child(text).child(action)
 }
 
 /// Fields on one line with their button, then what they do, or what is wrong. Each field has an id for the pointer.

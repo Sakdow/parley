@@ -59,15 +59,34 @@ pub fn settings(cx: &App) -> impl IntoElement {
         .child(settings_group("Tell me when", rows, cx))
         .child(div().pt(px(16.)).child(setting_words([word])))
         .child(div().pt(px(16.)).child(memory_chart(minutes, cx)))
+        .child(div().pt(px(16.)).child(setting_meter(49., 55., "499 MB", cx)))
+}
+
+/// The choices that show what they give.
+pub fn looks(cx: &App) -> impl IntoElement {
+    let theme = |id: &'static str, name: &'static str, lit| ThemeCard::new(id, name, lit);
+    let themes = theme_cards([
+        theme("gallery-dark", "Dark", Lit::Dark).picked(true),
+        theme("gallery-light", "Light", Lit::Light),
+        theme("gallery-system", "System", Lit::System),
+    ]);
+    let comment = sample_comment("Camille", "split.py, line 42", "Can we skip it?", ["Leaves in 5 s".into()], cx);
+    let zoom = Slider::new("gallery-zoom", "Zoom", 160, 100..=400).step(5).unit(" %");
+    div()
+        .col()
+        .max_w(px(660.))
+        .gap(px(16.))
+        .child(themes)
+        .child(sample("gallery-comment", "A comment that waits", [comment], cx))
+        .child(zoom)
 }
 
 pub fn setup(cx: &App) -> impl IntoElement {
-    let again = Button::new("gallery-check", "Check again");
     let row = |id: &'static str, mark, name: &'static str, detail: &'static str| SetupRow::new(id, mark, name, detail);
     div()
         .col()
         .max_w(px(680.))
-        .child(setup_head("Setup", "One part is missing. The rest is ready.", again, cx))
+        .child(setup_status("One part is missing. The rest is ready.", cx))
         .child(row("gallery-needed", SetupMark::Needed, "Claude Code", "No conversation starts without it."))
         .child(
             row("gallery-asks", SetupMark::Asks, "TypeScript, nodes", "Code cannot show the errors without it.")
@@ -75,7 +94,6 @@ pub fn setup(cx: &App) -> impl IntoElement {
         )
         .child(row("gallery-later-row", SetupMark::Later, "Gitea", "No review and no PR without it."))
         .child(row("gallery-ready", SetupMark::Ready, "Git", "2.51.0"))
-        .child(setup_end("You can start.", Button::new("gallery-start", "New thread").primary(), cx))
 }
 
 pub fn faults(cx: &App) -> impl IntoElement {

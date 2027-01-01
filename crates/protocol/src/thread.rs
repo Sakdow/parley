@@ -52,6 +52,12 @@ pub struct Thread {
     /// The next start of Claude Code keeps the conversation only until this point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_at: Option<ResumeAt>,
+    /// When the work that a limit of the plan stopped starts again. Read it with `goes_on`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_on_at: Option<Timestamp>,
+    /// The starts that the app did alone since this limit, without an answer of Claude.
+    #[serde(default)]
+    pub tries: u32,
     /// The files that messages changed before the user took these messages out. Claude learns them with the next message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unseen: Vec<String>,
@@ -174,6 +180,18 @@ impl Effort {
 }
 
 impl Thread {
+    /// When Claude goes on alone. A stop, a new message and the archive end this wait.
+    pub fn goes_on(&self) -> Option<Timestamp> {
+        self.goes_on_at.filter(|_| matches!(self.status, ThreadStatus::Failed { .. }) && !self.archived)
+    }
+
+    /// The user stopped `last`, the last turn, or the wait for the end of its limit. A review and a work have their own
+    /// way to go on.
+    pub fn is_paused(&self, last: &Turn) -> bool {
+        let is_plain = self.reviewed().is_none() && self.work.is_none();
+        is_plain && self.status == ThreadStatus::Idle && (last.is_paused() || last.state.is_limited())
+    }
+
     pub fn repos(&self) -> impl Iterator<Item = &RepoId> {
         self.subjects.iter().filter_map(|s| match s {
             Subject::Repo { repo } => Some(repo),
@@ -224,8 +242,7 @@ impl Thread {
         }
     }
 
-    /// Claude and its subagents that work now. Claude works too while it waits for what it started. The commands in the
-    /// background are not agents.
+    /// Claude and its subagents that work now, without the commands. Claude works too while it waits for what it started.
     pub fn agents_at_work(&self) -> usize {
         let leads = match self.status {
             ThreadStatus::Working => true,
@@ -374,6 +391,9 @@ pub struct Turn {
     /// The last message of Claude in the turn. The conversation can start again from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
+    /// Claude summarized its context in this turn, so it has only a summary of what comes before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub summarized: bool,
     /// The step of the work that this message starts. The text has only the words of the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
@@ -502,15 +522,35 @@ impl Turn {
     }
 }
 
+/// The command of Claude Code that replaces the conversation with its summary.
+const SUMMARIZE: &str = "compact";
+
 impl Turn {
     /// Claude does not have the message.
     pub fn is_not_sent(&self) -> bool {
         matches!(self.failure, Some(TurnFailure::NotSent(_)))
     }
+
+    /// The user stopped the thread before Claude had this message.
+    pub fn is_held(&self) -> bool {
+        self.state == TurnState::Stopped && !self.sent
+    }
+
+    /// Claude writes a summary of the conversation, which then takes its place.
+    pub fn summarizes(&self) -> bool {
+        self.command() == SUMMARIZE
+    }
+
+    /// The user stopped Claude in this turn, and Claude can go on. A summary that stopped leaves nothing to go on with.
+    pub fn is_paused(&self) -> bool {
+        self.is_held() || self.state == TurnState::Stopped && !self.summarizes()
+    }
 }
 
 /// The reason of a turn that failed because Claude Code has no login that works. The user reads it.
 pub const SIGNED_OUT: &str = "Claude is signed out";
+/// The reason of a turn that a limit of the plan stopped. The user reads it.
+pub const LIMIT_REACHED: &str = "Your plan reached its limit";
 
 impl TurnState {
     pub fn is_open(&self) -> bool {
@@ -520,11 +560,19 @@ impl TurnState {
     pub fn is_signed_out(&self) -> bool {
         matches!(self, Self::Failed { reason } if reason == SIGNED_OUT)
     }
+
+    pub fn is_limited(&self) -> bool {
+        matches!(self, Self::Failed { reason } if reason == LIMIT_REACHED)
+    }
 }
 
 impl ThreadStatus {
     pub fn is_signed_out(&self) -> bool {
         matches!(self, Self::Failed { reason } if reason == SIGNED_OUT)
+    }
+
+    pub fn is_limited(&self) -> bool {
+        matches!(self, Self::Failed { reason } if reason == LIMIT_REACHED)
     }
 }
 

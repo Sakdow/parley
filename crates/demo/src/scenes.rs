@@ -1,6 +1,7 @@
 //! The states of the app that a screen or a test opens. Each one is the scene of `Demo::new` with a change.
 
 use crate::{Demo, scene};
+use protocol::Change;
 use scene::Moment;
 
 impl Demo {
@@ -25,6 +26,20 @@ impl Demo {
         demo
     }
 
+    /// The user has nothing to do.
+    pub fn no_todos() -> Self {
+        let mut demo = Self::new();
+        demo.state.todos.clear();
+        demo
+    }
+
+    /// More todos than a screen shows.
+    pub fn many_todos() -> Self {
+        let mut demo = Self::no_todos();
+        scene::many_todos().into_iter().for_each(|todo| demo.put(Change::Todo(todo)));
+        demo
+    }
+
     /// The same kind of conversation, with a question that waits in the message box.
     pub fn trip() -> Self {
         let mut demo = Self::new();
@@ -36,6 +51,13 @@ impl Demo {
     pub fn at_work() -> Self {
         let mut demo = Self::new();
         scene::at_work(&mut demo);
+        demo
+    }
+
+    /// The agents worked for two hours. `more` of them help on the same task.
+    pub fn active(more: usize) -> Self {
+        let mut demo = Self::at_work();
+        scene::activity(&mut demo, more);
         demo
     }
 

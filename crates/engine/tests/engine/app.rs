@@ -97,8 +97,14 @@ impl App {
     }
 
     pub fn start(&mut self) {
+        self.start_with(&[]);
+    }
+
+    /// The same, with these variables, such as the time zone of the user.
+    pub fn start_with(&mut self, variables: &[(&str, &str)]) {
         let log = fs::File::options().create(true).append(true).open(self.path("engine.log")).unwrap();
         let mut engine = self.engine();
+        engine.envs(variables.iter().copied());
         engine.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log);
         self.engine = Some(engine.spawn().unwrap());
         until("the engine answers", || {

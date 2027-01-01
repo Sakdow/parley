@@ -27,11 +27,15 @@ enum End {
     Stopped { on_tool: bool },
     Failed(String),
     SignedOut,
+    Limited,
 }
 
 /// What Claude Code says when its login is too old.
 const LOGIN_EXPIRED: &str = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude \
                              auth login` to sign in again";
+
+/// What Claude Code says when the plan has nothing left.
+const NO_ROOM: &str = "You've hit your session limit";
 
 /// Who plays the actions: the main conversation, or a subagent.
 struct Speaker<'a> {
@@ -199,11 +203,24 @@ impl Speaker<'_> {
             }
             Action::Limits { five_hours, week } => {
                 self.world.change(|state| state.limits = [five_hours, week]);
-                let window = |percent: f64, resets: i64| json!({"utilization": percent / 100.0, "resetsAt": resets});
-                self.world.emit(json!({"type": "rate_limit_event", "rate_limit_info": {
-                    "status": "allowed", "rateLimitType": "five_hour",
-                    "unifiedWindows": {"five_hour": window(five_hours, 1_893_474_000), "seven_day": window(week, 1_893_974_400)},
-                }}));
+                self.world.show_limits(json!({"status": "allowed"}));
+            }
+            Action::Credits { used, max } => {
+                self.world.change(|state| {
+                    state.limits[0] = 100.;
+                    state.credits = Some([used, max]);
+                });
+                self.world.show_limits(json!({
+                    "status": "rejected", "overageStatus": "allowed", "isUsingOverage": true
+                }));
+            }
+            Action::Limited { secs } => {
+                self.world.change(|state| {
+                    state.limits[0] = 100.;
+                    state.resets = jiff::Timestamp::now().as_second() + secs;
+                });
+                self.world.show_limits(json!({"status": "rejected"}));
+                return Err(End::Limited);
             }
             Action::Raw { json } => self.world.send(&json),
             Action::Wait { ms } => self.world.sleep(self.stops, ms).map_err(idle)?,
@@ -541,12 +558,16 @@ impl Speaker<'_> {
                 result = json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
                     "terminal_reason": reason, "stop_reason": null, "errors": ["stopped"]});
             }
-            Err(End::SignedOut) => {
-                let content = json!([{"type": "text", "text": LOGIN_EXPIRED}]);
+            Err(end @ (End::SignedOut | End::Limited)) => {
+                let (text, error) = match end {
+                    End::Limited => (NO_ROOM, "rate_limit"),
+                    _ => (LOGIN_EXPIRED, "authentication_failed"),
+                };
+                let content = json!([{"type": "text", "text": text}]);
                 let message = json!({"role": "assistant", "model": "<synthetic>", "content": content});
-                self.emit(json!({"type": "assistant", "message": message, "error": "authentication_failed"}));
+                self.emit(json!({"type": "assistant", "message": message, "error": error}));
                 result["is_error"] = true.into();
-                result["result"] = LOGIN_EXPIRED.into();
+                result["result"] = text.into();
                 result["terminal_reason"] = "api_error".into();
             }
             Err(End::Failed(error)) => {

@@ -1,27 +1,28 @@
 //! The pages of the app, then the conversations that the user started, grouped by who must act.
 
+mod leaves;
 mod side;
 
 pub use side::waits_for;
 
 use crate::{
-    client::{Ask as _, News},
+    client::{Ask as _, Connection, News},
     go::{
         self, FindAll, NewThread, OpenAgents, OpenCode, OpenQuestions, OpenReviews, OpenSettings, OpenTickets,
-        OpenWork, Section, Target,
+        OpenTodo, OpenWork, Section, Target,
     },
     keys,
     notices::Notices,
     setup,
     shell::Page,
-    sign, words,
+    sign, todo, words,
 };
 use gpui_kit::component::input::{InputEvent, InputState};
+use leaves::Leaves;
 use protocol::{
     Command, RowOf, ThreadId, Workspace, WorkspaceId,
     replica::{ThreadGroup, Touch},
 };
-use std::rc::Rc;
 use ui::prelude::*;
 
 /// The threads that wait for nobody. The line under them shows the older ones.
@@ -45,7 +46,6 @@ pub enum Wish {
 enum Switcher {
     Closed,
     List,
-    Look,
 }
 
 impl EventEmitter<Wish> for Sidebar {}
@@ -54,11 +54,12 @@ pub struct Sidebar {
     workspace: Option<WorkspaceId>,
     page: Page,
     switcher: Switcher,
-    draft: sign::Draft,
     menu: Option<(RowOf, Point<Pixels>)>,
     /// The user asked for the older threads.
     older: bool,
     renaming: Option<(ThreadId, Entity<InputState>, Subscription)>,
+    leaves: Leaves,
+    scroll: ScrollHandle,
     notices: Entity<Notices>,
     _news: Subscription,
     _clock: Task<()>,
@@ -68,25 +69,28 @@ impl Sidebar {
     pub fn new(workspace: Option<WorkspaceId>, notices: Entity<Notices>, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let client = cx.client();
-            Self {
+            let mut this = Self {
                 workspace,
                 page: Page::Work,
                 switcher: Switcher::Closed,
-                draft: sign::Draft::default(),
                 menu: None,
                 older: false,
                 renaming: None,
+                leaves: Leaves::default(),
+                scroll: ScrollHandle::new(),
                 notices,
                 _news: cx.subscribe(&client, |this: &mut Self, _, news: &News, cx| {
-                    if let News::Refused(_) | News::Touch(Touch::Shell) = news {
-                        this.draft.settle(matches!(news, News::Refused(_)), cx);
-                    }
                     let is_about = |touch: &Touch| {
-                        matches!(touch, Touch::Shell | Touch::Pull(_) | Touch::Ticket(_) | Touch::Work(_))
+                        matches!(touch, Touch::Shell | Touch::Pull(_) | Touch::Ticket(_) | Touch::Work(_) | Touch::Todo)
                     };
                     match news {
+                        News::Loaded => this.follow_archive(true, cx),
+                        News::Touch(Touch::Shell) => this.follow_archive(false, cx),
+                        _ => {}
+                    }
+                    match news {
                         News::Touch(touch) if is_about(touch) => cx.notify(),
-                        News::Loaded => cx.notify(),
+                        News::Loaded | News::Connection => cx.notify(),
                         _ => {}
                     }
                 }),
@@ -98,7 +102,9 @@ impl Sidebar {
                         }
                     }
                 }),
-            }
+            };
+            this.follow_archive(true, cx);
+            this
         })
     }
 
@@ -121,16 +127,41 @@ impl Sidebar {
         was_open
     }
 
-    /// The rows of a group under its name. An empty group shows nothing.
-    fn group(&self, title: &'static str, rows: &[RowOf], cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if rows.is_empty() {
-            return Vec::new();
+    /// Adds the rows of a group under its name, with the ones that leave it. An empty group shows nothing.
+    fn group(
+        &mut self,
+        title: &'static str,
+        rows: &[RowOf],
+        lines: &mut Vec<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.leaves.place(title, rows);
+        let mut leaving = self.leaves.leaving(title).into_iter().peekable();
+        if rows.is_empty() && leaving.peek().is_none() {
+            return;
         }
-        let rows: Vec<_> = rows.iter().filter_map(|row| self.row(row, cx)).collect();
-        std::iter::once(side_title(title, cx).into_any_element()).chain(rows).collect()
+        lines.push(match self.leaves.alone(rows) {
+            Some(way) => side_title_moves(title, way, cx),
+            None => side_title(title, cx).into_any_element(),
+        });
+        let mut at = 0;
+        for row in rows {
+            while let Some((_, gone)) = leaving.next_if(|(place, _)| *place <= at) {
+                lines.extend(self.leaving_row(&gone, window, cx));
+                at += 1;
+            }
+            let (arrives, is_first) = self.leaves.arrives(row);
+            if is_first {
+                self.scroll.scroll_to_item(lines.len());
+            }
+            lines.extend(self.row(row, arrives, window, cx));
+            at += 1;
+        }
+        lines.extend(leaving.filter_map(|(_, gone)| self.leaving_row(&gone, window, cx)));
     }
 
-    fn row(&self, of: &RowOf, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn row(&self, of: &RowOf, arrives: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let (RowOf::Thread(thread), Some((renamed, input, _))) = (of, &self.renaming)
             && thread == renamed
         {
@@ -141,6 +172,7 @@ impl Sidebar {
         let row = SideRow::new(side::id_of(of), said.title)
             .mark(said.mark)
             .selected(self.page == side::page_of(of))
+            .by_claude(matches!(of, RowOf::Thread(id) if cx.replica().threads.get(id).is_some_and(|one| !one.named)))
             .on_click(go::go(go::page_of(&id)))
             .on_menu({
                 let this = cx.weak_entity();
@@ -151,27 +183,28 @@ impl Sidebar {
                     });
                 }
             });
-        Some(row.when_some(said.detail, SideRow::detail).when_some(said.age, SideRow::age).into_any_element())
+        let row = row.when_some(said.detail, SideRow::detail).when_some(said.age, SideRow::age);
+        Some(if arrives { side_moves(row, SideWay::Arrives, window, cx) } else { row.into_any_element() })
     }
 
     fn rename(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         let title = cx.replica().threads.get(&thread).map(|thread| thread.title.clone()).unwrap_or_default();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(title.clone()));
         input.update(cx, |input, cx| {
             input.focus(window, cx);
             input.select_all(window, cx);
         });
-        let subscription = cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| {
+        let subscription = cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
             let leaves = matches!(event, InputEvent::Blur) && window.is_window_active();
             if !leaves && !matches!(event, InputEvent::PressEnter { .. }) {
                 return;
             }
             let Some((thread, ..)) = this.renaming.take() else { return };
-            let title = input.read(cx).value().trim().to_string();
-            let old = cx.replica().threads.get(&thread).map(|thread| thread.title.clone());
-            if !title.is_empty() && old.as_ref() != Some(&title) {
-                cx.command(Command::Rename { thread, title });
+            let new = input.read(cx).value().trim().to_string();
+            // Claude can name the thread while the field is open, and the user typed nothing.
+            if !new.is_empty() && new != title {
+                cx.command(Command::Rename { thread, title: new });
             }
             cx.notify();
         });
@@ -228,7 +261,7 @@ impl Sidebar {
             cx.notify();
         });
         let open = self.switcher != Switcher::Closed;
-        let Some((workspace, _)) = sign::here(self.workspace.as_ref(), cx) else {
+        let Some((workspace, shown)) = sign::here(self.workspace.as_ref(), cx) else {
             let menu = open.then(|| self.workspace_menu(cx));
             let row = Row::new("workspace")
                 .name("Workspace: none")
@@ -242,14 +275,17 @@ impl Sidebar {
         let menu = match self.switcher {
             Switcher::Closed => None,
             Switcher::List => Some(self.workspace_menu(cx).into_any_element()),
-            Switcher::Look => Some(self.look_menu(&workspace, cx).into_any_element()),
         };
-        let shown = sign::of(&Workspace { look: self.draft.look_of(&workspace), ..workspace.clone() });
         let band = Band::new("workspace", &shown)
             .detail(words::count(workspace.repos.len(), "repo"))
+            .life(BannerLife {
+                moves: cx.replica().works_in(&workspace.id),
+                lost: cx.client().read(cx).connection == Connection::Lost,
+            })
             .open(open)
             .on_click(toggle);
-        div().relative().child(band).children(menu).into_any_element()
+        let place = ui::pixel::spot(crate::shell::BANNER);
+        div().relative().child(band).child(place).children(menu).into_any_element()
     }
 
     fn close_switcher(cx: &mut Context<Self>) -> impl Fn(&mut Window, &mut App) + use<> {
@@ -277,64 +313,37 @@ impl Sidebar {
     fn workspace_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut workspaces: Vec<Workspace> = cx.replica().workspaces.values().cloned().collect();
         workspaces.sort_by(|a, b| a.name.cmp(&b.name));
-        let mut menu = Menu::new("workspaces").width(260.).title("In this window");
+        let mut menu = Menu::new("workspaces").width(250.).title("In this window");
         for workspace in &workspaces {
             menu = menu
                 .item(workspace.name.clone(), Self::act(Wish::Go(Target::Workspace(Some(workspace.id.clone()))), cx))
                 .lead(Emblem::new(&sign::of(workspace)))
                 .detail(words::count(workspace.repos.len(), "repo"))
-                .checked(Some(&workspace.id) == self.workspace.as_ref());
+                .here(Some(&workspace.id) == self.workspace.as_ref());
+        }
+        for (at, workspace) in workspaces.iter().filter(|w| Some(&w.id) != self.workspace.as_ref()).enumerate() {
+            menu = menu
+                .item(
+                    format!("{} in another window", workspace.name),
+                    Self::act(Wish::Window(workspace.id.clone()), cx),
+                )
+                .icon(Icon::Window);
+            menu = if at == 0 { menu.apart() } else { menu };
         }
         let faint = cx.colors().text_faint;
-        let change = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.switcher = Switcher::Look;
-            cx.notify();
-        });
-        let mut more = div().col().when(self.workspace.is_some(), |more| {
+        let change = Self::act(Wish::Go(Target::Settings(Section::Workspaces)), cx);
+        let more = div().col().when(self.workspace.is_some(), |more| {
             more.child(
                 Row::new("change-look").start(icon(Icon::Edit).text_color(faint)).child("Change look").on_click(change),
             )
         });
-        let others: Vec<_> = workspaces.iter().filter(|w| Some(&w.id) != self.workspace.as_ref()).collect();
-        for (index, workspace) in others.iter().enumerate() {
-            more = more.child(
-                Row::new(("window", index))
-                    .start(icon(Icon::Window).text_color(faint))
-                    .child(div().fill().truncate().child(format!("{} in another window", workspace.name)))
-                    .on_click(Self::act(Wish::Window(workspace.id.clone()), cx)),
-            );
-        }
-        more = more.child(
+        let more = more.child(
             Row::new("new-workspace")
                 .start(icon(Icon::Plus).text_color(faint))
                 .child("New workspace")
                 .on_click(Self::act(Wish::Go(Target::Workspace(None)), cx)),
         );
-        floating(Place::Below, menu.footer(more), Self::close_switcher(cx))
-    }
-
-    /// The look of the workspace, in place of the list. The band above shows each change.
-    fn look_menu(&self, workspace: &Workspace, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let back = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.switcher = Switcher::List;
-            cx.notify();
-        });
-        let look = self.draft.look_of(workspace);
-        let now = sign::of(&Workspace { look: look.clone(), ..workspace.clone() });
-        let (id, this) = (workspace.id.clone(), cx.weak_entity());
-        let change: sign::Change = Rc::new(move |change, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.draft.change(&id, change, cx);
-                cx.notify();
-            });
-        });
-        let settings = Button::new("look-settings", "Name and repos")
-            .small()
-            .quiet()
-            .after(Icon::ChevronRight)
-            .on_click(Self::act(Wish::Go(Target::Settings(Section::Workspaces)), cx));
-        let panel = look_panel(back, sign::controls(&workspace.id, &look, &now, &change, cx), settings, cx);
-        floating(Place::Below, panel, Self::close_switcher(cx))
+        floating(Place::BelowInset, menu.footer(more), Self::close_switcher(cx))
     }
 }
 
@@ -379,36 +388,37 @@ impl Sidebar {
         ]
     }
 
-    /// What the app says about itself, and its settings.
+    /// The todos of the user, what the app says about itself, and its settings.
     fn foot(&self, cx: &App) -> Div {
         let replica = cx.replica();
         let count = |count: usize| side_count(count, SideTone::Plain, cx);
         let (cures, watched) = (replica.cures_waiting(), replica.settings.maintainer.as_ref().is_some_and(|m| m.on));
         let faults = replica.faults.values().filter(|fault| fault.state.is_open()).count();
-        let (unset, asked) = (setup::not_ready(replica), setup::to_ask(replica).len());
+        let (due, open) = todo::counts(cx);
+        let todos = NavRow::new("nav-todo", Icon::Todo, "Todo")
+            .narrow()
+            .tip(format!("Todo  {}", keys::of::<OpenTodo>(cx)))
+            .selected(self.page == Page::Todo)
+            .when_some(side_due(due, open, cx), NavRow::end)
+            .on_click(go::run(OpenTodo));
         let faults = (watched || faults > 0 || self.page == Page::Faults).then(|| {
             NavRow::new("faults", Icon::Bug, "App errors")
-                .narrow()
+                .bare()
                 .selected(self.page == Page::Faults)
                 .when(faults > 0, |row| row.end(count(if cures > 0 { cures } else { faults })))
                 .on_click(go::go(Target::Faults(None)))
         });
-        let setup = (unset > 0).then(|| {
-            NavRow::new("setup", Icon::Setup, "Setup")
-                .narrow()
-                .selected(self.page == Page::Setup)
-                .end(count(if asked > 0 { asked } else { unset }))
-                .on_click(go::go(Target::Setup))
-        });
+        let missing = setup::to_ask(replica).len();
         let settings = Button::icon("settings", Icon::Tune, "Settings")
             .key(keys::of::<OpenSettings>(cx))
+            .when(missing > 0, |button| button.tip(format!("{} missing in Setup", words::count(missing, "part"))))
             .selected(matches!(self.page, Page::Settings(_)))
             .on_click(go::run(OpenSettings));
-        side_foot([faults, setup].into_iter().flatten(), settings, cx)
+        side_foot(std::iter::once(todos).chain(faults), settings, missing > 0, cx)
     }
 
     /// Only the conversations that the user started, and what they keep.
-    fn threads(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn threads(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(workspace) = self.workspace.clone() else { return Vec::new() };
         let of = |cx: &App, group: ThreadGroup| -> Vec<RowOf> {
             let threads = cx.replica().threads_in(&workspace, group).into_iter();
@@ -420,23 +430,20 @@ impl Sidebar {
         let all = recent.len();
         recent.truncate(if self.older { OLDER } else { RECENT });
         let hidden = all - recent.len();
-        let mut rows = self.group("Pinned", &pinned, cx);
-        rows.extend(self.group("Your turn", &yours, cx));
-        rows.extend(self.group("Working", &working, cx));
-        rows.extend(self.group("Recent", &recent, cx));
-        let more = match (self.older, hidden) {
-            (false, 0) => None,
-            (false, _) => Some(words::count(hidden, "older thread")),
-            (true, _) if all <= RECENT => None,
-            (true, 0) => Some("Hide the older ones".to_string()),
-            (true, _) => Some(format!("Search {}", words::count(hidden, "older thread"))),
+        let mut rows = Vec::new();
+        for (title, group) in [("Pinned", pinned), ("Your turn", yours), ("Working", working), ("Recent", recent)] {
+            self.group(title, &group, &mut rows, window, cx);
+        }
+        let fold = match self.older {
+            false => (hidden > 0).then(|| words::count(hidden, "older thread")),
+            true => (all > RECENT).then(|| "Hide the older ones".to_string()),
         };
-        let searches = self.older && hidden > 0;
-        rows.extend(more.map(|text| {
-            let click = cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if searches {
-                    return go::run(FindAll)(event, window, cx);
-                }
+        if self.older && hidden > 0 {
+            let text = format!("Search {}", words::count(hidden, "older thread"));
+            rows.push(side_more("find-older", text, go::run(FindAll), cx).into_any_element());
+        }
+        rows.extend(fold.map(|text| {
+            let click = cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.older = !this.older;
                 cx.notify();
             });
@@ -447,7 +454,7 @@ impl Sidebar {
 }
 
 impl Render for Sidebar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.sidebar").entered();
         let top = div()
             .flex_none()
@@ -470,7 +477,7 @@ impl Render for Sidebar {
                 ),
             )
             .children(self.pages(cx));
-        let threads = self.threads(cx);
+        let threads = self.threads(window, cx);
         let grab = cx.listener(|_, _: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
             cx.emit(Wish::Resize);
@@ -492,6 +499,7 @@ impl Render for Sidebar {
                     .px(px(8.))
                     .pb(px(12.))
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .children(threads),
             )
             .child(self.notices.clone())

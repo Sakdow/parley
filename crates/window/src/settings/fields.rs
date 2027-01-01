@@ -74,7 +74,7 @@ impl Slot {
         let value = Some(text).filter(|text| !text.is_empty());
         match self {
             Self::Forge => settings.forge.url = address(value)?,
-            Self::Tracker => settings.tracker.url = address(value)?,
+            Self::Tracker => settings.tracker.move_to(address(value)?),
             Self::Account if value.is_some_and(|email| !email.contains('@')) => {
                 return Err("Write the email of the account.");
             }
@@ -93,8 +93,13 @@ impl Slot {
 }
 
 fn address(value: Option<&str>) -> Result<Option<String>, &'static str> {
-    if value.is_some_and(|url| !(url.starts_with("https://") || url.starts_with("http://"))) {
-        return Err("The URL starts with https://");
+    let host = |url: &str| {
+        let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+        let host = rest.split('/').next()?;
+        (!host.is_empty() && !rest.contains(char::is_whitespace)).then_some(())
+    };
+    if value.is_some_and(|url| host(url).is_none()) {
+        return Err("Write the whole URL, like https://git.example.com");
     }
     Ok(value.map(|url| url.trim_end_matches('/').to_string()))
 }
@@ -105,8 +110,15 @@ fn add(words: &mut Vec<String>, word: &str) {
     }
 }
 
+struct Known {
+    slot: Slot,
+    field: Entity<InputState>,
+    /// The value of the settings that the field got last. Another text in it is the one of the user.
+    given: String,
+}
+
 pub struct Fields {
-    all: Vec<(Slot, Entity<InputState>)>,
+    all: Vec<Known>,
 }
 
 impl Fields {
@@ -117,15 +129,15 @@ impl Fields {
                     .placeholder(example)
                     .masked(matches!(slot, Slot::Token | Slot::TrackerToken))
             });
-            (slot, field)
+            Known { slot, field, given: String::new() }
         };
         Self { all: Slot::ALL.into_iter().map(field).collect() }
     }
 
     pub fn watch(&self, window: &mut Window, cx: &mut Context<SettingsPage>) -> Vec<Subscription> {
-        let watch = |(slot, field): &(Slot, Entity<InputState>)| {
-            let slot = *slot;
-            cx.subscribe_in(field, window, move |this: &mut SettingsPage, field, event, window, cx| {
+        let watch = |known: &Known| {
+            let slot = known.slot;
+            cx.subscribe_in(&known.field, window, move |this: &mut SettingsPage, field, event, window, cx| {
                 this.typed(slot, field, event, window, cx);
             })
         };
@@ -133,20 +145,29 @@ impl Fields {
     }
 
     pub fn get(&self, slot: Slot) -> &Entity<InputState> {
-        let at = self.all.iter().position(|(known, _)| *known == slot).unwrap_or(0);
-        &self.all[at].1
+        let at = self.all.iter().position(|known| known.slot == slot).unwrap_or(0);
+        &self.all[at].field
     }
 
-    /// Shows the values of the settings, except in the field where the user writes.
-    pub fn fill(&self, settings: &Settings, window: &mut Window, cx: &mut App) {
-        for (slot, field) in self.all.iter().filter(|(slot, _)| slot.is_single()) {
-            let text = slot.text(settings);
-            let writes = field.focus_handle(cx).is_focused(window);
-            if !writes && field.read(cx).value() != text {
-                field.update(cx, |field, cx| field.set_value(text, window, cx));
-            }
+    /// Shows the values of the settings. `wrong` is the field whose text has an error, and its text stays.
+    pub fn fill(&mut self, settings: &Settings, wrong: Option<Slot>, window: &mut Window, cx: &mut App) {
+        for known in self.all.iter_mut().filter(|known| known.slot.is_single() && Some(known.slot) != wrong) {
+            give(&known.field, &mut known.given, known.slot.text(settings), window, cx);
         }
     }
+}
+
+/// Puts a value in its field. What the user writes stays, and a field where they wrote nothing follows the value.
+pub fn give(field: &Entity<InputState>, given: &mut String, value: String, window: &mut Window, cx: &mut App) {
+    let text = field.read(cx).value();
+    let writes = field.focus_handle(cx).is_focused(window) && text != given.as_str() && text != value;
+    if writes {
+        return;
+    }
+    if text != value {
+        field.update(cx, |field, cx| field.set_value(value.clone(), window, cx));
+    }
+    *given = value;
 }
 
 #[cfg(test)]
@@ -156,7 +177,9 @@ mod tests {
     #[test]
     fn a_value_is_checked_before_it_is_saved() {
         let mut settings = Settings::default();
-        assert!(Slot::Forge.put(&mut settings, "git.test").is_err());
+        for wrong in ["git.test", "https://", "http:///team", "https://git test"] {
+            assert!(Slot::Forge.put(&mut settings, wrong).is_err(), "{wrong}");
+        }
         assert_eq!(settings, Settings::default());
         Slot::Forge.put(&mut settings, "https://git.test/").unwrap();
         assert_eq!(settings.forge.url.as_deref(), Some("https://git.test"));

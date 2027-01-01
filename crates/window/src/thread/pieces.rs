@@ -1,7 +1,7 @@
 //! The lines of a conversation, computed from the replica. No drawing here, so the tests are simple.
 
 use protocol::{replica::OpenThread, *};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// One element of the list. Two equal pieces have the same content and the same height, so the list
 /// measures again only the pieces that change.
@@ -71,6 +71,10 @@ pub enum Piece {
     Checks {
         pull: PullId,
     },
+    /// The pull request of a delivery is in its base.
+    Merged {
+        pull: PullId,
+    },
     /// The card of a review in a work thread. It draws again when a pass ends.
     Joined {
         pull: PullId,
@@ -116,6 +120,13 @@ pub enum Piece {
     Read {
         asked: usize,
     },
+    /// A summary stands for the messages before it, unless the user shows them.
+    Summary {
+        turn: u32,
+        /// `None` when the engine has older messages.
+        count: Option<usize>,
+        shown: bool,
+    },
 }
 
 impl Piece {
@@ -130,6 +141,7 @@ impl Piece {
                 | Self::Asked { .. }
                 | Self::Team { .. }
                 | Self::Did { .. }
+                | Self::Merged { .. }
                 | Self::Read { .. }
         )
     }
@@ -149,11 +161,15 @@ pub struct Around<'a> {
     pub concluded: Option<Timestamp>,
     /// The pull requests that each delivery opened, among those that the state knows.
     pub opened: HashMap<DeliveryId, Vec<PullId>>,
+    /// The pull requests of the deliveries that merged, the last one first.
+    pub merged: Vec<(Timestamp, PullId)>,
     /// The closed questions of the thread, the first one first.
     pub asked: Vec<&'a Decision>,
     pub steps: Option<Steps<'a>>,
     /// The page beside the conversation shows the passes of the review.
     pub hides_passes: bool,
+    /// The turns of the summaries whose messages show. `None` shows all the messages.
+    pub unfolded: Option<&'a HashSet<u32>>,
 }
 
 /// The steps of the work that owns the conversation.
@@ -238,6 +254,11 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
     if thread.branched_from.is_some() && !open.more {
         pieces.push(Piece::Branched);
     }
+    // A merge before the older messages waits for them.
+    let mut merged: Vec<&(Timestamp, PullId)> = around.merged.iter().filter(|_| only.is_none()).collect();
+    if let Some(first) = first {
+        merged.retain(|(at, _)| *at >= first);
+    }
     for (&index, turn) in &open.turns {
         // A message that waits shows above the message box.
         if super::queue::waits(turn) {
@@ -247,6 +268,9 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
             if kept {
                 delivered(&mut pieces, delivery, around);
             }
+        }
+        while let Some((_, pull)) = merged.pop_if(|(at, _)| *at < turn.started_at) {
+            pieces.push(Piece::Merged { pull: pull.clone() });
         }
         events.until(Some(turn.started_at), &mut pieces);
         if around.hides_passes && matches!(turn.origin, Origin::Review { .. }) {
@@ -260,6 +284,10 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
         if let Some(step) = step.filter(|step| only.is_none() && last != Some(&step.key)) {
             last = Some(&step.key);
             pieces.push(Piece::Step { turn: index });
+        }
+        if around.steps.is_none() && turn.summarized && turn.summarizes() && !turn.state.is_open() {
+            summarized(&mut pieces, index, open.more, around);
+            continue;
         }
         match &turn.origin {
             Origin::Joined { pull } => {
@@ -311,11 +339,32 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
             delivered(&mut pieces, delivery, around);
         }
     }
+    pieces.extend(merged.into_iter().rev().map(|(_, pull)| Piece::Merged { pull: pull.clone() }));
     events.until(None, &mut pieces);
     if pieces == [Piece::Task] {
         pieces.push(Piece::Quiet);
     }
     pieces
+}
+
+/// The messages of the user and of Claude, also those that a folded summary stands for.
+pub(super) fn messages(pieces: &[Piece]) -> usize {
+    let of = |piece: &Piece| match piece {
+        Piece::You { queued: false, .. } | Piece::Say { .. } => 1,
+        Piece::Summary { count, shown: false, .. } => count.unwrap_or_default(),
+        _ => 0,
+    };
+    pieces.iter().map(of).sum()
+}
+
+/// The card of a summary takes the place of the messages before it.
+fn summarized(pieces: &mut Vec<Piece>, turn: u32, more: bool, around: &Around) {
+    let count = messages(pieces);
+    let shown = around.unfolded.is_none_or(|unfolded| unfolded.contains(&turn));
+    if !shown {
+        pieces.clear();
+    }
+    pieces.push(Piece::Summary { turn, count: (!more).then_some(count), shown });
 }
 
 /// The log has a line for the files of this turn.
@@ -683,6 +732,64 @@ mod tests {
             asked("late"),
         ];
         assert_eq!(build(&thread, &replica.open[&thread.id], show(true), &around), wanted);
+    }
+
+    /// Two exchanges, a summary, then a third one.
+    fn summarized_talk(change: impl FnOnce(&mut Turn), unfolded: Option<&HashSet<u32>>) -> Vec<Piece> {
+        summarized_talks(change, unfolded, false)
+    }
+
+    /// The same, with a second summary at the end.
+    fn summarized_talks(change: impl FnOnce(&mut Turn), unfolded: Option<&HashSet<u32>>, twice: bool) -> Vec<Piece> {
+        let thread = thread("a");
+        let done = |id: &str, index| Turn { state: TurnState::Done, ..turn(id, &thread, index) };
+        let mut summary = Turn { text: "/compact".into(), summarized: true, ..done("summary", 2) };
+        change(&mut summary);
+        let talk = [done("one", 0), done("two", 1), done("three", 3)];
+        let again = Turn { id: "again".into(), index: 4, ..summary.clone() };
+        let mut page = page(thread.clone());
+        page.steps = talk.iter().map(|turn| step(turn, 0, say("Yes."))).collect();
+        page.turns = talk.into_iter().chain([summary]).chain(twice.then_some(again)).collect();
+        let mut replica = Replica::default();
+        replica.load_thread(page);
+        let show = Show { detail: Detail::Normal, group_tools: true };
+        build(&thread, &replica.open[&thread.id], show, &Around { unfolded, ..Around::default() })
+    }
+
+    #[test]
+    fn a_summary_stands_for_the_messages_before_it() {
+        let (none, all) = (HashSet::new(), HashSet::from([2]));
+        let last = [Piece::You { turn: 3, queued: false }, Piece::Say { turn: 3, step: 0 }];
+        let folded = summarized_talk(|_| {}, Some(&none));
+        assert_eq!(folded[0], Piece::Summary { turn: 2, count: Some(4), shown: false });
+        assert_eq!(folded[1..], last);
+        for shown in [summarized_talk(|_| {}, Some(&all)), summarized_talk(|_| {}, None)] {
+            assert_eq!(shown.len(), 7);
+            assert_eq!(shown[4], Piece::Summary { turn: 2, count: Some(4), shown: true });
+        }
+    }
+
+    #[test]
+    fn a_second_summary_counts_the_messages_of_the_first_one() {
+        for unfolded in [HashSet::new(), HashSet::from([4]), HashSet::from([2, 4])] {
+            let pieces = summarized_talks(|_| {}, Some(&unfolded), true);
+            let shown = unfolded.contains(&4);
+            assert_eq!(pieces.last(), Some(&Piece::Summary { turn: 4, count: Some(6), shown }), "{unfolded:?}");
+        }
+    }
+
+    #[test]
+    fn a_summary_that_did_not_come_hides_nothing() {
+        let none = HashSet::new();
+        let is_card = |piece: &Piece| matches!(piece, Piece::Summary { .. });
+        let runs = summarized_talk(|turn| turn.state = TurnState::Running, Some(&none));
+        let stopped = summarized_talk(|turn| (turn.state, turn.summarized) = (TurnState::Stopped, false), Some(&none));
+        // Claude Code can also summarize by itself in the middle of a turn. The message of the user stays.
+        let alone = summarized_talk(|turn| turn.text = "Go on".into(), Some(&none));
+        for pieces in [runs, stopped, alone] {
+            assert!(!pieces.iter().any(is_card));
+            assert!(pieces.contains(&Piece::You { turn: 0, queued: false }));
+        }
     }
 
     #[test]

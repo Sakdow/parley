@@ -147,3 +147,43 @@ pub fn steps(cx: &App) -> impl IntoElement {
     let flow = flow_page(cards, [(2, 1, SharedString::from("3 max"))], add, false, cx);
     div().col().gap(px(28.)).w(px(WIDTH)).child(dock).child(flow)
 }
+
+/// The sprint of a team: its tabs, its line, its squares, its groups, then an empty list.
+pub fn sprint(cx: &App) -> impl IntoElement {
+    let hues = cx.colors().hues;
+    let colors = [cx.colors().added, hues.blue, cx.colors().text_faint];
+    let square = |at: usize| SprintSquare {
+        name: format!("SHOP-{at}").into(),
+        color: colors[at / 4 % colors.len()],
+        away: at % 5 == 4,
+    };
+    let tabs = Segmented::new("gallery-tabs", 1).option("Mine").option("Orbit").option("Others");
+    let follow = Button::icon("gallery-follow", Icon::Plus, "Follow another team").quiet();
+    let find = Button::new("gallery-find", "Search").before(Icon::Search);
+    let name = SprintName::new("gallery-sprint", "Sprint 12")
+        .menu(|menu| menu.item("Sprint 12", nothing()).checked(true).item("Sprint 13", nothing()));
+    let team =
+        |id: &'static str, name: &'static str, place: &'static str| TeamPick::new(id, name, place).on_click(nothing());
+    let teams = div()
+        .col()
+        .w(px(280.))
+        .child(team("gallery-orbit", "Orbit", "Shop").selected(true))
+        .child(team("gallery-atlas", "Atlas", "No sprints"))
+        .child(menu_end(team("gallery-teams", "Teams and statuses", "Settings"), cx));
+    let squares =
+        SprintSquares::new("gallery-squares", "4 finished, 4 in progress, 4 to do").squares((0..12).map(square));
+    let status = |id: &'static str, name: &'static str, on| {
+        StatusChip::new(id, name, if on { hues.blue } else { cx.colors().text_faint }, on).on_click(nothing())
+    };
+    let chips = [status("gallery-end-1", "In Preprod", true), status("gallery-end-2", "In progress", false)];
+    div()
+        .col()
+        .child(tabs_head("Tickets", tabs, Some(follow), find))
+        .child(sprint_bar(name, "8 to 24 December", "5 days left", cx))
+        .child(squares)
+        .child(ticket_group("In progress", 4, "2 of yours", None::<Div>, cx))
+        .child(group_fold("gallery-finished", "Finished", 4, false, nothing(), cx))
+        .child(div().row().gap(px(8.)).p(px(12.)).children(chips).child(step_marks([Icon::Plan, Icon::Code], cx)))
+        .child(teams)
+        .child(calm_none("gallery-none", "Nothing in this sprint", "A ticket shows when the team adds it."))
+}

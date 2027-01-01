@@ -1,8 +1,10 @@
 //! A question of Claude above the message box: a number key picks a choice, a text answers in words.
 
-use crate::{common::*, sidebar::opened};
+use crate::{common::*, engine::Engine, sidebar::opened};
 use demo::Demo;
-use protocol::{Answer, Attachment, Change, Choice, Decision, DecisionId, DecisionKind, Timestamp};
+use protocol::{
+    Answer, Attachment, Change, Choice, Decision, DecisionId, DecisionKind, Thread, ThreadStatus, Timestamp,
+};
 use stage::Stage;
 use ui::prelude::*;
 use window::{
@@ -190,4 +192,18 @@ fn the_next_question_opens_the_page_of_its_review() {
     let mut stage = waits_in("th_review");
     assert!(is_there(&mut stage, ("pull-tabs", 0usize)), "the pull request is on the page");
     assert!(is_there(&mut stage, "question"), "its conversation is open");
+}
+
+#[test]
+fn claude_stops_while_its_question_waits_and_the_user_writes() {
+    let mut demo = Demo::live();
+    demo.put(question("th_live", false));
+    let (engine, mut stage) = Engine::open(demo, Page::Thread("th_live".into()));
+    let thread = replica(&mut stage, |replica| replica.threads[&"th_live".into()].clone());
+    engine.put(&mut stage, Change::Thread(Thread { status: ThreadStatus::Waiting, ..thread }));
+    dispatch(&mut stage, FocusMessage);
+    assert!(is_there(&mut stage, "stop"));
+    stage.write("The options, with");
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, "stop") && is_there(&mut stage, "send"));
 }

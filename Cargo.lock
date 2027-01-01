@@ -1946,12 +1946,14 @@ dependencies = [
  "group",
  "image",
  "interprocess",
+ "jiff 1.2.0",
  "link",
  "notify",
  "notify-rust",
  "prompts",
  "protocol",
  "review",
+ "roxmltree",
  "search",
  "secrets",
  "serde",
@@ -2165,6 +2167,7 @@ dependencies = [
 name = "fake-claude"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.2.0",
  "rustix",
  "serde",
  "serde_json",
@@ -9500,7 +9503,9 @@ dependencies = [
  "anyhow",
  "axum",
  "flate2",
+ "futures-util",
  "link",
+ "protocol",
  "reqwest 0.13.6",
  "serde",
  "serde_json",

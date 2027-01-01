@@ -2,7 +2,7 @@
 
 use crate::{
     client::{Ask as _, News},
-    go::{self, Target},
+    go::{self, Section, Target},
     health::{self, Health},
     words,
 };
@@ -145,7 +145,7 @@ impl WelcomePage {
         window.dispatch_action(Box::new(go::Go(Target::Workspace(Some(workspace)))), cx);
         // The first start goes on with the rest of what the app needs.
         if first {
-            window.dispatch_action(Box::new(go::Go(Target::Setup)), cx);
+            window.dispatch_action(Box::new(go::Go(Target::Settings(Section::Setup))), cx);
         }
     }
 

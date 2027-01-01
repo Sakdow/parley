@@ -5,7 +5,10 @@ use super::ThreadView;
 use crate::client::Ask as _;
 use gpui_kit::ClipboardItem;
 use protocol::{Command, Remote, ThreadId};
-use ui::prelude::*;
+use ui::{
+    pixel::{Link, Phone},
+    prelude::*,
+};
 
 impl ThreadView {
     /// The item of Remote Control. `line` gives it the look of the other items of the line.
@@ -15,15 +18,21 @@ impl ThreadView {
     {
         let thread = self.thread(cx)?.clone();
         let c = *cx.colors();
-        let glyph = |name| icon(name).size(px(size::ICON_SMALL));
+        let phone = |link: Link| Points::<Phone>::new("phone", link);
         let item = match &thread.remote {
             Remote::Off => line
                 .aria_label("Remote Control")
                 .tooltip(tip("Follow and drive this thread from the Claude app"))
-                .child(glyph(Icon::Phone))
+                .child(phone(Link::Off))
                 .child("Remote")
                 .on_click(set(thread.id.clone(), true)),
-            Remote::Connecting => line.aria_label("Remote Control, connecting").child(Waves::new()).child("Connecting"),
+            // The link can take a while, so a click takes it back.
+            Remote::Connecting => line
+                .aria_label("Remote Control, connecting")
+                .tooltip(tip("Click to cancel"))
+                .child(phone(Link::Connecting))
+                .child("Connecting")
+                .on_click(set(thread.id.clone(), false)),
             Remote::On { url } => {
                 let open = self.remote_menu;
                 let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -35,7 +44,7 @@ impl ThreadView {
                     .aria_expanded(open)
                     .text_color(c.link)
                     .when(open, |el| el.bg(c.raised))
-                    .child(glyph(Icon::Phone))
+                    .child(phone(Link::On))
                     .child("Remote on")
                     .on_click(toggle)
                     .when(open, |el| el.child(self.remote_menu(&thread.id, url, cx)))
@@ -44,7 +53,7 @@ impl ThreadView {
                 .aria_label("Remote Control failed, try again")
                 .text_color(c.removed)
                 .tooltip(tip(format!("{error}. Click to try again.")))
-                .child(glyph(Icon::Warning))
+                .child(icon(Icon::Warning).size(px(size::ICON_SMALL)))
                 .child("Remote failed")
                 .on_click(set(thread.id.clone(), true)),
         };

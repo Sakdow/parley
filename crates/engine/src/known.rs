@@ -1,6 +1,9 @@
 //! What the engine knows and never writes in the database.
 
-use protocol::{ClaudeHealth, ClaudeModel, Gauge, Limits, Login, ServiceRead, SettingsFile, SetupItem, Share};
+use protocol::{
+    AppUpdate, ClaudeHealth, ClaudeModel, Gauge, Limits, Login, ServiceRead, Settings, SettingsFile, SetupItem, Share,
+    TeamRead, TrackerRead,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     path::{Path, PathBuf},
@@ -10,6 +13,8 @@ use tokio::sync::watch;
 
 /// The last limits, so a window shows them before the first turn.
 const LIMITS: &str = "limits.json";
+/// The settings that the file of the user had when the app last read or wrote it.
+const SYNCED: &str = "synced.json";
 /// The models of the last session, so the menus offer them before the first session of this run.
 const MODELS: &str = "models.json";
 
@@ -36,6 +41,9 @@ struct Inner {
     settings_file: SettingsFile,
     setup: Vec<SetupItem>,
     forge: ServiceRead,
+    update: AppUpdate,
+    teams: Vec<TeamRead>,
+    tracker_read: Option<TrackerRead>,
 }
 
 impl Known {
@@ -96,6 +104,44 @@ impl Known {
         let changed = inner.setup != items;
         inner.setup = items;
         changed
+    }
+
+    pub fn update(&self) -> AppUpdate {
+        self.inner().update.clone()
+    }
+
+    pub fn set_update(&self, update: AppUpdate) -> bool {
+        let mut inner = self.inner();
+        let changed = inner.update != update;
+        inner.update = update;
+        changed
+    }
+
+    pub fn teams(&self) -> Vec<TeamRead> {
+        self.inner().teams.clone()
+    }
+
+    pub fn set_teams(&self, teams: Vec<TeamRead>) -> bool {
+        let mut inner = self.inner();
+        let changed = inner.teams != teams;
+        inner.teams = teams;
+        changed
+    }
+
+    pub fn tracker_read(&self) -> Option<TrackerRead> {
+        self.inner().tracker_read.clone()
+    }
+
+    pub fn set_tracker_read(&self, read: Option<TrackerRead>) {
+        self.inner().tracker_read = read;
+    }
+
+    pub fn synced(&self) -> Option<Settings> {
+        read(&self.folder, SYNCED)
+    }
+
+    pub fn set_synced(&self, settings: &Settings) {
+        write(&self.folder, SYNCED, settings);
     }
 
     pub fn claude(&self) -> ClaudeHealth {
@@ -168,11 +214,14 @@ fn merge(old: Option<Limits>, new: Limits) -> Limits {
     let keep = |new: Option<Gauge>, old: Option<Gauge>| new.or(old);
     let list = |new: Vec<(String, Gauge)>, old| if new.is_empty() { old } else { new };
     let shares = |new: Vec<Share>, old| if new.is_empty() { old } else { new };
+    let reached = new.reached_after(&old);
     Limits {
         five_hours: keep(new.five_hours, old.five_hours),
         week: keep(new.week, old.week),
         others: list(new.others, old.others),
         heavy: shares(new.heavy, old.heavy),
+        reached,
+        credits: new.credits.or(old.credits),
         at: new.at,
     }
 }
@@ -180,7 +229,7 @@ fn merge(old: Option<Limits>, new: Limits) -> Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::Timestamp;
+    use protocol::{Credits, PlanLimit, Reached, Timestamp};
 
     fn gauge(percent: f32) -> Option<Gauge> {
         Some(Gauge { percent, resets_at: None })
@@ -195,6 +244,20 @@ mod tests {
         let merged = known.set_limits(Limits { five_hours: gauge(12.), at: Timestamp(9), ..Limits::default() });
         assert_eq!((merged.five_hours, merged.week, &merged.heavy), (gauge(12.), gauge(3.), &heavy));
         assert_eq!(Known::open(folder.path()).limits(), Some(merged), "the next engine starts with them");
+    }
+
+    #[test]
+    fn a_turn_that_says_only_the_limit_keeps_the_amount_of_the_credits() {
+        let folder = tempfile::tempdir().unwrap();
+        let known = Known::open(folder.path());
+        let credits = Some(Credits { on: true, used: Some(1_240), ..Credits::default() });
+        known.set_limits(Limits { five_hours: gauge(90.), credits: credits.clone(), ..Limits::default() });
+        let (limit, ends_at) = (PlanLimit::FiveHours, Some(Timestamp(100)));
+        let reached = Some(Reached { limit, since: Timestamp(9), ends_at, paid: true });
+        let paid = known.set_limits(Limits { reached, at: Timestamp(9), ..Limits::default() });
+        assert_eq!((paid.credits, paid.reached), (credits, reached));
+        let room = known.set_limits(Limits { five_hours: gauge(3.), at: Timestamp(50), ..Limits::default() });
+        assert_eq!(room.reached.unwrap().ends_at, Some(Timestamp(50)), "the limit ended before its time");
     }
 
     #[test]

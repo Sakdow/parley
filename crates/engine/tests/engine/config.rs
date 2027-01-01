@@ -162,6 +162,41 @@ fn the_file_and_the_settings_stay_equal() {
 }
 
 #[test]
+fn a_choice_made_while_the_file_is_broken_goes_in_it_once_it_is_correct() {
+    let app = App::new(Scenario::new());
+    let mut window = app.window();
+    until("the first file", || app.settings_file().exists().then_some(()));
+    fs::write(app.settings_file(), "{ \"trace\": true, ").unwrap();
+    window.until("the error", |window| window.replica.settings_file.problem.clone());
+    let wanted = Settings { theme: ThemeChoice::Light, ..window.replica.settings.clone() };
+    window.command(Command::UpdateSettings(wanted.into())).unwrap();
+    fs::write(app.settings_file(), "{ \"trace\": true }").unwrap();
+    window.until("the corrected file", |window| window.replica.settings.trace.then_some(()));
+    assert_eq!(window.replica.settings.theme, ThemeChoice::Light);
+    until("both changes in the file", || {
+        Some(app.file()).filter(|file| file["theme"] == "light" && file["trace"] == true)
+    });
+}
+
+#[test]
+fn a_choice_just_before_the_end_stays() {
+    let mut app = App::new(Scenario::new());
+    for (theme, is_kill) in [(ThemeChoice::Light, true), (ThemeChoice::System, false)] {
+        let mut window = app.window();
+        let wanted = Settings { theme, ..window.replica.settings.clone() };
+        window.command(Command::UpdateSettings(wanted.into())).unwrap();
+        if is_kill {
+            app.kill();
+        } else {
+            window.tell(ToEngine::Shutdown { when_idle: false, by: None });
+            assert!(app.ends());
+        }
+        app.start();
+        assert_eq!(app.window().replica.settings.theme, theme);
+    }
+}
+
+#[test]
 fn a_change_of_the_file_without_the_app_applies_at_the_next_start() {
     let mut app = App::new(Scenario::new());
     app.kill();

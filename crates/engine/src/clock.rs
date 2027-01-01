@@ -13,12 +13,14 @@ use store::limits::PURGE_EVERY;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const MINUTE: Duration = Duration::from_secs(60);
+/// The local hour of the reminder of the todos.
+const MORNING: i8 = 9;
 /// The first look at the rules waits, because the user opens the app to work.
 const RULES_AFTER: Duration = Duration::from_secs(5 * 60);
 /// An engine without a window or a turn has nothing to do after this time. It happens after a window crashes.
 const LONELY: Duration = Duration::from_secs(30 * 60);
 const TIMINGS_EVERY: Duration = Duration::from_secs(10 * 60);
-/// How often the engine looks if the user closed the last window.
+/// How often the engine looks if the user closed the last window, and if a limit of the plan ended.
 const SECOND: Duration = Duration::from_secs(1);
 
 pub async fn run(engine: Shared) {
@@ -26,9 +28,11 @@ pub async fn run(engine: Shared) {
     let mut rules = Instant::now() + RULES_AFTER;
     let mut timings = Instant::now() + TIMINGS_EVERY;
     let mut lonely = None;
+    remind(&engine);
     loop {
         tokio::time::sleep(MINUTE).await;
         engine.brain.tell(Fact::MinutePassed);
+        remind(&engine);
         tokio::spawn(sessions::keep_limits(engine.clone()));
         let idle = engine.state().settings.claude.idle_mins;
         engine.sessions.close_idle(MINUTE * idle).await;
@@ -65,6 +69,23 @@ pub async fn run(engine: Shared) {
     }
 }
 
+/// The reminder of the todos waits until no window is in front of the user, as each notification. So it is late, not lost.
+fn remind(engine: &Shared) {
+    if !engine.hub.is_watched()
+        && let Some(fact) = morning(Timestamp::now(), jiff::tz::TimeZone::system())
+    {
+        engine.brain.tell(fact);
+    }
+}
+
+/// `None` before the hour of the reminder.
+fn morning(now: Timestamp, zone: jiff::tz::TimeZone) -> Option<Fact> {
+    let now = jiff::Timestamp::from_millisecond(now.0).ok()?.to_zoned_datetime(zone);
+    let at = now.with().hour(MORNING).minute(0).second(0).subsec_nanosecond(0).build().ok()?;
+    let day = Day::at(Timestamp(now.timestamp().as_millisecond()), now.offset().seconds());
+    (now >= at).then(|| Fact::Morning { day, at: Timestamp(at.timestamp().as_millisecond()) })
+}
+
 /// The timings of this run join those of its version on the disk.
 pub async fn keep_timings(engine: &Shared) {
     let percent = engine.state().settings.slow.slower_percent;
@@ -72,7 +93,21 @@ pub async fn keep_timings(engine: &Shared) {
 }
 
 fn has_work(engine: &Shared) -> bool {
-    engine.hub.windows() > 0 || engine.sessions.busy()
+    let waits = || engine.state().threads.values().any(|thread| thread.goes_on().is_some());
+    engine.hub.windows() > 0 || engine.sessions.busy() || waits()
+}
+
+/// The threads that a limit of the plan stopped go on when it ends. The time of the day counts, so a computer that slept
+/// is not late.
+pub async fn end_waits(engine: Shared) {
+    loop {
+        tokio::time::sleep(SECOND).await;
+        let now = Timestamp::now();
+        let is_due = |thread: &Thread| thread.goes_on().is_some_and(|at| at <= now);
+        if engine.state().threads.values().any(is_due) {
+            engine.brain.tell(Fact::LimitEnded);
+        }
+    }
 }
 
 /// A user who closes the last window stops working, so the engine stops with Claude. A window that comes back within
@@ -139,4 +174,27 @@ fn setup_part(settings: &Settings) -> (Option<String>, bool, BTreeMap<String, St
 fn apply(engine: &Shared, settings: &Settings) {
     trace::set_detailed(settings.trace);
     engine.code.servers.tools().choose(settings.code.programs.clone());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reminder_comes_at_nine_of_the_local_day() {
+        let at = |text: &str, zone: &str| {
+            let now: jiff::Timestamp = text.parse().unwrap();
+            let zone = jiff::tz::TimeZone::posix(zone).unwrap();
+            match morning(Timestamp(now.as_millisecond()), zone)? {
+                Fact::Morning { day, at } => Some((day.to_string(), at.utc())),
+                _ => None,
+            }
+        };
+        let told = |day: &str, at: &str| Some((day.to_string(), at.to_string()));
+        assert_eq!(at("2026-12-17T08:59:59Z", "UTC0"), None);
+        assert_eq!(at("2026-12-17T09:00:00Z", "UTC0"), told("2026-12-17", "2026-12-17 09:00 UTC"));
+        assert_eq!(at("2026-12-17T20:00:00Z", "<+13>-13"), told("2026-12-18", "2026-12-17 20:00 UTC"));
+        assert_eq!(at("2026-12-17T07:59:00Z", "<+01>-1"), None);
+        assert_eq!(at("2026-12-18T03:00:00Z", "<-08>8"), told("2026-12-17", "2026-12-17 17:00 UTC"));
+    }
 }

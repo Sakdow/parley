@@ -125,7 +125,7 @@ impl RenderOnce for QuestionRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = *cx.colors();
         let mark = if self.waits {
-            div().m(px(4.)).size(px(8.)).rounded_full().bg(c.signal)
+            div().m(px(4.)).size(px(8.)).bg(c.signal)
         } else {
             div().child(icon(Icon::Check).size(px(16.)).text_color(c.text_faint))
         };

@@ -1,7 +1,7 @@
 //! The messages that wait for the end of the turn, above the message box. They change until they leave.
 
 use super::ThreadView;
-use crate::{client::Ask as _, go};
+use crate::{client::Ask as _, go, words};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use protocol::{Command, QueuedAction, Turn, TurnId, TurnState};
 use ui::prelude::*;
@@ -62,17 +62,23 @@ impl ThreadView {
         let text = turn.text.clone();
         let id = turn.id.clone();
         let edit = cx.listener(move |this, _: &ClickEvent, window, cx| this.edit_queued(id.clone(), &text, window, cx));
+        let files = match turn.attachments.as_slice() {
+            [] => None,
+            [one] => Some(words::attached(one)),
+            many => Some(words::count(many.len(), "file")),
+        };
         QueuedMessage::new(("queued", at), if at == 0 { "Next:" } else { "Then:" }, turn.text.clone())
+            .files(files)
             .actions([
                 Button::icon(("queued-edit", at), Icon::Edit, "Edit").small().quiet().on_click(edit),
                 Button::icon(("queued-now", at), Icon::ArrowUp, "Send now, Claude reads it at the next step")
                     .small()
                     .quiet()
-                    .on_click(act(QueuedAction::SendNow)),
+                    .on_one_click(act(QueuedAction::SendNow)),
                 Button::icon(("queued-remove", at), Icon::Close, "Remove from queue")
                     .small()
                     .quiet()
-                    .on_click(act(QueuedAction::Remove)),
+                    .on_one_click(act(QueuedAction::Remove)),
             ])
             .into_any_element()
     }

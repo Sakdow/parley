@@ -1,14 +1,10 @@
 use super::{
     ThreadView,
+    given::{Given, gave},
     pieces::Tally,
     result::{Failure, ResultView},
 };
-use crate::{
-    client::Ask as _,
-    go::{self, Target},
-    questions::say,
-    words,
-};
+use crate::{client::Ask as _, go::Target, questions::say, words};
 use protocol::*;
 use std::{
     ops::Range,
@@ -45,8 +41,9 @@ impl ThreadView {
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle(toggle_key, index, cx));
 
         let waits = self.thread(cx).is_some_and(|thread| thread.status == ThreadStatus::Waiting);
-        // The message box already says what Claude does now in this part, or what it waits for.
-        let told = running && (waits || self.part.as_ref().is_some_and(|part| part.here));
+        // The message box already says what Claude does now in this part, that it summarizes, or what it waits for.
+        let told = self.part.as_ref().is_some_and(|part| part.here) || self.summarizes(cx) == Some(at);
+        let told = running && (waits || told);
         let running = running && !waits;
         if told && steps.is_empty() {
             return gpui_kit::Empty.into_any_element();
@@ -85,12 +82,18 @@ impl ThreadView {
             _ => Icon::Search,
         };
         let head = EventLine::new(("work", index), glyph, text).name(name).who(spent).at(at);
-        let head = head.folds(opened).running(running);
+        let started = turn.started_at;
+        let clock = running.then(|| Clock::new("work-clock", move |cx| words::brief(cx.now().since(started))));
+        let head = head
+            .folds(opened)
+            .running(running)
+            .held(self.is_held())
+            .clock(clock.map(|clock| clock.held(self.is_held())));
         let head = if steps.is_empty() { head } else { head.on_click(toggle) };
         if !opened || steps.is_empty() {
             return head.into_any_element();
         }
-        let hidden = steps.len().saturating_sub(MAX_LINES);
+        let hidden = steps.len().saturating_sub(MAX_LINES + self.older.get(&key).copied().unwrap_or_default());
         let lines: Vec<AnyElement> = steps[hidden..].iter().map(|step| self.step_line(index, step, cx)).collect();
         div()
             .col()
@@ -106,7 +109,12 @@ impl ThreadView {
                     .border_l_1()
                     .border_color(c.line)
                     .when(hidden > 0, |el| {
-                        el.child(div().text_color(c.text_faint).child(words::count(hidden, "step") + " earlier"))
+                        let more = cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            *this.older.entry(key).or_default() += MAX_LINES;
+                            this.resize(index, cx);
+                        });
+                        let text = words::count(hidden, "earlier step");
+                        el.child(div().row().child(Button::new(("older", index), text).small().quiet().on_click(more)))
                     })
                     .children(lines),
             )
@@ -149,6 +157,7 @@ impl ThreadView {
         let (is_clicked, opens_alone) = (self.steps.contains(&step.id), super::command::opens_alone(tool));
         let opened = full || is_clicked != opens_alone;
         let place = place_of(&self.id, &tool.target, cx).filter(|_| is_file(tool));
+        let has_more = !Given::is_nothing(tool) || tool.output.as_ref().is_some_and(|output| !output.is_empty());
         let toggle = {
             let id = step.id.clone();
             cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -160,17 +169,15 @@ impl ThreadView {
             })
         };
         let row = tool_row(step, tool, place.as_ref(), cx).nested(tool.parent.is_some());
-        let row = match place {
-            Some(place) => row.on_click(go::go(target_of(tool, place))),
-            None => row.on_click(toggle),
-        };
-        let result = tool.output.as_ref().filter(|output| opened && !output.is_empty()).map(|output| {
+        let row = if has_more { row.folds(opened).on_click(toggle) } else { row };
+        let file = place.map(|place| target_of(tool, place));
+        let result = (opened && has_more).then(|| {
             let failure = opens_alone.then(|| Failure {
                 command: tool.target.clone(),
                 composer: self.composer.clone(),
                 index: step.index,
             });
-            let make = || ResultView::new(step.id.clone(), output).failed(failure);
+            let make = || ResultView::of_tool(step, tool, file).failed(failure);
             let view = self.result(index, &step.id, make, cx);
             // The full detail opens each line by itself, and all the images of a thread are too much for the memory.
             if is_clicked || opens_alone {
@@ -267,6 +274,9 @@ pub(crate) fn tool_row(step: &Step, tool: &ToolStep, place: Option<&(RepoId, Str
     if let (ToolVerb::Run, ToolState::Done, Some(ended)) = (tool.verb, tool.state, tool.ended_at) {
         row = row.end(words::elapsed(ended.since(step.at)));
     }
+    if let Some(gave) = gave(tool) {
+        row = row.gave(gave);
+    }
     row
 }
 
@@ -343,7 +353,7 @@ fn changed_lines(old: &str, new: &str) -> (u32, u32) {
 
 fn glyph(verb: ToolVerb) -> Icon {
     match verb {
-        ToolVerb::Read => Icon::Eye,
+        ToolVerb::Read => Icon::File,
         ToolVerb::Edit | ToolVerb::Write => Icon::Edit,
         ToolVerb::Run => Icon::Terminal,
         ToolVerb::Search => Icon::Search,

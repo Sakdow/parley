@@ -17,3 +17,9 @@ pub const FULL_READ: Duration = Duration::from_secs(40);
 pub const MAX_ANSWER: usize = 30 * 1024 * 1024;
 /// The days that a finished ticket stays in the list of its project.
 pub const DONE_DAYS: u32 = 14;
+/// The days that a finished ticket of the user stays.
+pub const MY_DONE_DAYS: u32 = 60;
+/// The boards that a search proposes.
+pub const BOARDS: usize = 50;
+/// The sprints of a board that did not start and whose tickets the app reads.
+pub const NEXT_SPRINTS: usize = 2;

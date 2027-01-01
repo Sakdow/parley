@@ -39,7 +39,7 @@ pub fn sidebar(cx: &App) -> impl IntoElement {
         .child(side_title("Your turn", cx))
         .child(div().col().px(px(8.)).children(threads))
         .child(div().px(px(8.)).pb(px(8.)).child(side_more("side-more", "3 older threads", |_, _, _| {}, cx)))
-        .child(side_foot(foot, settings, cx))
+        .child(side_foot(foot, settings, true, cx))
 }
 
 /// A page alone, a page of a workspace, and a page under another one.

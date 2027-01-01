@@ -28,15 +28,14 @@ pub async fn keep(engine: &Shared, workspace: WorkspaceId, slot: ImageSlot, sour
     engine.brain.told(core_logic::Fact::ImageKept { workspace, slot, file }).await
 }
 
-/// Deletes the copies that no workspace shows.
+/// Deletes the copies that no workspace needs.
 pub async fn sweep(engine: &Shared) -> Result<(), Refusal> {
     let shown: HashSet<PathBuf> = engine
         .state()
         .workspaces
         .values()
-        .flat_map(|workspace| [&workspace.look.emblem_image, &workspace.look.band_image])
-        .flatten()
-        .map(|picture| picture.file.clone())
+        .flat_map(|workspace| workspace.look.files())
+        .map(Path::to_path_buf)
         .collect();
     let folder = folder(engine);
     blocking(move || remove_unshown(&folder, &shown, FRESH)).await.map_err(failed)
@@ -72,6 +71,9 @@ fn copy(source: &Path, folder: &Path, slot: ImageSlot) -> Result<PathBuf, Refusa
         ImageSlot::Band => SIDE_BAND,
     };
     let (file, bytes) = if kind == "svg" {
+        if !is_drawing(&bytes) {
+            return Err(Refusal::new(RefusalCode::Invalid, format!("{shown} cannot be read as a drawing.")));
+        }
         (folder.join(format!("{:016x}.svg", fnv(&bytes))), bytes)
     } else {
         (folder.join(format!("{:016x}-{side}.png", fnv(&bytes))), shrink(&bytes, side, &shown)?)
@@ -88,6 +90,13 @@ fn copy(source: &Path, folder: &Path, slot: ImageSlot) -> Result<PathBuf, Refusa
         fs::write(&part, &bytes).and_then(|()| fs::rename(&part, &file)).map_err(failed)?;
     }
     Ok(file)
+}
+
+fn is_drawing(bytes: &[u8]) -> bool {
+    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let text = std::str::from_utf8(bytes).ok();
+    let read = text.and_then(|text| roxmltree::Document::parse_with_options(text, options).ok());
+    read.is_some_and(|read| read.root_element().has_tag_name(("http://www.w3.org/2000/svg", "svg")))
 }
 
 fn shrink(bytes: &[u8], side: u32, shown: &impl std::fmt::Display) -> Result<Vec<u8>, Refusal> {
@@ -153,6 +162,14 @@ mod tests {
             copy(&place.path().join("gone.png"), &folder, ImageSlot::Band).unwrap_err().code,
             RefusalCode::NotFound
         );
+    }
+
+    #[test]
+    fn a_drawing_is_an_svg_that_reads() {
+        let drawing = r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
+        let old = format!(r#"<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "a.dtd">{drawing}"#);
+        assert!([drawing, &old].iter().all(|text| is_drawing(text.as_bytes())));
+        assert!(["", "hello", "<html/>", "<svg/>", &drawing[1..]].iter().all(|text| !is_drawing(text.as_bytes())));
     }
 
     #[test]

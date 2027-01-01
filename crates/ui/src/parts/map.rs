@@ -1,14 +1,14 @@
 //! The map of a change: the surface that the user moves, its parts, and the lines between them.
 
 use super::{Field, MapCamera, On, OnClick};
-use crate::{Layout as _, Tokens as _, Type as _, motion, size, style};
+use crate::{Layout as _, Tokens as _, Type as _, size, style};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Background, Bounds, ClickEvent, Div, ElementId, Entity,
-    Focusable as _, Hsla, MouseButton, PathBuilder, Pixels, Point, SharedString, Stateful, TestSupportExt as _, Window,
-    accesskit::Role, base::ObservedElement, canvas, component::input::InputState, div, fill, linear_color_stop,
-    linear_gradient, point, prelude::*, px, size as area,
+    AnyElement, App, Background, Bounds, ClickEvent, Div, ElementId, Entity, Focusable as _, Hsla, MouseButton,
+    PathBuilder, Pixels, Point, SharedString, Stateful, TestSupportExt as _, Window, accesskit::Role,
+    base::ObservedElement, canvas, component::input::InputState, div, fill, linear_color_stop, linear_gradient, point,
+    prelude::*, px, size as area,
 };
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{rc::Rc, sync::Arc};
 
 /// The width and the height of a part at the scale 1.
 pub const MAP_PART: (f32, f32) = (200., 52.);
@@ -21,9 +21,6 @@ const BEFORE_PART: f32 = 4.;
 const FLAT: f32 = 34.;
 /// A line that goes around the parts of its column.
 const AROUND: f32 = 46.;
-const WALK: Duration = Duration::from_millis(1800);
-/// The part of a line that the walk lights.
-const WALKER: f32 = 0.07;
 /// Words on more lines than this say nothing. The legend has the meaning of the colors.
 const MOST_WORDS: usize = 4;
 /// The straight pieces that stand for a curve.
@@ -167,7 +164,7 @@ fn paint_dots(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
     for row in 0..count(bounds.size.height) {
         for column in 0..count(bounds.size.width) {
             let at = bounds.origin + point(px(column as f32 * DOTS + 10.), px(row as f32 * DOTS + 10.));
-            window.paint_quad(fill(Bounds::new(at, area(px(1.), px(1.))), color));
+            window.paint_quad(fill(Bounds::new(at, area(px(2.), px(2.))), color));
         }
     }
 }
@@ -202,7 +199,6 @@ pub fn map_lines(camera: MapCamera, mut lines: Vec<MapLine>, cx: &App) -> Div {
     if words.len() > MOST_WORDS {
         words.clear();
     }
-    let walks: Vec<_> = lines.iter().filter(|line| line.ink == MapInk::Walk).map(flat).collect();
     let colors: Vec<Hsla> =
         lines.iter().map(|line| line.ink.color(cx).opacity(if line.is_lit { 1. } else { 0.22 })).collect();
     let paint = canvas(
@@ -213,27 +209,7 @@ pub fn map_lines(camera: MapCamera, mut lines: Vec<MapLine>, cx: &App) -> Div {
             }
         },
     );
-    let walker = (!walks.is_empty() && !motion::is_still(cx)).then(|| {
-        let walks: Rc<[Vec<(f32, f32)>]> = walks.into();
-        let color = c.text_strong;
-        div().absolute().size_full().with_animation(
-            "map-walk",
-            Animation::new(WALK).repeat().with_max_fps(30.),
-            move |el, t| {
-                let walks = walks.clone();
-                let paint = canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, _| {
-                        for walk in walks.iter() {
-                            paint_walker(walk, t, color, camera, bounds.origin, window);
-                        }
-                    },
-                );
-                el.child(paint.size_full())
-            },
-        )
-    });
-    div().absolute().size_full().child(paint.absolute().size_full()).children(walker).children(words)
+    div().absolute().size_full().child(paint.absolute().size_full()).children(words)
 }
 
 fn paint_line(line: &MapLine, color: Hsla, camera: MapCamera, origin: Point<Pixels>, window: &mut Window) {
@@ -268,7 +244,7 @@ fn paint_line(line: &MapLine, color: Hsla, camera: MapCamera, origin: Point<Pixe
 }
 
 /// The line as straight pieces.
-fn flat(line: &MapLine) -> Vec<(f32, f32)> {
+pub(super) fn flat(line: &MapLine) -> Vec<(f32, f32)> {
     let (bends, _) = line.bends();
     let start = bends.first().map(|bend| bend.from);
     let steps = bends.iter().flat_map(|bend| {
@@ -276,53 +252,6 @@ fn flat(line: &MapLine) -> Vec<(f32, f32)> {
         (1..=count).map(move |step| bend.at(step as f32 / count as f32))
     });
     start.into_iter().chain(steps).collect()
-}
-
-/// The points of a line between two parts of its length.
-fn piece(points: &[(f32, f32)], from: f32, to: f32) -> Vec<(f32, f32)> {
-    let length = |pair: &[(f32, f32)]| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
-    let total: f32 = points.windows(2).map(length).sum();
-    let (from, to) = (from.max(0.) * total, to.min(1.) * total);
-    let mut done = 0.;
-    let mut found = Vec::new();
-    for pair in points.windows(2) {
-        let long = length(pair);
-        let (start, end) = ((from - done).max(0.), (to - done).min(long));
-        if long > 0. && start < end {
-            let at = |part: f32| {
-                (pair[0].0 + (pair[1].0 - pair[0].0) * part / long, pair[0].1 + (pair[1].1 - pair[0].1) * part / long)
-            };
-            if found.is_empty() {
-                found.push(at(start));
-            }
-            found.push(at(end));
-        }
-        done += long;
-    }
-    found
-}
-
-fn paint_walker(
-    walk: &[(f32, f32)],
-    t: f32,
-    color: Hsla,
-    camera: MapCamera,
-    origin: Point<Pixels>,
-    window: &mut Window,
-) {
-    let end = t * (1. + WALKER);
-    let points = piece(walk, end - WALKER, end);
-    let Some((first, others)) = points.split_first() else { return };
-    let at = |(x, y): (f32, f32)| {
-        let (x, y) = camera.on_page(x, y);
-        origin + point(px(x), px(y))
-    };
-    let mut path = PathBuilder::stroke(px(4. * camera.zoom.clamp(0.7, 1.3)));
-    path.move_to(at(*first));
-    others.iter().for_each(|to| path.line_to(at(*to)));
-    if let Ok(path) = path.build() {
-        window.paint_path(path, Background::from(color));
-    }
 }
 
 /// A size of text that follows the scale. The steps are of half a pixel, so a zoom makes few new letters.
@@ -503,6 +432,7 @@ pub struct MapBadge {
     at: (f32, f32),
     camera: MapCamera,
     look: BadgeLook,
+    is_lit: bool,
     is_muted: bool,
     action: Option<(ElementId, SharedString, OnClick)>,
 }
@@ -519,12 +449,18 @@ impl MapBadge {
     pub fn comments(count: usize, waits: bool, at: (f32, f32), camera: MapCamera) -> Self {
         let look = if waits { BadgeLook::Waits } else { BadgeLook::Read };
         let at = (at.0 + MAP_PART.0 - 13., at.1 - 11.);
-        Self { text: count.to_string().into(), at, camera, look, is_muted: false, action: None }
+        Self { text: count.to_string().into(), at, camera, look, is_lit: false, is_muted: false, action: None }
     }
 
     pub fn steps(steps: impl Into<SharedString>, at: (f32, f32), camera: MapCamera) -> Self {
         let at = (at.0 - 11., at.1 - 11.);
-        Self { text: steps.into(), at, camera, look: BadgeLook::Step, is_muted: false, action: None }
+        Self { text: steps.into(), at, camera, look: BadgeLook::Step, is_lit: false, is_muted: false, action: None }
+    }
+
+    /// The walk is at its part.
+    pub fn lit(mut self, is_lit: bool) -> Self {
+        self.is_lit = is_lit;
+        self
     }
 
     /// Its part has nothing to do with the one under the pointer.
@@ -552,6 +488,7 @@ impl RenderOnce for MapBadge {
         let k = |length: f32| px(length * zoom);
         let (x, y) = self.camera.on_page(self.at.0 - RING, self.at.1 - RING);
         let (back, ink) = match self.look {
+            _ if self.is_lit => (c.link, c.window),
             BadgeLook::Waits => (c.signal, c.on_signal()),
             BadgeLook::Read => (c.line_strong, c.text_strong),
             BadgeLook::Step => (c.inverse, c.on_inverse),
@@ -718,13 +655,5 @@ mod tests {
     fn the_word_is_on_the_middle_of_the_line() {
         let (x, y) = line(&[(0., 0.), (104., 40.)], MapShape::Across).middle().expect("a line");
         assert!((x - 50.).abs() < 0.01 && (y - 20.).abs() < 0.01, "{x} {y}");
-    }
-
-    #[test]
-    fn a_piece_of_a_line_has_its_length() {
-        let points = [(0., 0.), (10., 0.), (10., 10.)];
-        assert_eq!(piece(&points, 0.25, 0.75), [(5., 0.), (10., 0.), (10., 5.)]);
-        assert_eq!(piece(&points, -0.5, 0.25), [(0., 0.), (5., 0.)]);
-        assert!(piece(&points, 1.1, 1.2).is_empty());
     }
 }

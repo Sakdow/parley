@@ -1,9 +1,12 @@
 //! The states of the palette, of “Claude’s context”, of “Ship” and of the image viewer.
 
 use super::{Page, Screen, settings_of, snapshot};
-use crate::go::{Open, Overlay, PaletteMode};
+use crate::{
+    client::Ask as _,
+    go::{Open, Overlay, PaletteMode},
+};
 use demo::Demo;
-use protocol::{Change, DeliveryKind, DeliveryPlan, DeliveryRisk, RepoDelivery};
+use protocol::{Change, Command, DeliveryKind, DeliveryPlan, DeliveryRisk, RepoDelivery};
 use stage::Stage;
 use std::time::Duration;
 use ui::prelude::ElementId;
@@ -53,6 +56,12 @@ pub fn all() -> Vec<Screen> {
         screen("deliver-red", Overlay::Deliver, red_checks, |stage| send(stage, 5_000)),
         screen("chat-ci-running", Overlay::Deliver, Demo::new, |stage| leave(stage, 2_200)),
         screen("chat-ci", Overlay::Deliver, red_checks, |stage| leave(stage, 5_000)),
+        screen("chat-sent", Overlay::Deliver, Demo::new, |stage| leave(stage, 5_000)),
+        screen("chat-merged", Overlay::Deliver, Demo::new, |stage| {
+            leave(stage, 5_000);
+            merge(stage);
+            stage.wait(Duration::from_secs(7));
+        }),
         screen("chat-push-failed", Overlay::Deliver, refused_push, |stage| leave(stage, 5_000)),
         screen("tray-rules", Overlay::Tray, Demo::new, |stage| stage.click("mine")),
         Screen {
@@ -91,6 +100,16 @@ fn leave(stage: &mut Stage, time: u64) {
     send(stage, time);
     stage.press("escape");
     stage.wait(Duration::from_millis(60));
+}
+
+/// The user merges the pull request that the delivery opened.
+pub fn merge(stage: &mut Stage) {
+    stage.update(|cx| {
+        let opened = cx.replica().pulls.values().find(|pull| pull.url.ends_with("/nodes/pulls/4"));
+        if let Some(pull) = opened.map(|pull| pull.id.clone()) {
+            cx.command(Command::MergePull { pull });
+        }
+    });
 }
 
 fn with(change: impl FnOnce(&mut demo::Twist)) -> Demo {

@@ -1,6 +1,7 @@
-//! Neutral demonstration data: 13 tickets of 2 projects, in 2 sprints and a backlog, seen by the person [`ME`].
+//! Neutral demonstration data: 13 tickets of 2 projects, in 2 sprints and a backlog, seen by the person [`ME`]. One
+//! board has the sprints and the other one never has a sprint.
 
-use crate::{Builder, FakeJira, SprintSpec, TicketSpec};
+use crate::{BoardSpec, Builder, FakeJira, SprintSpec, TicketSpec};
 use serde_json::json;
 
 /// The person who looks at the tickets.
@@ -16,7 +17,9 @@ pub fn builder() -> Builder {
         .person(ME)
         .sprint(SprintSpec::closed("Shop 13", 7))
         .sprint(SprintSpec::active(SPRINTS[0]))
-        .sprint(SprintSpec::future(SPRINTS[1]));
+        .sprint(SprintSpec::future(SPRINTS[1]))
+        .board(SPRINTS.iter().fold(BoardSpec::scrum("Shop team"), |board, name| board.sprint(name)))
+        .board(BoardSpec::kanban("Shop support"));
     tickets().into_iter().fold(start, Builder::ticket)
 }
 

@@ -13,11 +13,13 @@ mod log;
 pub mod memory;
 mod record;
 mod scrub;
+mod tail;
 mod timing;
 
 pub use fault::{crashes, take_crashes};
 pub use record::Slice;
 pub use scrub::scrub;
+pub use tail::{Said, tail};
 
 use protocol::{FaultReport, Process, Timestamp};
 use std::{

@@ -63,13 +63,35 @@ fn drawing(bytes: &[u8], scale: f32) -> Result<Loaded> {
 }
 
 fn still(bytes: &[u8], format: ImageFormat) -> Result<Loaded> {
+    let pixels = still_pixels(bytes, format)?;
+    let size = own_size(&pixels);
+    Ok(loaded(pixels, size))
+}
+
+fn still_pixels(bytes: &[u8], format: ImageFormat) -> Result<RgbaImage> {
     let mut decoder = ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?;
     let turned = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(turned);
-    let pixels = image.into_rgba8();
-    let size = own_size(&pixels);
-    Ok(loaded(pixels, size))
+    Ok(image.into_rgba8())
+}
+
+/// The pixels of an image that the user gives, or of its first frame.
+#[tracing::instrument(name = "picture.pixels", skip_all)]
+pub fn pixels(path: &Path) -> Result<RgbaImage> {
+    // rules: allow(frame) a task of the background pool reads the file.
+    let bytes: Arc<[u8]> = std::fs::read(path)?.into();
+    match image::guess_format(&bytes) {
+        Ok(ImageFormat::Gif) => Ok(Film::new(bytes)?.advance().context("the image has no frame")?.0),
+        Ok(format) => {
+            let (width, height) = ImageReader::with_format(Cursor::new(&bytes), format).into_dimensions()?;
+            if u64::from(width) * u64::from(height) > PIXELS * 4 {
+                bail!("the image has {width} × {height} pixels");
+            }
+            still_pixels(&bytes, format)
+        }
+        Err(_) => SafeSvg::parse(&bytes)?.pixels(SHARP),
+    }
 }
 
 fn film(bytes: Arc<[u8]>) -> Result<Loaded> {

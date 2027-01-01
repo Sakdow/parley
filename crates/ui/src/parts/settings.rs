@@ -1,22 +1,27 @@
 //! The settings: the names of the sections at the left, the rows of the open one at the right.
 
-use super::{Button, Menu, Place, floating, with_menu};
-use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
+use super::{Button, Menu, Place, floating, icon, ticket::small_tag, with_menu};
+use crate::{Icon, Layout as _, Mark, Meter, Tokens as _, Type as _, size};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, ScrollHandle, SharedString, TestSupportExt as _, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, ScrollHandle, SharedString, TestSupportExt as _, Window,
+    accesskit::Role, div, prelude::*, px,
 };
 
 const NAV: f32 = 232.;
 const COLUMN: f32 = 660.;
 const ROW: f32 = 52.;
+/// A row of a long list, such as the shortcuts.
+const SLIM: f32 = 34.;
 const FIELD: f32 = 230.;
 const PICK: f32 = 190.;
 const CHART: f32 = 44.;
+/// The height of the owl of the page About.
+const OWL: f32 = 72.;
 
-/// The names of the sections, then the open one.
+/// The name of the page, the field that finds a setting and the names of the sections, then the open one.
 pub fn settings_page(
     name: impl Into<SharedString>,
+    find: impl IntoElement,
     sections: impl IntoIterator<Item = impl IntoElement>,
     open: impl IntoElement,
     cx: &App,
@@ -32,20 +37,40 @@ pub fn settings_page(
         .border_r_1()
         .border_color(cx.colors().line)
         .overflow_y_scroll()
-        .child(div().type_page().text_color(cx.colors().text_strong).px(px(10.)).pb(px(14.)).child(name.into()))
+        .child(div().type_page().text_color(cx.colors().text_strong).px(px(10.)).pb(px(12.)).child(name.into()))
+        .child(div().flex_none().pb(px(12.)).child(find))
         .children(sections);
     div().flex().size_full().child(names).child(div().col().fill().h_full().child(open))
 }
 
-/// The groups of the open section, which scroll under its title. The title is the first item of the scroll.
+/// Sections with the same use, under one name.
+pub fn settings_names(
+    name: impl Into<SharedString>,
+    sections: impl IntoIterator<Item = impl IntoElement>,
+    cx: &App,
+) -> Div {
+    let name =
+        div().type_small().px(px(10.)).pt(px(8.)).pb(px(4.)).text_color(cx.colors().text_faint).child(name.into());
+    div().col().flex_none().pb(px(4.)).child(name).children(sections)
+}
+
+/// What the whole section does, under its title.
+pub fn settings_under(text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    div().type_row().text_color(cx.colors().text_soft).child(text.into()).into_any_element()
+}
+
+/// The groups of the open section, which scroll under its title. The title and the text under it are the first item of
+/// the scroll.
 pub fn settings_section(
     title: impl Into<SharedString>,
+    under: impl IntoIterator<Item = AnyElement>,
     scroll: &ScrollHandle,
     groups: impl IntoIterator<Item = Div>,
     cx: &App,
 ) -> AnyElement {
     let column = |el: Div| el.flex_none().w_full().max_w(px(COLUMN)).mx_auto();
-    let title = div().type_message().strong().text_color(cx.colors().text_strong).child(title.into());
+    let title = div().type_page().text_color(cx.colors().text_strong).child(title.into());
+    let title = div().col().gap(px(2.)).child(title).children(under);
     div()
         .id("section")
         .test_support()
@@ -54,7 +79,7 @@ pub fn settings_section(
         .overflow_y_scroll()
         .track_scroll(scroll)
         .px(px(32.))
-        .pt(px(30.))
+        .pt(px(28.))
         .pb(px(60.))
         .child(column(title))
         .children(groups.into_iter().map(column))
@@ -68,8 +93,38 @@ pub fn settings_group(
     cx: &App,
 ) -> Div {
     let name = name.into();
-    let title = (!name.is_empty()).then(|| div().type_body().text_color(cx.colors().text_soft).child(name));
-    div().col().pt(px(20.)).children(title).children(rows)
+    let title = (!name.is_empty()).then(|| div().type_body().strong().text_color(cx.colors().text_strong).child(name));
+    div().col().pt(px(22.)).children(title).children(rows)
+}
+
+/// The rows of a section that a search found. The name of the section opens it.
+pub fn settings_found(
+    id: impl Into<ElementId>,
+    section: impl Into<SharedString>,
+    open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    rows: impl IntoIterator<Item = impl IntoElement>,
+    cx: &App,
+) -> Div {
+    let c = *cx.colors();
+    let section = section.into();
+    let name = div()
+        .id(id)
+        .test_support()
+        .role(Role::Link)
+        .aria_label(section.clone())
+        .tab_index(0)
+        .row()
+        .gap(px(4.))
+        .type_body()
+        .strong()
+        .text_color(c.text_strong)
+        .cursor_pointer()
+        .hover(move |s| s.text_color(c.text_soft))
+        .focus_visible(move |s| s.text_color(c.link))
+        .child(section)
+        .child(icon(Icon::ChevronRight).size(px(size::ICON_SMALL)).text_color(c.text_faint))
+        .on_click(open);
+    div().col().pt(px(22.)).child(div().flex().child(name)).children(rows)
 }
 
 /// The value of a row that the user only reads.
@@ -92,19 +147,50 @@ pub fn setting_words(words: impl IntoIterator<Item = impl IntoElement>) -> Div {
     div().row().flex_wrap().gap(px(6.)).children(words)
 }
 
+/// A search found no setting.
+pub fn settings_nothing(text: impl Into<SharedString>, cx: &App) -> Div {
+    let text = text.into();
+    let said = div().id("settings-nothing").test_support().role(Role::Status).aria_label(text.clone()).child(text);
+    div().pt(px(22.)).type_row().text_color(cx.colors().text_soft).child(said)
+}
+
+/// A value beside its limit. The bar is full at the limit, and its line is the highest value.
+pub fn setting_meter(percent: f32, highest: f32, value: impl Into<SharedString>, cx: &App) -> Div {
+    let value = setting_value(value, cx).flex().justify_end().min_w(px(64.));
+    div().row().gap(px(8.)).child(Meter::new(percent).width(180.).mark(highest)).child(value)
+}
+
+/// The app itself: its owl, its name and its version.
+pub fn settings_app(name: impl Into<SharedString>, version: impl Into<SharedString>, cx: &App) -> Div {
+    let (name, version) = (name.into(), version.into());
+    div()
+        .col()
+        .items_center()
+        .pt(px(34.))
+        .pb(px(22.))
+        .child(Mark::new(OWL))
+        .child(div().type_row().pt(px(22.)).text_color(cx.colors().text_strong).child(name))
+        .child(div().type_body().text_color(cx.colors().text_faint).child(version))
+}
+
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type Hover = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 
 /// A setting: its name, what it does, and its control at the right. Its children come under them.
 #[derive(IntoElement)]
 pub struct SettingRow {
     name: SharedString,
+    tag: Option<SharedString>,
     detail: SharedString,
+    more: SharedString,
+    slim: bool,
     id: Option<ElementId>,
     lead: Option<AnyElement>,
     wrong: Option<SharedString>,
     control: Option<AnyElement>,
     below: Vec<AnyElement>,
     click: Option<(ElementId, Click)>,
+    hover: Option<Hover>,
 }
 
 impl SettingRow {
@@ -112,19 +198,46 @@ impl SettingRow {
     pub fn new(name: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self {
         Self {
             name: name.into(),
+            tag: None,
             detail: detail.into(),
+            more: SharedString::default(),
+            slim: false,
             id: None,
             lead: None,
             wrong: None,
             control: None,
             below: Vec::new(),
             click: None,
+            hover: None,
         }
+    }
+
+    /// Other words that a search finds, such as the keys of a shortcut.
+    pub fn words(mut self, words: impl Into<SharedString>) -> Self {
+        self.more = words.into();
+        self
+    }
+
+    /// The name of the row, then all that a search reads in it.
+    pub fn said(&self) -> [SharedString; 3] {
+        [self.name.clone(), self.detail.clone(), self.more.clone()]
+    }
+
+    /// A low row, for a long list.
+    pub fn slim(mut self) -> Self {
+        self.slim = true;
+        self
     }
 
     /// The row says what it is to the screen reader, for a fact that has no control.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    /// A word in a thin edge after the name.
+    pub fn tag(mut self, tag: Option<impl Into<SharedString>>) -> Self {
+        self.tag = tag.map(Into::into);
         self
     }
 
@@ -154,6 +267,12 @@ impl SettingRow {
         self.click = Some((id.into(), Box::new(action)));
         self
     }
+
+    /// The pointer comes on a row with a click, or leaves it.
+    pub fn on_hover(mut self, action: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.hover = Some(Box::new(action));
+        self
+    }
 }
 
 impl ParentElement for SettingRow {
@@ -173,7 +292,13 @@ impl RenderOnce for SettingRow {
         let text = div()
             .col()
             .fill()
-            .child(div().type_row().text_color(c.text_strong).child(self.name.clone()))
+            .child(
+                div()
+                    .row()
+                    .gap(px(9.))
+                    .child(div().type_row().min_w_0().text_color(c.text_strong).child(self.name.clone()))
+                    .children(self.tag.map(|tag| small_tag(tag, cx))),
+            )
             .children(detail);
         let text = match self.lead {
             Some(lead) => div().row().fill().gap(px(12.)).child(div().flex_none().child(lead)).child(text),
@@ -181,9 +306,9 @@ impl RenderOnce for SettingRow {
         };
         let line = div()
             .row()
-            .gap(px(24.))
-            .min_h(px(ROW))
-            .py(px(6.))
+            .gap(px(20.))
+            .min_h(px(if self.slim { SLIM } else { ROW }))
+            .py(px(if self.slim { 4. } else { 6. }))
             .child(text)
             .children(self.control.map(|control| div().flex_none().child(control)));
         let line = match self.click {
@@ -191,6 +316,7 @@ impl RenderOnce for SettingRow {
                 .id(id)
                 .cursor_pointer()
                 .on_click(move |event, window, cx| action(event, window, cx))
+                .when_some(self.hover, |el, hover| el.on_hover(hover))
                 .into_any_element(),
             None => line.into_any_element(),
         };

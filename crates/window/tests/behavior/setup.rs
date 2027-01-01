@@ -22,11 +22,13 @@ fn place(stage: &mut Stage, key: &str) -> usize {
 fn a_need_put_off_stays_on_the_page_without_the_count() {
     let mut stage = open("setup");
     assert_eq!(label(&mut stage, "setup-status"), "4 parts are missing. The rest is ready.");
+    assert_eq!(label(&mut stage, "setup-count"), "4", "the list of the pages says it too");
     let forge = place(&mut stage, "forge");
     stage.click(("setup-later", forge));
     stage.wait(ANSWER);
     assert!(replica(&mut stage, |replica| replica.settings.setup_later.contains(&"forge".to_string())));
     assert_eq!(label(&mut stage, "setup-status"), "3 parts are missing. One part waits for later.");
+    assert_eq!(label(&mut stage, "setup-count"), "3");
     assert!(is_there(&mut stage, "setup-forge"), "the line keeps its button");
     assert!(!is_there(&mut stage, ("setup-later", forge)));
 }
@@ -67,7 +69,7 @@ fn the_app_installs_the_program_of_a_language() {
 fn the_app_asks_once_for_what_is_missing() {
     let mut stage = open("setup-asked");
     assert!(is_there(&mut stage, "setup-open"));
-    assert!(is_there(&mut stage, "setup"), "the list of threads shows the way to the page");
+    assert!(is_there(&mut stage, "setup-unfinished"), "the settings keep a square after the toast");
     stage.click("setup-open");
     stage.wait(ANSWER);
     assert!(is_there(&mut stage, "setup-status"), "the page opens");
@@ -81,8 +83,8 @@ fn the_app_asks_once_for_what_is_missing() {
 fn a_ready_computer_has_no_row_and_no_toast() {
     let mut stage = open("setup-ready");
     assert_eq!(label(&mut stage, "setup-status"), "All the parts are ready.");
-    assert!(!is_there(&mut stage, "setup"));
-    assert!(!is_there(&mut stage, "setup-open"));
+    let marks = ["setup-open", "setup-count", "setup-unfinished"];
+    assert!(marks.into_iter().all(|mark| !is_there(&mut stage, mark)));
     assert!(is_there(&mut stage, "setup-start"), "the page leads to a first thread");
 }
 

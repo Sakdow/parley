@@ -34,10 +34,27 @@ pub fn thread(id: &str) -> Thread {
         work: None,
         draft: None,
         resume_at: None,
+        goes_on_at: None,
+        tries: 0,
         unseen: Vec::new(),
         left: Vec::new(),
         delivered: None,
         remote: Remote::Off,
+    }
+}
+
+pub fn todo(id: &str) -> Todo {
+    Todo {
+        id: id.into(),
+        title: "A todo".into(),
+        text: String::new(),
+        day: None,
+        day_set_at: Timestamp(0),
+        created_at: Timestamp(0),
+        done_at: None,
+        thread: None,
+        order: 0,
+        told: None,
     }
 }
 
@@ -60,6 +77,7 @@ pub fn turn(id: &str, thread: &Thread, index: u32) -> Turn {
         checkpoint: None,
         failure: None,
         reply: None,
+        summarized: false,
         step: None,
     }
 }

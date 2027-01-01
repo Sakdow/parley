@@ -92,7 +92,7 @@ fn a_connection_comes_back() {
         loop {
             match seen.recv_timeout(LIMIT).unwrap() {
                 Event::Connected => break,
-                Event::Lost => {}
+                Event::Lost | Event::Failed { .. } => {}
                 event @ (Event::Handover { .. } | Event::Elsewhere { .. }) => {
                     panic!("the build is the same: {event:?}")
                 }
@@ -221,7 +221,8 @@ fn a_window_takes_the_data_again_when_the_other_build_ends() {
     assert!(matches!(next(), Event::Connected));
     assert!(matches!(next(), Event::Lost));
     assert!(matches!(next(), Event::Elsewhere { .. }));
-    assert!(matches!(next(), Event::Lost), "no engine answers, so the window starts its own");
+    let Event::Failed { why, rests: false } = next() else { panic!("no engine answers, so the window starts its own") };
+    assert!(why.starts_with("/no/engine does not start"), "{why}");
 }
 
 #[test]

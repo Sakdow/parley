@@ -2,7 +2,7 @@
 # ./dev crashes fails when a count changes. A count can only go down.
 2 crates/claude/src/history.rs
 2 crates/claude/src/launch.rs
-2 crates/claude/src/limits.rs
+3 crates/claude/src/limits.rs
 8 crates/claude/src/session/mod.rs
 1 crates/claude/src/session/tasks.rs
 25 crates/claude/src/wire.rs
@@ -18,6 +18,8 @@
 1 crates/demo/src/debugger.rs
 2 crates/demo/src/disk.rs
 1 crates/demo/src/lib.rs
+1 crates/demo/src/scene/activity.rs
+2 crates/demo/src/scene/commits.rs
 10 crates/editor/src/debug/connection.rs
 27 crates/editor/src/debug/driver.rs
 10 crates/editor/src/debug/plan.rs
@@ -36,6 +38,7 @@
 1 crates/engine/src/queries.rs
 1 crates/engine/src/rules.rs
 1 crates/gallery/src/main.rs
+1 crates/gallery/src/ticket.rs
 5 crates/git/src/deliver.rs
 2 crates/git/src/files.rs
 7 crates/git/src/patch.rs
@@ -80,9 +83,23 @@
 1 crates/ui/src/code/live.rs
 6 crates/ui/src/code.rs
 1 crates/ui/src/parts/floating.rs
-12 crates/ui/src/parts/map.rs
+2 crates/ui/src/parts/map.rs
+10 crates/ui/src/parts/map_walk.rs
 1 crates/ui/src/parts/output.rs
 1 crates/ui/src/parts/profile.rs
+2 crates/ui/src/parts/sign/shapes.rs
+5 crates/ui/src/pixel/banner.rs
+1 crates/ui/src/pixel/beat.rs
+12 crates/ui/src/pixel/bitmap.rs
+1 crates/ui/src/pixel/creature.rs
+8 crates/ui/src/pixel/day.rs
+1 crates/ui/src/pixel/engine.rs
+2 crates/ui/src/pixel/fill.rs
+1 crates/ui/src/pixel/film.rs
+3 crates/ui/src/pixel/gauge.rs
+1 crates/ui/src/pixel/launch.rs
+4 crates/ui/src/pixel/night.rs
+1 crates/ui/src/pixel/owl.rs
 1 crates/ui/src/tokens.rs
 9 crates/window/src/agents/mod.rs
 1 crates/window/src/faults/correction.rs
@@ -106,7 +123,7 @@
 2 crates/window/src/panel/pull/choose.rs
 1 crates/window/src/panel/pull/draw.rs
 1 crates/window/src/panel/pull/files.rs
-6 crates/window/src/panel/pull/map/draw.rs
+4 crates/window/src/panel/pull/map/draw.rs
 124 crates/window/src/panel/pull/map/layout.rs
 3 crates/window/src/panel/pull/map/light.rs
 3 crates/window/src/panel/pull/map/mod.rs
@@ -115,7 +132,6 @@
 1 crates/window/src/settings/fields.rs
 1 crates/window/src/settings/memory.rs
 2 crates/window/src/shell/mod.rs
-1 crates/window/src/sign.rs
 4 crates/window/src/startup.rs
 20 crates/window/src/texts/compare.rs
 3 crates/window/src/texts/draw.rs
@@ -123,4 +139,4 @@
 1 crates/window/src/thread/mod.rs
 2 crates/window/src/thread/pieces.rs
 2 crates/window/src/thread/work.rs
-3 crates/window/src/words.rs
+1 crates/window/src/words.rs

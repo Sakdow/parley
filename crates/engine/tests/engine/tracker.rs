@@ -48,7 +48,7 @@ impl Desk {
     fn read(&mut self) {
         self.window.live.clear();
         self.window.command(Command::CheckTickets).unwrap();
-        self.until("a read", |window| window.live.iter().any(|l| matches!(l, Live::TrackerRead { .. })).then_some(()));
+        self.until("a read", |window| window.live.iter().any(|l| matches!(l, Live::TrackerRead(_))).then_some(()));
     }
 
     fn page(&mut self, key: &str) -> TicketPage {
@@ -304,9 +304,6 @@ fn claude_plans_a_new_ticket_of_the_user_alone() {
     assert_eq!(desk.window.replica.works.len(), 1, "the tickets of the first read stay as they are");
     assert!(desk.jira.writes().is_empty());
 
-    // At its start the engine reads the file of the settings, which is late by a moment.
-    let file = desk.app.path("state/config/settings.json");
-    until("the settings file", || std::fs::read_to_string(&file).ok().filter(|text| text.contains("plan_new")));
     desk.app.kill();
     desk.jira.add(TicketSpec::new("SHOP-32", "While the app is closed").assignee(ME));
     desk.app.start();
@@ -378,7 +375,7 @@ fn without_a_network_the_tickets_stay_and_a_write_says_it() {
     drop(jira);
     let is_offline = |window: &Window| {
         window.live.iter().find_map(|live| match live {
-            Live::TrackerRead { refusal: Some(refusal), .. } => Some(refusal.code),
+            Live::TrackerRead(TrackerRead { refusal: Some(refusal), .. }) => Some(refusal.code),
             _ => None,
         })
     };
@@ -400,4 +397,98 @@ fn without_a_network_the_tickets_stay_and_a_write_says_it() {
     desk.jira.add(TicketSpec::new("SHOP-31", "After the cut"));
     desk.read();
     desk.wait("SHOP-31", "the first ticket after the cut", |_| true);
+}
+
+impl Desk {
+    fn follow(&mut self, ids: &[u64]) {
+        let mut settings = self.window.replica.settings.clone();
+        settings.tracker.teams = ids.iter().map(|id| TrackerTeam { id: *id, name: format!("Team {id}") }).collect();
+        self.window.command(Command::UpdateSettings(settings.into())).unwrap();
+    }
+
+    fn team(&mut self, what: &str, team: u64, is: impl Fn(TeamState) -> bool) {
+        self.until(what, |window| is(window.replica.team_state(team)).then_some(()));
+    }
+}
+
+fn is_in(state: TeamState, names: &[&str]) -> bool {
+    matches!(state, TeamState::Sprints(sprints) if sprints.iter().map(|one| one.name.as_str()).eq(names.iter().copied()))
+}
+
+#[test]
+fn a_team_brings_all_the_tickets_of_its_sprints() {
+    let mut desk = Desk::new();
+    let Reply::Boards(boards) = desk.window.ask(Query::Boards { text: "team".into() }).unwrap() else { panic!() };
+    assert_eq!(boards.iter().map(|board| (board.id, board.name.as_str())).collect::<Vec<_>>(), [(1, "Shop team")]);
+    desk.jira.add(TicketSpec::new("OPS-20", "Of another project").assignee("Heron").sprint(demo::SPRINTS[0]));
+    desk.read();
+    assert!(ticket_of(&desk.window, "OPS-20").is_none(), "no team has this sprint yet");
+
+    desk.follow(&[1]);
+    desk.team("the sprints of the team", 1, |state| is_in(state, &demo::SPRINTS));
+    assert!(ticket_of(&desk.window, "OPS-20").is_some(), "the tickets come before their sprint");
+    let tabs = desk.window.replica.ticket_tabs();
+    assert_eq!(tabs[1].0, TicketTab::Team(1));
+
+    // The next sprint starts: the window and a new window get it.
+    desk.jira.turn_sprint(demo::SPRINTS[0], demo::SPRINTS[1]);
+    desk.read();
+    desk.team("the new sprint", 1, |state| is_in(state, &demo::SPRINTS[1..]));
+    desk.until("the end of the old sprint", |window| ticket_of(window, "OPS-20").is_none().then_some(()));
+    let sprint = desk.window.replica.sprint_of_team(1, None).cloned().unwrap();
+    assert_eq!((sprint.name.as_str(), sprint.state), (demo::SPRINTS[1], SprintState::Active));
+    desk.window = desk.app.window();
+    desk.team("the sprint in a new window", 1, |state| is_in(state, &demo::SPRINTS[1..]));
+
+    desk.follow(&[]);
+    desk.until("the end of the team", |window| window.replica.teams.is_empty().then_some(()));
+}
+
+#[test]
+fn a_board_that_does_not_answer_hides_no_other_team() {
+    let mut desk = Desk::new();
+    let nobody = Effect::Redirect("http://127.0.0.1:1/".into());
+    desk.jira.fail(Fault::new("GET", "/board/3/", nobody.clone()).times(99));
+    desk.follow(&[3, 1]);
+    desk.team("the sprints of the other team", 1, |state| is_in(state, &demo::SPRINTS));
+    let is_silent =
+        |state: TeamState| matches!(state, TeamState::Refused(refusal) if refusal.code == RefusalCode::Offline);
+    desk.team("the board without an answer", 3, is_silent);
+
+    desk.jira.fail(Fault::new("GET", "/board/1/", nobody).times(99));
+    desk.jira.add(TicketSpec::new("SHOP-30", "A new ticket"));
+    desk.read();
+    desk.wait("SHOP-30", "the read after the cut", |_| true);
+    assert!(is_in(desk.window.replica.team_state(1), &demo::SPRINTS), "the app keeps what it knows");
+}
+
+#[test]
+fn a_new_team_whose_tickets_did_not_come_stays_unread() {
+    let mut desk = Desk::new();
+    for method in ["GET", "POST"] {
+        desk.jira.fail(Fault::new(method, "/search", Effect::Status(500, String::new())).times(99));
+    }
+    desk.follow(&[1]);
+    desk.read();
+    desk.read();
+    assert_eq!(desk.window.replica.team_state(1), TeamState::Unread, "its sprint is not empty");
+}
+
+#[test]
+fn a_team_without_a_sprint_hides_nothing_else() {
+    let mut desk = Desk::new();
+    desk.jira.fail(Fault::new("GET", "/board/3/", Effect::Status(403, "Not for you.".into())).times(9));
+    desk.follow(&[2, 9, 3, 1]);
+    desk.team("the sprints of the last team", 1, |state| is_in(state, &demo::SPRINTS));
+    desk.team("the Kanban board", 2, |state| state == TeamState::NoSprints);
+    let is = |state: TeamState, code| matches!(state, TeamState::Refused(refusal) if refusal.code == code);
+    desk.team("the board that is gone", 9, |state| is(state, RefusalCode::NotFound));
+    desk.team("the board that is closed", 3, |state| is(state, RefusalCode::NotConfigured));
+
+    // An error that passes keeps what the app knows, and a new token forgets it.
+    desk.jira.fail(Fault::new("GET", "/board/1/", Effect::Status(500, String::new())).times(9));
+    desk.jira.add(TicketSpec::new("SHOP-30", "A new ticket"));
+    desk.read();
+    desk.wait("SHOP-30", "the read after the error", |_| true);
+    assert!(is_in(desk.window.replica.team_state(1), &demo::SPRINTS));
 }

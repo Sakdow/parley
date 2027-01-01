@@ -18,8 +18,14 @@ pub fn ease_out(t: f32) -> f32 {
     1. - (1. - t).powi(4)
 }
 
+/// Slow at each end, for something that goes from a place to another one.
+pub fn ease_in_out(t: f32) -> f32 {
+    if t < 0.5 { 4. * t.powi(3) } else { 1. - (2. - 2. * t).powi(3) / 2. }
+}
+
+/// Nothing moves: the user asked the system for less motion, or a test draws the window.
 pub fn is_still(cx: &App) -> bool {
-    Design::global(cx).look.still
+    Design::global(cx).look.still || cx.reduce_motion()
 }
 
 /// The element comes from below. Used one time, when it appears.

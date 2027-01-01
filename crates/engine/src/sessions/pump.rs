@@ -2,7 +2,7 @@
 
 use super::{Sent, Slot, alone};
 use crate::{Shared, blocking, brief, login, not_found, prompt};
-use claude::{Answer, Event, MessageState, Ready};
+use claude::{Answer, Event, MessageState, Ready, TurnEnd};
 use context::{Session as Started, SessionServer};
 use core_logic::{AgentFact, Fact, SessionFacts};
 use protocol::*;
@@ -167,27 +167,8 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
                 tell(AgentFact::PermissionWithdrawn { call });
             }
         }
-        Event::TurnEnd(end) => {
-            unfinished(engine, slot);
-            let ended: Vec<Sent> = {
-                let mut inner = slot.inner();
-                inner.working = false;
-                inner.weighed = false;
-                inner.current = None;
-                inner.last_used = Instant::now();
-                inner.sent.extract_if(.., |sent| end.messages.contains(&sent.id)).collect()
-            };
-            if end.reply.is_none() && !end.interrupted {
-                unknown_command(engine, slot, ended).await;
-            }
-            let alone = end.alone && end.messages.is_empty();
-            let (usage, stopped, error, reply) = (end.usage, end.interrupted, end.error, end.reply);
-            login::heard(engine, error.as_deref(), !stopped && reply.is_some());
-            tell(AgentFact::TurnEnd { usage, stopped, error, alone, reply });
-            slot.save_tracker();
-            tokio::spawn(alone::refresh_limits(engine.clone()));
-        }
-        Event::Limits(limits) => engine.show_limits(limits),
+        Event::TurnEnd(end) => turn_ended(engine, slot, *end).await,
+        Event::Limits(limits) => limits_changed(engine, limits),
         Event::ContextFill(fill) => tell(AgentFact::Fill(fill)),
         Event::Background { tasks } => {
             let mut inner = slot.inner();
@@ -199,6 +180,58 @@ async fn handle(engine: &Shared, slot: &Arc<Slot>, event: Event) {
         Event::Notice { kind, text } => notice(engine, slot, &kind, text),
         Event::Unknown { kind, json } => tell(AgentFact::Unknown { kind, json }),
         Event::Exited(exited) => ended(engine, slot, exited).await,
+    }
+}
+
+async fn turn_ended(engine: &Shared, slot: &Arc<Slot>, end: TurnEnd) {
+    unfinished(engine, slot);
+    let (is_asked, ended): (bool, Vec<Sent>) = {
+        let mut inner = slot.inner();
+        inner.working = false;
+        inner.weighed = false;
+        inner.current = None;
+        inner.last_used = Instant::now();
+        let ended = inner.sent.extract_if(.., |sent| end.messages.contains(&sent.id)).collect();
+        (inner.stopping, ended)
+    };
+    if end.reply.is_none() && !end.interrupted {
+        unknown_command(engine, slot, ended).await;
+    }
+    let alone = end.alone && end.messages.is_empty();
+    let (usage, error, reply) = (end.usage, end.error, end.reply);
+    login::heard(engine, error.as_deref(), !end.interrupted && reply.is_some());
+    let is_limited = error.as_deref() == Some(LIMIT_REACHED);
+    // The limit can end the turn before Claude Code reads the stop of the user.
+    let stopped = end.interrupted || is_limited && is_asked;
+    slot.tell(engine, AgentFact::TurnEnd { usage, stopped, error, alone, reply });
+    after_turn(engine, slot, is_limited);
+}
+
+/// A thread that the plan stopped learns when it can go on. The refusal does not always say it, and the usage does.
+fn after_turn(engine: &Shared, slot: &Arc<Slot>, is_limited: bool) {
+    let waits = is_limited && !tell_wait(engine, slot);
+    slot.save_tracker();
+    let (engine, slot) = (engine.clone(), slot.clone());
+    tokio::spawn(async move {
+        alone::refresh_limits(engine.clone()).await;
+        if waits {
+            tell_wait(&engine, &slot);
+        }
+    });
+}
+
+fn tell_wait(engine: &Shared, slot: &Slot) -> bool {
+    let until = engine.known.limits().and_then(|limits| limits.waits_until(Timestamp::now()));
+    if let Some(until) = until {
+        slot.tell(engine, AgentFact::Limited { until });
+    }
+    until.is_some()
+}
+
+/// The event says that the credits start to pay, but not the amount.
+fn limits_changed(engine: &Shared, limits: Limits) {
+    if engine.show_limits(limits) {
+        tokio::spawn(alone::refresh_limits(engine.clone()));
     }
 }
 
@@ -259,6 +292,7 @@ async fn unknown_command(engine: &Shared, slot: &Slot, ended: Vec<Sent>) {
 
 /// The subject is not whole in a summary, so the next message has it again.
 async fn compacted(engine: &Shared, slot: &Slot) {
+    slot.tell(engine, AgentFact::Compacted);
     {
         let mut inner = slot.inner();
         inner.tracker.compacted();

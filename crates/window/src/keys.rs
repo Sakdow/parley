@@ -72,6 +72,7 @@ pub const ALL: &[Group] = &[
             "questions.open" "secondary-shift-q" OpenQuestions, "Open questions";
             "agents.open" "secondary-shift-a" OpenAgents, "Open agents";
             "code.open" "secondary-e" OpenCode, "Open workspace code";
+            "todo.open" "secondary-d" OpenTodo, "Open todo";
             "review.launch" "secondary-r" LaunchReview, "Start review";
             "sidebar.toggle" "secondary-b" ToggleSidebar, "Toggle threads";
             "panel.toggle" "secondary-shift-b" TogglePanel, "Toggle panel";

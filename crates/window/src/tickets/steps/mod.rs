@@ -9,7 +9,7 @@ mod say;
 
 pub use lead::question;
 pub use pull::{line as pull_line, of as pull_of};
-pub use say::name;
+pub use say::{name, short};
 
 use crate::{
     agents::TeamRoom,
@@ -145,6 +145,13 @@ impl StepsView {
 
     pub fn id(&self) -> &WorkId {
         &self.work
+    }
+
+    pub fn show_step(&mut self, step: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let step = self.shown(cx).and_then(|work| work.steps.get(step)).map(|step| step.key.clone());
+        if let Some(step) = step {
+            self.pick(Tab::Step(step), window, cx);
+        }
     }
 
     /// The page draws the ticket at the right of the conversation.

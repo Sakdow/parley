@@ -75,7 +75,7 @@ pub fn board_head(title: impl Into<SharedString>, filters: impl IntoIterator<Ite
 
 /// The title of a page, at the size of its largest text.
 #[derive(IntoElement)]
-struct BigTitle(SharedString);
+pub(super) struct BigTitle(pub(super) SharedString);
 
 impl RenderOnce for BigTitle {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -142,7 +142,7 @@ impl RenderOnce for AskField {
             .row()
             .flex_shrink_1()
             .w(px(320.))
-            .min_w(px(190.))
+            .min_w(px(150.))
             .h(px(34.))
             .gap(px(10.))
             .px(px(11.))
@@ -155,7 +155,7 @@ impl RenderOnce for AskField {
             .hover(move |s| s.border_color(c.text_faint))
             .focus_visible(move |s| s.border_color(c.text_strong))
             .child(icon(self.icon).size(px(15.)).text_color(c.text_soft))
-            .child(div().flex_none().child(self.text))
+            .child(div().min_w_0().truncate().child(self.text))
             .child(whole_hint(self.key, cx))
             .when_some(self.on_click, |el, action| el.on_click(move |event, window, cx| action(event, window, cx)))
     }

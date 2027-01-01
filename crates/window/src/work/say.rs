@@ -3,12 +3,13 @@
 use crate::{
     client::Ask as _,
     go::{self, FocusMessage, Go, Open, Overlay, Target},
+    limits,
     reviews::{act as review, say::repo_name},
     tickets, words,
 };
 use protocol::{
-    Activity, BoardRow, Command, Decision, DecisionKind, PostId, Pull, ReviewStage, RowOf, SIGNED_OUT, Stand, Thread,
-    ThreadStatus, WorkspaceId,
+    Activity, BoardRow, Command, Decision, DecisionKind, LIMIT_REACHED, PostId, Pull, ReviewStage, RowOf, SIGNED_OUT,
+    Stand, Thread, ThreadStatus, WorkspaceId,
     replica::{Replica, ThreadGroup},
 };
 use ui::prelude::*;
@@ -108,7 +109,10 @@ fn thread_row(thread: &Thread, stand: Stand, cx: &App) -> Said {
             None => waits_for(thread, replica),
         },
         Stand::Later => ("Approved, the merge is for later".into(), None),
-        Stand::Working => (words::sentence(&words::doing(&thread.activity)), None),
+        Stand::Working => {
+            let doing = || words::sentence(&words::doing(&thread.activity));
+            (limits::back(thread, cx).unwrap_or_else(doing), None)
+        }
         Stand::Others => match delivered {
             Some(pull) => (format!("PR #{} waits for its merge", pull.number), None),
             None => (String::new(), None),
@@ -168,6 +172,7 @@ fn waits_for(thread: &Thread, replica: &Replica) -> (String, Option<Act>) {
     match (&thread.status, &thread.activity) {
         (ThreadStatus::Interrupted { .. }, _) => ("Go on after the interruption?".into(), Some(Act::Resume)),
         (status, _) if status.is_signed_out() => (SIGNED_OUT.into(), Some(Act::Open("Open"))),
+        (status, _) if status.is_limited() => (LIMIT_REACHED.into(), Some(Act::Open("Open"))),
         (ThreadStatus::Failed { reason }, _) => (format!("Failed: {reason}"), Some(Act::Open("Open"))),
         (_, Activity::ReadyToShip { files }) => {
             (format!("Ship {}?", words::count(*files as usize, "file")), Some(Act::Ship))

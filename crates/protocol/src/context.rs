@@ -135,6 +135,12 @@ pub struct Limits {
     /// Limits that apply to one model, and extra credits.
     pub others: Vec<(String, Gauge)>,
     pub heavy: Vec<Share>,
+    /// The last limit with nothing left. It can be over: see `Limits::plan`.
+    #[serde(default)]
+    pub reached: Option<Reached>,
+    /// Nothing until Claude Code says whether the account has credits.
+    #[serde(default)]
+    pub credits: Option<Credits>,
     pub at: Timestamp,
 }
 

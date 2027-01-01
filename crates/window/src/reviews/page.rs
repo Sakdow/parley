@@ -279,7 +279,7 @@ impl ReviewPage {
             .selected(self.menu.is(&Shown::More) || self.menu.is(&Shown::Join))
             .on_click(toggle);
         SubjectHead::new(WorkMark::review(pull.author.clone()).size(32.), pull.title.clone())
-            .facts(facts(pull, cx))
+            .facts(facts(pull, self.view(cx).is_some_and(|view| view.read(cx).is_merging(cx)), cx))
             .child(chip)
             .child(pull_ways(pager, with_menu(more, self.open_menu(pull, cx))))
             .into_any_element()
@@ -445,13 +445,13 @@ fn said_before(pull: &Pull, cx: &App) -> Option<(String, bool)> {
     Some((format!("{read}, {found}"), false))
 }
 
-fn facts(pull: &Pull, cx: &mut Context<ReviewPage>) -> Vec<SubjectFact> {
+fn facts(pull: &Pull, is_merging: bool, cx: &mut Context<ReviewPage>) -> Vec<SubjectFact> {
     let violet = cx.colors().hues.violet;
     let (state, dot) = match pull.state {
-        PullState::Merged => ("Merged", Dot::hue(violet)),
+        PullState::Merged if !is_merging => ("Merged", Dot::hue(violet)),
         PullState::Closed => ("Closed", Dot::new(Tone::Bad)),
         PullState::Open if pull.draft => ("Draft", Dot::new(Tone::Faint)),
-        PullState::Open => ("Open", Dot::new(Tone::Good)),
+        PullState::Open | PullState::Merged => ("Open", Dot::new(Tone::Good)),
     };
     let open = |url: &str| {
         let url = url.to_string();

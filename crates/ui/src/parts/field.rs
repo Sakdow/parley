@@ -116,17 +116,22 @@ impl RenderOnce for Field {
 /// Several lines of text to write, without an edge. The margin removes the padding that the toolkit puts
 /// inside, so the text starts where the element starts.
 pub fn text_area(state: &Entity<TextareaState>, name: impl Into<SharedString>) -> Div {
-    area(state, name, 14., 22.)
+    area(Textarea::new(state), name, 14., 22.)
 }
 
 /// The same with the lines of a field, for a text in a `write_box`.
 pub fn field_area(state: &Entity<TextareaState>, name: impl Into<SharedString>) -> Div {
-    area(state, name, 14., 20.)
+    area(Textarea::new(state), name, 14., 20.)
+}
+
+/// The same with the look of the title of a row, which wraps as the row does.
+pub fn title_area(state: &Entity<TextareaState>, name: impl Into<SharedString>, cx: &App) -> Div {
+    area(Textarea::new(state).text_color(cx.colors().text_strong), name, 14., 20.)
 }
 
 /// The same with the size of the labels, for a text below a title.
 pub fn detail_area(state: &Entity<TextareaState>, name: impl Into<SharedString>) -> Div {
-    area(state, name, 13., 20.)
+    area(Textarea::new(state), name, 13., 20.)
 }
 
 /// Puts a text in the area, with the cursor at its end. The toolkit alone puts the cursor at the start.
@@ -151,13 +156,9 @@ pub fn write_text_at(
     });
 }
 
-fn area(state: &Entity<TextareaState>, name: impl Into<SharedString>, text: f32, line: f32) -> Div {
+fn area(area: Textarea, name: impl Into<SharedString>, text: f32, line: f32) -> Div {
     let size = ComponentSize::XSmall;
-    let area = Textarea::new(state)
-        .aria_label(name)
-        .appearance(false)
-        .with_size(size)
-        .text_size(style::text(text))
-        .line_height(px(line));
+    let area =
+        area.aria_label(name).appearance(false).with_size(size).text_size(style::text(text)).line_height(px(line));
     div().mx(-size.input_px()).my(-size.input_py()).child(area)
 }

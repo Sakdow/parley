@@ -1,24 +1,22 @@
-//! The look of a workspace, under its line in the list of the workspaces.
+//! The look of a workspace, among the rows of its page.
 
-use super::SettingsPage;
-use crate::{sign, words};
+use super::{SettingsPage, row::Line};
+use crate::sign;
 use protocol::Workspace;
-use std::rc::Rc;
 use ui::prelude::*;
 
 impl SettingsPage {
-    /// The band as the sidebar shows it, then one control for each part of the look.
-    pub(super) fn sign_editor(&self, known: &Workspace, cx: &mut Context<Self>) -> Div {
+    /// One row for each part of the look. The picked banner shows the change at once.
+    pub(super) fn look_lines(&self, known: &Workspace, cx: &mut Context<Self>) -> Vec<Line> {
         let look = self.draft.look_of(known);
         let now = sign::of(&Workspace { look: look.clone(), ..known.clone() });
         let (id, this) = (known.id.clone(), cx.weak_entity());
-        let change: sign::Change = Rc::new(move |change, cx| {
+        let change = sign::Change::new(move |edit, send, cx| {
             let _ = this.update(cx, |this, cx| {
-                this.draft.change(&id, change, cx);
+                this.draft.change(&id, edit, send, cx);
                 cx.notify();
             });
         });
-        let preview = Band::new("look-band", &now).detail(words::count(known.repos.len(), "repo"));
-        look_editor(preview, cx).children(sign::controls(&known.id, &look, &now, &change, cx))
+        sign::lines(&known.id, &look, &now, &change, cx)
     }
 }

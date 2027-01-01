@@ -250,34 +250,54 @@ pub fn limit_line(
     note: impl Into<SharedString>,
     cx: &App,
 ) -> Div {
+    credit_line(name, format!("{percent:.0}%"), Some(percent), full, note, cx)
+}
+
+/// What the credits of the account paid: the amount, a bar if the account has a maximum, then this maximum.
+pub fn credit_line(
+    name: impl Into<SharedString>,
+    amount: impl Into<SharedString>,
+    percent: Option<f32>,
+    full: bool,
+    note: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
     let c = *cx.colors();
     let ink = if full { c.signal_text } else { c.text_strong };
     let head = div()
         .row()
         .justify_between()
         .child(div().strong().text_color(c.text_strong).child(name.into()))
-        .child(div().text_color(ink).child(format!("{percent:.0}%")));
-    let part = relative((percent / 100.).clamp(0., 1.));
-    let fill = div().h_full().w(part).rounded_full().bg(if full { c.signal } else { c.text_strong });
+        .child(div().text_color(ink).child(amount.into()));
+    let bar = percent.map(|percent| {
+        let part = relative((percent / 100.).clamp(0., 1.));
+        let fill = div().h_full().w(part).bg(if full { c.signal } else { c.text_strong });
+        div().mt(px(5.)).h(px(4.)).bg(c.line_strong).child(fill)
+    });
     div()
         .col()
+        .flex_none()
         .pb(px(12.))
         .child(head)
-        .child(div().mt(px(4.)).h(px(4.)).rounded_full().bg(c.line_strong).child(fill))
+        .children(bar)
         .child(div().pt(px(4.)).type_small().text_color(c.text_faint).child(note.into()))
 }
+
+/// The space around the content of a small card.
+pub(super) const DROP_SIDE: f32 = 16.;
+pub(super) const DROP_TOP: f32 = 14.;
 
 /// A small card under a button of the top bar, such as the limits.
 pub fn drop_card(id: &'static str, focus: &FocusHandle, cx: &App) -> ObservedElement<Stateful<Div>> {
     let c = *cx.colors();
     let card = div().id(id).test_support().track_focus(focus).floating(cx).type_body().text_color(c.text);
-    card.col().w(px(320.)).px(px(16.)).pt(px(14.)).pb(px(10.))
+    card.col().w(px(320.)).px(px(DROP_SIDE)).pt(px(DROP_TOP)).pb(px(10.))
 }
 
 /// A line of such a card: what it is, and a number at its end.
 pub fn drop_line(name: impl Into<SharedString>, end: impl Into<SharedString>, cx: &App) -> Div {
     let end = div().flex_none().text_color(cx.colors().text_faint).child(end.into());
-    div().row().gap(px(10.)).min_h(px(LINE)).child(div().fill().truncate().child(name.into())).child(end)
+    div().row().flex_none().gap(px(10.)).min_h(px(LINE)).child(div().fill().truncate().child(name.into())).child(end)
 }
 
 /// The dialog that asks one thing: its title, what it holds, then its buttons on the right.

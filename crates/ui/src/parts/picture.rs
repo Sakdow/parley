@@ -8,7 +8,7 @@ mod svg;
 mod viewer;
 
 pub use copy::SystemClipboard;
-pub(crate) use load::{UserPicture, level as picture_level, open as open_picture};
+pub(crate) use load::{UserPicture, level as picture_level, open as open_picture, pixels as picture_pixels};
 pub use svg::SafeSvg;
 pub use viewer::PictureViewer;
 
@@ -305,7 +305,7 @@ impl Picture {
 
     /// Prepares the next frame of the film, only when the window draws this one. A picture that nobody sees stops.
     fn play(&mut self, cx: &mut Context<Self>) {
-        if self.turning.is_some() || motion::is_still(cx) || cx.reduce_motion() {
+        if self.turning.is_some() || motion::is_still(cx) {
             return;
         }
         let Some(shown) = &mut self.shown else { return };

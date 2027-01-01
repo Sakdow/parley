@@ -11,7 +11,7 @@ pub fn parted<T>(all: Vec<T>, id: impl Fn(&T) -> &str, is_of_the_app: impl Fn(&s
 }
 
 /// The icons of the steps of a list, in their order.
-fn track_of(list: &StepList, cx: &App) -> Vec<Icon> {
+pub fn track_of(list: &StepList, cx: &App) -> Vec<Icon> {
     let steps = cx.replica().settings.crew.planned(list);
     steps.iter().map(|step| crew::sign(step.model.sign)).collect()
 }
@@ -41,13 +41,14 @@ pub fn copy_of(list: Option<&StepList>, cx: &App) -> StepList {
 }
 
 impl AgentsPage {
-    pub(super) fn list(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn head(&self, cx: &mut Context<Self>) -> Div {
         let crew = &cx.replica().settings.crew;
         let at_work = self.workspace.as_ref().map(|workspace| cx.replica().counts(workspace).agents);
         let counts = [
-            (Tab::Work, "tab-work", "At work", at_work.unwrap_or_default()),
-            (Tab::Profiles, "tab-profiles", "Profiles", crew.profiles(self.workspace.as_ref()).len()),
-            (Tab::Steps, "tab-steps", "Steps", crew.steps().len()),
+            (Tab::Work, "tab-work", "At work", Some(at_work.unwrap_or_default())),
+            (Tab::Activity, "tab-activity", "Activity", None),
+            (Tab::Profiles, "tab-profiles", "Profiles", Some(crew.profiles(self.workspace.as_ref()).len())),
+            (Tab::Steps, "tab-steps", "Steps", Some(crew.steps().len())),
         ];
         let tabs: Vec<PageTab> = counts
             .into_iter()
@@ -56,12 +57,18 @@ impl AgentsPage {
                     this.focus.focus(window, cx);
                     this.turn_to(tab, cx);
                 });
-                PageTab::new(id, name, count, tab == self.tab).on_click(turn)
+                let on = tab == self.tab;
+                let tab = count.map_or_else(|| PageTab::plain(id, name, on), |count| PageTab::new(id, name, count, on));
+                tab.on_click(turn)
             })
             .collect();
-        let head = split_head("Agents", self.pause_all(cx), tabs, cx);
+        split_head("Agents", self.pause_all(cx), tabs, cx)
+    }
+
+    pub(super) fn list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let head = self.head(cx);
         let (id, lines) = match self.tab {
-            Tab::Work => ("agents-at-work", self.work_lines(cx)),
+            Tab::Work | Tab::Activity => ("agents-at-work", self.work_lines(cx)),
             Tab::Profiles => ("agents-profiles", self.profile_lines(cx)),
             Tab::Steps => ("agents-steps", self.step_lines(cx)),
         };
@@ -69,7 +76,7 @@ impl AgentsPage {
     }
 
     /// The works pause between two steps. A conversation can only stop, so this button leaves it.
-    fn pause_all(&self, cx: &App) -> Option<Button> {
+    fn pause_all(&self, cx: &App) -> Option<PauseButton> {
         let replica = cx.replica();
         let works = self.workspace.iter().flat_map(|workspace| {
             replica.works.values().filter(move |work| &work.workspace == workspace && !work.is_done())
@@ -78,9 +85,8 @@ impl AgentsPage {
         let on = !running.is_empty();
         let ids: Vec<WorkId> = if on { &running } else { &paused }.iter().map(|work| work.id.clone()).collect();
         (self.tab == Tab::Work && !ids.is_empty()).then(|| {
-            let label = if on { "Pause all" } else { "Resume all" };
             let tip = if on { "Each work stops after its step" } else { "Each work goes on with its next step" };
-            Button::new("pause-all", label).quiet().tip(tip).on_click(move |_, _, cx| {
+            PauseButton::new("pause-all", !on).all().tip(tip).on_click(move |_, _, cx| {
                 ids.iter().for_each(|work| cx.command(Command::PauseWork { work: work.clone(), on }));
             })
         })

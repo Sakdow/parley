@@ -57,7 +57,7 @@ impl State {
     /// The work that starts without a click on a ticket that arrives for the user. The first step stops, so nothing
     /// changes before the user reads it.
     fn first_plan(&self, ticket: &Ticket, id: WorkId) -> Option<WorkStart> {
-        if !ticket.mine || ticket.status.stage == TicketStage::Done {
+        if !ticket.mine || self.settings.tracker.is_final(&ticket.status) {
             return None;
         }
         let Self { workspaces, repos, tickets, works, threads, .. } = self;
@@ -507,6 +507,7 @@ mod tests {
         assert!(planned(&mut desk, ID, true, |_| {}).is_empty(), "a known ticket that the user takes is not new");
         assert!(planned(&mut desk, "free", true, |ticket| ticket.mine = false).is_empty());
         assert!(planned(&mut desk, "over", true, |ticket| ticket.status.stage = TicketStage::Done).is_empty());
+        assert!(planned(&mut desk, "check", true, |ticket| ticket.status.name = "In Qualif".into()).is_empty());
 
         desk.state.settings.crew.first = "claude-decides".into();
         assert_eq!(planned(&mut desk, "new", true, |_| {}), ["new"]);
@@ -663,5 +664,20 @@ mod tests {
         assert!(desk.state.settings.tracker.has_token);
         settings.tracker.projects = vec!["SHOP".into()];
         assert_eq!(desk.ask(Command::UpdateSettings(settings.into())).unwrap(), [Effect::PollTickets]);
+    }
+
+    #[test]
+    fn a_new_address_forgets_the_teams_of_the_old_tracker() {
+        let mut desk = Desk::new();
+        let teams = |id| vec![TrackerTeam { id, name: "Shop".into() }];
+        let mut settings = desk.state.settings.clone();
+        settings.tracker.teams = teams(1);
+        assert_eq!(desk.ask(Command::UpdateSettings(settings.clone().into())).unwrap(), [Effect::PollTickets]);
+        settings.tracker.url = Some("https://other.test".into());
+        desk.ask(Command::UpdateSettings(settings.clone().into())).unwrap();
+        assert!(desk.state.settings.tracker.teams.is_empty(), "another board has the same id there");
+        (settings.tracker.url, settings.tracker.teams) = (Some("https://third.test".into()), teams(2));
+        desk.ask(Command::UpdateSettings(settings.into())).unwrap();
+        assert_eq!(desk.state.settings.tracker.teams, teams(2));
     }
 }

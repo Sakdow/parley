@@ -42,9 +42,9 @@ impl RenderOnce for Crumbs {
         let c = *cx.colors();
         let slash = move || div().flex_none().text_color(c.text_faint).child("/");
         let has_place = self.place.is_some();
-        let place = self
-            .place
-            .map(|name| div().id("workspace-crumb").test_support().aria_label(name.clone()).flex_none().child(name));
+        let place = self.place.map(|name| {
+            div().id("workspace-crumb").test_support().aria_label(name.clone()).min_w(px(40.)).truncate().child(name)
+        });
         let links = self.links.into_iter().enumerate().map(move |(index, (id, name, action))| {
             let link = div()
                 .id(id)

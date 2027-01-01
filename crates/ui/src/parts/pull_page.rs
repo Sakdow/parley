@@ -1,7 +1,11 @@
 //! The page of a pull request: its parts beside the conversation about it, and its files one at a time.
 
 use super::{Waves, icon, whole_label};
-use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
+use crate::{
+    Icon, Layout as _, Tokens as _, Type as _,
+    pixel::{Points, owl::Calm},
+    size,
+};
 use gpui_kit::{
     AnyElement, App, Div, FocusHandle, SharedString, Stateful, TestSupportExt as _, Window, accesskit::Role, div,
     prelude::*, px,
@@ -97,7 +101,8 @@ pub fn pull_ways(pager: Option<impl IntoElement>, more: impl IntoElement) -> Div
 pub fn talk_silent(id: &'static str, text: &'static str, cx: &App) -> impl IntoElement + use<> {
     let faint = cx.colors().text_faint;
     let words = div().id(id).test_support().aria_label(text).type_row().text_color(faint).child(text);
-    talk_line(words).pt(px(6.))
+    let owl = Points::<Calm>::new("calm", ());
+    div().size_full().col().items_center().justify_center().gap(px(18.)).px(px(18.)).child(owl).child(words)
 }
 
 /// A line over the conversation, in the column of its messages.

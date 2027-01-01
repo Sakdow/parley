@@ -1,8 +1,8 @@
 //! The head of the page of a subject, such as a pull request or a ticket: what it is, its facts, its actions, then the
 //! tabs of what it holds.
 
-use super::{Dot, On, OnClick, WorkMark, icon, tip};
-use crate::{Icon, Layout as _, Tokens as _, Type as _, Waves, size};
+use super::{Dot, GivenName, On, OnClick, WorkMark, icon, tip};
+use crate::{Icon, Layout as _, Tokens as _, Type as _, Waves, pixel, size};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window,
     accesskit::Role, div, prelude::*, px,
@@ -25,13 +25,20 @@ const FEW: usize = 4;
 pub struct SubjectHead {
     mark: WorkMark,
     title: SharedString,
+    given: Option<SharedString>,
     facts: Vec<SubjectFact>,
     actions: Vec<AnyElement>,
 }
 
 impl SubjectHead {
     pub fn new(mark: WorkMark, title: impl Into<SharedString>) -> Self {
-        Self { mark, title: title.into(), facts: Vec::new(), actions: Vec::new() }
+        Self { mark, title: title.into(), given: None, facts: Vec::new(), actions: Vec::new() }
+    }
+
+    /// Claude gives the title of the subject `of`, so a new one comes in from the left.
+    pub fn given(mut self, of: Option<SharedString>) -> Self {
+        self.given = of;
+        self
     }
 
     pub fn fact(mut self, fact: SubjectFact) -> Self {
@@ -56,6 +63,7 @@ impl RenderOnce for SubjectHead {
         let c = *cx.colors();
         let last = self.facts.len().saturating_sub(1);
         let facts = self.facts.into_iter().enumerate().map(|(index, fact)| fact.shrink(index == last));
+        let name = SharedString::from(format!("subject-name-{}", self.given.clone().unwrap_or_default()));
         let title = div()
             .id("subject-title")
             .test_support()
@@ -64,7 +72,7 @@ impl RenderOnce for SubjectHead {
             .type_subject()
             .truncate()
             .text_color(c.text_strong)
-            .child(self.title);
+            .child(GivenName::new(name, self.title, c.pane).by_claude(self.given.is_some()));
         div()
             .row()
             .flex_none()
@@ -347,6 +355,7 @@ pub struct SubjectTab {
     tint: Option<Hsla>,
     /// The step of the tab started, or comes later. Without this, the name of the open tab is brighter.
     started: Option<bool>,
+    now: bool,
 }
 
 impl SubjectTab {
@@ -360,6 +369,7 @@ impl SubjectTab {
             works: false,
             tint: None,
             started: None,
+            now: false,
         }
     }
 
@@ -390,6 +400,12 @@ impl SubjectTab {
     /// The tab is a step. Its name is bright once it started, and quiet before.
     pub fn started(mut self, started: bool) -> Self {
         self.started = Some(started);
+        self
+    }
+
+    /// The work is at this step. When it goes to another one, squares run under the tabs.
+    pub fn now(mut self, now: bool) -> Self {
+        self.now = now;
         self
     }
 }
@@ -451,6 +467,8 @@ impl RenderOnce for SubjectTabs {
             scroll.scroll_to_item(selected);
             seen.update(cx, |seen, _| seen.1 = Some(selected));
         }
+        let now = self.tabs.iter().position(|tab| tab.now);
+        follow(&self.id, now, window, cx);
         let tabs = self.tabs.into_iter().enumerate().map(move |(index, tab)| {
             let on = index == selected;
             let says = on || wide || (few && !tight && index > 1);
@@ -496,6 +514,10 @@ impl RenderOnce for SubjectTabs {
                         .children(says.then(|| div().children(short(tab.short, tab.added, tab.removed, cx)))),
                 )
                 .when(on, |el| el.child(underline(c.text_strong)))
+                .when(now.is_some(), |el| {
+                    let foot = div().absolute().left_0().right_0().bottom_0().h(px(2.));
+                    el.child(foot.child(pixel::spot(foot_of(&id, index))))
+                })
                 .focus_visible(move |s| s.bg(c.hover))
                 .when_some(action, |el, action| el.on_click(move |_, window, cx| action(index, window, cx)))
         });
@@ -514,6 +536,27 @@ impl RenderOnce for SubjectTabs {
             .overflow_x_scroll()
             .children(tabs)
             .children(self.end.into_iter().map(|end| div().row().h_full().flex_none().px(px(4.)).child(end)))
+    }
+}
+
+/// The foot of a tab, where the squares run.
+fn foot_of(id: &SharedString, tab: usize) -> SharedString {
+    format!("{id}-foot-{tab}").into()
+}
+
+/// When the work goes on, squares run under the tabs to its new step. They are red when it goes back.
+fn follow(id: &SharedString, now: Option<usize>, window: &mut Window, cx: &mut App) {
+    let key = ElementId::from((ElementId::from(id.clone()), "now"));
+    let last = window.use_keyed_state(key, cx, |_, _| now);
+    let before = *last.read(cx);
+    if before == now {
+        return;
+    }
+    last.update(cx, |last, _| *last = now);
+    if let (Some(from), Some(to)) = (before, now) {
+        let c = cx.colors();
+        let (count, color) = if to > from { (5, c.claude) } else { (3, c.removed) };
+        pixel::run(foot_of(id, from), foot_of(id, to), count, color, window, cx);
     }
 }
 

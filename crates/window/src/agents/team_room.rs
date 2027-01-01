@@ -1,6 +1,7 @@
 //! The agents of one conversation: their list, and the conversation of the one that the user picked.
 
 use super::{
+    ends::Ends,
     read,
     room::{Now, Room, Row, Who},
     talk::{AgentTalk, Pick},
@@ -15,6 +16,7 @@ use ui::prelude::*;
 
 pub struct TeamRoom {
     thread: ThreadId,
+    ends: Ends,
     rows: Vec<Row>,
     /// The call of the agent that the user picked. Without one, an agent that asks or works shows.
     picked: Option<String>,
@@ -33,6 +35,7 @@ impl TeamRoom {
             let client = cx.client();
             client.update(cx, |client, _| client.show(&thread));
             let mut this = Self {
+                ends: Ends::default(),
                 rows: Vec::new(),
                 picked: None,
                 talk: None,
@@ -80,6 +83,7 @@ impl TeamRoom {
         let replica = cx.replica();
         let Some(thread) = replica.threads.get(&self.thread) else { return };
         self.rows = Room::whole(thread, cx).helpers;
+        self.ends.look(std::iter::once(&self.thread), cx).send(self.scroll.bounds(), window, cx);
         let shown = self.talk.as_ref().and_then(|(talk, _)| talk.read(cx).who().call.clone());
         let with = |now: Now| self.rows.iter().find(move |row| row.now == now);
         // The agent on the screen stays while it works or while the user writes to it, so nothing turns the page.
@@ -174,7 +178,7 @@ impl Render for TeamRoom {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.team_room").entered();
         let Some((talk, _)) = &self.talk else {
-            let nothing = Empty::new(Icon::Agents, "No agents yet", "When Claude starts an agent, it shows here.");
+            let nothing = Empty::calm("No agents yet", "When Claude starts an agent, it shows here.");
             return side_list("team-room", "Agents", &self.focus, nothing).into_any_element();
         };
         let shown = talk.read(cx).who().clone();

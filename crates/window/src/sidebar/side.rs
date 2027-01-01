@@ -1,6 +1,6 @@
 //! What the sidebar says about a conversation, a review and a ticket.
 
-use crate::{client::Ask as _, reviews::act as review, shell::Page, tickets::act as ticket, words};
+use crate::{client::Ask as _, limits, reviews::act as review, shell::Page, tickets::act as ticket, words};
 use protocol::{
     DecisionKind, PLAN_DONE, RowOf, Thread, ThreadStatus,
     replica::{Replica, ThreadGroup},
@@ -42,6 +42,7 @@ pub fn say(of: &RowOf, cx: &App) -> Option<Said> {
             let said = review::says(pull, cx);
             let mark = match (said.asks, said.works) {
                 (true, _) => SideMark::Asks,
+                (_, true) if limits::back_of_pull(pull, cx).is_some() => SideMark::Paused,
                 (_, true) => SideMark::Works,
                 _ => SideMark::Kind(Icon::Pull),
             };
@@ -52,6 +53,7 @@ pub fn say(of: &RowOf, cx: &App) -> Option<Said> {
             let said = ticket::said(ticket, cx);
             let (mark, detail) = match (said.waits, said.works) {
                 (true, _) => (SideMark::Asks, said.line),
+                (_, true) if limits::back_of_ticket(&ticket.id, cx).is_some() => (SideMark::Paused, said.line),
                 (_, true) => (SideMark::Works, said.line),
                 _ => (SideMark::Kind(Icon::Ticket), format!("{}, {}", ticket.key, ticket.status.name)),
             };
@@ -62,8 +64,11 @@ pub fn say(of: &RowOf, cx: &App) -> Option<Said> {
 
 fn thread_row(thread: &Thread, cx: &App) -> Said {
     let replica = cx.replica();
+    let back = limits::back(thread, cx);
+    let is_failed = matches!(thread.status, ThreadStatus::Failed { .. });
     let mark = match replica.group_of(thread) {
-        _ if matches!(thread.status, ThreadStatus::Failed { .. }) && !thread.status.is_signed_out() => SideMark::Failed,
+        ThreadGroup::Working if back.is_some() => SideMark::Paused,
+        _ if is_failed && !thread.status.is_signed_out() && !thread.status.is_limited() => SideMark::Failed,
         ThreadGroup::Yours => SideMark::Asks,
         ThreadGroup::Working => SideMark::Works,
         ThreadGroup::Recent => SideMark::None,
@@ -76,6 +81,7 @@ fn thread_row(thread: &Thread, cx: &App) -> Said {
     let detail = match mark {
         SideMark::None => None,
         SideMark::Works => Some(words::sentence(&words::working(thread))),
+        SideMark::Paused => back,
         _ => Some(waits_for(thread, replica)),
     };
     let detail = draft.or(detail);

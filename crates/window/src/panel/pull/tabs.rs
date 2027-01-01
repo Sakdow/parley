@@ -118,6 +118,7 @@ impl PullPanel {
 
     pub(super) fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         let before = std::mem::replace(&mut self.view, view);
+        self.commits.update(cx, |commits, _| commits.show(view == View::Pull));
         match view {
             // The forge does not move the date of a pull request for a check, so the poll can skip it.
             View::Pull if before != View::Pull => {

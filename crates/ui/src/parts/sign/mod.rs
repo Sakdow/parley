@@ -1,43 +1,29 @@
-//! The signs of a workspace: a hue, a drawing and an emblem. Each one comes from the name unless the user chose it, so
+//! The signs of a workspace: a hue, a banner and an emblem. Each one comes from the name unless the user chose it, so
 //! the user knows a window at a glance.
 
+mod cards;
 mod face;
 mod shapes;
 
+pub(in crate::parts) use cards::ring;
+pub use cards::{BannerCard, Moved, banner_add, banner_cards};
 pub use face::{AgentFace, FaceShape};
 
 use super::{On, OnClick, picture::UserPicture};
-use crate::{Button, Hues, Icon, Layout as _, Tokens as _, Type as _, icon, size};
-use gpui_kit::{
-    AnyElement, App, Background, Bounds, ClickEvent, Corners, Div, ElementId, Hsla, PathBuilder, Pixels, RenderImage,
-    SharedString, TestSupportExt as _, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
-    prelude::*, px,
+use crate::{
+    Button, Hues, Icon, Layout as _, Tokens as _, Type as _, icon,
+    pixel::{self, Banner, BannerFacts, Points, Scene},
+    size,
 };
-use shapes::{At, EMBLEM_SIDE};
+use gpui_kit::{
+    AnyElement, App, Bounds, ClickEvent, Corners, ElementId, Hsla, Pixels, RenderImage, SharedString,
+    TestSupportExt as _, Window, canvas, div, fill, point, prelude::*, px,
+};
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
 };
-
-/// The drawing behind the name of a workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Drawing {
-    None,
-    Waves,
-    Contours,
-    Dots,
-}
-
-/// The faintest layer of lines first.
-const LAYERS: [f32; 3] = [0.3, 0.55, 0.85];
-/// Where the drawing starts to show and where it is whole, from the left. A long name moves both to the right, so it
-/// stays easy to read.
-const FADE: (f32, f32) = (0.25, 0.62);
-/// Where the name starts in the band, and the width of one of its letters.
-const NAME: (f32, f32) = (60., 8.);
-/// Where the drawing starts to go and where it is gone. The arrow at the right stays easy to read.
-const LEAVE: (f32, f32) = (0.72, 0.86);
 
 /// What the windows show of a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,12 +31,13 @@ pub struct Sign {
     pub name: SharedString,
     /// The place of the hue among the five hues of the marks.
     pub hue: usize,
-    pub drawing: Drawing,
+    /// What moves behind the name. Without it the band is plain.
+    pub scene: Option<Scene>,
     /// Another emblem of the same name. 0 is the first one.
     pub emblem: u32,
-    /// An image of the user in place of the shapes of the emblem.
+    /// An image of the user in place of the squares of the emblem.
     pub emblem_image: Option<Framed>,
-    /// An image of the user in place of the drawing.
+    /// An image of the user in place of the scene.
     pub band_image: Option<Framed>,
 }
 
@@ -69,15 +56,13 @@ impl Sign {
     /// The sign that the name alone gives.
     pub fn of(name: impl Into<SharedString>) -> Self {
         let name = name.into();
-        let (hue, drawing) = (Hues::index_of(&name), Self::drawing_of(&name));
-        Self { hue, drawing, emblem: 0, emblem_image: None, band_image: None, name }
-    }
-
-    pub fn drawing_of(name: &str) -> Drawing {
-        match shapes::seed(name) % 3 {
-            0 => Drawing::Waves,
-            1 => Drawing::Contours,
-            _ => Drawing::Dots,
+        Self {
+            hue: Hues::index_of(&name),
+            scene: Some(Scene::Planet),
+            emblem: 0,
+            emblem_image: None,
+            band_image: None,
+            name,
         }
     }
 
@@ -117,16 +102,7 @@ fn framed(image: &Framed, scale: f32, radius: f32) -> impl IntoElement + use<> {
     canvas(load, paint).absolute().top_0().left_0().size_full()
 }
 
-fn paint_shape(points: &[At], scale: f32, origin: gpui_kit::Point<Pixels>, color: Hsla, window: &mut Window) {
-    let mut path = PathBuilder::fill();
-    let points: Vec<_> = points.iter().map(|(x, y)| origin + point(px(x * scale), px(y * scale))).collect();
-    path.add_polygon(&points, true);
-    if let Ok(path) = path.build() {
-        window.paint_path(path, Background::from(color));
-    }
-}
-
-/// The emblem of a workspace: up to four shapes in the hue, on a square of the same hue.
+/// The emblem of a workspace: squares in its hue, on a grid of eight by eight.
 #[derive(IntoElement)]
 pub struct Emblem {
     sign: Sign,
@@ -146,86 +122,65 @@ impl Emblem {
 
 impl RenderOnce for Emblem {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let hues = cx.colors().hues;
-        let hue = hues.at(self.sign.hue);
-        // The shapes take 20 of the 32 points of the square.
-        let scale = self.size * 0.625 / EMBLEM_SIDE;
-        let margin = self.size * 3. / 16.;
-        let parts = shapes::emblem(&self.sign.name, self.sign.emblem);
-        let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-            let origin = bounds.origin + point(px(margin), px(margin));
-            for part in &parts {
-                let color = if part.strong { hue } else { hue.opacity(0.5) };
-                paint_shape(&part.points, scale, origin, color, window);
+        let hue = self.sign.color(cx);
+        let inside = match &self.sign.emblem_image {
+            Some(image) => framed(image, self.size / size::EMBLEM, self.size * 7. / 32.).into_any_element(),
+            None => {
+                let squares = shapes::emblem(&self.sign.name, self.sign.emblem);
+                let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+                    // A square is a whole number of pixels, so the emblem is sharp at each size.
+                    let side = (f32::from(bounds.size.width) / shapes::SIDE as f32).floor().max(1.);
+                    let margin = ((f32::from(bounds.size.width) - side * shapes::SIDE as f32) / 2.).floor();
+                    let origin = bounds.origin.map(|place| px(f32::from(place).round() + margin));
+                    for square in &squares {
+                        let at = origin + point(px(square.x as f32 * side), px(square.y as f32 * side));
+                        let color = if square.strong { hue } else { hue.opacity(0.5) };
+                        window.paint_quad(fill(Bounds::new(at, gpui_kit::size(px(side), px(side))), color));
+                    }
+                };
+                canvas(|_, _, _| (), paint).size_full().into_any_element()
             }
         };
-        let radius = self.size * 7. / 32.;
-        let inside = match &self.sign.emblem_image {
-            Some(image) => framed(image, self.size / size::EMBLEM, radius).into_any_element(),
-            None => canvas(|_, _, _| (), paint).size_full().into_any_element(),
-        };
-        div().flex_none().relative().size(px(self.size)).rounded(px(radius)).bg(hues.behind(hue)).child(inside)
+        div().flex_none().relative().size(px(self.size)).child(inside)
     }
 }
 
-/// The drawing of a sign, or the image of the user, over the whole of its parent, on the color `back`. It fades to the
-/// left, where the name is, and a drawing fades to the arrow at the right too.
-pub fn drawing(sign: &Sign, back: Hsla, cx: &App) -> AnyElement {
-    let end = NAME.0 + NAME.1 * sign.name.chars().count() as f32;
-    let fade = move |bounds: Bounds<Pixels>, window: &mut Window| {
-        let late = (end / f32::from(bounds.size.width) - (FADE.0 + FADE.1) / 2.).max(0.);
-        let at = |place: f32| (place + late).min(1.);
-        let (from, to) = (linear_color_stop(back, at(FADE.0)), linear_color_stop(back.opacity(0.), at(FADE.1)));
-        window.paint_quad(fill(bounds, linear_gradient(100., from, to)));
-    };
-    if let Some(image) = &sign.band_image {
-        let over = canvas(|_, _, _| (), move |bounds, (), window, _| fade(bounds, window));
-        return div()
+/// How the banner behind a name moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BannerLife {
+    /// It moves all the time: Claude works, or the user chooses a banner.
+    pub moves: bool,
+    /// The engine does not answer.
+    pub lost: bool,
+}
+
+/// The banner of a sign at the right of its parent, 268 by 84 points. A plain sign has none. `owner` is the id of the
+/// part that shows it: two banners with one owner would share one picture.
+pub fn banner(
+    owner: &ElementId,
+    sign: &Sign,
+    life: BannerLife,
+    radius: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let scene = if sign.band_image.is_some() { sign.scene.unwrap_or(Scene::Planet) } else { sign.scene? };
+    let back = pixel::back_of((owner.clone(), "back"), scene, sign.band_image.as_ref(), window, cx);
+    let facts = BannerFacts { back, moves: life.moves, lost: life.lost, name: name_end(&sign.name) };
+    Some(
+        div()
             .absolute()
             .top_0()
-            .left_0()
-            .size_full()
-            .child(framed(image, 1., 0.))
-            .child(over.absolute().top_0().left_0().size_full())
-            .into_any_element();
-    }
-    let (name, kind, hue) = (sign.name.clone(), sign.drawing, sign.color(cx));
-    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-        let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        let at = |(x, y): At| bounds.origin + point(px(x), px(y));
-        match kind {
-            Drawing::None => return,
-            Drawing::Waves | Drawing::Contours => {
-                let closed = kind == Drawing::Contours;
-                let layers = match kind {
-                    Drawing::Waves => shapes::waves(&name, width, height),
-                    _ => shapes::contours(&name, width, height),
-                };
-                for (lines, strength) in layers.iter().zip(LAYERS) {
-                    let mut path = PathBuilder::stroke(px(1.));
-                    for line in lines {
-                        let points: Vec<_> = line.iter().copied().map(at).collect();
-                        path.add_polygon(&points, closed);
-                    }
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, Background::from(hue.opacity(strength)));
-                    }
-                }
-            }
-            Drawing::Dots => {
-                let color = hue.opacity(LAYERS[2]);
-                for (center, radius) in shapes::dots(&name, width, height) {
-                    let corner = at((center.0 - radius, center.1 - radius));
-                    let dot = Bounds::new(corner, gpui_kit::size(px(radius * 2.), px(radius * 2.)));
-                    window.paint_quad(fill(dot, color).corner_radii(px(radius)));
-                }
-            }
-        }
-        fade(bounds, window);
-        let clear = linear_color_stop(back.opacity(0.), LEAVE.0);
-        window.paint_quad(fill(bounds, linear_gradient(90., clear, linear_color_stop(back, LEAVE.1))));
-    };
-    canvas(|_, _, _| (), paint).absolute().top_0().left_0().size_full().into_any_element()
+            .right_0()
+            .child(Points::<Banner>::new((owner.clone(), "banner"), facts).corners(Corners::all(px(radius))))
+            .into_any_element(),
+    )
+}
+
+/// About where a name ends on a banner, in points: a strong letter is 7.6 points wide.
+fn name_end(name: &str) -> u16 {
+    let end = 69. + 7.6 * name.chars().count() as f32;
+    end.min(232.) as u16
 }
 
 /// The color of a surface in the hue of a sign, over the color `under`.
@@ -239,7 +194,7 @@ pub fn top_line(sign: &Sign, top: f32, cx: &App) -> impl IntoElement + use<> {
     div().id("top-line").test_support().absolute().top(px(top)).left_0().right_0().h(px(2.)).bg(sign.color(cx))
 }
 
-/// The workspace at the top of the sidebar: its drawing, its emblem and its name. A click opens the list of the
+/// The workspace at the top of the sidebar: its banner, its emblem and its name. A click opens the list of the
 /// workspaces.
 #[derive(IntoElement)]
 pub struct Band {
@@ -247,12 +202,20 @@ pub struct Band {
     sign: Sign,
     detail: SharedString,
     open: bool,
+    life: BannerLife,
     on_click: Option<OnClick>,
 }
 
 impl Band {
     pub fn new(id: impl Into<ElementId>, sign: &Sign) -> Self {
-        Self { id: id.into(), sign: sign.clone(), detail: SharedString::default(), open: false, on_click: None }
+        Self {
+            id: id.into(),
+            sign: sign.clone(),
+            detail: SharedString::default(),
+            open: false,
+            life: BannerLife::default(),
+            on_click: None,
+        }
     }
 
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
@@ -266,51 +229,29 @@ impl Band {
         self
     }
 
+    pub fn life(mut self, life: BannerLife) -> Self {
+        self.life = life;
+        self
+    }
+
     pub fn on_click(mut self, action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(action));
         self
     }
 }
 
-/// The look of a workspace in a panel that floats under its band: its controls, then a footer. The arrow goes back to
-/// the list of the workspaces.
-pub fn look_panel(
-    on_back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    controls: impl IntoIterator<Item = impl IntoElement>,
-    footer: impl IntoElement,
-    cx: &App,
-) -> AnyElement {
-    let back = Button::icon("look-back", Icon::ChevronLeft, "Back").small().on_click(on_back);
-    div()
-        .id("look-panel")
-        .test_support()
-        .floating(cx)
-        .type_body()
-        .text_color(cx.colors().text)
-        .col()
-        .gap(px(8.))
-        .w(px(size::LOOK_PANEL))
-        .p(px(12.))
-        .child(div().row().gap(px(6.)).child(back).child(div().strong().child("Look")))
-        .children(controls)
-        .child(div().flex().mt(px(4.)).pt(px(8.)).border_t_1().border_color(cx.colors().line).child(footer))
-        .into_any_element()
-}
-
-/// The hover of the band. The color of the hover would hide the drawing, so a thin layer of the text lights it.
-const VEIL: f32 = 0.05;
-
 impl RenderOnce for Band {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = *cx.colors();
-        let back = tinted(&self.sign, c.window, cx);
-        let veil = c.text.opacity(VEIL);
-        let group = SharedString::from(format!("band-{}", self.sign.name));
+        let banner = banner(&self.id, &self.sign, self.life, 0., window, cx);
+        let (back, soft) = match banner {
+            Some(_) => (c.banner(), c.on_banner()),
+            None => (tinted(&self.sign, c.window, cx), c.text_soft),
+        };
         let chevron = if self.open { Icon::ChevronUp } else { Icon::ChevronDown };
         div()
             .id(self.id)
             .test_support()
-            .group(group.clone())
             .role(gpui_kit::accesskit::Role::Button)
             .aria_label(SharedString::from(format!("Workspace {}, switch", self.sign.name)))
             .aria_expanded(self.open)
@@ -318,27 +259,18 @@ impl RenderOnce for Band {
             .relative()
             .flex()
             .flex_none()
-            .items_end()
-            .gap(px(12.))
+            .items_center()
+            .gap(px(13.))
             .h(px(size::BAND))
             .px(px(16.))
-            .pb(px(14.))
+            .pt(px(16.))
             .overflow_hidden()
             .bg(back)
             .border_b_1()
             .border_color(c.line)
             .cursor_pointer()
             .focus_visible(move |s| s.border_color(c.text_strong))
-            .child(drawing(&self.sign, back, cx))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .when(self.open, |el| el.bg(veil))
-                    .group_hover(group, move |s| s.bg(veil)),
-            )
+            .children(banner)
             .child(Emblem::new(&self.sign).size(size::EMBLEM))
             .child(
                 div()
@@ -346,11 +278,20 @@ impl RenderOnce for Band {
                     .col()
                     .fill()
                     .min_w_0()
-                    .child(div().truncate().type_title().text_color(c.text_strong).child(self.sign.name.clone()))
-                    .child(div().truncate().type_small().text_color(c.text_soft).child(self.detail)),
+                    .child(div().truncate().strong().text_color(c.text_strong).child(self.sign.name.clone()))
+                    .child(div().truncate().type_small().text_color(soft).child(self.detail)),
             )
             .child(
-                div().relative().flex().items_center().h(px(size::EMBLEM)).child(icon(chevron).text_color(c.text_soft)),
+                div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(20.))
+                    .rounded(px(size::RADIUS_SMALL))
+                    .bg(back.opacity(0.7))
+                    .child(icon(chevron).size(px(size::ICON_SMALL)).text_color(soft)),
             )
             .when_some(self.on_click, |el, action| el.on_click(move |event, window, cx| action(event, window, cx)))
     }
@@ -359,29 +300,24 @@ impl RenderOnce for Band {
 /// The names of the five hues, in their order.
 const HUES: [&str; 5] = ["Blue", "Violet", "Rose", "Amber", "Sage"];
 
-/// The band as the sidebar shows it, in a card. The controls of the look go under it.
-pub fn look_editor(preview: Band, cx: &App) -> Div {
-    let card = div()
-        .w(px(size::SIDEBAR))
-        .overflow_hidden()
-        .rounded(px(size::RADIUS_CARD))
-        .border_1()
-        .border_color(cx.colors().line)
-        .child(preview);
-    div().col().gap(px(12.)).pt(px(4.)).pb(px(8.)).child(card)
-}
-
 /// The choice of a hue: Auto takes it from the name, or one of the five hues of the marks.
 #[derive(IntoElement)]
 pub struct HuePicker {
     id: SharedString,
     chosen: Option<usize>,
+    sign: Option<Sign>,
     on_pick: Option<On<Option<usize>>>,
 }
 
 impl HuePicker {
     pub fn new(id: impl Into<SharedString>, chosen: Option<usize>) -> Self {
-        Self { id: id.into(), chosen, on_pick: None }
+        Self { id: id.into(), chosen, sign: None, on_pick: None }
+    }
+
+    /// Each choice shows the emblem of this sign in its hue.
+    pub fn sign(mut self, sign: &Sign) -> Self {
+        self.sign = Some(Sign { emblem_image: None, ..sign.clone() });
+        self
     }
 
     pub fn on_pick(mut self, action: impl Fn(Option<usize>, &mut Window, &mut App) + 'static) -> Self {
@@ -415,16 +351,28 @@ impl RenderOnce for HuePicker {
                 .aria_label(*name)
                 .aria_selected(on)
                 .tab_index(0)
-                .size(px(20.))
-                .p(px(2.))
-                .rounded_full()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(36.))
+                .rounded(px(size::RADIUS_FIELD))
                 .border_2()
-                .border_color(if on { c.text } else { c.window.opacity(0.) })
+                .border_color(if on { c.text_strong } else { c.window.opacity(0.) })
+                .when_else(on, |el| el.bg(c.active), |el| el.hover(move |s| s.bg(c.hover)))
                 .cursor_pointer()
-                .focus_visible(move |s| s.border_color(c.text_strong))
-                .child(div().size_full().rounded_full().bg(c.hues.at(index)))
+                .focus_visible(move |s| s.border_color(c.text_soft))
+                .child(match &self.sign {
+                    Some(sign) => {
+                        Emblem::new(&Sign { hue: index, ..sign.clone() }).size(size::EMBLEM).into_any_element()
+                    }
+                    None => {
+                        let square = div().size(px(size::EMBLEM_SMALL)).rounded(px(size::RADIUS_SMALL));
+                        square.bg(c.hues.at(index)).into_any_element()
+                    }
+                })
                 .on_click(pick(Some(index)))
         };
-        div().row().gap(px(8.)).child(auto).children(HUES.iter().enumerate().map(swatch))
+        div().row().gap(px(6.)).child(auto).children(HUES.iter().enumerate().map(swatch))
     }
 }

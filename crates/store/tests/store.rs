@@ -56,6 +56,31 @@ fn a_new_start_reads_the_same_objects() {
 }
 
 #[test]
+fn a_new_start_reads_the_messages_that_a_stop_held() {
+    let (_folder, mut store) = open();
+    let thread = thread("a");
+    let held =
+        |id: &str, index| Change::Turn(Turn { state: TurnState::Stopped, sent: false, ..turn(id, &thread, index) });
+    let first = Change::Turn(turn("t1", &thread, 0));
+    let changes = [Change::Thread(thread.clone()), first.clone(), held("t2", 1), held("t3", 2)];
+    store.commit(Timestamp(1), None, &changes, &[]).unwrap();
+    let loaded = store.reader().unwrap().load().unwrap();
+    assert!(loaded.contains(&held("t2", 1)) && loaded.contains(&held("t3", 2)));
+    assert!(!loaded.contains(&first), "Claude had this one");
+}
+
+#[test]
+fn a_todo_comes_back_until_the_user_deletes_it() {
+    let (_folder, mut store) = open();
+    let day = Day::new(2026, 12, 31);
+    let todo = Todo { text: "On the phone".into(), day, thread: Some("t".into()), ..todo("one") };
+    store.commit(Timestamp(1), None, &[Change::Todo(todo.clone())], &[]).unwrap();
+    assert_eq!(store.reader().unwrap().load().unwrap(), [Change::Todo(todo)]);
+    store.commit(Timestamp(2), None, &[Change::TodoGone("one".into())], &[]).unwrap();
+    assert!(store.reader().unwrap().load().unwrap().is_empty());
+}
+
+#[test]
 fn a_closed_decision_leaves_the_start() {
     let (_folder, mut store) = open();
     let thread = thread("a");

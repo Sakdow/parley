@@ -15,6 +15,9 @@ use ui::{OpenPath, prelude::*};
 
 impl Shell {
     pub(super) fn go(&mut self, Go(target): &Go, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(target, Target::Workspace(Some(_))) {
+            self.land(window, cx);
+        }
         match target.clone() {
             Target::Thread(thread) => {
                 let workspace = cx.replica().threads.get(&thread).map(|thread| thread.workspace.clone());
@@ -26,6 +29,12 @@ impl Shell {
             Target::Work => self.show(Page::Work, window, cx),
             Target::Tickets => self.show(Page::Tickets, window, cx),
             Target::Ticket(ticket) => self.show(Page::Ticket(ticket), window, cx),
+            Target::Step(ticket, step) => {
+                self.show(Page::Ticket(ticket), window, cx);
+                if let Some(page) = &self.ticket {
+                    page.update(cx, |page, cx| page.show_step(step, window, cx));
+                }
+            }
             Target::Questions => self.show(Page::Questions, window, cx),
             Target::Question(decision) => {
                 self.show(Page::Questions, window, cx);
@@ -34,6 +43,15 @@ impl Shell {
                 }
             }
             Target::Agents => self.show(Page::Agents, window, cx),
+            Target::Todo(todo) => {
+                self.show(Page::Todo, window, cx);
+                if let Some(page) = &self.todo {
+                    page.update(cx, |page, cx| match todo {
+                        Some(todo) => page.select(&todo, window, cx),
+                        None => page.start(window, cx),
+                    });
+                }
+            }
             Target::Profile(id) => self.show_crew(Shown::Profile(id), window, cx),
             Target::StepModel(id) => self.show_crew(Shown::Step(id), window, cx),
             Target::StepList(id) => self.show_crew(Shown::List(id), window, cx),
@@ -53,7 +71,6 @@ impl Shell {
             }
             Target::Files => self.show(Page::Files, window, cx),
             Target::Settings(section) => self.show(Page::Settings(section), window, cx),
-            Target::Setup => self.show(Page::Setup, window, cx),
             Target::Faults(fault) => {
                 self.show(Page::Faults, window, cx);
                 if let Some(page) = &self.faults {
@@ -61,11 +78,7 @@ impl Shell {
                 }
             }
             Target::Workspace(None) => self.show(Page::Welcome, window, cx),
-            Target::Workspace(workspace) => {
-                self.workspace.clone_from(&workspace);
-                let page = self.first_page();
-                self.set_workspace(workspace, page, window, cx);
-            }
+            Target::Workspace(Some(workspace)) => self.enter(workspace, window, cx),
             target => self.show_in_panel(target, true, window, cx),
         }
     }
@@ -240,6 +253,7 @@ impl Shell {
     }
 
     pub(super) fn open(&mut self, Open(overlay): &Open, window: &mut Window, cx: &mut Context<Self>) {
+        self.land(window, cx);
         let opened = self.close_overlay(window, cx);
         if opened.as_ref() == Some(overlay) {
             return;

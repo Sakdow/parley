@@ -112,6 +112,7 @@ ids! {
     PostId "post",
     TicketId "tk",
     WorkId "wk",
+    TodoId "todo",
 }
 
 /// A repository can have a second folder: the worktree of one thread. The two have different files, so each one has its

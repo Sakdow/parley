@@ -16,6 +16,7 @@ pub fn limits() -> Limits {
             share("mcp_server: logs", 6.0, ""),
         ],
         at: ago(MINUTE),
+        ..Limits::default()
     }
 }
 

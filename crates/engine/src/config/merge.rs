@@ -27,8 +27,9 @@ pub struct Rest {
     pub reason: String,
 }
 
+/// The way through a text keeps 1.15. A direct conversion gives 1.149999976158142.
 fn value(settings: &Settings) -> Value {
-    serde_json::to_value(settings).unwrap_or_default()
+    serde_json::to_string(settings).and_then(|text| serde_json::from_str(&text)).unwrap_or_default()
 }
 
 /// What the file says about these settings. `rest` keeps the lines that the app does not understand.
@@ -83,6 +84,33 @@ fn rename(file: &Value, known: Option<&Value>, renamed: &[Rename]) -> Value {
         }
     }
     file
+}
+
+/// The settings of the file, with what the user changed in the app since the two were equal. `synced` is what they had
+/// at this moment, and `now` is what the app has.
+pub fn keep(file: &Settings, synced: &Settings, now: &Settings) -> Settings {
+    let of_file = value(file);
+    let mut wanted = of_file.clone();
+    carry(&mut wanted, &value(synced), &value(now));
+    if wanted == of_file {
+        return file.clone();
+    }
+    serde_json::from_value(wanted).unwrap_or_else(|_| file.clone())
+}
+
+/// Writes in `to` each value that is different between `before` and `now`.
+fn carry(to: &mut Value, before: &Value, now: &Value) {
+    let (Value::Object(to), Value::Object(before), Value::Object(now)) = (to, before, now) else { return };
+    to.retain(|name, _| now.contains_key(name) || !before.contains_key(name));
+    for (name, new) in now {
+        match (before.get(name), to.get_mut(name)) {
+            (Some(old), _) if old == new => {}
+            (Some(old @ Value::Object(_)), Some(inside @ Value::Object(_))) if new.is_object() => {
+                carry(inside, old, new)
+            }
+            _ => drop(to.insert(name.clone(), new.clone())),
+        }
+    }
 }
 
 fn read(file: &Value, current: &Settings) -> (Settings, Vec<Rest>) {
@@ -210,6 +238,25 @@ mod tests {
         });
         assert_eq!(file, expected);
         assert_eq!(from_file(&file, &changed(), None), (changed(), Vec::new()));
+    }
+
+    #[test]
+    fn a_number_is_the_one_that_a_person_writes() {
+        let settings = Settings { contrast: 1.15, text_size: 0.92, ..Settings::default() };
+        assert_eq!(to_file(&settings, &[]), json!({ "contrast": 1.15, "text_size": 0.92 }));
+    }
+
+    #[test]
+    fn a_change_of_the_app_joins_the_ones_of_the_file() {
+        let synced = changed();
+        let mut now = Settings { trace: true, shortcuts: Default::default(), ..synced.clone() };
+        now.review.hold_secs = 30;
+        let mut file = Settings { theme: ThemeChoice::System, ..synced.clone() };
+        file.review.short = true;
+        let mut both = Settings { trace: true, shortcuts: Default::default(), ..file.clone() };
+        both.review.hold_secs = 30;
+        assert_eq!(keep(&file, &synced, &now), both);
+        assert_eq!(keep(&file, &synced, &synced), file, "the file is right when the app changed nothing");
     }
 
     #[test]

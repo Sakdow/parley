@@ -32,6 +32,12 @@ pub enum Command {
         workspace: WorkspaceId,
         repo: RepoId,
     },
+    /// A repository that the user removed comes back at its place in the list.
+    PutRepoBack {
+        workspace: WorkspaceId,
+        repo: RepoId,
+        at: usize,
+    },
     /// The folder of the repository is now `path`. Its threads and the maintainer follow it.
     MoveRepo {
         repo: RepoId,
@@ -141,8 +147,11 @@ pub enum Command {
     CancelSignIn,
     /// Looks again at what the app needs. The windows get `Live::Setup` if something changed.
     CheckSetup,
-    /// Looks for a new version of the app now. The engine puts it beside the current one, and the windows see it.
+    /// Looks for a new version of the app now. With the automatic updates, the engine also installs it beside the
+    /// current one. `Live::Update` tells the rest.
     CheckUpdate,
+    /// Installs the new version of the app, with the automatic updates or without them.
+    InstallUpdate,
     /// Writes the name and the email of the commits in the Git settings of the user, for all the repositories.
     SetIdentity {
         name: String,
@@ -447,6 +456,7 @@ pub enum Command {
         copy: RepoId,
     },
     Deliver(DeliveryPlan),
+    Todo(TodoCommand),
 
     /// Links a Claude session to the source of the app. It studies the errors of the app.
     LinkMaintainer {

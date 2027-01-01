@@ -1,7 +1,11 @@
 //! The errors of the app: the list at the left, the error that the user reads at the right.
 
-use super::{Dot, OnClick, Tone, Waves, line_counts};
-use crate::{Layout as _, Tokens as _, Type as _, size};
+use super::{OnClick, Waves, line_counts};
+use crate::{
+    Layout as _, Tokens as _, Type as _,
+    pixel::{Creature, CreatureFacts, CreatureMood, Points, spot},
+    size,
+};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, ScrollHandle, SharedString, TestSupportExt as _, Window,
     accesskit::Role, div, prelude::*, px, relative,
@@ -57,6 +61,35 @@ pub enum FaultMark {
     /// A fix waits for the user.
     Asks,
     Works,
+    /// The error is corrected, ignored, or not from the app.
+    Closed,
+}
+
+impl FaultMark {
+    fn mood(self) -> CreatureMood {
+        match self {
+            Self::None => CreatureMood::Waits,
+            Self::Asks => CreatureMood::Asks,
+            Self::Works => CreatureMood::Works,
+            Self::Closed => CreatureMood::Closed,
+        }
+    }
+
+    /// The creature of an error with this title.
+    pub fn creature(self, title: impl Into<SharedString>, large: bool) -> CreatureFacts {
+        CreatureFacts { title: title.into(), mood: self.mood(), large }
+    }
+}
+
+/// The name of the place of a creature: the one of a row, by the id of this row, or the one over the open error.
+pub fn creature_of(row: Option<&str>) -> SharedString {
+    row.map_or_else(|| "creature".into(), |row| format!("creature-{row}").into())
+}
+
+/// The creature of the open error, over its title.
+pub fn fault_creature(mark: FaultMark, title: impl Into<SharedString>) -> Div {
+    let creature = Points::<Creature>::new("creature", mark.creature(title, true));
+    div().flex().pb(px(18.)).child(div().relative().child(spot(creature_of(None))).child(creature))
 }
 
 /// An error in the list: its title, where it is, and when it came last.
@@ -104,11 +137,8 @@ impl FaultRow {
 impl RenderOnce for FaultRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = *cx.colors();
-        let mark = match self.mark {
-            FaultMark::None => None,
-            FaultMark::Asks => Some(Dot::new(Tone::Signal).into_any_element()),
-            FaultMark::Works => Some(Waves::new().into_any_element()),
-        };
+        let place = spot(creature_of(Some(&self.id.to_string())));
+        let mark = Points::<Creature>::new("creature", self.mark.creature(self.title.clone(), false));
         let small = |text: SharedString| div().type_small().text_color(c.text_faint).child(text);
         let text = div()
             .col()
@@ -129,7 +159,7 @@ impl RenderOnce for FaultRow {
             .rounded(px(size::RADIUS_FIELD))
             .cursor_pointer()
             .when_else(self.selected, |el| el.bg(c.active), |el| el.hover(move |s| s.bg(c.hover)))
-            .child(div().row().justify_center().flex_none().w(px(16.)).children(mark))
+            .child(div().relative().flex_none().child(place).child(mark))
             .child(text)
             .child(small(self.when).flex_none())
             .when_some(self.on_click, |el, action| el.on_click(move |event, window, cx| action(event, window, cx)))

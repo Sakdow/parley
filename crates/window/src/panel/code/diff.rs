@@ -270,7 +270,7 @@ impl Diff {
             (_, Some(_)) => "The files that Claude changes come here.",
             (_, None) => "Pick a file on the left.",
         };
-        Empty::new(Icon::Changes, "No changes yet", detail).into_any_element()
+        Empty::calm("No changes yet", detail).into_any_element()
     }
 }
 

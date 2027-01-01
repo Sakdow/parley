@@ -1,9 +1,9 @@
 //! The head of the message box: where Claude is in the work, what it waits for, and the button that goes on.
 
 use super::{StepsView, Tab, again, pull, pull::lead_line, say};
-use crate::{client::Ask as _, team, words};
-use protocol::{Activity, Command, Gives, StepState, ThreadStatus, Work, WorkStep};
-use ui::prelude::*;
+use crate::{agents::lead_face, client::Ask as _, limits, team, words};
+use protocol::{Activity, Command, Gives, StepState, Thread, ThreadStatus, Work, WorkStep};
+use ui::{pixel::placed, prelude::*};
 
 /// What the work asks at a step that waits.
 struct Asks {
@@ -33,7 +33,7 @@ impl StepsView {
             return Some(self.elsewhere(&work, step.as_ref(), &now, cx));
         }
         match now.state {
-            StepState::Running => Some(self.works(&work, cx)),
+            StepState::Running => Some(self.works(&work, &now, cx)),
             StepState::Asks => Some(self.asks(&work, &now, cx)),
             StepState::Stopped => Some(self.stopped(&now, cx)),
             _ => Some(self.held(&now, cx)),
@@ -74,7 +74,9 @@ impl StepsView {
     fn elsewhere(&self, work: &Work, step: Option<&WorkStep>, now: &WorkStep, cx: &mut Context<Self>) -> AnyElement {
         let name = say::name(&now.model.name);
         let has_question = cx.replica().next_decision(&work.thread).is_some();
+        let back = limits::back_of(Some(&work.thread), cx);
         let (mark, text) = match now.state {
+            StepState::Stopped if back.is_some() => (Some(held()), back.unwrap_or_default()),
             StepState::Asks | StepState::Stopped => (None, format!("{name} waits for you")),
             _ if has_question => (None, format!("{name} waits for you")),
             StepState::Running => (Some(waves()), format!("Claude is at {name} now")),
@@ -92,19 +94,19 @@ impl StepsView {
         .into_any_element()
     }
 
-    fn works(&self, work: &Work, cx: &mut Context<Self>) -> AnyElement {
-        let banner = lead_line("step-works", does(work, cx)).mark(waves());
-        let (id, on) = (work.id.clone(), !work.paused);
+    fn works(&self, work: &Work, now: &WorkStep, cx: &mut Context<Self>) -> AnyElement {
+        let (id, paused) = (work.id.clone(), work.paused);
         let turn = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            cx.command(Command::PauseWork { work: id.clone(), on });
+            cx.command(Command::PauseWork { work: id.clone(), on: !paused });
         };
-        match work.paused {
-            true => banner.detail("Pauses after this step").child(Button::new("resume-work", "Resume").on_click(turn)),
-            false => banner.child(
-                Button::new("pause-work", "Pause").quiet().tip("Claude ends this step, then waits").on_click(turn),
-            ),
-        }
-        .into_any_element()
+        let clock =
+            now.started_at.map(|started| Clock::new("step-clock", move |cx| words::brief(cx.now().since(started))));
+        let tip = if paused { "Claude goes on after this step" } else { "Claude ends this step, then waits" };
+        let button = PauseButton::new("pause-work", paused).tip(tip).on_click(turn);
+        let mark = placed(lead_face(&work.thread), waves());
+        let banner = lead_line("step-works", does(work, cx)).mark(mark);
+        let banner = if paused { banner.detail("Pauses after this step") } else { banner };
+        banner.children(clock).child(button).into_any_element()
     }
 
     fn asks(&self, work: &Work, now: &WorkStep, cx: &mut Context<Self>) -> AnyElement {
@@ -127,6 +129,13 @@ impl StepsView {
             .quiet()
             .on_click(move |_, _, cx| cx.command(Command::GoOn { work: work.clone(), note: String::new() }));
         let thread = self.id.clone();
+        let goes_on = cx.replica().threads.get(&thread).and_then(Thread::goes_on);
+        if let Some(at) = goes_on {
+            let stop = Button::new("stop-waiting", "Stop waiting")
+                .quiet()
+                .on_click(move |_, _, cx| cx.command(Command::Stop { thread: thread.clone() }));
+            return lead_line("step-limited", limits::goes_on(at, cx)).mark(held()).child(stop).into_any_element();
+        }
         let failed = cx.replica().threads.get(&thread).and_then(|thread| match &thread.status {
             ThreadStatus::Failed { reason } => Some(reason.clone()),
             _ => None,
@@ -196,6 +205,10 @@ fn does(work: &Work, cx: &App) -> String {
 
 fn waves() -> AnyElement {
     Waves::new().size(size::ICON).into_any_element()
+}
+
+fn held() -> AnyElement {
+    Waves::new().size(size::ICON).held(true).into_any_element()
 }
 
 fn pause() -> AnyElement {

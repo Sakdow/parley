@@ -1,5 +1,5 @@
 use crate::{
-    Effect, Fault, SprintSpec, TicketSpec, Write, document,
+    BoardSpec, Effect, Fault, SprintSpec, TicketSpec, Write, document,
     query::{Query, decode},
     routes::{Call, Payload, Reply, answer},
     state::State,
@@ -52,6 +52,7 @@ pub fn account(name: &str) -> String {
 pub struct Builder {
     people: Vec<String>,
     sprints: Vec<SprintSpec>,
+    boards: Vec<BoardSpec>,
     tickets: Vec<TicketSpec>,
     many_owners: bool,
     page: Option<usize>,
@@ -67,6 +68,12 @@ impl Builder {
 
     pub fn sprint(mut self, spec: SprintSpec) -> Self {
         self.sprints.push(spec);
+        self
+    }
+
+    /// The first board has the id 1.
+    pub fn board(mut self, spec: BoardSpec) -> Self {
+        self.boards.push(spec);
         self
     }
 
@@ -102,6 +109,7 @@ impl Builder {
         {
             let mut state = store.lock();
             state.base_url = url.clone();
+            state.boards = self.boards;
             (state.sprints, state.many_owners, state.page) = (self.sprints, self.many_owners, self.page);
             self.people.iter().for_each(|name| state.add_person(name));
             self.tickets.into_iter().for_each(|spec| state.add(spec));
@@ -171,6 +179,17 @@ impl FakeJira {
 
     pub fn add(&self, spec: TicketSpec) {
         self.store.lock().add(spec);
+    }
+
+    /// The active sprint of the team ends, and this one starts.
+    pub fn turn_sprint(&self, from: &str, to: &str) {
+        for sprint in &mut self.store.lock().sprints {
+            if sprint.name == from {
+                *sprint = SprintSpec::closed(from, 0);
+            } else if sprint.name == to {
+                *sprint = SprintSpec::active(to);
+            }
+        }
     }
 
     pub fn remove(&self, key: &str) {
@@ -250,10 +269,12 @@ fn person(state: &State, headers: &HeaderMap) -> String {
 async fn handle(Shared(store): Shared<Store>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     let path = uri.path();
     store.lock().requests.push(format!("{method} {path}"));
-    let Some(api) = path.strip_prefix("/rest/api/3/") else {
+    let agile = path.strip_prefix("/rest/agile/1.0/");
+    let Some(api) = agile.or_else(|| path.strip_prefix("/rest/api/3/")) else {
         return reply(web_page(&store.lock(), path));
     };
-    let parts: Vec<String> = api.trim_end_matches('/').split('/').map(decode).collect();
+    let first = agile.map(|_| "agile".to_string());
+    let parts: Vec<String> = first.into_iter().chain(api.trim_end_matches('/').split('/').map(decode)).collect();
     let by = person(&store.lock(), &headers);
     let body: Value = serde_json::from_slice(&body).unwrap_or_default();
     let query = Query::parse(uri.query().unwrap_or_default());

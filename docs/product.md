@@ -31,13 +31,14 @@ the work stops: Claude and the language servers.
 
 Each workspace has three signs, so the user knows a window at a glance: a hue, a drawing and an emblem. They come from
 the name of the workspace. The band at the top of the sidebar shows the three signs and opens the list of workspaces.
-The user changes the signs from this list, with "Change look", or in the settings, under "Look". The emblem is also
-before the title in the top bar, in the palette and in the list of workspaces. A line of 2 px in the hue runs along the
-top of the window, and the user can turn it off.
+The user changes the signs in Settings, Workspaces and repos. "Change look" in the list of workspaces opens this page. The
+emblem is also before the title in the top bar, in the palette and in the list of workspaces. A line of 2 px in the hue
+runs along the top of the window, and the user can turn it off.
 
 The user can put a picture of their own in place of the drawing or of the emblem. The engine keeps a smaller copy, so
-the picture stays when the user moves or deletes the file. The zoom goes from 100 % to 400 % and the move goes a point
-at a time, with a live view in the band. When no look shows a copy any more, the engine deletes it.
+the picture stays when the user moves or deletes the file. The zoom goes from 100 % to 400 %. The user drags the picture
+in its card, or moves it with the arrow keys. The picture stays in the choice when the user takes another banner. The
+engine deletes the copy when the user removes it or takes another picture.
 
 A text that is not saved stays in the app when one of many windows closes. When the last window closes, the app lists these
 files. The user then saves them, leaves them or stays.
@@ -88,11 +89,11 @@ without code. A thread gets a pull request later, with the button + beside its s
 | Claude’s context | What Claude has in mind: how full the context is and what fills it, the rules, the skills and the tools | A panel on the right of the page. A skill goes in the message with "Use". A switch stops a server for this thread. "Start fresh" starts a new thread with the summary |
 | Subjects | A chip for each subject of the thread, on the right of its title, then the button +. "Agents" joins them once Claude starts a subagent | A click shows the subject in the panel. A second click on the subject on the screen hides the panel. The cross of a chip hides it, and the thread keeps the subject. If the panel shows it, the next subject takes its place, and the panel hides when none is left. A link, the line of the agents or the button + shows it again |
 | Panel | One subject at a time, beside the thread | Hidden when a thread opens. A review opens with its pull request. A subject, a link in the thread or Claude opens it at the right place. Its header has Back and Forward, the name of the subject, its actions, Full width and Close. Back goes through the pages of the code or of the pull request first, then through the subjects. Escape hides it when it has the keyboard. Each thread keeps its own panel. Full width folds the thread to a rail, and a click on the rail brings the thread back. A link to a page or to a PDF opens in the browser or in the app of the system, as `code.open_with_system` says |
-| New version | A message once, then a mark in the top bar until a restart | The engine looks 15 s after its start, then every hour. A computer that wakes up after more than one hour looks in the next minute. "Check now" in Settings > About looks at once. The engine installs a release beside the current one. Restart asks first if a text is not saved. While Claude works, it waits for the end of the work: the top bar says "Restart pending", and the message has "Restart now" and "Cancel". The old window stays until the new one is on the screen |
+| New version | Its steps beside the mark of the top bar, then "Restart" until a restart | The engine looks 15 s after its start, then every hour. A computer that wakes up after more than one hour looks in the next minute. "Check now" in Settings > About looks at once. The engine installs a release beside the current one. Restart asks first if a text is not saved. While Claude works, it waits for the end of the work: the button says "Restart pending", and a click on it offers "Restart now" and "Cancel". The old window stays until the new one is on the screen |
 | Changes of the thread | Above the tree of the code, the files that the thread changed | A switch shows what is not committed, or all that changed since the thread started. The mark of Claude is on the files that a turn changed. The other files are changes of the user |
 | Drawer | Problems, references, debugger | Closed by default, under the code |
 | Faults | The errors of the app, and the correction that Claude proposes | Only for a user who links the source |
-| Setup | What the app needs on the computer, and what does not work without it | At each start, the app looks again. If something is missing, a notice names it and opens the page "Setup". Claude Code, Git and a workspace are required. The other needs can wait, and then the app does not ask for them at start. The page follows the first workspace. The list of threads shows it while something is not ready. The settings and the palette open it too |
+| Setup | What the app needs on the computer, and what does not work without it | At each start, the app looks again. If something is missing, a notice names it and opens the page Setup of the settings. Claude Code, Git and a workspace are required. The other needs can wait, and then the app does not ask for them at start. The page follows the first workspace. The list of the settings shows how many parts are missing. The palette opens it too |
 
 ## Tickets
 

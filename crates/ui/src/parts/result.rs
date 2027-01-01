@@ -1,7 +1,11 @@
 //! The page of a work: a conversation at the left, and what the step gave at the right.
 
 use super::{Button, On, OnClick, icon};
-use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
+use crate::{
+    Icon, Layout as _, Tokens as _, Type as _,
+    pixel::{Points, TestFacts, TestSquares},
+    size,
+};
 use gpui_kit::{
     AnyElement, App, Div, DragMoveEvent, ElementId, Empty, Hsla, IntoElement, SharedString, Stateful,
     TestSupportExt as _, Window, accesskit::Role, base::ObservedElement, div, prelude::*, px, relative,
@@ -14,6 +18,8 @@ const RIGHT_MIN: f32 = 420.;
 /// The widest line of a result.
 const PAGE: f32 = 720.;
 const HEAD: f32 = 46.;
+/// The squares of more tests than this go under the line of their run.
+const BESIDE: usize = 12;
 
 /// The line between the two parts, while the user moves it.
 struct Grip;
@@ -155,6 +161,39 @@ pub fn run_line(
     counts: impl Into<SharedString>,
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
+    run_row(id, mark, time, name, counts, None, cx)
+}
+
+/// One run with a square for each of its tests.
+pub fn run_tests(
+    id: impl Into<ElementId>,
+    mark: impl IntoElement,
+    time: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    counts: impl Into<SharedString>,
+    tests: TestFacts,
+    cx: &App,
+) -> AnyElement {
+    let count = tests.passed.len();
+    let squares = (count > 0).then(|| Points::<TestSquares>::new("squares", tests).into_any_element());
+    if count <= BESIDE {
+        return run_row(id, mark, time, name, counts, squares, cx).into_any_element();
+    }
+    let under = div().id(("run-squares", count)).pl(px(size::ICON + 42. + 20.)).pt(px(2.)).pb(px(8.));
+    let id = id.into();
+    let line = run_row(id.clone(), mark, time, name, counts, None, cx);
+    div().id((id, "squares")).col().child(line).child(under.children(squares)).into_any_element()
+}
+
+fn run_row(
+    id: impl Into<ElementId>,
+    mark: impl IntoElement,
+    time: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    counts: impl Into<SharedString>,
+    squares: Option<AnyElement>,
+    cx: &App,
+) -> ObservedElement<Stateful<Div>> {
     let c = cx.colors();
     let (name, counts) = (name.into(), counts.into());
     div()
@@ -167,6 +206,7 @@ pub fn run_line(
         .child(div().row().justify_center().flex_none().w(px(size::ICON)).h(px(20.)).child(mark))
         .child(div().flex_none().w(px(42.)).type_small().text_color(c.text_faint).child(time.into()))
         .child(div().fill().truncate().type_row().strong().text_color(c.text_strong).child(name))
+        .children(squares.map(|squares| div().flex_none().child(squares)))
         .child(div().flex_none().text_color(c.text_soft).child(counts))
 }
 

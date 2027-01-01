@@ -76,7 +76,7 @@ impl PullPanel {
         }
         if self.diff.read(cx).files().is_empty() {
             let detail = "No file differs from the target branch.";
-            return over_bar(board_nothing("Empty PR", detail, None::<Button>, cx), bar);
+            return over_bar(board_calm("Empty PR", detail, cx), bar);
         }
         let cached = || StyleRefinement::default().size_full();
         let tree = self.has_tree().then(|| AnyView::from(self.files.clone()).cached(cached()));

@@ -29,6 +29,7 @@ mod review;
 mod state;
 mod thread;
 mod ticket;
+mod todo;
 pub mod tools;
 mod work;
 
@@ -74,11 +75,6 @@ pub(crate) struct Draft<'a> {
     pub out: Outcome,
     pub now: Timestamp,
     ids: RefCell<&'a mut IdGen>,
-}
-
-/// The copies of the images of the user that a look shows.
-fn images(look: &WorkspaceLook) -> impl Iterator<Item = &std::path::Path> {
-    [&look.emblem_image, &look.band_image].into_iter().flatten().map(|picture| picture.file.as_path())
 }
 
 fn missing(what: &str, id: impl std::fmt::Display) -> Refusal {
@@ -234,7 +230,7 @@ impl Draft<'_> {
             }
             SetWorkspaceLook { workspace, look } => {
                 let workspace = self.workspace(&workspace)?;
-                let dropped = images(&workspace.look).any(|file| !images(&look).any(|kept| kept == file));
+                let dropped = workspace.look.files().any(|file| !look.files().any(|kept| kept == file));
                 self.put(Change::Workspace(Workspace { look, ..workspace }));
                 if dropped {
                     self.run(Effect::SweepImages);
@@ -252,6 +248,14 @@ impl Draft<'_> {
                 let mut workspace = self.workspace(&workspace)?;
                 workspace.repos.retain(|r| r != &repo);
                 self.put(Change::Workspace(workspace));
+            }
+            PutRepoBack { workspace, repo, at } => {
+                let mut workspace = self.workspace(&workspace)?;
+                let repo = self.repo(&repo)?.id;
+                if !workspace.repos.contains(&repo) {
+                    workspace.repos.insert(at.min(workspace.repos.len()), repo);
+                    self.put(Change::Workspace(workspace));
+                }
             }
             MoveRepo { repo, path } => {
                 let repo = self.repo(&repo)?;
@@ -271,7 +275,7 @@ impl Draft<'_> {
                 for work in works.map(|work| work.id.clone()).collect::<Vec<_>>() {
                     self.put(Change::WorkGone(work));
                 }
-                let shown = self.workspace(&workspace).is_ok_and(|known| images(&known.look).next().is_some());
+                let shown = self.workspace(&workspace).is_ok_and(|known| known.look.files().next().is_some());
                 self.put(Change::WorkspaceGone(workspace));
                 if shown {
                     self.run(Effect::SweepImages);
@@ -284,7 +288,11 @@ impl Draft<'_> {
                 let maintainer = self.maintainer_settings(settings.maintainer.as_ref());
                 let forge = Forge { has_token, ..settings.forge };
                 let known = &self.state.settings.tracker;
-                let tracker = TrackerSettings { has_token: known.has_token, ..settings.tracker };
+                let mut tracker = TrackerSettings { has_token: known.has_token, ..settings.tracker };
+                if tracker.url != known.url && tracker.teams == known.teams {
+                    // Another tracker has other boards under the same ids.
+                    tracker.teams.clear();
+                }
                 let tracker_changed = known.asks_other_tickets(&tracker);
                 self.put(Change::Settings(Settings { forge, tracker, maintainer, ..settings }.into()));
                 self.study_next()?;
@@ -471,6 +479,7 @@ impl Draft<'_> {
             | EndWork { .. }) => self.work_command(command)?,
 
             Deliver(plan) => self.deliver(plan)?,
+            Command::Todo(command) => self.todo_command(command)?,
 
             LinkMaintainer { workspace, source } => self.link_maintainer(workspace, source)?,
             UnlinkMaintainer => self.unlink_maintainer()?,
@@ -496,6 +505,7 @@ impl Draft<'_> {
             | CancelSignIn
             | CheckSetup
             | CheckUpdate
+            | InstallUpdate
             | SetIdentity { .. }
             | RunTest { .. }
             | InstallLanguage { .. }

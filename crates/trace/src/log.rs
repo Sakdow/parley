@@ -59,6 +59,15 @@ pub struct Line<'a> {
     pub fields: &'a Fields,
 }
 
+/// The name of the log of a process, without its extension.
+pub fn file_name(process: Process) -> &'static str {
+    match process {
+        Process::Window => "window",
+        Process::Engine => "engine",
+        Process::Bridge => "bridge",
+    }
+}
+
 enum Work {
     Line(Vec<u8>),
     Fault(Box<FaultReport>),
@@ -79,12 +88,7 @@ pub fn is_worker() -> bool {
 
 impl Worker {
     pub fn start(folder: &Path, process: Process, faults: Box<dyn FnMut(FaultReport) + Send>) -> io::Result<Self> {
-        let name = match process {
-            Process::Window => "window",
-            Process::Engine => "engine",
-            Process::Bridge => "bridge",
-        };
-        let file = LogFile::open(folder, name)?;
+        let file = LogFile::open(folder, file_name(process))?;
         let (send, receive) = channel();
         std::thread::Builder::new().name("trace".into()).spawn(move || run(receive, file, faults))?;
         Ok(Self(send))

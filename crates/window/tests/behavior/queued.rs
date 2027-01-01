@@ -112,3 +112,18 @@ fn a_message_that_waits_at_a_stop_says_that_claude_did_not_read_it() {
         (0..12usize).filter_map(|at| stage.find(("ended", at))).filter_map(|line| line.label().map(String::from));
     assert!(said.any(|line| line == "Not sent. Claude did not read it."));
 }
+
+#[test]
+fn a_message_that_waits_shows_what_goes_with_it() {
+    for words in ["", "Read this first."] {
+        let mut stage = open("chat-tools");
+        stage.carry([demo::Demo::note()], "message");
+        stage.drop_on("message");
+        stage.wait(EFFECT);
+        stage.write(words);
+        stage.press("alt-enter");
+        stage.wait(EFFECT);
+        assert!(is_there(&mut stage, ("queued", 0usize)));
+        assert!(is_there(&mut stage, "queued-files"), "{words:?}");
+    }
+}

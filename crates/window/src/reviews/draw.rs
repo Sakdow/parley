@@ -76,7 +76,7 @@ impl ReviewsPage {
         }
         if text.is_empty() && self.repo.is_none() {
             let detail = "A PR shows up here when someone asks for your review, or when you open one.";
-            return board_nothing("No PR yet", detail, None::<Button>, cx).into_any_element();
+            return board_calm("No PR yet", detail, cx).into_any_element();
         }
         let clear = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.search.update(cx, |search, cx| search.set_value("", window, cx));

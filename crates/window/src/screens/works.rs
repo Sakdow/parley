@@ -69,6 +69,15 @@ pub fn all() -> Vec<Screen> {
         screen("works-tickets", || Page::Work, Demo::on_tickets, |stage| kind(stage, 1)),
         screen("works-reviews", || Page::Work, Demo::on_tickets, |stage| kind(stage, 2)),
         screen("works-threads", || Page::Work, Demo::on_tickets, |stage| kind(stage, 3)),
+        screen(
+            "works-steps",
+            || Page::Work,
+            Demo::on_tickets,
+            |stage| {
+                stage.click(ui::prelude::SharedString::from("steps-ticket_STORE-221-count"));
+                stage.wait(LOAD);
+            },
+        ),
         screen("works-empty", || Page::Work, idle, |stage| stage.wait(LOAD)),
     ]
 }

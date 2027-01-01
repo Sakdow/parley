@@ -7,7 +7,7 @@ use super::{
 use crate::{LinkedPage, adf, ticket_id};
 use protocol::{
     Person, Sprint, SprintState, Ticket, TicketComment, TicketEvent, TicketFile, TicketLink, TicketMove, TicketRef,
-    TicketStage, TicketStatus, Timestamp,
+    TicketStage, TicketStatus, Timestamp, TrackerBoard,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
@@ -175,28 +175,69 @@ struct File {
 }
 
 #[derive(Deserialize)]
-struct OneSprint {
+pub struct OneSprint {
+    id: Option<u64>,
     #[serde(default)]
     name: String,
     #[serde(default)]
     state: String,
+    #[serde(rename = "startDate")]
+    start: Option<String>,
     #[serde(rename = "endDate")]
     end: Option<String>,
     #[serde(rename = "completeDate")]
     closed: Option<String>,
 }
 
+impl From<OneSprint> for Sprint {
+    fn from(one: OneSprint) -> Self {
+        let state = match one.state.to_lowercase().as_str() {
+            "active" => SprintState::Active,
+            "future" => SprintState::Next,
+            _ => SprintState::Closed,
+        };
+        let day = |text: Option<String>| text.map(|text| date(&text)).filter(|date| date.0 > 0);
+        Self { id: one.id, name: one.name, state, starts: day(one.start), ends: day(one.closed.or(one.end)) }
+    }
+}
+
 /// The active sprint, or the next one, or the last one that ended.
 fn sprint(all: Vec<OneSprint>) -> Option<Sprint> {
-    let state = |s: &OneSprint| match s.state.to_lowercase().as_str() {
-        "active" => SprintState::Active,
-        "future" => SprintState::Next,
-        _ => SprintState::Closed,
-    };
-    let first = |wanted: SprintState| all.iter().find(|s| state(s) == wanted);
-    let end = |s: &&OneSprint| s.closed.as_ref().or(s.end.as_ref()).map(|text| date(text));
-    let chosen = first(SprintState::Active).or_else(|| first(SprintState::Next)).or_else(|| all.iter().max_by_key(end));
-    chosen.map(|s| Sprint { name: s.name.clone(), state: state(s) })
+    let all: Vec<Sprint> = all.into_iter().map(Sprint::from).collect();
+    let first = |wanted: SprintState| all.iter().find(|sprint| sprint.state == wanted);
+    let last = || all.iter().max_by_key(|sprint| sprint.ends);
+    first(SprintState::Active).or_else(|| first(SprintState::Next)).or_else(last).cloned()
+}
+
+/// A page of a list of the boards.
+#[derive(Deserialize)]
+pub struct Values<T> {
+    pub values: Vec<T>,
+}
+
+#[derive(Deserialize)]
+pub struct Board {
+    id: u64,
+    #[serde(default)]
+    name: String,
+    #[serde(default, rename = "type")]
+    kind: String,
+    location: Option<Location>,
+}
+
+#[derive(Deserialize)]
+struct Location {
+    #[serde(rename = "projectName")]
+    project: Option<String>,
+    #[serde(rename = "displayName")]
+    name: Option<String>,
+}
+
+impl From<Board> for TrackerBoard {
+    fn from(board: Board) -> Self {
+        let place = board.location.and_then(|place| place.project.or(place.name)).unwrap_or_default();
+        Self { id: board.id, name: board.name, place, has_sprints: board.kind != "kanban" }
+    }
 }
 
 /// `None` also for a value of another shape, because one strange field must not hide a ticket.

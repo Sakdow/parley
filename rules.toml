@@ -21,7 +21,7 @@ editor = ["protocol", "group"]
 search = ["protocol"]
 trace = ["protocol"]
 link = ["protocol"]
-update = ["link"]
+update = ["protocol", "link"]
 engine = [
     "protocol", "core-logic", "store", "claude", "context", "git", "graph", "review", "secrets", "editor",
     "search", "trace", "link", "prompts", "group", "update", "tracker",

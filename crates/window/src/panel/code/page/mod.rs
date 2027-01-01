@@ -540,7 +540,7 @@ impl CodePage {
             let all = cx.listener(|this, _: &ClickEvent, _, cx| this.see(Since::Start, cx));
             let text = if since == Since::Commit { "Everything is in a commit." } else { "Nothing changed here." };
             let button = Button::new("all-changes", "All changes").on_click(all);
-            return Some(code_empty(text, Vec::new(), Some(button), cx).into_any_element());
+            return Some(code_calm(text, Vec::new(), Some(button), cx).into_any_element());
         }
         let text = match copy.filter(|_| is_main) {
             Some(copy) => format!("Nothing changed on {}.", menus::name_of(copy, cx)),
@@ -555,7 +555,7 @@ impl CodePage {
             ChangedCopy::new(("changed-copy", index), self.hue(&copy.id, cx), name, size, see)
         });
         let others = others.collect();
-        Some(code_empty(text, others, None, cx).into_any_element())
+        Some(code_calm(text, others, None, cx).into_any_element())
     }
 
     /// The hue of a repository, by its name.
@@ -569,7 +569,7 @@ impl CodePage {
 
     fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(panel) = self.panel().cloned() else {
-            return code_empty("No repo here.", Vec::new(), None, cx).into_any_element();
+            return code_calm("No repo here.", Vec::new(), None, cx).into_any_element();
         };
         let view = || AnyView::from(panel.clone()).cached(StyleRefinement::default().size_full()).into_any_element();
         match self.tab {

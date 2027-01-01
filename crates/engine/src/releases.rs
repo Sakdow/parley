@@ -3,7 +3,7 @@
 //! serves.
 
 use crate::{Shared, blocking};
-use protocol::{Refusal, RefusalCode, Timestamp};
+use protocol::{AppUpdate, Live, Refusal, RefusalCode, Timestamp, UpdateState};
 use std::{process::Stdio, time::Duration};
 use update::{Found, GITHUB, Source};
 
@@ -31,9 +31,8 @@ pub async fn keep(engine: Shared) {
         let now = Timestamp::now();
         if !settings.repo.is_empty() && is_due(settings.check_hours, last, now) {
             last = Some(now);
-            if let Err(error) = look(&engine, &client, &install).await {
-                tracing::warn!(error = format!("{error:#}"), "the app did not get its new version");
-            }
+            // The windows hear a failure, and the next look tries again.
+            let _ = look(&engine, &client, &install, false).await;
         }
         tokio::time::sleep(TICK).await;
     }
@@ -45,8 +44,9 @@ fn is_due(hours: u32, last: Option<Timestamp>, now: Timestamp) -> bool {
     hours > 0 && last.is_none_or(|last| now < last || now.since(last) >= every)
 }
 
-/// A look that the user asks for, without the wait of the regular looks. The windows then see the new version.
-pub async fn look_now(engine: &Shared) -> Result<(), Refusal> {
+/// A look that the user asks for, without the wait of the regular looks. With `take`, it also installs the version when
+/// the automatic updates are off.
+pub async fn look_now(engine: &Shared, take: bool) -> Result<(), Refusal> {
     let Some(install) = installed() else {
         return Err(Refusal::new(RefusalCode::Invalid, "Only an installed release updates itself"));
     };
@@ -54,10 +54,7 @@ pub async fn look_now(engine: &Shared) -> Result<(), Refusal> {
         return Err(Refusal::new(RefusalCode::NotConfigured, "No repository for updates in the settings"));
     }
     let client = update::client().map_err(|error| Refusal::new(RefusalCode::Failed, error.to_string()))?;
-    look(engine, &client, &install).await.map(drop).map_err(|error| {
-        tracing::warn!(error = format!("{error:#}"), "the app did not get its new version");
-        Refusal::new(RefusalCode::Offline, "No answer from GitHub")
-    })
+    look(engine, &client, &install, take).await.map_err(|reason| Refusal::new(RefusalCode::Failed, reason))
 }
 
 /// The engine serves, so a version on trial stays.
@@ -81,21 +78,55 @@ fn installed() -> Option<link::Install> {
     link::Install::here().filter(|_| !link::dev_build())
 }
 
-async fn look(engine: &Shared, client: &update::Client, install: &link::Install) -> anyhow::Result<Found> {
+/// Tells the windows each step. The error is the reason that they show.
+async fn look(engine: &Shared, client: &update::Client, install: &link::Install, take: bool) -> Result<(), String> {
     let _alone = LOOKING.lock().await;
     let settings = engine.state().settings.update.clone();
     let token = token(engine, &settings.token_command).await;
     let experimental = settings.experimental;
     let source = Source { api: GITHUB, repo: &settings.repo, token: token.as_deref(), experimental };
-    let found = update::look(client, &source, install, link::BUILD).await?;
-    match &found {
-        Found::Latest => tracing::debug!("the app has the last version"),
-        Found::Ready(version) => tracing::info!(version, "a new version is ready, and the next launch opens it"),
-        Found::Refused(version) => {
-            tracing::info!(version, "the last version did not start here, so the app keeps its own")
+    let before = engine.known.update();
+    let told = |version: &str, step| {
+        let state = UpdateState::Running { version: version.into(), step };
+        tell(engine, AppUpdate { state, failed: None, looked_at: before.looked_at });
+    };
+    let found = update::look(client, &source, install, link::BUILD, take || settings.automatic, &told).await;
+    let found = match found {
+        Ok(found) => found,
+        Err(error) => {
+            tracing::warn!(error = format!("{error:#}"), "the app did not get its new version");
+            let reason = update::reason(&error);
+            // A version that waited before this look still waits.
+            tell(engine, AppUpdate { failed: Some(reason.clone()), ..before });
+            return Err(reason);
         }
+    };
+    let state = match found {
+        Found::Latest => {
+            tracing::debug!("the app has the last version");
+            UpdateState::None
+        }
+        Found::Offered(version) => {
+            tracing::info!(version, "a new version exists, and the automatic updates are off");
+            UpdateState::Offered { version }
+        }
+        Found::Ready(version) => {
+            tracing::info!(version, "a new version is ready, and the next launch opens it");
+            UpdateState::Ready { version }
+        }
+        Found::Refused(version) => {
+            tracing::info!(version, "the last version did not start here, so the app keeps its own");
+            UpdateState::None
+        }
+    };
+    tell(engine, AppUpdate { state, failed: None, looked_at: Some(Timestamp::now()) });
+    Ok(())
+}
+
+fn tell(engine: &Shared, update: AppUpdate) {
+    if engine.known.set_update(update.clone()) {
+        engine.live(Live::Update(update));
     }
-    Ok(found)
 }
 
 /// The token that the program of the settings gives. A public repository needs none, so a failure gives none.

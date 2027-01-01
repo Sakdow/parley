@@ -105,7 +105,7 @@ impl TicketView {
         let shows = [
             (Line::Fields, !ticket_has_side(self.width)),
             (Line::Facts, true),
-            (Line::Questions, !self.answers.is_empty() && self.work(cx).is_none() && !is_done(ticket)),
+            (Line::Questions, !self.answers.is_empty() && self.work(cx).is_none() && !cx.replica().is_over(ticket)),
             (Line::Asked(asked), asked > 0),
             (Line::Text, true),
             (Line::Criteria, criteria(ticket, cx).is_some()),
@@ -129,14 +129,8 @@ impl TicketView {
             lines.push(Line::Silent);
         }
         lines.push(Line::Write);
-        if self.lines != lines {
-            let top = self.list.logical_scroll_top();
-            self.list.reset(lines.len());
-            self.list.scroll_to(top);
-            self.lines = lines;
-            if self.starts_to_write {
-                self.show_end();
-            }
+        if crate::lines::put(&self.list, &mut self.lines, lines) && self.starts_to_write {
+            self.show_end();
         }
         self.starts_to_write &= self.pages.page.is_none();
     }
@@ -637,7 +631,7 @@ impl TicketView {
             })
         });
         let first = [
-            row("Resolution", ticket.resolution.clone().filter(|_| is_done(&ticket))),
+            row("Resolution", ticket.resolution.clone().filter(|_| ticket.status.stage == TicketStage::Done)),
             row("Priority", ticket.priority.clone()),
             row("Type", Some(ticket.kind.clone())),
             row("Points", ticket.points.clone()),
@@ -664,10 +658,6 @@ impl TicketView {
         let groups = [first.into_iter().flatten().collect::<Vec<_>>(), second.into_iter().flatten().collect()];
         field_column(card, groups.into_iter().map(field_group), foot).into_any_element()
     }
-}
-
-pub(super) fn is_done(ticket: &Ticket) -> bool {
-    ticket.status.stage == TicketStage::Done
 }
 
 fn first_name(name: &str) -> &str {

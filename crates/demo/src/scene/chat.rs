@@ -226,15 +226,19 @@ pub fn remote(demo: &mut Demo) {
 /// Two messages wait for the end of the turn of `live`.
 pub fn queued(demo: &mut Demo) {
     live(demo);
-    let texts = ["Do the same for Claude’s answers, copying the Markdown.", "Run clippy and all the tests."];
-    for (at, text) in (1..).zip(texts) {
+    let readme = Attachment::File { repo: "repo_nodes".into(), path: "README.md".into() };
+    let messages = [
+        ("Do the same for Claude’s answers, copying the Markdown.", Vec::new()),
+        ("Run clippy and all the tests.", vec![readme]),
+    ];
+    for (at, (text, attachments)) in (1..).zip(messages) {
         demo.put(Change::Turn(Turn {
             id: format!("th_live_q{at}").into(),
             thread: "th_live".into(),
             index: at,
             origin: Origin::You,
             text: text.into(),
-            attachments: Vec::new(),
+            attachments,
             state: TurnState::Queued,
             sent: false,
             during: false,
@@ -246,6 +250,7 @@ pub fn queued(demo: &mut Demo) {
             checkpoint: None,
             failure: None,
             reply: None,
+            summarized: false,
             step: None,
         }));
     }
@@ -372,6 +377,7 @@ pub fn moved(demo: &mut Demo) {
         checkpoint: None,
         failure: Some(TurnFailure::NotSent(refusal)),
         reply: None,
+        summarized: false,
         step: None,
     }));
     demo.twist.moved = Some(("repo_pages".into(), vec!["/home/you/dev/pages-v2".into()]));

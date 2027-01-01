@@ -4,6 +4,7 @@
 mod card;
 mod check;
 mod choose;
+mod commits;
 mod cost;
 mod draw;
 mod files;
@@ -39,6 +40,7 @@ use crate::{
 };
 use card::Card;
 use choose::Choose;
+use commits::Commits;
 use files::{FilesView, Pick};
 use launch::Launch;
 use map::{MapEvent, MapView};
@@ -121,6 +123,7 @@ pub struct PullPanel {
     /// Made the first time that the user opens it.
     map: Option<Entity<MapView>>,
     talks: Entity<Talks>,
+    commits: Entity<Commits>,
     /// The focus of the tabs that have no list of their own.
     focus: FocusHandle,
     cards: HashMap<MessageId, Entity<Card>>,
@@ -140,6 +143,7 @@ impl PullPanel {
     pub fn new(pull: PullId, host: Option<ThreadId>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let general = cx.replica().pulls.get(&pull).map(|pull| pull.review.general.clone()).unwrap_or_default();
         let talks = Talks::new(pull.clone(), window, cx);
+        let commits = Commits::new(pull.clone(), window, cx);
         cx.new(|cx| {
             let diff = DiffView::new(draw_note(cx.weak_entity()), cx);
             diff.update(cx, |diff, _| {
@@ -181,6 +185,8 @@ impl PullPanel {
                     cx.command(Command::EditReview { pull: this.pull.clone(), general, verdict: None });
                 }),
                 cx.observe(&general, |_, _, cx| cx.notify()),
+                // The head of the page waits for the end of a merge.
+                cx.observe(&commits, |_, _, cx| cx.notify()),
             ];
             let mut this = Self {
                 pull,
@@ -206,6 +212,7 @@ impl PullPanel {
                 files,
                 map: None,
                 talks,
+                commits,
                 focus: cx.focus_handle(),
                 cards: HashMap::new(),
                 writing: Vec::new(),
@@ -303,6 +310,11 @@ impl PullPanel {
             map.update(cx, |map, cx| map.refresh(cx));
         }
         cx.notify();
+    }
+
+    /// The commits are on their way to the base, so the page does not say yet that it is merged.
+    pub fn is_merging(&self, cx: &App) -> bool {
+        self.commits.read(cx).is_merging()
     }
 
     /// The user wrote something here that did not leave.

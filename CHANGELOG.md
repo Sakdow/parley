@@ -7,10 +7,40 @@ day ship in the first release after them. The newest day comes first.
 
 ### Added
 
+- Settings says when the settings file has an error, and "Open file" opens it. Your changes go in the file once it is
+  correct. They were lost.
+- The page Activity of the agents moves: the bars rise when it opens, and the agents at work exchange words with Claude.
 - In the editor, the bracket at the caret and its pair have an outline. Tab takes a completion, as Enter does.
+
+### Changed
+
+- The light theme is easier to read: a white page, darker texts and clearer lines.
+- The option that you choose flies from the question to the thread, where your answer appears.
+- In a conversation, each step of a delivery has one line, and the checks of a pull request fold into one line. They open
+  as a card if a check fails.
+- The messages that Claude summarizes turn into points, and the points make the lines of the summary.
+- A letter goes from Claude to an agent that starts, as it goes from an agent to Claude at the end. Both show on the page
+  of a ticket too.
+- A conversation that you archive leaves from its right to its left, and the gap closes at the same time.
+- The sign of Claude on a review stays in color until you read all its comments.
+- The list of the workspaces marks the one that you are in.
+- "Restart pending" shows beside the mark of the app, with "Restart now" and "Cancel" in its menu. Settings, About has
+  them too.
 
 ### Fixed
 
+- A double click on "Remove", "Delete" or "Stop following" in the settings acts on one line. After you delete a
+  workspace, the page goes back to its top, so the next click does not delete the next one.
+- A setting that you change just before the app stops stays.
+- "Undo" after "Remove" puts a repo back in its place.
+- The page Tickets and its settings show the last answer of Jira, also when it came before you opened them. "Check now"
+  works again after a failure.
+- A name or an address that the app refuses goes back to the saved one. A wrong address keeps its text and the reason.
+- A field of the settings follows a change that comes from elsewhere while you did not write in it.
+- "Change" on another workspace in the results of the search opens its page. Escape leaves the results from any control.
+- "Check for changes" shows a time that only the settings file has, such as 30 seconds.
+- A picture in SVG that is not a drawing is refused with the reason.
+- The sample of Settings, Claude says where an output is cut.
 - The number beside Agents counts the agents only. It counted the commands in the background too.
 - A command that ends at the moment when it moves to the background ends in the app too. It counted as running until
   the next start of Claude.
@@ -24,6 +54,8 @@ day ship in the first release after them. The newest day comes first.
 
 - The libraries have their newest versions, and the build uses Rust 1.101. Four libraries keep their version, because
   others ask for it.
+- The tests of the real language servers run alone. Beside other tests, their first answer could take more than one
+  minute.
 - The tests of the interface do not leave threads behind. Each screen that a test opened left 15 threads, and a test that
   opens all the screens had 5 000 of them.
 
@@ -31,6 +63,51 @@ day ship in the first release after them. The newest day comes first.
 
 ### Added
 
+- **Drawn banners.** Each workspace has one of five moving scenes at the top of the sidebar: a ringed planet, a koi, a
+  jellyfish, a butterfly or a horizon, with a version for the light theme. The banner moves while Claude works.
+- **Teams in Tickets.** Follow a team of Jira to get a tab with its sprint: the days left, one square for each ticket,
+  the person of each ticket and the filter "Unassigned". The arrows and Enter also work in the menu of the teams.
+- **Statuses that end a ticket.** Settings, Tickets has the statuses that send a ticket to Finished. "In Qualif" and
+  "In Preprod" are there from the start.
+- **The steps in Work.** A click on the count of the steps opens their list, with the state and the time of each one. A
+  click on a step opens it.
+- **Todo.** A page at the bottom of the sidebar (Ctrl D) holds one list for all your workspaces, by day.
+- **A day in the words.** Write "tomorrow", "lundi" or "12/01" in a new todo, and the app takes the day.
+- **Ask Claude from a todo.** Claude gets the todo in a new thread, and the todo then leads to it.
+- **Reminder of the day.** One notification after 9:00 names the todos of the day. "A todo is for today" in the settings
+  turns it off.
+- **Claude goes on at the end of a limit.** A thread that the 5-hour or the weekly limit stopped goes on alone when the
+  plan starts again. If the network is not there at this time, the app tries again for two hours. "Stop waiting" ends
+  the wait, and "Continue" then goes on when you want.
+- **Your credits in the limits.** When the credits of the account pay, the top bar shows the amount of the month, and
+  the panel shows its maximum.
+- **Activity of the agents.** A new tab of the page Agents has a line for each agent, with a bar for each minute of
+  work. The pointer or the arrows show what the agent did at this minute.
+- **Commits of a pull request.** The page lists the last commits beside their branch. When the pull request merges, they
+  go down to the base.
+- **The branch beside the conversation.** A branch goes along a conversation from the first change to the merge, which has
+  its own line. When the pull request merges, a light goes down to this line.
+- **Pause.** "Pause" over the message box stops Claude in the middle of its work, and "Resume" goes on from there. A new
+  message also ends the pause.
+- **Drop a file on the conversation.** Points show where the file goes, and a picture then develops like a photo above
+  your message.
+- **The summary of a conversation.** After `/compact`, one card takes the place of the older messages, and "Show the
+  messages" brings them back. You can read and write while Claude makes the summary.
+- **A square on the settings.** The button of the settings has a small square while a part of the setup is missing.
+- **Search in the settings.** A field over the pages finds a setting by its name or by another word for it. You change
+  the setting in the results.
+- **Samples in the settings.** Appearance, Notifications, Reviews and Claude show what a choice gives.
+- **More for your own picture.** "No banner" is a choice for a workspace. Your picture stays in the choice when you take
+  another banner, with its zoom and its place.
+- **Your lists of steps in the settings.** Settings, Steps and agents shows them, and "Create" makes a new one.
+- **A creature for each app error.** It is made from the title of the error. It walks while Claude works on it.
+- **Updates that install alone.** A new version installs beside the owl of the top bar, which fills with points during the
+  download. Then "Restart" opens it. "Automatic updates" in Settings, About turns this off, and a button "Update" starts
+  the install.
+- **An opening.** The owl takes shape over the first window, opens its eyes and goes to its place. The page is under it
+  from the start, and a click or a key ends the drawing.
+- **The engine says when it stops.** A line over the page says that your work is saved, then that the engine is back. If
+  it does not start, the line gives the reason, the end of the log and "Try again".
 - **Claude knows your profiles.** In a thread with code, Claude can start an agent with one of the profiles of the page
   Agents when it fits the task. It reads only the line of each profile. The profile page says so under this line.
 - **Servers for the new threads.** "Claude's context" has "Use for new threads" beside the title of the tools. The new
@@ -42,6 +119,41 @@ day ship in the first release after them. The newest day comes first.
 
 ### Changed
 
+- **One owl.** The mark of the app is an owl drawn with points, the same in all places. It blinks, and it sleeps on an
+  empty page.
+- When Claude works, a light crosses nine small squares in place of the waves.
+- Each tool in a conversation says at the end of its line what it gave back. A click opens what Claude gave to it, what
+  it changed and its output, or "No output".
+- A message goes from the box to its place in the conversation. The options of a question that has its answer go away in
+  points.
+- The name that Claude gives to a conversation comes in from the left, in the sidebar and at the top of the page.
+- Remote Control has a phone that shows if it is off, connecting or on.
+- When an agent of the page Agents ends, a small letter goes from its face to Claude.
+- An archived thread leaves the sidebar under points. The message "Undo" has a bar with the time that is left.
+- What waits for you has a square mark, not a round one.
+- Settings, Tickets shows a connection that works in one row. "Change" opens its fields.
+- A date has the day first, then the whole month: "12 December".
+- Each run of tests has one square for each test, on the page of the step.
+- In the map of a pull request, squares go along the calls that lead to a comment.
+- A page where nothing waits shows the owl.
+- A list that gets a new line over the ones that you read does not move them.
+- The search of Tickets finds the name of the person too. A link to another site names no ticket.
+- Two actions in a row keep their two "Undo".
+- A new theme spreads in points from the place of your click, and a new workspace crosses the window.
+- A new version sends no notification any more. The top bar shows it.
+- The page Tickets opens on "Mine". The other tickets of your projects are in "Others".
+- In Work, each step of a ticket has a dot. Squares run to the next step when the work goes on, also under the tabs of
+  the ticket.
+- The limits in the top bar have a gauge made of points. They say when Claude is back, and the panel shows what the
+  limit does to the work.
+- A thread that waits for the end of a limit is in "Working" with its time, and not in "Your turn".
+- "Claude writes its plan" is in Settings, Tickets.
+- **The settings have three groups:** General, Work and System. The theme is a choice between three small pictures of
+  the app.
+- "Change look" opens Settings, Workspaces and repos. Each banner moves in its card, and you drag your own picture in
+  its card.
+- Setup is a page of the settings, with the count of what is missing. The search and Settings, About open it too.
+- App errors at the bottom of the sidebar is an icon with its count.
 - **An agent keeps one line.** When Claude asks an agent again, the agent keeps its line and its conversation, with each
   request and each report in order. Claude is told to go on with an agent instead of starting a new one.
 - While Claude writes a long file, the thread says "Writing a file".
@@ -53,6 +165,18 @@ day ship in the first release after them. The newest day comes first.
 
 ### Fixed
 
+- The panel of the limits scrolls in a low window.
+- A message that you send while the engine is away leaves when the engine is back. If the engine refuses a message, its
+  words and its files go back to the message box. A refused answer keeps what you checked.
+- "Stop" stays in the message box while you write during a question of Claude.
+- A message that waits for the end of the turn shows the files that go with it.
+- "100 earlier steps" opens the older steps of a long group.
+- When you delete the workspace of the window, your last other workspace takes its place.
+- In a long list of workspaces, "Change look" and "New workspace" stay under the list.
+- The older threads of the sidebar fold again when there are more than 60.
+- "A PR needs your review" and "A review is ready" in Settings, Notifications also turn off the card of the sidebar.
+- A long name of a workspace is cut in the top bar. It went over the buttons of the window.
+- When the engine stops during a change of a setting, the page shows the saved value again.
 - What Claude says between two actions shows in the thread. Some of these messages were hidden, and Claude then got a
   reminder to answer you.
 - A pull or a merge in a turn does not count as changes of the thread any more.

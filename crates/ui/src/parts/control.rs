@@ -1,9 +1,9 @@
 use super::On;
 use crate::{Design, Icon, Layout as _, Tokens as _, Type as _, size};
 use gpui_kit::{
-    App, Bounds, Div, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Refineable as _,
-    SharedString, Stateful, Style, StyleRefinement, TestSupportExt as _, TransformationMatrix, Window, div, prelude::*,
-    px,
+    App, Bounds, Div, Element, ElementId, FocusHandle, GlobalElementId, Hsla, InspectorElementId, LayoutId,
+    MouseButton, Pixels, Refineable as _, SharedString, Stateful, Style, StyleRefinement, TestSupportExt as _,
+    TransformationMatrix, Window, div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -156,7 +156,9 @@ impl Dot {
 impl RenderOnce for Dot {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let color = self.hue.unwrap_or_else(|| self.tone.color(cx));
-        div().size(px(8.)).flex_none().rounded_full().when_else(
+        // What waits for the user is a square, so its shape also tells it.
+        let waits = self.hue.is_none() && self.tone == Tone::Signal;
+        div().size(px(8.)).flex_none().when(!waits, |el| el.rounded_full()).when_else(
             self.hollow,
             |el| el.border(px(1.5)).border_color(color),
             |el| el.bg(color),
@@ -215,6 +217,7 @@ impl RenderOnce for Tag {
 #[derive(IntoElement)]
 pub struct Meter {
     percent: f32,
+    mark: Option<f32>,
     width: Option<f32>,
     height: f32,
     tone: Option<Tone>,
@@ -222,11 +225,17 @@ pub struct Meter {
 
 impl Meter {
     pub fn new(percent: f32) -> Self {
-        Self { percent: percent.clamp(0., 100.), width: None, height: 4., tone: None }
+        Self { percent: percent.clamp(0., 100.), mark: None, width: None, height: 4., tone: None }
     }
 
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// A line at another value, such as the highest one.
+    pub fn mark(mut self, percent: f32) -> Self {
+        self.mark = Some(percent.clamp(0., 100.));
         self
     }
 
@@ -244,7 +253,13 @@ impl Meter {
 impl RenderOnce for Meter {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let color = self.tone.map_or(cx.colors().text, |tone| tone.color(cx));
+        let mark = self.mark.map(|mark| {
+            // The line stays inside the end of the meter.
+            let left = gpui_kit::relative((mark / 100.).min(0.985));
+            div().absolute().top_0().left(left).w(px(2.)).h_full().bg(cx.colors().text_strong)
+        });
         div()
+            .relative()
             .when_else(self.width.is_some(), |el| el.flex_none(), |el| el.w_full())
             .when_some(self.width, |el, width| el.w(px(width)))
             .h(px(self.height))
@@ -252,6 +267,7 @@ impl RenderOnce for Meter {
             .overflow_hidden()
             .bg(cx.colors().line_strong)
             .child(div().h_full().w(gpui_kit::relative(self.percent / 100.)).rounded_full().bg(color))
+            .children(mark)
     }
 }
 
@@ -271,6 +287,8 @@ pub struct Segmented {
     selected: usize,
     slim: bool,
     framed: bool,
+    wraps: bool,
+    keeps_keyboard: bool,
     on_pick: Option<On<usize>>,
 }
 
@@ -283,8 +301,22 @@ impl Segmented {
             selected,
             slim: false,
             framed: false,
+            wraps: false,
+            keeps_keyboard: false,
             on_pick: None,
         }
+    }
+
+    /// The options that have no room go to another line.
+    pub fn wraps(mut self) -> Self {
+        self.wraps = true;
+        self
+    }
+
+    /// A click leaves the keyboard where it is. For the tabs over a list that the arrows go through.
+    pub fn keeps_keyboard(mut self) -> Self {
+        self.keeps_keyboard = true;
+        self
     }
 
     /// Smaller, for the bar of a file and for a column.
@@ -337,7 +369,7 @@ impl RenderOnce for Segmented {
         let slim = self.slim;
         div()
             .row()
-            .flex_none()
+            .when_else(self.wraps, |el| el.flex_wrap().min_w_0(), |el| el.flex_none())
             .gap(px(2.))
             .p(px(if slim { 1. } else { 2. }))
             .rounded(px(size::RADIUS_FIELD))
@@ -356,6 +388,9 @@ impl RenderOnce for Segmented {
                     .aria_label(label.clone())
                     .aria_selected(on)
                     .tab_index(0)
+                    .when(self.keeps_keyboard, |el| {
+                        el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    })
                     .row()
                     .gap(px(7.))
                     .when_else(
@@ -385,12 +420,19 @@ pub struct Switch {
     id: ElementId,
     name: SharedString,
     on: bool,
+    focus: Option<FocusHandle>,
     on_toggle: Option<On<bool>>,
 }
 
 impl Switch {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, on: bool) -> Self {
-        Self { id: id.into(), name: name.into(), on, on_toggle: None }
+        Self { id: id.into(), name: name.into(), on, focus: None, on_toggle: None }
+    }
+
+    /// The owner wants to know when the keyboard is on the switch. The handle must be a stop of the Tab key.
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
     }
 
     pub fn on_toggle(mut self, action: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
@@ -410,6 +452,7 @@ impl RenderOnce for Switch {
             .aria_label(self.name)
             .aria_toggled(on.into())
             .tab_index(0)
+            .when_some(self.focus, |el, focus| el.track_focus(&focus))
             .flex()
             .flex_none()
             .w(px(32.))
@@ -427,6 +470,57 @@ impl RenderOnce for Switch {
                 el.on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     action(!on, window, cx)
+                })
+            })
+    }
+}
+
+/// One of the rows of a list, where one is always on.
+#[derive(IntoElement)]
+pub struct Radio {
+    id: ElementId,
+    name: SharedString,
+    on: bool,
+    on_pick: Option<On<()>>,
+}
+
+impl Radio {
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, on: bool) -> Self {
+        Self { id: id.into(), name: name.into(), on, on_pick: None }
+    }
+
+    pub fn on_pick(mut self, action: impl Fn((), &mut Window, &mut App) + 'static) -> Self {
+        self.on_pick = Some(Rc::new(action));
+        self
+    }
+}
+
+impl RenderOnce for Radio {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = *cx.colors();
+        div()
+            .id(self.id)
+            .test_support()
+            .role(gpui_kit::accesskit::Role::RadioButton)
+            .aria_label(self.name)
+            .aria_selected(self.on)
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(16.))
+            .rounded_full()
+            .border_1()
+            .border_color(if self.on { c.text_strong } else { c.line_strong })
+            .cursor_pointer()
+            .hover(move |s| s.border_color(c.text_soft))
+            .focus_visible(move |s| s.border_color(c.text_strong).bg(c.active))
+            .when(self.on, |el| el.child(div().size(px(8.)).rounded_full().bg(c.text_strong)))
+            .when_some(self.on_pick, |el, action| {
+                el.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    action((), window, cx)
                 })
             })
     }

@@ -44,12 +44,51 @@ fn a_large_map_draws_at_144_hz() {
 }
 
 #[test]
+fn a_long_list_of_todos_scrolls_at_144_hz() {
+    let mut stage = open("todo-many");
+    let frames = stage.frames(FRAMES / 4, |_, window, cx| {
+        window.scroll("todo", ScrollDelta::Pixels(point(px(0.), px(-20.))), cx);
+    });
+    println!("page of 200 todos: {frames}");
+    if !cfg!(debug_assertions) {
+        assert!(frames.percentile(99.) <= BUDGET, "{frames}");
+    }
+}
+
+#[test]
+fn the_activity_of_200_agents_scrolls_at_144_hz() {
+    let mut stage = open("agents-activity-many");
+    let frames = stage.frames(FRAMES / 4, |_, window, cx| {
+        window.scroll("activity", ScrollDelta::Pixels(point(px(0.), px(-20.))), cx);
+    });
+    println!("activity of 200 agents: {frames}");
+    if !cfg!(debug_assertions) {
+        assert!(frames.percentile(99.) <= BUDGET, "{frames}");
+    }
+}
+
+#[test]
 fn the_questions_scroll_at_144_hz() {
     let mut stage = open("questions");
     let frames = stage.frames(FRAMES / 4, |_, window, cx| {
         window.scroll("questions", ScrollDelta::Pixels(point(px(0.), px(-5.))), cx);
     });
     println!("page of the questions: {frames}");
+    if !cfg!(debug_assertions) {
+        assert!(frames.percentile(99.) <= BUDGET, "{frames}");
+    }
+}
+
+#[test]
+fn a_sprint_of_400_tickets_scrolls_at_144_hz() {
+    let mut stage = open("tickets-team-many");
+    let first = |stage: &mut Stage| stage.in_window(|window, _| window.try_find("page-title").is_some());
+    assert!(first(&mut stage), "the list starts at its head");
+    let frames = stage.frames(FRAMES, |_, window, cx| {
+        window.scroll("tickets", ScrollDelta::Pixels(point(px(0.), px(-5. * 4.))), cx);
+    });
+    println!("sprint of 400 tickets, {FRAMES} frames: {frames}");
+    assert!(!first(&mut stage), "the list moves");
     if !cfg!(debug_assertions) {
         assert!(frames.percentile(99.) <= BUDGET, "{frames}");
     }

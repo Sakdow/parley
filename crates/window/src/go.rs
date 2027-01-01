@@ -3,7 +3,7 @@
 use crate::shell::NOTICE;
 use gpui_kit::{Action, App, ClickEvent, Window, actions};
 use protocol::{
-    Command, Decision, DecisionId, FaultId, PostId, PullId, RepoId, RowOf, ThreadId, TicketId, WorkspaceId,
+    Command, Decision, DecisionId, FaultId, PostId, PullId, RepoId, RowOf, ThreadId, TicketId, TodoId, WorkspaceId,
 };
 use std::{sync::Arc, time::Duration};
 pub use ui::Close;
@@ -19,6 +19,8 @@ pub enum Target {
     Thread(ThreadId),
     Tickets,
     Ticket(TicketId),
+    /// The same page, on one step of the work, by its place.
+    Step(TicketId, usize),
     Reviews,
     /// The page of a pull request: its review, its files and the conversation about it.
     Review(PullId),
@@ -28,6 +30,8 @@ pub enum Target {
     Questions,
     /// The same page, on one question.
     Question(Box<Decision>),
+    /// The todos of all the workspaces, or one of them, open.
+    Todo(Option<TodoId>),
     /// The agents that work, their profiles and the steps of a work.
     Agents,
     /// The page of an agent, by the id of its profile.
@@ -44,8 +48,6 @@ pub enum Target {
     Files,
     Settings(Section),
     Faults(Option<FaultId>),
-    /// What the app needs on this computer.
-    Setup,
     /// In the panel of the thread.
     File {
         repo: RepoId,
@@ -81,8 +83,8 @@ pub enum Target {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
-    Appearance,
     #[default]
+    Appearance,
     Notifications,
     Claude,
     Reviews,
@@ -92,6 +94,8 @@ pub enum Section {
     Steps,
     Workspaces,
     Keys,
+    /// What the app needs on this computer.
+    Setup,
     Maintainer,
     Engine,
     Memory,
@@ -209,6 +213,7 @@ actions!(
         OpenQuestions,
         OpenAgents,
         OpenCode,
+        OpenTodo,
         ToggleSidebar,
         TogglePanel,
         ToggleThread,

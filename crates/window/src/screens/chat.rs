@@ -11,11 +11,72 @@ const EFFECT: Duration = Duration::from_millis(400);
 pub fn all() -> Vec<Screen> {
     let mut all = talk();
     all.extend(team());
+    all.extend(long_talk());
     all
 }
 
 fn screen(name: &'static str, scene: fn() -> Demo, page: fn() -> Page) -> Screen {
     Screen { scene, ..Screen::new(name, page, Vec::new()) }
+}
+
+fn long_talk() -> Vec<Screen> {
+    let tools = || Page::Thread("th_tools".into());
+    let summary = || Page::Thread("th_summary".into());
+    vec![
+        screen("chat-tools", Demo::tools, tools),
+        Screen {
+            steps: |stage| {
+                // The lower one first: what opens above it moves it out of a small window.
+                stage.click(("step", 7usize));
+                stage.click(("step", 5usize));
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-tools-open", Demo::tools, tools)
+        },
+        screen("chat-named", Demo::named_later, tools),
+        screen("chat-paused", Demo::paused, || Page::Thread("th_paused".into())),
+        screen("chat-summarizes", Demo::summarizing, summary),
+        screen("chat-summary", Demo::summarized, summary),
+        Screen {
+            steps: |stage| {
+                stage.click(("show-messages", 3usize));
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-summary-open", Demo::summarized, summary)
+        },
+        screen("chat-silent", Demo::new, || Page::Thread("th_notes".into())),
+        screen("chat-pictures", Demo::pictured, || Page::Thread("th_picture".into())),
+        Screen {
+            steps: |stage| {
+                stage.carry([Demo::picture()], "log");
+                stage.wait(PAUSE);
+            },
+            ..screen("chat-carry", Demo::tools, tools)
+        },
+        Screen {
+            steps: |stage| {
+                stage.carry([Demo::picture()], "message");
+                stage.wait(PAUSE);
+            },
+            ..screen("chat-carry-near", Demo::tools, tools)
+        },
+        Screen {
+            steps: |stage| {
+                stage.carry([Demo::picture()], "message");
+                stage.drop_on("message");
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-attached", Demo::tools, tools)
+        },
+        Screen {
+            steps: |stage| {
+                stage.carry([Demo::picture(), Demo::note()], "message");
+                stage.drop_on("message");
+                stage.wait(EFFECT);
+            },
+            ..screen("chat-attached-files", Demo::tools, tools)
+        },
+    ]
 }
 
 fn team() -> Vec<Screen> {
@@ -78,7 +139,7 @@ fn talk() -> Vec<Screen> {
             steps: |stage| {
                 stage.click(("work", 1usize));
                 stage.wait(PAUSE);
-                (0..3usize).for_each(|step| stage.click(("step", step)));
+                (0..3usize).rev().for_each(|step| stage.click(("step", step)));
                 stage.wait(EFFECT);
             },
             ..screen("chat-read", Demo::read_files, || Page::Thread("th_read".into()))

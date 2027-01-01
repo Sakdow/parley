@@ -11,7 +11,8 @@ use async_trait::async_trait;
 use fields::Fields;
 use http::Http;
 use protocol::{
-    Person, Ticket, TicketComment, TicketEdit, TicketEvent, TicketMove, TicketPage, TicketRef, TicketStatus,
+    Person, Sprint, SprintState, Ticket, TicketComment, TicketEdit, TicketEvent, TicketMove, TicketPage, TicketRef,
+    TicketStatus, TrackerBoard,
 };
 use reqwest::{Method, Url};
 use serde::de::DeserializeOwned;
@@ -65,11 +66,21 @@ impl Jira {
     }
 
     fn api(&self, parts: &[&str]) -> Result<Url> {
+        self.rest(["api", "3"], parts)
+    }
+
+    /// The boards have an API of their own.
+    fn agile(&self, parts: &[&str]) -> Result<Url> {
+        self.rest(["agile", "1.0"], parts)
+    }
+
+    fn rest(&self, api: [&str; 2], parts: &[&str]) -> Result<Url> {
         let mut url = link::parse_base(&self.base)?;
         url.path_segments_mut()
             .map_err(|()| TrackerError::Invalid("The address of the tracker is not complete.".into()))?
             .pop_if_empty()
-            .extend(["rest", "api", "3"])
+            .push("rest")
+            .extend(api)
             .extend(parts);
         Ok(url)
     }
@@ -274,9 +285,9 @@ impl Tracker for Jira {
     #[tracing::instrument(skip_all, fields(tickets))]
     async fn search(&self, search: &Search) -> Result<Followed> {
         let mut tickets = Vec::new();
-        let is_cut = self.found(search.jql(), &mut tickets).await?;
+        let is_cut = self.found(&search.jql(), &mut tickets).await?;
         if is_cut {
-            self.found(Search::MINE, &mut tickets).await?;
+            self.found(&search.first(), &mut tickets).await?;
         }
         tracing::Span::current().record("tickets", tickets.len());
         Ok(Followed { tickets, is_cut })
@@ -416,6 +427,33 @@ impl Tracker for Jira {
         let mut names = HashSet::new();
         let all = kinds.into_iter().flat_map(|kind| kind.statuses).map(TicketStatus::from);
         Ok(all.filter(|status| names.insert(status.name.to_lowercase())).collect())
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn boards(&self, text: &str) -> Result<Vec<TrackerBoard>> {
+        let mut url = self.agile(&["board"])?;
+        url.query_pairs_mut().append_pair("maxResults", &limits::BOARDS.to_string());
+        if !text.trim().is_empty() {
+            url.query_pairs_mut().append_pair("name", text.trim());
+        }
+        let found: json::Values<Value> = self.http.get(url).await?.json()?;
+        Ok(List::<json::Board>::of(found.values).items.into_iter().map(TrackerBoard::from).collect())
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn sprints(&self, board: u64) -> Result<Option<Vec<Sprint>>> {
+        let mut url = self.agile(&["board", &board.to_string(), "sprint"])?;
+        url.query_pairs_mut().append_pair("state", "active,future");
+        let found: json::Values<Value> = match self.http.get(url).await {
+            // The request has nothing else that Jira can refuse, and a board without sprints is not an error of the user.
+            Err(TrackerError::Refused(_)) => return Ok(None),
+            Err(TrackerError::NotFound) => return Err(TrackerError::NoBoard),
+            answer => answer?.json()?,
+        };
+        let all = List::<json::OneSprint>::of(found.values).items.into_iter().map(Sprint::from);
+        let (open, next): (Vec<_>, Vec<_>) =
+            all.filter(|one| one.state != SprintState::Closed).partition(|one| one.state == SprintState::Active);
+        Ok(Some(open.into_iter().chain(next.into_iter().take(limits::NEXT_SPRINTS)).collect()))
     }
 
     #[tracing::instrument(skip_all)]

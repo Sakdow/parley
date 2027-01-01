@@ -1,38 +1,13 @@
-//! How the page Tickets sorts the tickets, and what the words of a ticket hold: its text, its checklist and the
-//! questions that it leaves.
+//! What a ticket says by itself: its project, its text, its checklist, the questions that it leaves, and the
+//! repositories that it is about.
 
 use crate::{replica::Replica, *};
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::collections::BTreeMap;
 
 /// More questions than this are not questions to the reader.
 const MAX_QUESTIONS: usize = 12;
 /// A shorter text before a question mark is a word that someone doubts, such as `Really?`.
 const MIN_WORDS: usize = 3;
-
-/// Where a ticket is on the page Tickets, in the order of the page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum TicketPlace {
-    Yours,
-    ThisSprint,
-    NextSprint,
-    Backlog,
-    Others,
-    Done,
-}
-
-impl TicketPlace {
-    pub fn of(ticket: &Ticket) -> Self {
-        let sprint = ticket.sprint.as_ref().map(|sprint| sprint.state);
-        match (ticket.status.stage, &ticket.assignee, sprint) {
-            (TicketStage::Done, ..) => Self::Done,
-            _ if ticket.mine => Self::Yours,
-            (_, Some(_), _) => Self::Others,
-            (_, None, Some(SprintState::Active)) => Self::ThisSprint,
-            (_, None, Some(SprintState::Next)) => Self::NextSprint,
-            (_, None, _) => Self::Backlog,
-        }
-    }
-}
 
 impl Ticket {
     /// The part of the key before the number, such as `SHOP`.
@@ -48,9 +23,10 @@ impl Ticket {
         })
     }
 
-    /// Each word of the search is in the key or in the title.
+    /// Each word of the search is in the key, in the title or in the name of the person that has it.
     pub fn has_words(&self, search: &str) -> bool {
-        let text = format!("{} {}", self.key, self.title).to_lowercase();
+        let person = self.assignee.as_ref().map_or("", |person| &person.name);
+        let text = format!("{} {} {person}", self.key, self.title).to_lowercase();
         search.to_lowercase().split_whitespace().all(|word| text.contains(word))
     }
 
@@ -60,15 +36,6 @@ impl Ticket {
 }
 
 impl Replica {
-    /// The tickets of a page, the group first. In a group, the ones that started come first, then the last that moved.
-    pub fn tickets_by_place(&self) -> Vec<(TicketPlace, &Ticket)> {
-        let mut tickets: Vec<_> = self.tickets.values().map(|ticket| (TicketPlace::of(ticket), ticket)).collect();
-        tickets.sort_by_key(|(place, ticket)| {
-            (*place, ticket.status.stage != TicketStage::Doing, Reverse(ticket.updated_at), &ticket.key)
-        });
-        tickets
-    }
-
     /// The account of the user in the tracker, from a ticket that the user has.
     pub fn tracker_account(&self) -> Option<&Person> {
         self.tickets.values().find(|ticket| ticket.mine)?.assignee.as_ref()
@@ -291,42 +258,6 @@ mod tests {
         let mut ticket = Ticket { key: format!("SHOP-{id}"), ..fixtures::ticket(id) };
         edit(&mut ticket);
         ticket
-    }
-
-    fn person(name: &str) -> Option<Person> {
-        Some(Person { id: name.into(), name: name.into() })
-    }
-
-    fn sprint(state: SprintState) -> Option<Sprint> {
-        Some(Sprint { name: "Shop 14".into(), state })
-    }
-
-    #[test]
-    fn a_ticket_goes_to_the_group_of_the_one_who_can_take_it() {
-        let place = |edit: fn(&mut Ticket)| TicketPlace::of(&ticket("1", edit));
-        assert_eq!(place(|t| (t.mine, t.assignee) = (true, person("Wren"))), TicketPlace::Yours);
-        assert_eq!(place(|t| t.assignee = person("Heron")), TicketPlace::Others);
-        assert_eq!(place(|t| t.sprint = sprint(SprintState::Active)), TicketPlace::ThisSprint);
-        assert_eq!(place(|t| t.sprint = sprint(SprintState::Next)), TicketPlace::NextSprint);
-        assert_eq!(place(|t| t.sprint = sprint(SprintState::Closed)), TicketPlace::Backlog);
-        assert_eq!(place(|_| {}), TicketPlace::Backlog);
-        let done = |t: &mut Ticket| (t.mine, t.status.stage) = (true, TicketStage::Done);
-        assert_eq!(place(done), TicketPlace::Done);
-    }
-
-    #[test]
-    fn the_tickets_that_started_come_first_in_their_group() {
-        let mut replica = Replica::default();
-        for ticket in [
-            ticket("1", |t| t.updated_at = Timestamp(9)),
-            ticket("2", |t| t.status.stage = TicketStage::Doing),
-            ticket("3", |t| t.updated_at = Timestamp(12)),
-            ticket("4", |t| t.mine = true),
-        ] {
-            replica.apply(Change::Ticket(Box::new(ticket)));
-        }
-        let keys: Vec<_> = replica.tickets_by_place().into_iter().map(|(_, ticket)| ticket.key.as_str()).collect();
-        assert_eq!(keys, ["SHOP-4", "SHOP-2", "SHOP-3", "SHOP-1"]);
     }
 
     #[test]

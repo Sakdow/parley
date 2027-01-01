@@ -4,3 +4,8 @@
 test-threads = 6
 # A run shows each failed test, not only the first one.
 fail-fast = false
+
+# Beside other tests, the first answer of a real language server can take more than its limit of one minute.
+[[profile.default.overrides]]
+filter = "binary(real_servers)"
+threads-required = "num-test-threads"

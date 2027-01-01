@@ -187,6 +187,10 @@ pub enum Fact {
     SignedIn {
         since: Timestamp,
     },
+    /// The time of a thread that a limit of the plan stopped is over.
+    LimitEnded,
+    /// The plan has room again before the time that the threads wait for.
+    LimitLifted,
     /// The answer of the tracker. `gone` are the known tickets that it does not give any more. `follows`: the app read
     /// the same search before, so a ticket that it does not know arrived since.
     TicketsRead {
@@ -210,6 +214,11 @@ pub enum Fact {
     },
     /// Sent each minute. It starts the work that waited for a time limit.
     MinutePassed,
+    /// The time of the reminder of this local day passed: it was at `at`.
+    Morning {
+        day: Day,
+        at: Timestamp,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,6 +245,8 @@ pub enum AgentFact {
     Unread {
         turn: TurnId,
     },
+    /// Claude has only a summary of what came before.
+    Compacted,
     /// The process starts to work without a message, because a task in the background ended.
     Woke,
     /// The user wrote this message in claude.ai or the Claude app. Claude Code has it, so its turn waits for `Took`.
@@ -312,6 +323,10 @@ pub enum AgentFact {
         alone: bool,
         /// The last message of Claude in the turn.
         reply: Option<String>,
+    },
+    /// A limit of the plan stopped the turn that just ended. The plan starts again at `until`.
+    Limited {
+        until: Timestamp,
     },
     /// The engine did not send the message of this turn.
     NotSent {
@@ -565,6 +580,10 @@ pub enum Effect {
     NotifyEnd {
         turn: TurnId,
     },
+    /// The todos of the day, in one notification.
+    NotifyTodos {
+        todos: Vec<TodoId>,
+    },
 }
 
 impl Effect {
@@ -579,6 +598,7 @@ impl Effect {
                 | Self::Show { .. }
                 | Self::Notify { .. }
                 | Self::NotifyEnd { .. }
+                | Self::NotifyTodos { .. }
         )
     }
 

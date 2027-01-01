@@ -71,6 +71,13 @@ version 2.1.348 reads them. If a version removes them, Claude Code refuses the u
 5. If the state is not here yet, the shell shows no page. The welcome page waits for the state, because only the state
    says if the user has a workspace.
 
+## An engine that stops
+
+The link tries again each half second. After 4 failures in a row, or 2 without an answer, it waits 60 seconds between two
+tries, and `Frames::claim` starts one now. An engine that fails before its log is open writes its reason in `engine.err`,
+in the state folder. The window shows a line over the page after 0.4 seconds. When the tries are far apart, the line
+becomes a card with this reason, the end of the log, "Copy" and "Try again".
+
 Each new connection starts with the same greeting, for example after a restart of the engine. Inside a connection, the
 client asks for a snapshot only when the engine says that the window is behind.
 
@@ -99,6 +106,7 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | An unknown message of Claude Code shows as it is | An update of the CLI that breaks the app |
 | Each program of the user starts in its own memory group | One thread that fills the memory and stops the app |
 | The engine reads `settings.json` before it accepts a window | A change in a window that the file then replaces |
+| `synced.json` has the settings of the last moment when the app and `settings.json` were equal | A change that the old file replaces after a crash, or after an error in the file |
 | The link asks for the state and the first thread when it connects | A first image without its content |
 | The replica keeps only the threads that a view shows | A window that grows with each thread of the day |
 | A session of the app runs no hook and no MCP server of the user | A read of the gauges that runs the hooks of the user every 5 minutes |
@@ -115,7 +123,7 @@ start, so it never waits for `News::Loaded` to show what the replica already has
 | `core-logic` (folder `core`) | The function that decides | `protocol` |
 | `prompts` | The texts for Claude, with the changes of the user | `protocol` |
 | `link` | The local socket, the state folder and the build of the program | `protocol` |
-| `update` | New versions from the GitHub releases: download, sum, install beside the current one | `link` |
+| `update` | New versions from the GitHub releases: download, sum, install beside the current one | `protocol`, `link` |
 | `group` | Groups of processes with a limit of memory, made by systemd | `protocol` |
 | `store` | SQLite, the single transaction, the journal, the purge, the blobs | `protocol` |
 | `claude` | The `claude` process and its stream | `protocol`, `group` |
@@ -230,6 +238,10 @@ The engine of an installed app looks at the latest release every `update.check_h
 that the computer sleeps counts. It downloads the archive, checks its SHA-256, unpacks it beside the current version and
 moves the link. The next launch opens the new version. The engine and the installer keep the running version and the new
 one, and delete the others. Parley Dev never updates itself.
+
+The engine tells the windows each step with `Live::Update`: the download with its percent, the check, the install, then
+a version that waits for a restart. The top bar shows the step beside the mark. If `update.automatic` is off, the
+engine only offers the version, and `Command::InstallUpdate` starts the install. A failure shows in Settings, About.
 
 Before a migration of the database, the store keeps a copy of it as `state-v<version>.db`. The file
 `state-v<version>.db.maker` names the program that made the migration.

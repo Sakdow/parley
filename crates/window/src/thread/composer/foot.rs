@@ -157,8 +157,17 @@ impl Composer {
         start.push(under(MenuOpen::Model, model));
         let attach = Button::icon("attach", Icon::Attach, "Attach file")
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_files(cx)));
-        message_foot(start, vec![attach.into_any_element(), self.sender(is_empty, cx).into_any_element()])
-            .into_any_element()
+        // The round button sends the text, so the stop has its own place beside it.
+        let stop = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ComposerEvent::Stop));
+        let stop = (self.stops(cx) && !is_empty)
+            .then(|| Button::icon("stop", Icon::Stop, "Stop Claude").quiet().on_click(stop).into_any_element());
+        let end = [Some(attach.into_any_element()), stop, Some(self.sender(is_empty, cx).into_any_element())];
+        message_foot(start, end.into_iter().flatten().collect()).into_any_element()
+    }
+
+    /// The button that stops Claude is in the message box.
+    fn stops(&self, cx: &App) -> bool {
+        self.thread.is_some() && self.is_working(cx) && !self.paused_above
     }
 
     fn sender(&self, is_empty: bool, cx: &mut Context<Self>) -> Button {
@@ -171,7 +180,7 @@ impl Composer {
             let write = cx.listener(|this, _: &ClickEvent, window, cx| this.focus_handle(cx).focus(window, cx));
             return if is_empty { button.on_click(write) } else { button.on_click(send) };
         }
-        if self.is_working(cx) && is_empty {
+        if self.stops(cx) && is_empty {
             let stop = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ComposerEvent::Stop));
             return Button::round("stop", Icon::Stop, "Stop Claude").at_rest(true).on_click(stop);
         }

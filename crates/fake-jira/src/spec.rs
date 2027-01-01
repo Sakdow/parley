@@ -273,3 +273,29 @@ impl SprintSpec {
         Self { name: name.into(), state: "closed", ends: -days_ago }
     }
 }
+
+/// A board of a team.
+#[derive(Debug, Clone)]
+pub struct BoardSpec {
+    pub(crate) name: String,
+    /// `scrum` or `kanban`.
+    pub(crate) kind: &'static str,
+    pub(crate) sprints: Vec<String>,
+}
+
+impl BoardSpec {
+    pub fn scrum(name: &str) -> Self {
+        Self { name: name.into(), kind: "scrum", sprints: Vec::new() }
+    }
+
+    /// Jira refuses to give the sprints of this board.
+    pub fn kanban(name: &str) -> Self {
+        Self { name: name.into(), kind: "kanban", sprints: Vec::new() }
+    }
+
+    /// The name of a sprint of the server.
+    pub fn sprint(mut self, name: &str) -> Self {
+        self.sprints.push(name.into());
+        self
+    }
+}

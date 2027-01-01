@@ -1,6 +1,6 @@
 //! The false tracker: its reads, its edits and its comments.
 
-use crate::{Demo, FORGE, Later};
+use crate::{Demo, FORGE, Later, scene};
 use core_logic::{Effect, Fact};
 use protocol::*;
 
@@ -29,12 +29,17 @@ impl Demo {
     }
 
     pub(crate) fn read_tickets(&mut self) {
-        let read = Live::TrackerRead {
+        let read = TrackerRead {
             at: self.now + FORGE,
             tickets: self.state.tickets.len() as u32,
             refusal: self.twist.tracker_fails.clone(),
         };
-        self.after(FORGE, Later::Live(Box::new(read)));
+        self.after(FORGE, Later::Live(Box::new(Live::TrackerRead(read))));
+        self.after(FORGE, Later::Live(Box::new(self.teams_read())));
+    }
+
+    pub(crate) fn teams_read(&self) -> Live {
+        Live::Teams(self.state.settings.tracker.teams.iter().map(|team| scene::team_read(team.id)).collect())
     }
 
     pub(crate) fn find_ticket(&mut self, text: String) {

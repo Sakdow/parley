@@ -1,8 +1,10 @@
 //! The root of each window. It knows which page is open, and it does the actions that the views dispatch.
 
 mod actions;
+mod change;
 mod draw;
 mod elsewhere;
+mod engine;
 mod head;
 mod leave;
 
@@ -17,20 +19,21 @@ use crate::{
     questions::QuestionsPage,
     reviews::{ReviewPage, ReviewsPage, arrived},
     settings::SettingsPage,
-    setup::{self, SetupPage},
     sidebar::{Sidebar, Wish},
     startup,
     thread::ThreadView,
     tickets::{StepsView, TicketView, TicketsPage},
     toasts::Toasts,
+    todo::TodoPage,
     welcome::WelcomePage,
     work::WorkPage,
 };
+pub(crate) use change::BANNER;
 pub use elsewhere::other_name;
 pub use leave::leave;
 use protocol::{Live, PullId, ShowTarget, ThreadId, TicketId, WorkspaceId, replica::Touch};
-use std::time::Duration;
-use ui::prelude::*;
+use std::time::{Duration, Instant};
+use ui::{pixel::Launch, prelude::*};
 
 /// The threads that keep their scroll and their draft when the user leaves them.
 const PANES: usize = 8;
@@ -71,10 +74,10 @@ pub enum Page {
     Review(PullId),
     Questions,
     Agents,
+    /// The todos of all the workspaces.
+    Todo,
     Settings(Section),
     Faults,
-    /// What the app needs on this computer.
-    Setup,
     /// The files of the workspace, without a thread.
     Files,
     /// Makes a workspace.
@@ -109,13 +112,13 @@ pub struct Shell {
     ticket: Option<Entity<TicketView>>,
     questions: Option<Entity<QuestionsPage>>,
     agents: Option<Entity<AgentsPage>>,
+    todo: Option<Entity<TodoPage>>,
     reviews: Option<Entity<ReviewsPage>>,
     /// The pages of the pull requests. The last one is the one that the user opened last.
     pulls: Vec<Entity<ReviewPage>>,
     ask: Option<Entity<AskView>>,
     settings: Option<Entity<SettingsPage>>,
     faults: Option<Entity<FaultsPage>>,
-    setup: Option<Entity<SetupPage>>,
     welcome: Option<Entity<WelcomePage>>,
     toasts: Entity<Toasts>,
     notices: Entity<Notices>,
@@ -134,6 +137,15 @@ pub struct Shell {
     /// What gets the keyboard when the page opens.
     page_focus: FocusHandle,
     title: String,
+    /// The owl that opens the app, until it is at its place.
+    launch: Option<Entity<Launch>>,
+    engine: engine::EngineNews,
+    /// The last press of the mouse, until a key takes over.
+    pressed: Option<(Point<Pixels>, Instant)>,
+    /// The points of a new theme cover the window, and the theme changes next.
+    turning: Option<Task<()>>,
+    /// The workspace that comes under the points.
+    entering: Option<(WorkspaceId, Task<()>)>,
     /// The thread of the page is archived.
     archived: bool,
     _news: Subscription,
@@ -197,12 +209,12 @@ impl Shell {
                 ticket: None,
                 questions: None,
                 agents: None,
+                todo: None,
                 reviews: None,
                 pulls: Vec::new(),
                 ask: None,
                 settings: None,
                 faults: None,
-                setup: None,
                 welcome: None,
                 toasts: Toasts::new(window, cx),
                 notices,
@@ -211,12 +223,17 @@ impl Shell {
                 narrow: false,
                 sidebar_over: false,
                 split: SPLIT,
-                sidebar_px: size::SIDEBAR + 8.,
+                sidebar_px: size::SIDEBAR,
                 resizing: None,
                 frames: false,
                 focus: cx.focus_handle(),
                 page_focus: cx.focus_handle(),
                 title: String::new(),
+                launch: change::launch(cx),
+                engine: engine::EngineNews::default(),
+                pressed: None,
+                turning: None,
+                entering: None,
                 archived: false,
                 _news: cx
                     .subscribe_in(&client, window, |this: &mut Self, _, news, window, cx| this.hear(news, window, cx)),
@@ -246,6 +263,8 @@ impl Shell {
                 cx.client().update(cx, |client, _| client.focus(active));
             })
             .detach();
+            cx.observe_window_appearance(window, |this, window, cx| this.apply_look(true, window, cx)).detach();
+            this.hear_engine(window, cx);
             let shell = cx.weak_entity();
             window.on_window_should_close(cx, move |window, cx| {
                 shell.update(cx, |shell, cx| shell.may_close(window, cx)).unwrap_or(true)
@@ -281,7 +300,7 @@ impl Shell {
 
     /// The list of threads, the thread and the panel need this width side by side.
     fn place_sidebar(&mut self, window: &Window) {
-        let needed = size::SIDEBAR + 8. + THREAD_MIN + PANEL_MIN;
+        let needed = size::SIDEBAR + THREAD_MIN + PANEL_MIN;
         self.narrow = self.panel_state() == Some(false) && f32::from(window.viewport_size().width) < needed;
         self.sidebar_over &= self.narrow;
     }
@@ -392,10 +411,12 @@ impl Shell {
                         self.show(Page::Welcome, window, cx);
                     }
                 }
-                self.apply_look(window, cx);
+                self.apply_look(false, window, cx);
+                self.count_cut_tasks(window, cx);
                 cx.notify();
             }
             News::Touch(Touch::Shell) => {
+                self.leave_gone_workspace(window, cx);
                 // The user can open an archived thread and read it. Only a thread that leaves now closes its page.
                 let is_archived = self.is_archived(cx);
                 let was_archived = std::mem::replace(&mut self.archived, is_archived);
@@ -403,11 +424,18 @@ impl Shell {
                 if is_gone && !cx.replica().threads.is_empty() || is_archived && !was_archived {
                     self.show(Page::Work, window, cx);
                 }
-                self.apply_look(window, cx);
+                self.apply_look(true, window, cx);
                 cx.notify();
             }
             News::Touch(Touch::Pull(pull)) if self.page == Page::Review(pull.clone()) => cx.notify(),
             News::Live(live) => {
+                if matches!(**live, Live::ShowTodos) {
+                    if cx.windows().first() == Some(&window.window_handle()) {
+                        window.activate_window();
+                        self.go(&Go(Target::Todo(None)), window, cx);
+                    }
+                    return;
+                }
                 let Live::Show { thread, target } = &**live else { return };
                 let is_mine = self.thread(cx).as_ref() == Some(thread);
                 let target = match target.clone() {
@@ -433,12 +461,16 @@ impl Shell {
                     self.show_in_panel(target, false, window, cx);
                 }
             }
-            News::Connection => cx.notify(),
+            News::Connection => {
+                self.hear_engine(window, cx);
+                cx.notify();
+            }
             _ => {}
         }
     }
 
-    fn apply_look(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// With `in_view`, the user sees a new theme come.
+    fn apply_look(&mut self, in_view: bool, window: &mut Window, cx: &mut Context<Self>) {
         let settings = &cx.replica().settings;
         let dark = match settings.theme {
             protocol::ThemeChoice::Dark => true,
@@ -460,9 +492,26 @@ impl Shell {
             ..old
         };
         if look != old {
+            if in_view && look.dark != old.dark && !motion::is_still(cx) && !self.is_launching() {
+                if self.turning.is_none() {
+                    self.turn_theme(&look, window, cx);
+                }
+                return;
+            }
             look.apply(cx);
             cx.refresh_windows();
         }
+    }
+
+    /// The user deleted the workspace of this window. The last one that they opened takes its place.
+    fn leave_gone_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_known = |id: &WorkspaceId| cx.replica().workspaces.contains_key(id);
+        if self.workspace.as_ref().is_none_or(is_known) {
+            return;
+        }
+        self.workspace = last_workspace(cx);
+        let page = if matches!(self.page, Page::Settings(_)) { self.page.clone() } else { self.first_page() };
+        self.set_workspace(self.workspace.clone(), page, window, cx);
     }
 
     fn set_workspace(
@@ -514,7 +563,15 @@ impl Shell {
         if let Some(faults) = self.faults.as_ref().filter(|_| page != Page::Faults) {
             faults.update(cx, |faults, cx| faults.show(false, cx));
         }
+        if let Some(tickets) = self.tickets.as_ref().filter(|_| page != Page::Tickets) {
+            tickets.update(cx, |tickets, _| tickets.rest());
+        }
+        if let Some(todo) = self.todo.clone().filter(|_| page != Page::Todo) {
+            todo.update(cx, |todo, cx| todo.rest(window, cx));
+        }
         self.close_overlay(window, cx);
+        let talks = matches!(page, Page::Thread(_) | Page::Review(_) | Page::Ticket(_) | Page::Agents);
+        self.toasts.update(cx, |toasts, _| toasts.talks = talks);
         let workspace = self.workspace.clone();
         let focus = match &page {
             Page::Work => self.works.get_or_insert_with(|| WorkPage::new(workspace, window, cx)).focus_handle(cx),
@@ -529,6 +586,11 @@ impl Shell {
                 self.questions.get_or_insert_with(|| QuestionsPage::new(workspace, window, cx)).focus_handle(cx)
             }
             Page::Agents => self.agents.get_or_insert_with(|| AgentsPage::new(workspace, window, cx)).focus_handle(cx),
+            Page::Todo => {
+                let todo = self.todo.get_or_insert_with(|| TodoPage::new(window, cx));
+                todo.update(cx, |todo, cx| todo.arrive(workspace, window, cx));
+                todo.focus_handle(cx)
+            }
             Page::Thread(_) | Page::Files => {
                 let pane = self.pane(window, cx);
                 match &pane.thread {
@@ -551,11 +613,6 @@ impl Shell {
                 faults.update(cx, |faults, cx| faults.show(true, cx));
                 faults.focus_handle(cx)
             }
-            Page::Setup => {
-                let setup = self.setup.get_or_insert_with(|| SetupPage::new(window, cx));
-                setup.update(cx, SetupPage::check);
-                setup.focus_handle(cx)
-            }
             Page::Welcome => self.welcome.insert(WelcomePage::new(window, cx)).focus_handle(cx),
         };
         focus.focus(window, cx);
@@ -563,10 +620,6 @@ impl Shell {
         self.sidebar.update(cx, |sidebar, cx| sidebar.select(&page, cx));
         let thread = self.thread(cx);
         self.notices.update(cx, |notices, cx| notices.set_page(thread, page == Page::Questions, cx));
-        if page == Page::Setup {
-            setup::seen(cx);
-            self.notices.update(cx, Notices::setup_seen);
-        }
         cx.notify();
     }
 

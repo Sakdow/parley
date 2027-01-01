@@ -2,11 +2,10 @@
 
 use super::{
     act,
-    body::is_done,
     view::{Open, Spot, Tab, TicketView, text_of},
 };
 use crate::{client::Ask as _, crew, go, words};
-use protocol::{Command, PlannedStep, RepoId, StepList, Ticket};
+use protocol::{Command, PlannedStep, RepoId, StepList, Ticket, TicketStage, TicketStatus};
 use ui::prelude::*;
 
 /// The choice that starts from no step.
@@ -28,7 +27,9 @@ impl TicketView {
             return repos.into_iter().chain(branch).collect();
         }
         let all = self.workspace.as_ref().and_then(|workspace| replica.workspaces.get(workspace));
-        if all.is_none_or(|workspace| workspace.repos.is_empty()) || self.shown(cx).is_none_or(is_done) {
+        if all.is_none_or(|workspace| workspace.repos.is_empty())
+            || self.shown(cx).is_none_or(|ticket| replica.is_over(ticket))
+        {
             return Vec::new();
         }
         let chosen: Vec<String> = self.repos(cx).iter().filter_map(name).collect();
@@ -68,13 +69,14 @@ impl TicketView {
     }
 
     pub(super) fn tabs(&self, ticket: &Ticket, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let left = if is_done(ticket) { 0 } else { self.open_questions(cx) };
+        let is_over = cx.replica().is_over(ticket);
+        let left = if is_over { 0 } else { self.open_questions(cx) };
         let short = if left == 0 { String::new() } else { words::count(left, "question") };
         let this = cx.weak_entity();
         let tabs = SubjectTabs::new("ticket-tabs", usize::from(self.tab == Tab::Steps))
             .tab(SubjectTab::new(Icon::Ticket, "Ticket").short(short));
         let steps = SubjectTab::new(Icon::Plan, "How Claude does it").short(act::count_of(self.flow.read(cx).steps()));
-        tabs.tabs((!is_done(ticket)).then_some(steps)).on_pick(move |at, _, cx| {
+        tabs.tabs((!is_over).then_some(steps)).on_pick(move |at, _, cx| {
             let _ = this.update(cx, |this, cx| this.turn(if at == 0 { Tab::Ticket } else { Tab::Steps }, cx));
         })
     }
@@ -197,7 +199,8 @@ impl TicketView {
 
     pub(super) fn start(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let (repos, steps) = (self.repos(cx), self.flow.read(cx).steps().to_vec());
-        let can = !self.starting && !steps.is_empty() && !repos.is_empty() && !self.shown(cx).is_none_or(is_done);
+        let is_open = self.shown(cx).is_some_and(|ticket| !cx.replica().is_over(ticket));
+        let can = !self.starting && !steps.is_empty() && !repos.is_empty() && is_open;
         let Some(workspace) = self.workspace.clone().filter(|_| can) else { return };
         self.starting = true;
         let start = act::Start { ticket: self.ticket.clone(), workspace, repos, note: self.told(cx), steps };
@@ -227,12 +230,16 @@ impl TicketView {
     }
 
     /// The bottom of a ticket that is over.
-    pub(super) fn over(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn over(&self, status: &TicketStatus, cx: &mut Context<Self>) -> AnyElement {
         let reopen = cx.listener(|this, event: &ClickEvent, window, cx| {
             this.open(Open::Status(Spot::Click(event.position())), window, cx);
         });
-        let button = Button::new("reopen", "Reopen").on_click(reopen);
-        dock_line(talk_state("This ticket is closed in Jira.", false, button, cx), self.width, cx)
+        let (says, act) = match status.stage {
+            TicketStage::Done => ("This ticket is closed in Jira.".into(), "Reopen"),
+            _ => (format!("“{}” ends a ticket in your settings.", status.name), "Change the status"),
+        };
+        let button = Button::new("reopen", act).on_click(reopen);
+        dock_line(talk_state(says, false, button, cx), self.width, cx)
     }
 }
 

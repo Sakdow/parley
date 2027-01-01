@@ -3,7 +3,7 @@
 use super::{
     SettingsPage,
     fields::Slot,
-    row::{Group, Line, choice, group, nearest, switch},
+    row::{Group, Line, Row, group, number, segments, switch},
 };
 use crate::{client::Ask as _, words};
 use protocol::{Command, ReviewSettings};
@@ -11,28 +11,59 @@ use std::collections::BTreeSet;
 use ui::prelude::*;
 
 const POLLS: [(u32, &str); 2] = [(60, "Every minute"), (300, "Every 5 minutes")];
-const HOLDS: [(u32, &str); 4] = [(0, "None"), (5, "5 seconds"), (10, "10 seconds"), (30, "30 seconds")];
+const HOLDS: [(u32, &str); 4] = [(0, "None"), (5, "5 s"), (10, "10 s"), (30, "30 s")];
+const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("fr", "French")];
+
+/// The same comment with each choice of the user.
+fn comment(review: &ReviewSettings) -> String {
+    let text = match (review.language.as_str(), review.short) {
+        // rules: allow(english) a comment of a user who writes in French
+        ("fr", true) => "La dernière partie peut être vide. On peut la sauter ?",
+        ("fr", false) => {
+            // rules: allow(english) a comment of a user who writes in French
+            "Quand le texte finit par un espace, la dernière partie est vide et le canal la refuse. On peut sauter les \
+             parties vides, ou couper les espaces de la fin avant ?"
+        }
+        (_, true) => "The last part can be empty. Can we skip it?",
+        (_, false) => {
+            "When the text ends with a space, the last part is empty and the channel refuses it. Can we skip the empty \
+             parts, or cut the spaces at the end first?"
+        }
+    };
+    format!("{}{text}", if review.conventional { "question: " } else { "" })
+}
 
 impl SettingsPage {
     pub(super) fn reviews(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let settings = self.settings(cx);
-        let ReviewSettings { language, conventional, short, hold_secs, on_work, .. } = settings.review.clone();
+        let ReviewSettings { conventional, short, hold_secs, on_work, .. } = settings.review;
         let address = Line::new("Address", "")
             .wrong(self.wrong(Slot::Forge))
             .control(setting_field(Field::new(self.fields.get(Slot::Forge), Slot::Forge.name())));
-        let poll = Line::new("Look for new PRs", "Also when the window is closed").control(choice(
+        let poll = number(
             "poll",
+            ("Look for new PRs", "Also when the window is closed"),
             &POLLS,
-            nearest(&[60, 300], settings.forge.poll_secs),
+            settings.forge.poll_secs,
+            |secs| format!("every {secs} s"),
             self.set(|s, secs| s.forge.poll_secs = secs, cx),
+        );
+        let text = comment(&settings.review);
+        let leaves = match hold_secs {
+            0 => vec!["Leaves for Gitea at once".into()],
+            secs => vec![format!("Leaves for Gitea in {secs} s").into(), "Undo".into()],
+        };
+        let shown = sample_comment("You", "split.py, line 42", text.clone(), leaves, cx);
+        let shown = Row::sample(sample("comment-sample", text, [shown], cx));
+        let language = LANGUAGES.map(|(key, _)| key).into_iter().find(|key| *key == settings.review.language);
+        let language = Line::new("Language", "").control(segments(
+            "language",
+            &LANGUAGES,
+            language.unwrap_or_default(),
+            self.set(|s, key: &str| s.review.language = key.into(), cx),
         ));
         let comments = [
-            Line::new("Language", "").control(choice(
-                "language",
-                &[(false, "French"), (true, "English")],
-                language == "en",
-                self.set(|s, english| s.review.language = if english { "en" } else { "fr" }.into(), cx),
-            )),
+            language,
             switch(
                 "short",
                 "Short comments",
@@ -43,16 +74,18 @@ impl SettingsPage {
             switch(
                 "conventional",
                 "Type prefix",
-                "For example “question:” in Gitea",
+                "For example “question:”",
                 conventional,
                 self.set(|s, on| s.review.conventional = on, cx),
             ),
-            Line::new("Send delay", "The time to undo").control(choice(
+            number(
                 "hold",
+                ("Time to undo", "Before a comment leaves"),
                 &HOLDS,
-                if hold_secs == 0 { 0 } else { nearest(&[5, 10, 30], hold_secs) },
+                hold_secs,
+                |secs| format!("{secs} s"),
                 self.set(|s, secs| s.review.hold_secs = secs, cx),
-            )),
+            ),
         ];
         let apart = switch(
             "apart",
@@ -63,7 +96,7 @@ impl SettingsPage {
         );
         vec![
             group("Gitea", [address, self.token_line(settings.forge.has_token, cx), poll]),
-            group("Comments of Claude", comments),
+            group("Comments of Claude", std::iter::once(shown).chain(comments.map(Row::from))),
             group("List", [apart, self.hidden(&settings.forge.muted, cx)]),
         ]
     }
@@ -133,5 +166,20 @@ impl SettingsPage {
         self.token = false;
         self.problem = None;
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sample_follows_each_choice() {
+        let review = |language: &str, short, conventional| {
+            comment(&ReviewSettings { language: language.into(), short, conventional, ..ReviewSettings::default() })
+        };
+        assert!(review("en", true, true).starts_with("question: The last"));
+        assert!(review("fr", true, false).starts_with("La dernière"));
+        assert!(review("en", false, false).len() > review("en", true, false).len());
     }
 }

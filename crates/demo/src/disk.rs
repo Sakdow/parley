@@ -10,7 +10,7 @@ use std::{
 const TREE: &str = include_str!("../assets/tree.txt");
 const CHANGES: &str = include_str!("../assets/changes.diff");
 /// The real folder of the images: a window loads an image from its path.
-const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
+pub const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
 const TEXTS: [(&str, &str); 11] = [
     ("search/db.ts", include_str!("../assets/db.ts")),
     ("search/db.test.ts", include_str!("../assets/db.test.ts")),

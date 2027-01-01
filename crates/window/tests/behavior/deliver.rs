@@ -7,6 +7,8 @@ use std::time::Duration;
 
 const THREAD: &str = "th_bug";
 const SENT: Duration = Duration::from_secs(5);
+/// Longer than the time to take back a merge.
+const HOLD: Duration = Duration::from_secs(6);
 
 fn last(stage: &mut Stage) -> Option<Delivery> {
     replica(stage, |replica| replica.open[&THREAD.into()].deliveries.values().max_by_key(|one| one.at).cloned())
@@ -253,6 +255,8 @@ fn the_thread_says_why_a_push_failed() {
 #[test]
 fn the_checks_in_the_thread_follow_the_forge() {
     let mut stage = open("chat-ci-running");
+    assert!(!is_there(&mut stage, ("check", 1usize)), "the checks of a pull request have one line");
+    stage.click(("checks", 4usize));
     assert!(label(&mut stage, ("check", 1usize)).contains("Running"));
     assert!(!is_there(&mut stage, ("checks-fix", 4usize)), "nothing failed yet");
     stage.wait(SENT);
@@ -260,6 +264,7 @@ fn the_checks_in_the_thread_follow_the_forge() {
         let row = label(&mut stage, ("check", check));
         assert!(row.contains("Passed"), "{row}");
     }
+    assert!(label(&mut stage, ("checks", 4usize)).contains("3 checks passed"));
     assert!(!label(&mut stage, "thread-th_bug").contains("CI"));
     assert!(!is_there(&mut stage, ("checks-fix", 4usize)));
 }
@@ -272,4 +277,19 @@ fn a_plan_without_a_forge_says_what_is_missing() {
     stage.click(("settings", 0usize));
     stage.wait(ANSWER);
     assert!(is_there(&mut stage, "token"), "the settings show the token of the forge");
+}
+
+#[test]
+fn a_merge_has_its_line_in_the_conversation_and_leads_to_the_pull_request() {
+    let mut stage = open("chat-sent");
+    let line = ("merged", 4usize);
+    assert!(!is_there(&mut stage, line));
+    moves(&mut stage);
+    window::screens::merge(&mut stage);
+    stage.wait(HOLD);
+    frames(&mut stage, Duration::from_secs(2));
+    let said = label(&mut stage, line);
+    assert!(said.starts_with("Merged into "), "{said}");
+    stage.click(line);
+    assert!(is_there(&mut stage, "pull-about"), "the line opens the page of the pull request");
 }

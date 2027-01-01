@@ -17,6 +17,10 @@ use std::{
 
 const TOOLS: [&str; 8] = ["Agent", "AskUserQuestion", "Bash", "Edit", "Read", "Skill", "WebFetch", "Write"];
 
+/// The start of 2030.
+const FIRST_RESET: i64 = 1_893_474_000;
+pub(crate) const WEEK_RESET: i64 = 1_893_974_400;
+
 pub(crate) struct World {
     pub options: Options,
     pub stubborn: bool,
@@ -57,7 +61,18 @@ pub(crate) struct State {
     /// The callback of the client between two steps.
     pub between: Option<String>,
     pub limits: [f64; 2],
+    /// When the first limit starts again, in seconds.
+    pub resets: i64,
+    /// What the account paid this month and its maximum, in cents.
+    pub credits: Option<[u64; 2]>,
     pub tokens: u64,
+}
+
+impl State {
+    /// The first limit starts again from zero when its time is over.
+    pub fn first_limit(&self) -> (f64, i64) {
+        if self.resets > jiff::Timestamp::now().as_second() { (self.limits[0], self.resets) } else { (0., FIRST_RESET) }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -83,6 +98,7 @@ impl World {
             allowed: options.allowed.clone(),
             denied: options.denied_by_settings.clone(),
             limits: [12.0, 34.0],
+            resets: FIRST_RESET,
             tokens: 20_000,
             ..State::default()
         };
@@ -200,6 +216,18 @@ impl World {
     pub fn show_tasks(&self) {
         let tasks = self.state().tasks.clone();
         self.emit(json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks}));
+    }
+
+    /// Tells the two limits of the plan. `info` has the rest of the event.
+    pub fn show_limits(&self, mut info: Value) {
+        let window = |percent: f64, resets: i64| json!({"utilization": percent / 100., "resetsAt": resets});
+        let (first, week) = {
+            let state = self.state();
+            (window(state.limits[0], state.resets), window(state.limits[1], WEEK_RESET))
+        };
+        info["rateLimitType"] = "five_hour".into();
+        info["unifiedWindows"] = json!({"five_hour": first, "seven_day": week});
+        self.emit(json!({"type": "rate_limit_event", "rate_limit_info": info}));
     }
 
     pub fn log(&self, entry: &Value) {

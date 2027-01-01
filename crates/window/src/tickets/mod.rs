@@ -7,12 +7,16 @@ mod draw;
 pub mod flow;
 mod menus;
 pub mod row;
+mod sprint;
 mod start;
 pub mod step_form;
+mod step_menu;
 mod steps;
+pub mod teams;
 mod view;
 
 pub use draw::starts;
+pub use sprint::dates as sprint_dates;
 pub use steps::StepsView;
 pub use view::TicketView;
 
@@ -23,8 +27,12 @@ use crate::{
 use act::Said;
 use gpui_kit::component::input::{InputEvent, InputState};
 use menus::{Closed, StatusMenu};
-use protocol::{Command, Live, Refusal, TicketId, TicketPlace, Timestamp, WorkspaceId, replica::Touch};
-use std::time::Duration;
+use protocol::{
+    Command, Live, Refusal, Sprint, SprintTally, TeamState, Ticket, TicketFilter, TicketGroup, TicketGroups, TicketId,
+    TicketStep, TicketTab, WorkspaceId,
+};
+use std::{collections::HashMap, time::Duration};
+use teams::{Followed, TeamMenu};
 use ui::prelude::*;
 
 /// A shorter wait shows nothing, so an empty page does not blink.
@@ -37,17 +45,61 @@ enum Line {
     Head,
     /// The tracker did not answer.
     Trouble,
+    /// The sprint of the tab, its dates and the filter.
+    Sprint,
+    /// One square for each ticket of the sprint.
+    Squares,
     Group {
-        place: TicketPlace,
+        group: TicketGroup,
         count: usize,
     },
-    Row {
-        ticket: TicketId,
-        said: Said,
+    Finished {
+        count: usize,
+        open: bool,
     },
-    /// No row, and why.
-    Nothing,
+    Row(Row),
+    Nothing(Nothing),
     End,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Row {
+    ticket: TicketId,
+    said: Said,
+    /// The person that has it.
+    face: Option<String>,
+    /// Its team and its sprint, when the list has the tickets of all the tabs.
+    place: Option<String>,
+}
+
+/// Why the page has no row.
+#[derive(Debug, Clone, PartialEq)]
+enum Nothing {
+    /// The search, or the ticket that the user names.
+    Found,
+    /// The tab has no ticket.
+    Tab,
+    Unread,
+    Refused(Refusal),
+    NoSprints,
+    /// No sprint of the team is open. The next one can be known.
+    Between(Option<Sprint>),
+    /// The sprint has no ticket. The team can have another sprint.
+    Sprint(Option<Sprint>),
+    /// The filter keeps no ticket of the sprint. The team can have another sprint.
+    Filter(TicketFilter, Option<Sprint>),
+}
+
+/// The sprint of the tab of a team.
+struct Shown {
+    team: u64,
+    sprint: Sprint,
+    /// All the sprints of the team.
+    sprints: Vec<Sprint>,
+    /// Each ticket, its square, and if the filter leaves it out.
+    tickets: Vec<(TicketId, TicketStep, SharedString, bool)>,
+    tally: SprintTally,
+    counts: [(TicketFilter, usize); 3],
 }
 
 /// A ticket that the user names and that is not in the list.
@@ -71,13 +123,24 @@ pub struct TicketsPage {
     search: Entity<InputState>,
     /// The size of the search at its last change.
     typed: usize,
+    tab: TicketTab,
+    /// The tabs of the page, with the tickets that are not over.
+    tabs: Vec<(TicketTab, usize)>,
+    filter: TicketFilter,
+    /// The sprint that the user chose for a team. Without a choice, the tab shows the open one.
+    chosen: HashMap<u64, Sprint>,
+    shown: Option<Shown>,
+    /// Without a choice, the finished tickets show when the page has no other ticket.
+    shows_finished: Option<bool>,
+    /// The team that the user just followed. Its tab opens when the settings have it.
+    wanted: Option<u64>,
     lines: Vec<Line>,
     picked: Option<TicketId>,
     named: Option<Named>,
     /// The open menu of a status.
     menu: Option<(TicketId, Entity<StatusMenu>, Subscription)>,
-    /// The last read of the tracker, and why it failed.
-    read: Option<(Timestamp, Option<Refusal>)>,
+    /// The open menu that finds a team.
+    finds: Option<(Entity<TeamMenu>, [Subscription; 2])>,
     /// The engine had the time to send the tickets.
     settled: bool,
     list: ListState,
@@ -89,14 +152,14 @@ pub struct TicketsPage {
 impl TicketsPage {
     pub fn new(workspace: Option<WorkspaceId>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Jira, or paste a link"));
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search, or paste a link"));
             let subscriptions = [
                 cx.subscribe_in(&cx.client(), window, |this: &mut Self, _, news, window, cx| match news {
                     News::Loaded => {
                         this.settled = true;
                         this.refresh(cx);
                     }
-                    News::Touch(Touch::Shell | Touch::Ticket(_) | Touch::Work(_) | Touch::Pull(_)) => this.refresh(cx),
+                    News::Board => this.refresh(cx),
                     News::Live(live) => this.heard(live, window, cx),
                     _ => {}
                 }),
@@ -110,11 +173,18 @@ impl TicketsPage {
                 workspace,
                 search,
                 typed: 0,
+                tab: TicketTab::default(),
+                tabs: Vec::new(),
+                filter: TicketFilter::default(),
+                chosen: HashMap::new(),
+                shown: None,
+                shows_finished: None,
+                wanted: None,
                 lines: Vec::new(),
                 picked: None,
                 named: None,
                 menu: None,
-                read: None,
+                finds: None,
                 settled: false,
                 list: ListState::new(0, ListAlignment::Top, px(200.)),
                 focus: cx.focus_handle(),
@@ -133,22 +203,22 @@ impl TicketsPage {
     }
 
     fn heard(&mut self, live: &Live, window: &mut Window, cx: &mut Context<Self>) {
-        match live {
-            Live::TrackerRead { at, refusal, .. } => {
-                self.read = Some((*at, refusal.clone()));
-                self.refresh(cx);
+        let Live::TicketFound { text, found } = live else { return };
+        let is_asked = |named: &&mut Named| named.text == *text && named.step == Step::Asked;
+        let Some(named) = self.named.as_mut().filter(is_asked) else { return };
+        match found {
+            Ok(ticket) => self.open(ticket.clone(), window, cx),
+            Err(refusal) => {
+                named.step = Step::Failed(refusal.detail.clone());
+                cx.notify();
             }
-            Live::TicketFound { text, found } => {
-                let Some(named) = self.named.as_mut().filter(|named| named.text == *text) else { return };
-                match found {
-                    Ok(ticket) => self.open(ticket.clone(), window, cx),
-                    Err(refusal) => {
-                        named.step = Step::Failed(refusal.detail.clone());
-                        cx.notify();
-                    }
-                }
-            }
-            _ => {}
+        }
+    }
+
+    /// Another page takes the place of this one. The ticket that the user waits for does not open over it.
+    pub fn rest(&mut self) {
+        if let Some(named) = self.named.as_mut().filter(|named| named.step == Step::Asked) {
+            named.step = Step::Offered;
         }
     }
 
@@ -175,44 +245,131 @@ impl TicketsPage {
         }
     }
 
+    fn show(&mut self, tab: TicketTab, window: &mut Window, cx: &mut Context<Self>) {
+        (self.tab, self.filter, self.shows_finished, self.picked) = (tab, TicketFilter::All, None, None);
+        self.list.scroll_to(ListOffset::default());
+        // The search looks in all the tabs, so a tab ends it.
+        self.clear(window, cx);
+    }
+
+    fn show_sprint(&mut self, team: u64, sprint: Sprint, window: &mut Window, cx: &mut Context<Self>) {
+        self.chosen.insert(team, sprint);
+        self.show(TicketTab::Team(team), window, cx);
+    }
+
+    fn keep(&mut self, filter: TicketFilter, cx: &mut Context<Self>) {
+        (self.filter, self.shows_finished) = (filter, None);
+        self.refresh(cx);
+    }
+
+    /// The tab that the user can see. The one of a team goes away with the team.
+    fn settle_tab(&mut self, cx: &App) {
+        let replica = cx.replica();
+        self.tabs = replica.ticket_tabs();
+        let has = |tab: TicketTab| self.tabs.iter().any(|(known, _)| *known == tab);
+        if let Some(team) = self.wanted.take_if(|team| has(TicketTab::Team(*team))) {
+            self.tab = TicketTab::Team(team);
+        }
+        if !has(self.tab) {
+            (self.tab, self.filter) = (TicketTab::Mine, TicketFilter::All);
+        }
+    }
+
+    /// The sprint of the tab, or why the team has none.
+    fn sprint_of(&self, team: u64, cx: &App) -> Result<Shown, Nothing> {
+        let replica = cx.replica();
+        let sprints = match replica.team_state(team) {
+            TeamState::Unread => return Err(Nothing::Unread),
+            TeamState::Refused(refusal) => return Err(Nothing::Refused(refusal.clone())),
+            TeamState::NoSprints => return Err(Nothing::NoSprints),
+            TeamState::Sprints(sprints) => sprints,
+        };
+        let sprint = replica.sprint_of_team(team, self.chosen.get(&team));
+        let sprint = sprint.ok_or_else(|| Nothing::Between(sprints.first().cloned()))?;
+        let square = |(step, ticket): (TicketStep, &Ticket)| {
+            let name = format!("{}, {}", ticket.key, ticket.title);
+            (ticket.id.clone(), step, name.into(), !self.filter.keeps(ticket))
+        };
+        Ok(Shown {
+            team,
+            sprint: sprint.clone(),
+            sprints: sprints.to_vec(),
+            tickets: replica.tickets_of_sprint(sprint).into_iter().map(square).collect(),
+            tally: replica.sprint_tally(sprint),
+            counts: replica.sprint_counts(sprint),
+        })
+    }
+
+    /// The groups of the open tab, and what the page says when they have no ticket.
+    fn groups<'a>(&self, sprint: Option<&Result<Shown, Nothing>>, cx: &'a App) -> (TicketGroups<'a>, Nothing) {
+        let replica = cx.replica();
+        match (self.tab, sprint) {
+            (_, Some(Ok(shown))) => {
+                let other = shown.sprints.iter().find(|sprint| !sprint.is(&shown.sprint));
+                let why = match self.filter {
+                    _ if shown.tickets.is_empty() => Nothing::Sprint(other.cloned()),
+                    filter => Nothing::Filter(filter, other.cloned()),
+                };
+                (replica.sprint_groups(&shown.sprint, self.filter), why)
+            }
+            (_, Some(Err(why))) => (Vec::new(), why.clone()),
+            (TicketTab::Others, None) => (replica.other_tickets(), Nothing::Tab),
+            (_, None) => (replica.tickets_of_user(), Nothing::Tab),
+        }
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let _span = tracing::debug_span!("tickets.rows").entered();
+        self.settle_tab(cx);
         let text = self.search.read(cx).value().trim().to_string();
-        let key = act::key_in(&text);
+        let key = act::key_in(&text, cx.settings().tracker.url.as_deref());
         let mut lines = vec![Line::Head];
-        if self.read.as_ref().is_some_and(|(_, refusal)| refusal.is_some()) {
+        if cx.replica().tracker_read.as_ref().is_some_and(|read| read.refusal.is_some()) {
             lines.push(Line::Trouble);
         }
-        let head = lines.len();
-        let tickets = cx.replica().tickets_by_place().into_iter().filter(|(_, ticket)| match &key {
-            Some(key) => ticket.key == *key,
-            None => ticket.has_words(&text),
-        });
-        let mut group = None;
-        for (place, ticket) in tickets {
-            if group.is_none_or(|(known, _)| known != place) {
-                group = Some((place, lines.len()));
-                lines.push(Line::Group { place, count: 0 });
+        let sprint = match self.tab {
+            TicketTab::Team(team) if text.is_empty() => Some(self.sprint_of(team, cx)),
+            _ => None,
+        };
+        let (groups, why) = if text.is_empty() {
+            self.groups(sprint.as_ref(), cx)
+        } else {
+            let keeps = |ticket: &Ticket| match &key {
+                Some(key) => ticket.key == *key,
+                None => ticket.has_words(&text),
+            };
+            (cx.replica().found_tickets(keeps), Nothing::Found)
+        };
+        self.shown = sprint.and_then(Result::ok);
+        if let Some(shown) = &self.shown {
+            lines.push(Line::Sprint);
+            if !shown.tickets.is_empty() {
+                lines.push(Line::Squares);
             }
-            if let Some(Line::Group { count, .. }) = group.and_then(|(_, at)| lines.get_mut(at)) {
-                *count += 1;
-            }
-            lines.push(Line::Row { ticket: ticket.id.clone(), said: act::said(ticket, cx) });
         }
-        let is_empty = lines.len() == head;
-        lines.push(if is_empty { Line::Nothing } else { Line::End });
+        let is_empty = groups.is_empty();
+        let is_only = groups.len() == 1;
+        for (group, tickets) in groups {
+            let count = tickets.len();
+            if group == TicketGroup::Finished {
+                let open = self.shows_finished.unwrap_or(is_only);
+                lines.push(Line::Finished { count, open });
+                if !open {
+                    continue;
+                }
+            } else {
+                lines.push(Line::Group { group, count });
+            }
+            lines.extend(tickets.into_iter().map(|ticket| Line::Row(self.row_of(ticket, !text.is_empty(), cx))));
+        }
+        lines.push(if is_empty { Line::Nothing(why) } else { Line::End });
         let named = key.map(|key| (if act::is_link(&text) { text.clone() } else { key.clone() }, key));
         self.named = named.and_then(|(text, key)| match self.named.take() {
             // The ticket can come in the list before the answer that opens it.
             Some(named) if named.text == text && (is_empty || named.step == Step::Asked) => Some(named),
             _ => is_empty.then_some(Named { key, text, step: Step::Offered }),
         });
-        if self.lines != lines {
-            let top = self.list.logical_scroll_top();
-            self.list.reset(lines.len());
-            self.list.scroll_to(top);
-            self.lines = lines;
-        }
+        crate::lines::put(&self.list, &mut self.lines, lines);
         let is_here = self.picked.as_ref().is_some_and(|picked| self.tickets().any(|ticket| ticket == picked));
         if !is_here {
             let first = self.tickets().next().cloned();
@@ -221,8 +378,32 @@ impl TicketsPage {
         cx.notify();
     }
 
+    /// In the tab of a team, a row says who has the ticket. In the others, it says what the ticket misses.
+    fn row_of(&self, ticket: &Ticket, is_found: bool, cx: &App) -> Row {
+        let replica = cx.replica();
+        let mut said = act::said(ticket, cx);
+        let mut face = None;
+        if replica.work_on(&ticket.id).is_none() {
+            let names_all = is_found || matches!(self.tab, TicketTab::Team(_));
+            match &ticket.assignee {
+                Some(_) if ticket.mine && !names_all => {}
+                Some(person) => {
+                    let name = if ticket.mine { "You".to_string() } else { person.name.clone() };
+                    (said.line, face) = (name.clone(), Some(name));
+                }
+                None if names_all => said.line = "Unassigned".into(),
+                None => {}
+            }
+        }
+        let place = is_found.then(|| match replica.team_of_ticket(ticket) {
+            Some((team, sprint)) => Some(format!("{}, {}", team.name, sprint.name)),
+            None => ticket.sprint.as_ref().map(|sprint| sprint.name.clone()),
+        });
+        Row { ticket: ticket.id.clone(), said, face, place: place.flatten() }
+    }
+
     fn tickets(&self) -> impl Iterator<Item = &TicketId> {
-        self.lines.iter().filter_map(|line| if let Line::Row { ticket, .. } = line { Some(ticket) } else { None })
+        self.lines.iter().filter_map(|line| if let Line::Row(row) = line { Some(&row.ticket) } else { None })
     }
 
     /// Opens the chosen row, or reads the ticket that the user names.
@@ -263,6 +444,25 @@ impl TicketsPage {
         cx.notify();
     }
 
+    /// Opens the menu that finds a team, or closes it.
+    fn find_team(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = TeamMenu::new(Place::Below, true, window, cx);
+        let heard = [
+            cx.subscribe_in(&menu, window, |this, _, _: &Closed, window, cx| {
+                this.finds = None;
+                this.focus.focus(window, cx);
+                cx.notify();
+            }),
+            cx.subscribe_in(&menu, window, |this, _, Followed(team): &Followed, window, cx| {
+                teams::change(|tracker| tracker.follow_team(team.clone()), cx);
+                this.wanted = Some(team.id);
+                this.clear(window, cx);
+            }),
+        ];
+        self.finds = Some((menu, heard));
+        cx.notify();
+    }
+
     fn start(&mut self, ticket: TicketId, window: &mut Window, cx: &mut Context<Self>) {
         row::start(&ticket, self.workspace.as_ref(), window, cx);
     }
@@ -271,7 +471,7 @@ impl TicketsPage {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         let searches = self.search.focus_handle(cx).is_focused(window);
-        if self.menu.is_some() || !(searches || self.focus.is_focused(window)) {
+        if self.menu.is_some() || self.finds.is_some() || !(searches || self.focus.is_focused(window)) {
             return;
         }
         match (event.keystroke.key.as_str(), modifiers.modified()) {
@@ -279,7 +479,7 @@ impl TicketsPage {
             ("up", false) => self.step(-1, cx),
             ("enter", false) => self.enter(window, cx),
             ("enter", true) if modifiers.secondary(cx) => {
-                let Some(ticket) = self.picked.clone().filter(|ticket| draw::starts(ticket, cx)) else { return };
+                let Some(ticket) = self.picked.clone().filter(|ticket| draw::offers_start(ticket, cx)) else { return };
                 self.start(ticket, window, cx);
             }
             ("escape", false) if searches => {
@@ -296,10 +496,10 @@ impl TicketsPage {
         let here = self.picked.as_ref().and_then(|picked| tickets.iter().position(|ticket| ticket == picked));
         let next = here.map_or(0, |here| here.saturating_add_signed(by).min(tickets.len().saturating_sub(1)));
         self.picked = tickets.get(next).cloned();
-        let is_picked = |line: &Line| matches!(line, Line::Row { ticket, .. } if Some(ticket) == self.picked.as_ref());
+        let is_picked = |line: &Line| matches!(line, Line::Row(row) if Some(&row.ticket) == self.picked.as_ref());
         if let Some(line) = self.lines.iter().position(is_picked) {
             // The head of the page comes back with its first row.
-            self.list.scroll_to_reveal_item(if line <= 2 { 0 } else { line });
+            self.list.scroll_to_reveal_item(if next == 0 { 0 } else { line });
         }
         cx.notify();
     }

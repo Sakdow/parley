@@ -55,9 +55,9 @@ fn pictured() -> Sign {
     }
 }
 
-/// The signs of workspaces: each drawing in its band, an open band, emblems and the choice of a hue.
+/// The signs of workspaces: some scenes in their band, a plain band, an open band, emblems and the choice of a hue.
 pub fn signs(cx: &App) -> impl IntoElement {
-    let sign = |name: &'static str, drawing: Drawing| Sign { drawing, ..Sign::of(name) };
+    let sign = |name: &'static str, scene: Option<Scene>| Sign { scene, ..Sign::of(name) };
     let band = |index: usize, sign: Sign, open: bool| {
         div().w(px(size::SIDEBAR)).child(Band::new(("band", index), &sign).detail("3 repos").open(open))
     };
@@ -65,31 +65,17 @@ pub fn signs(cx: &App) -> impl IntoElement {
         .row()
         .flex_wrap()
         .gap(px(12.))
-        .child(band(0, sign("Orbit", Drawing::Waves), false))
-        .child(band(1, sign("Atlas", Drawing::Contours), true))
-        .child(band(2, sign("Lab", Drawing::Dots), false))
-        .child(band(3, sign("Docs", Drawing::None), false))
+        .child(band(0, sign("Orbit", Some(Scene::Planet)), false))
+        .child(band(1, sign("Atlas", Some(Scene::Koi)), true))
+        .child(band(2, sign("Lab", Some(Scene::Jellyfish)), false))
+        .child(band(3, sign("Docs", None), false))
         .child(band(4, pictured(), false));
     let names = ["Orbit", "Atlas", "Lab", "Infra", "Design", "Mobile", "Docs", "Data"];
     let emblems =
         |size: f32| div().row().gap(px(12.)).children(names.map(|name| Emblem::new(&Sign::of(name)).size(size)));
     let shuffled =
         div().row().gap(px(12.)).children((0..8).map(|emblem| Emblem::new(&Sign { emblem, ..Sign::of("Lab") })));
-    let rose = Sign { hue: 2, ..sign("Atlas", Drawing::Contours) };
-    let emblem = [
-        Button::new("look-shuffle", "Shuffle").small().before(Icon::Shuffle),
-        Button::new("look-reset", "Reset").small().quiet().disabled(true),
-    ];
-    let editor = look_editor(Band::new("look-band", &rose).detail("1 repo"), cx)
-        .child(label_line("Color", [HuePicker::new("hue-rose", Some(2))], cx))
-        .child(label_line("Emblem", emblem, cx));
-    let more = Button::new("panel-more", "Name and repos").small().quiet().after(Icon::ChevronRight);
-    let lines = [
-        label_line("Color", [HuePicker::new("panel-hue", None)], cx),
-        label_line("Band", [Button::new("panel-image", "Image…").small().quiet()], cx),
-        sub_line("Zoom", [Stepper::new("panel-zoom", "Zoom", "120 %")], cx),
-    ];
-    let panel = look_panel(|_, _, _| {}, lines, more, cx);
+    let rose = Sign { hue: 2, ..sign("Atlas", Some(Scene::Koi)) };
     div()
         .col()
         .gap(px(14.))
@@ -98,7 +84,7 @@ pub fn signs(cx: &App) -> impl IntoElement {
         .child(emblems(size::EMBLEM_SMALL))
         .child(shuffled)
         .child(HuePicker::new("hue-auto", None))
-        .child(editor)
-        .child(panel)
+        .child(HuePicker::new("hue-rose", Some(2)).sign(&rose))
+        .child(sub_line("Zoom", [Stepper::new("sign-zoom", "Zoom", "120 %")], cx))
         .text_color(cx.colors().text)
 }

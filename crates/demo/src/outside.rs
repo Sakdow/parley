@@ -81,7 +81,8 @@ impl Demo {
                 (self.set_login(Login::Out), Ok(()))
             }
             Command::CheckSetup => (vec![FromEngine::Live(Live::Setup(self.setup.clone()))], Ok(())),
-            Command::CheckUpdate => (Vec::new(), Ok(())),
+            Command::CheckUpdate => self.look_for_update(self.state.settings.update.automatic),
+            Command::InstallUpdate => self.look_for_update(true),
             Command::FixChecks { thread, turn, pull } => match self.checks_text(pull) {
                 Ok(text) => {
                     let (thread, turn, attachments) = (thread.clone(), turn.clone(), Vec::new());

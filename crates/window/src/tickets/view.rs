@@ -14,8 +14,8 @@ use crate::{
 };
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use protocol::{
-    HeldComment, Person, PlannedStep, Query, Reply, RepoId, SendState, Ticket, TicketId, TicketPage, TicketStage,
-    TicketWords, Timestamp, Work, WorkspaceId, replica::Touch,
+    HeldComment, Person, PlannedStep, Query, Reply, RepoId, SendState, Ticket, TicketId, TicketPage, TicketWords,
+    Timestamp, Work, WorkspaceId, replica::Touch,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -191,6 +191,17 @@ impl TicketView {
 
     pub fn steps(&self) -> Option<&Entity<StepsView>> {
         self.steps.as_ref()
+    }
+
+    /// Opens the tab of a step. Before the start, all the steps are in one tab.
+    pub fn show_step(&mut self, step: usize, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.steps {
+            Some(steps) => steps.update(cx, |steps, cx| steps.show_step(step, window, cx)),
+            None => {
+                self.tab = Tab::Steps;
+                cx.notify();
+            }
+        }
     }
 
     pub(super) fn shown<'a>(&self, cx: &'a App) -> Option<&'a Ticket> {
@@ -565,12 +576,14 @@ impl Render for TicketView {
             .children(menu)
             .child(head);
         let Some(steps) = self.steps.clone() else {
-            let is_done = ticket.status.stage == TicketStage::Done;
             let body = match self.tab {
                 Tab::Ticket => self.body(cx),
                 Tab::Steps => self.plan(cx),
             };
-            let dock = if is_done { self.over(cx) } else { self.dock(&ticket, window, cx) };
+            let dock = match cx.replica().is_over(&ticket) {
+                true => self.over(&ticket.status, cx),
+                false => self.dock(&ticket, window, cx),
+            };
             return page.child(self.tabs(&ticket, cx)).child(body).child(dock);
         };
         let tabs = steps.update(cx, |steps, cx| steps.tabs(cx));

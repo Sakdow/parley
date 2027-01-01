@@ -3,14 +3,13 @@
 use super::{OnClick, icon};
 use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Hsla, SharedString, Stateful, TestSupportExt as _, Window,
-    accesskit::Role, base::ObservedElement, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, SharedString, Stateful, TestSupportExt as _, Window, accesskit::Role,
+    base::ObservedElement, div, prelude::*, px,
 };
 use std::rc::Rc;
 
 /// The width of the words of the user in the conversation.
 const SAID: f32 = 0.86;
-const DOT: f32 = 24.;
 
 /// The frame around the message box and what is above the message.
 pub fn message_card(focused: bool, cx: &App) -> Div {
@@ -119,74 +118,6 @@ pub fn said(id: impl Into<ElementId>, text: impl Into<SharedString>, chips: Vec<
         .gap(px(6.))
         .when(!silent, |el| el.child(bubble))
         .when(!chips.is_empty(), |el| el.child(div().row().flex_wrap().justify_end().gap(px(6.)).children(chips)))
-}
-
-/// Where one step of a work is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StepLook {
-    /// It did not start.
-    Later,
-    Works,
-    Waits,
-    Done,
-    /// Its result can be wrong, because a step before it ran again.
-    Old,
-    Failed,
-}
-
-/// The steps of a work on one line: an icon for each one that ran, a small dot for the others.
-#[derive(IntoElement)]
-pub struct StepLine {
-    id: SharedString,
-    steps: Vec<(Icon, SharedString, StepLook)>,
-}
-
-impl StepLine {
-    pub fn new(id: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), steps: Vec::new() }
-    }
-
-    pub fn step(mut self, glyph: Icon, name: impl Into<SharedString>, look: StepLook) -> Self {
-        self.steps.push((glyph, name.into(), look));
-        self
-    }
-}
-
-impl RenderOnce for StepLine {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = *cx.colors();
-        let id = self.id.clone();
-        let steps = self.steps.into_iter().enumerate().map(move |(at, (glyph, name, look))| {
-            let mark = |back: Hsla, ink: Hsla| {
-                div()
-                    .row()
-                    .justify_center()
-                    .size(px(20.))
-                    .rounded_full()
-                    .bg(back)
-                    .child(icon(glyph).size(px(13.)).text_color(ink))
-            };
-            let plain = |ink: Hsla| div().child(icon(glyph).size(px(13.)).text_color(ink));
-            let mark = match look {
-                StepLook::Later => div().size(px(4.)).rounded_full().bg(c.line_strong),
-                StepLook::Works => mark(c.claude, c.window),
-                StepLook::Waits => mark(c.signal, c.window),
-                StepLook::Done => plain(c.text_soft),
-                StepLook::Old => plain(c.text_faint).opacity(0.6),
-                StepLook::Failed => plain(c.removed),
-            };
-            div()
-                .id(ElementId::NamedInteger(id.clone(), at as u64))
-                .row()
-                .justify_center()
-                .flex_none()
-                .size(px(DOT))
-                .tooltip(super::tip(name))
-                .child(mark)
-        });
-        let steps = steps.collect::<Vec<_>>();
-        div().id(self.id).row().children(steps)
-    }
 }
 
 /// A line of a result: the mark of its state, its title, a short text at the end, and the words under it.

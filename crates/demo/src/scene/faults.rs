@@ -254,6 +254,8 @@ fn maintain(demo: &mut Demo) {
         work: None,
         draft: None,
         resume_at: None,
+        goes_on_at: None,
+        tries: 0,
         unseen: Vec::new(),
         left: Vec::new(),
         delivered: None,

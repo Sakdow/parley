@@ -229,6 +229,8 @@ fn write(tx: &Connection, build: &str, change: &Change) -> Result<()> {
         Change::TicketGone(id) => gone("ticket", id.as_str()),
         Change::Work(work) => object("work", work.id.as_str(), "", work),
         Change::WorkGone(id) => gone("work", id.as_str()),
+        Change::Todo(todo) => object("todo", todo.id.as_str(), "", todo),
+        Change::TodoGone(id) => gone("todo", id.as_str()),
         Change::Message(m) => object("message", m.id.as_str(), m.pull.as_str(), m),
         Change::MessageGone(_, id) => gone("message", id.as_str()),
         Change::Fault(f) => object("fault", f.id.as_str(), "", f),

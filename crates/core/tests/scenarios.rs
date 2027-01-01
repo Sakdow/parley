@@ -620,6 +620,217 @@ fn signed_out() -> AgentFact {
     AgentFact::TurnEnd { usage: Usage::default(), stopped: false, error, alone: false, reply: None }
 }
 
+fn limited(play: &mut Play, thread: &str) {
+    let error = Some(LIMIT_REACHED.to_owned());
+    play.agent(
+        thread,
+        AgentFact::TurnEnd { usage: Usage::default(), stopped: false, error, alone: false, reply: None },
+    );
+    play.agent(thread, AgentFact::Limited { until: play.now + Duration::from_secs(60) });
+}
+
+fn pass_time(play: &mut Play, secs: u64) {
+    play.now = play.now + Duration::from_secs(secs);
+    play.fact(Fact::LimitEnded);
+}
+
+#[test]
+fn the_end_of_the_limit_starts_again_only_what_still_waits_for_it() {
+    let mut play = Play::new();
+    for thread in ["waits", "stopped", "archived", "wrote", "fails", "silent"] {
+        play.open_thread(thread);
+        play.say(thread, &format!("{thread}-1"), "Go", SendWhen::Now);
+    }
+    for thread in ["waits", "stopped", "archived", "wrote"] {
+        limited(&mut play, thread);
+        assert!(play.thread(thread).goes_on().is_some());
+    }
+    let ends = |error: &str| AgentFact::TurnEnd {
+        usage: Usage::default(),
+        stopped: false,
+        error: Some(error.into()),
+        alone: false,
+        reply: None,
+    };
+    play.agent("fails", ends("API Error: 529"));
+    play.agent("fails", AgentFact::Limited { until: play.now + Duration::from_secs(60) });
+    play.agent("silent", ends(LIMIT_REACHED));
+    play.command(Command::Stop { thread: "stopped".into() });
+    play.command(Command::Archive { thread: "archived".into() });
+    play.say("wrote", "wrote-2", "Something else", SendWhen::Now);
+    play.end("wrote");
+
+    pass_time(&mut play, 60);
+    assert!(!play.state.turns.values().any(|turn| turn.state.is_open()), "the clock of the plan can be late");
+    pass_time(&mut play, 5);
+    let open: Vec<&Turn> = play.state.turns.values().filter(|turn| turn.state.is_open()).collect();
+    assert_eq!(open.iter().map(|turn| turn.thread.as_str()).collect::<Vec<_>>(), ["waits"]);
+    assert_eq!(open[0].text, "Continue.");
+}
+
+#[test]
+fn a_thread_that_hits_the_limit_again_waits_for_the_next_end() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "a-1", "Go", SendWhen::Now);
+    limited(&mut play, "a");
+    let first = play.thread("a").goes_on().unwrap();
+    pass_time(&mut play, 65);
+    limited(&mut play, "a");
+    pass_time(&mut play, 1);
+    assert!(play.thread("a").status.is_limited(), "one start for each end");
+    assert!(play.thread("a").goes_on().unwrap() > first);
+    pass_time(&mut play, 65);
+    assert_eq!(play.thread("a").status, ThreadStatus::Working);
+
+    play.end("a");
+    play.say("a", "a-2", "Then this", SendWhen::Now);
+    let error = Some(LIMIT_REACHED.to_owned());
+    play.agent("a", AgentFact::TurnEnd { usage: Usage::default(), stopped: false, error, alone: false, reply: None });
+    play.agent("a", AgentFact::Limited { until: play.now });
+    assert_eq!(play.thread("a").goes_on(), None, "a time that is over gives no wait");
+    play.command(Command::Resume { thread: "a".into() });
+    assert_eq!(play.thread("a").status, ThreadStatus::Working);
+}
+
+fn no_network() -> AgentFact {
+    let error = Some("API Error: Unable to connect to API".to_owned());
+    AgentFact::TurnEnd { usage: Usage::default(), stopped: false, error, alone: false, reply: None }
+}
+
+/// Limited, then the end of the limit: the app started the thread alone.
+fn started_alone() -> Play {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "a-1", "Go", SendWhen::Now);
+    limited(&mut play, "a");
+    pass_time(&mut play, 65);
+    assert_eq!(runs(&play), Some("Continue."));
+    play
+}
+
+#[test]
+fn a_start_of_the_app_that_fails_comes_again_later_each_time_and_then_waits_for_the_user() {
+    let mut play = started_alone();
+    for minutes in [1, 2, 5, 15, 30, 60] {
+        play.effects.clear();
+        play.agent("a", no_network());
+        let at = play.thread("a").goes_on().expect("the app tries again");
+        assert_eq!(at.since(play.now), Duration::from_secs(minutes * 60));
+        assert!(!play.took(|effect| matches!(effect, Effect::NotifyEnd { .. })), "the user has nothing to do");
+        pass_time(&mut play, minutes * 60 - 5);
+        assert_eq!(runs(&play), None);
+        play.now = play.now + Duration::from_secs(10);
+        let again = play.fact(Fact::LimitEnded).changes;
+        assert_eq!(runs(&play), Some("Continue."));
+        let gone = again.iter().filter(|change| matches!(change, Change::TurnGone(..))).count();
+        assert_eq!(gone, 1, "a start that did nothing leaves the conversation");
+    }
+    play.effects.clear();
+    play.agent("a", no_network());
+    assert_eq!(play.thread("a").goes_on(), None);
+    assert!(play.took(|effect| matches!(effect, Effect::NotifyEnd { .. })));
+    play.command(Command::Resume { thread: "a".into() });
+    play.agent("a", no_network());
+    assert_eq!(play.thread("a").goes_on(), None, "the user started this one");
+}
+
+#[test]
+fn an_answer_or_a_message_ends_the_new_starts_of_the_app() {
+    let mut play = started_alone();
+    play.agent("a", no_network());
+    pass_time(&mut play, 65);
+    play.agent("a", AgentFact::Text { text: "I read the notes.".into(), parent: None });
+    play.end("a");
+    play.say("a", "a-2", "Then this", SendWhen::Now);
+    play.agent("a", no_network());
+    assert_eq!((play.thread("a").goes_on(), play.thread("a").tries), (None, 0));
+
+    let mut play = started_alone();
+    play.agent("a", no_network());
+    play.say("a", "a-2", "Something else", SendWhen::Now);
+    play.agent("a", no_network());
+    assert_eq!(play.thread("a").goes_on(), None);
+    assert_eq!(play.turn("a-2").text, "Something else");
+}
+
+#[test]
+fn a_plan_that_starts_late_refuses_one_time_more_and_the_thread_still_goes_on() {
+    let mut play = started_alone();
+    let error = Some(LIMIT_REACHED.to_owned());
+    play.agent("a", AgentFact::TurnEnd { usage: Usage::default(), stopped: false, error, alone: false, reply: None });
+    play.agent("a", AgentFact::Limited { until: Timestamp(play.now.0 - 1) });
+    assert!(play.thread("a").goes_on().is_some(), "the end that the plan gives is over on this computer");
+    pass_time(&mut play, 65);
+    assert_eq!(runs(&play), Some("Continue."));
+}
+
+#[test]
+fn a_limit_that_ends_before_its_time_starts_what_waits_for_it() {
+    let mut play = Play::new();
+    for thread in ["waits", "tries"] {
+        play.open_thread(thread);
+        play.say(thread, &format!("{thread}-1"), "Go", SendWhen::Now);
+    }
+    limited(&mut play, "tries");
+    pass_time(&mut play, 65);
+    play.agent("tries", no_network());
+    limited(&mut play, "waits");
+    play.fact(Fact::LimitLifted);
+    assert_eq!(play.thread("waits").status, ThreadStatus::Working);
+    assert!(play.thread("tries").goes_on().is_some(), "it waits for the network, and not for the plan");
+}
+
+#[test]
+fn the_undo_of_an_archive_gives_the_wait_back_before_its_end() {
+    for (secs, waits) in [(1, true), (600, false)] {
+        let mut play = Play::new();
+        play.open_thread("a");
+        play.say("a", "a-1", "Go", SendWhen::Now);
+        limited(&mut play, "a");
+        let at = play.thread("a").goes_on();
+        play.command(Command::Archive { thread: "a".into() });
+        assert_eq!(play.thread("a").goes_on(), None);
+        pass_time(&mut play, secs);
+        play.command(Command::Unarchive { thread: "a".into() });
+        assert_eq!(play.thread("a").goes_on(), at.filter(|_| waits));
+        assert_eq!(play.thread("a").status.is_limited(), waits);
+        pass_time(&mut play, 65);
+        assert_eq!(runs(&play).is_some(), waits, "a thread that comes back later starts nothing alone");
+    }
+}
+
+#[test]
+fn the_user_goes_on_after_a_wait_that_they_stopped() {
+    for text in ["Go", "/compact keep the plan"] {
+        let mut play = Play::new();
+        play.open_thread("a");
+        play.say("a", "a-1", text, SendWhen::Now);
+        limited(&mut play, "a");
+        play.command(Command::Stop { thread: "a".into() });
+        pass_time(&mut play, 65);
+        assert_eq!(runs(&play), None);
+        play.command(Command::Resume { thread: "a".into() });
+        assert_eq!(runs(&play), Some(if text == "Go" { "Continue." } else { text }));
+    }
+}
+
+#[test]
+fn a_pass_that_the_limit_stopped_reads_the_pull_request_again_only_if_it_is_open() {
+    for state in [PullState::Open, PullState::Merged] {
+        let mut play = Play::new();
+        play.see_pull(pull("p"));
+        let review = play.launch();
+        limited(&mut play, &review);
+        play.see_pull(Pull { state, ..play.state.pulls[&"p".into()].clone() });
+        pass_time(&mut play, 65);
+        let runs = play.state.turns.values().find(|turn| turn.state == TurnState::Running);
+        let is_open = state == PullState::Open;
+        assert_eq!(runs.is_some_and(|turn| matches!(turn.origin, Origin::Review { .. })), is_open);
+        assert_eq!(play.thread(&review).goes_on(), None);
+    }
+}
+
 #[test]
 fn a_sign_in_starts_again_what_the_login_stopped() {
     let mut play = Play::new();
@@ -1109,6 +1320,156 @@ fn stop_interrupts_the_turn_and_empties_the_queue() {
     );
     assert_eq!(play.thread("a").status, ThreadStatus::Idle);
     assert!(play.state.turns.values().all(|t| t.state == TurnState::Stopped));
+}
+
+/// The user stops Claude, which ends its turn.
+fn pause(play: &mut Play) {
+    play.command(Command::Stop { thread: "a".into() });
+    play.agent(
+        "a",
+        AgentFact::TurnEnd { usage: Usage::default(), stopped: true, error: None, alone: false, reply: None },
+    );
+    play.effects.clear();
+}
+
+#[test]
+fn a_thread_that_the_user_stopped_goes_on_where_it_was() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    pause(&mut play);
+    play.command(Command::Resume { thread: "a".into() });
+    assert_eq!(play.thread("a").status, ThreadStatus::Working);
+    let last = play.state.turns.values().max_by_key(|turn| turn.index).cloned();
+    assert_eq!(last.map(|turn| (turn.text, turn.state)), Some(("Continue.".into(), TurnState::Running)));
+}
+
+#[test]
+fn a_thread_that_goes_on_sends_the_messages_that_the_stop_held() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    play.say("a", "t2", "Two", SendWhen::AfterTurn);
+    play.say("a", "t3", "Three", SendWhen::AfterTurn);
+    pause(&mut play);
+    play.command(Command::Resume { thread: "a".into() });
+    let texts: Vec<_> = play.state.turns.values().map(|turn| turn.text.as_str()).collect();
+    assert_eq!(texts, ["Two", "Three"], "no message comes from the app");
+    assert_eq!((play.turn("t2").state.clone(), play.turn("t3").state.clone()), (TurnState::Running, TurnState::Queued));
+    play.end("a");
+    assert_eq!(play.turn("t3").state, TurnState::Running);
+}
+
+#[test]
+fn the_end_of_a_limit_starts_nothing_that_the_user_paused() {
+    let mut play = Play::new();
+    for thread in ["a", "waits"] {
+        play.open_thread(thread);
+        play.say(thread, &format!("{thread}-1"), "Go", SendWhen::Now);
+    }
+    limited(&mut play, "waits");
+    pause(&mut play);
+    play.agent("a", AgentFact::Limited { until: play.now + Duration::from_secs(60) });
+    assert_eq!(play.thread("a").goes_on(), None);
+    pass_time(&mut play, 65);
+    assert_eq!(play.thread("a").status, ThreadStatus::Idle);
+    assert_eq!(play.thread("waits").status, ThreadStatus::Working);
+}
+
+#[test]
+fn a_paused_thread_goes_on_alone_and_waits_like_the_others_when_it_hits_the_limit() {
+    let mut play = Play::new();
+    for thread in ["a", "waits"] {
+        play.open_thread(thread);
+        play.say(thread, &format!("{thread}-1"), "Go", SendWhen::Now);
+    }
+    limited(&mut play, "waits");
+    pause(&mut play);
+    let at = play.thread("waits").goes_on();
+    play.command(Command::Resume { thread: "a".into() });
+    assert_eq!(play.thread("a").status, ThreadStatus::Working);
+    assert!(play.thread("waits").status.is_limited());
+    assert_eq!(play.thread("waits").goes_on(), at);
+    limited(&mut play, "a");
+    assert!(play.thread("a").goes_on().is_some());
+    pass_time(&mut play, 65);
+    assert_eq!(play.thread("a").status, ThreadStatus::Working);
+}
+
+#[test]
+fn a_limit_that_ends_the_turn_before_the_stop_arrives_leaves_the_thread_paused() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    play.command(Command::Stop { thread: "a".into() });
+    let error = Some(LIMIT_REACHED.to_owned());
+    play.agent("a", AgentFact::TurnEnd { usage: Usage::default(), stopped: true, error, alone: false, reply: None });
+    play.agent("a", AgentFact::Limited { until: play.now + Duration::from_secs(60) });
+    assert_eq!((play.thread("a").goes_on(), play.turn("t1").state.clone()), (None, TurnState::Stopped));
+    pass_time(&mut play, 65);
+    assert_eq!(play.thread("a").status, ThreadStatus::Idle);
+    play.command(Command::Resume { thread: "a".into() });
+    assert_eq!(play.thread("a").status, ThreadStatus::Working);
+}
+
+fn runs(play: &Play) -> Option<&str> {
+    let turn = play.state.turns.values().find(|turn| turn.state == TurnState::Running)?;
+    Some(turn.text.as_str())
+}
+
+#[test]
+fn a_summary_that_a_limit_stopped_starts_again_from_its_command() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "/compact keep the plan", SendWhen::Now);
+    limited(&mut play, "a");
+    assert!(!play.turn("t1").summarized);
+    pass_time(&mut play, 65);
+    assert_eq!(runs(&play), Some("/compact keep the plan"));
+    play.agent("a", AgentFact::Compacted);
+    limited(&mut play, "a");
+    pass_time(&mut play, 65);
+    assert_eq!(runs(&play), Some("Continue."), "the summary came before the limit");
+}
+
+#[test]
+fn a_summary_that_the_user_stopped_leaves_nothing_to_go_on_with() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    let resume = || Command::Resume { thread: "a".into() };
+    play.say("a", "t1", "/compact", SendWhen::Now);
+    pause(&mut play);
+    assert_eq!(play.refused(resume()), RefusalCode::WrongState);
+    play.say("a", "t2", "/compact", SendWhen::Now);
+    play.say("a", "t3", "Then write the note", SendWhen::AfterTurn);
+    pause(&mut play);
+    play.command(resume());
+    assert_eq!(runs(&play), Some("Then write the note"), "the message that waited leaves");
+}
+
+#[test]
+fn a_turn_that_summarizes_the_context_says_it() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    play.say("a", "t1", "One", SendWhen::Now);
+    play.end("a");
+    assert!(!play.turn("t1").summarized);
+    play.say("a", "t2", "/compact", SendWhen::Now);
+    play.agent("a", AgentFact::Compacted);
+    play.end("a");
+    assert!(play.turn("t2").summarized);
+}
+
+#[test]
+fn a_thread_at_rest_or_at_work_has_nothing_to_resume() {
+    let mut play = Play::new();
+    play.open_thread("a");
+    let resume = || Command::Resume { thread: "a".into() };
+    assert_eq!(play.refused(resume()), RefusalCode::WrongState, "no message yet");
+    play.say("a", "t1", "One", SendWhen::Now);
+    assert_eq!(play.refused(resume()), RefusalCode::WrongState, "Claude works");
+    play.end("a");
+    assert_eq!(play.refused(resume()), RefusalCode::WrongState, "the turn is done");
 }
 
 #[test]
@@ -2664,6 +3025,25 @@ fn a_workspace_takes_its_threads_and_its_works_with_it() {
 }
 
 #[test]
+fn a_repo_that_comes_back_takes_its_place() {
+    let mut play = Play::new();
+    for id in ["b", "c"] {
+        play.state.apply(&Change::Repo(repo(id, format!("/code/{id}"))));
+        play.state.workspaces.get_mut(&"ws".into()).unwrap().repos.push(id.into());
+    }
+    let repos = |play: &Play| play.state.workspaces[&"ws".into()].repos.clone();
+    let before = repos(&play);
+    let back = |at| Command::PutRepoBack { workspace: "ws".into(), repo: "b".into(), at };
+    play.command(Command::RemoveRepo { workspace: "ws".into(), repo: "b".into() });
+    play.command(back(1));
+    play.command(back(0));
+    assert_eq!(repos(&play), before, "a second time changes nothing");
+    play.command(Command::RemoveRepo { workspace: "ws".into(), repo: "b".into() });
+    play.command(back(9));
+    assert_eq!(repos(&play), ["repo", "c", "b"].map(RepoId::from), "the list is shorter now");
+}
+
+#[test]
 fn a_workspace_keeps_the_look_that_the_user_chose() {
     let mut play = Play::new();
     let look =
@@ -2695,6 +3075,28 @@ fn an_image_of_the_user_goes_through_a_copy_and_a_dropped_one_is_cleaned() {
     let gone =
         Command::SetWorkspaceImage { workspace: "gone".into(), slot: ImageSlot::Emblem, source: "/a.png".into() };
     assert_eq!(play.refused(gone), RefusalCode::NotFound);
+}
+
+#[test]
+fn a_scene_keeps_the_image_of_the_user_until_another_image_or_a_removal() {
+    let mut play = Play::new();
+    let kept = |play: &mut Play, file: &str| {
+        play.fact(Fact::ImageKept { workspace: "ws".into(), slot: ImageSlot::Band, file: file.into() });
+        play.state.workspaces[&"ws".into()].look.clone()
+    };
+    let show = |play: &mut Play, look: &WorkspaceLook| {
+        play.command(Command::SetWorkspaceLook { workspace: "ws".into(), look: look.clone() });
+        play.took(|e| matches!(e, Effect::SweepImages))
+    };
+    let own = kept(&mut play, "/state/images/a.png");
+    let scene = WorkspaceLook { scene: Some("koi".into()), band_image: None, kept_image: own.band_image, ..own };
+    assert!(!show(&mut play, &scene), "the copy stays behind the scene");
+    assert_eq!(scene.own(), Some(&Picture::new("/state/images/a.png".into())));
+
+    let other = kept(&mut play, "/state/images/b.png");
+    assert_eq!(other.kept_image, None, "the new image takes the place of the one behind");
+    assert!(play.took(|e| matches!(e, Effect::SweepImages)));
+    assert!(show(&mut play, &WorkspaceLook { band_image: None, ..other }), "a removal drops the copy");
 }
 
 #[test]

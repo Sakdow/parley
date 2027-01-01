@@ -529,6 +529,22 @@ fn a_pasted_link_says_what_it_found() {
 }
 
 #[test]
+fn the_page_of_a_pull_request_has_its_last_commits() {
+    let mut desk = Desk::new(review(), 1);
+    desk.remote.pull_with(&desk.app, 8, "feat: twelve commits", &[AFTER], |spec| spec.commits(12));
+    desk.remote.poll(&mut desk.window);
+    let pull = desk.window.until("the second pull request", |window| {
+        window.replica.pulls.values().find(|pull| pull.number == 8).map(|pull| pull.id.clone())
+    });
+    let ask = Query::Commits { pull };
+    let Reply::Commits(commits) = desk.window.ask(ask).unwrap() else { panic!() };
+    assert_eq!((commits.list.len(), commits.count), (10, 12), "the page counts the others");
+    assert!(commits.list.iter().all(|commit| !commit.title.contains('\n') && !commit.sha.is_empty()));
+    let unknown = Query::Commits { pull: "pr_unknown".into() };
+    assert_eq!(desk.window.ask(unknown).unwrap_err().code, RefusalCode::NotFound);
+}
+
+#[test]
 fn the_talks_of_a_pull_request_are_read_and_answered() {
     let mut desk = Desk::new(review(), 1);
     desk.remote.gitea.remark(SLUG, 7, RemarkSpec::new("sorrel", "src/total.ts", 2, "Why zero?"));

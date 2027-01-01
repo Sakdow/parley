@@ -1,11 +1,11 @@
 //! The map of a pull request: its levels, what it shows, the search, the scale, the card, and the way to a comment.
 
-use crate::common::{ANSWER, EFFECT, is_there, item, label, open, replica};
+use crate::common::*;
 use gpui_kit::{point, px, test::TestWindowExt as _};
 use protocol::PullId;
 use stage::Stage;
-use std::collections::HashSet;
-use ui::{Look, prelude::*};
+use std::{collections::HashSet, time::Duration};
+use ui::prelude::*;
 use window::{MIN_SIZE, screens};
 
 const FILES: usize = 1;
@@ -182,6 +182,24 @@ fn the_ways_follow_each_other_and_lead_to_the_comment() {
     click(&mut stage, "map-next");
     click(&mut stage, "map-read");
     assert!(is_on(&mut stage, ("pull-tabs", REVIEW)) && is_there(&mut stage, "card-rm_text"));
+}
+
+#[test]
+fn the_squares_go_along_a_way_and_the_user_never_waits_for_them() {
+    let mut stage = open("review-map-functions");
+    moves(&mut stage);
+    click(&mut stage, ("map-comments", INSERT));
+    frames(&mut stage, Duration::from_millis(500));
+    let first = label(&mut stage, ("map-step", 0_usize));
+    let mut starts = HashSet::from([first]);
+    for _ in 0..3 {
+        click(&mut stage, "map-next");
+        starts.insert(label(&mut stage, ("map-step", 0_usize)));
+    }
+    assert_eq!(starts.len(), 2, "each click shows its way at once");
+    frames(&mut stage, Duration::from_secs(3));
+    press(&mut stage, "escape");
+    assert!(!is_there(&mut stage, ("map-step", 0_usize)));
 }
 
 #[test]

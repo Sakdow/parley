@@ -7,15 +7,13 @@ use std::collections::{HashMap, HashSet};
 /// A question to the tracker, from the settings of the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Search {
-    jql: String,
+    /// The part of the projects. `None` when the settings name no project and no filter.
+    scope: Option<String>,
+    sprints: Vec<u64>,
 }
 
 impl Search {
-    /// The tickets that the user has or watches. The date of creation never moves, so no ticket goes from one page to
-    /// another during the read.
-    pub const MINE: &str = "assignee = currentUser() OR watcher = currentUser() ORDER BY created DESC";
-
-    /// The tickets of `projects` that are not finished, the ones that ended a few days ago, and each ticket of the user.
+    /// The tickets of `projects` that are not finished, the ones that ended a few days ago, and the tickets of the user.
     /// `extra` is a JQL that keeps a part of the projects, or a part of the whole tracker without a project. Without a
     /// project and without `extra`, only the tickets that the user has or watches.
     pub fn new(projects: &[String], extra: Option<&str>) -> Self {
@@ -28,17 +26,48 @@ impl Search {
         if let Some(extra) = extra {
             scope.push(format!("({extra})"));
         }
-        if scope.is_empty() {
-            return Self { jql: Self::MINE.into() };
-        }
-        let fresh = format!("(statusCategory != Done OR updated >= -{}d)", limits::DONE_DAYS);
-        let found = format!("({} AND {fresh}) OR assignee = currentUser()", scope.join(" AND "));
-        Self { jql: format!("{found} ORDER BY created DESC") }
+        let scope = (!scope.is_empty()).then(|| scope.join(" AND "));
+        Self { scope, sprints: Vec::new() }
     }
 
-    pub fn jql(&self) -> &str {
-        &self.jql
+    /// Also asks for all the tickets of these sprints, in any project.
+    pub fn sprints(mut self, ids: impl IntoIterator<Item = u64>) -> Self {
+        self.sprints = ids.into_iter().collect();
+        self.sprints.sort_unstable();
+        self.sprints.dedup();
+        self
     }
+
+    /// The date of creation never moves, so no ticket goes from one page to another during the read.
+    pub fn jql(&self) -> String {
+        let projects = self.scope.as_ref().map(|scope| format!("({scope} AND {})", fresh(limits::DONE_DAYS)));
+        ordered(projects.into_iter().chain(self.close()))
+    }
+
+    /// What the app asks alone when the tracker has more tickets than the app reads.
+    pub fn first(&self) -> String {
+        ordered(self.close())
+    }
+
+    /// The tickets of the user and of the sprints. The names of the final statuses are not here: Jira refuses a query
+    /// with a status that it does not have.
+    fn close(&self) -> impl Iterator<Item = String> + use<> {
+        let who = match self.scope {
+            Some(_) => "assignee = currentUser()",
+            None => "(assignee = currentUser() OR watcher = currentUser())",
+        };
+        let ids: Vec<_> = self.sprints.iter().map(u64::to_string).collect();
+        let sprints = (!ids.is_empty()).then(|| format!("sprint in ({})", ids.join(", ")));
+        [format!("({who} AND {})", fresh(limits::MY_DONE_DAYS))].into_iter().chain(sprints)
+    }
+}
+
+fn fresh(days: u32) -> String {
+    format!("(statusCategory != Done OR updated >= -{days}d)")
+}
+
+fn ordered(parts: impl IntoIterator<Item = String>) -> String {
+    format!("{} ORDER BY created DESC", parts.into_iter().collect::<Vec<_>>().join(" OR "))
 }
 
 fn quoted(value: &str) -> String {
@@ -109,29 +138,46 @@ mod tests {
     use super::*;
     use protocol::{HeldComment, SendState, Timestamp, fixtures};
 
-    fn jql(projects: &[&str], extra: Option<&str>) -> String {
+    fn search(projects: &[&str], extra: Option<&str>) -> Search {
         let projects: Vec<String> = projects.iter().map(|p| p.to_string()).collect();
-        Search::new(&projects, extra).jql().to_string()
+        Search::new(&projects, extra)
+    }
+
+    fn jql(projects: &[&str], extra: Option<&str>) -> String {
+        search(projects, extra).jql()
     }
 
     const FRESH: &str = "(statusCategory != Done OR updated >= -14d)";
-    const END: &str = "OR assignee = currentUser() ORDER BY created DESC";
+    const MINE: &str = "(assignee = currentUser() AND (statusCategory != Done OR updated >= -60d))";
+    const END: &str = "ORDER BY created DESC";
 
     #[test]
     fn the_projects_give_their_open_tickets_and_the_ones_of_the_user() {
-        assert_eq!(jql(&["SHOP", " OPS ", ""], None), format!("(project in (\"SHOP\", \"OPS\") AND {FRESH}) {END}"));
+        let shop = format!("(project in (\"SHOP\", \"OPS\") AND {FRESH}) OR {MINE} {END}");
+        assert_eq!(jql(&["SHOP", " OPS ", ""], None), shop);
         assert_eq!(
             jql(&["SHOP"], Some(" labels = cart OR priority = High ")),
-            format!("(project in (\"SHOP\") AND (labels = cart OR priority = High) AND {FRESH}) {END}")
+            format!("(project in (\"SHOP\") AND (labels = cart OR priority = High) AND {FRESH}) OR {MINE} {END}")
         );
     }
 
     #[test]
     fn without_a_project_only_the_tickets_of_the_user_come() {
-        let mine = "assignee = currentUser() OR watcher = currentUser() ORDER BY created DESC";
+        let who = "(assignee = currentUser() OR watcher = currentUser())";
+        let mine = format!("({who} AND (statusCategory != Done OR updated >= -60d)) {END}");
         assert_eq!(jql(&[], None), mine);
         assert_eq!(jql(&["  "], Some("  ")), mine);
-        assert_eq!(jql(&[], Some("labels = cart")), format!("((labels = cart) AND {FRESH}) {END}"));
+        assert_eq!(jql(&[], Some("labels = cart")), format!("((labels = cart) AND {FRESH}) OR {MINE} {END}"));
+    }
+
+    #[test]
+    fn the_sprints_of_the_teams_come_whole_from_any_project() {
+        let teams = search(&["SHOP"], None).sprints([14, 9, 14]);
+        let close = format!("{MINE} OR sprint in (9, 14) {END}");
+        assert_eq!(teams.first(), close);
+        assert_eq!(teams.jql(), format!("(project in (\"SHOP\") AND {FRESH}) OR {close}"));
+        assert_eq!(teams, search(&["SHOP"], None).sprints([9, 14]), "the order of the teams changes no question");
+        assert_eq!(search(&[], None).sprints([]), search(&[], None));
     }
 
     #[test]

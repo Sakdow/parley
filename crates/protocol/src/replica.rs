@@ -24,6 +24,7 @@ pub struct Replica {
     pub pulls: BTreeMap<PullId, Pull>,
     pub tickets: BTreeMap<TicketId, Ticket>,
     pub works: BTreeMap<WorkId, Work>,
+    pub todos: BTreeMap<TodoId, Todo>,
     pub faults: BTreeMap<FaultId, Fault>,
     pub settings: Settings,
     pub settings_file: SettingsFile,
@@ -32,6 +33,11 @@ pub struct Replica {
     pub forge: ServiceRead,
     /// Empty until the engine looked.
     pub setup: Vec<SetupItem>,
+    pub update: AppUpdate,
+    /// What the tracker says about each followed team. A team that is not here was not read yet.
+    pub teams: Vec<TeamRead>,
+    /// The last answer of the tracker. None until the engine asked with the token of now.
+    pub tracker_read: Option<TrackerRead>,
     pub status: HashMap<RepoId, RepoStatus>,
     /// Only the threads that a window asked for.
     pub open: HashMap<ThreadId, OpenThread>,
@@ -77,6 +83,7 @@ pub enum Touch {
     Pull(PullId),
     Ticket(TicketId),
     Work(WorkId),
+    Todo,
 }
 
 /// One group of the Reviews page, in its order.
@@ -111,6 +118,7 @@ impl Replica {
         self.pulls = by_id(snapshot.pulls, |p| p.id.clone());
         self.tickets = by_id(snapshot.tickets, |t| t.id.clone());
         self.works = by_id(snapshot.works, |work| work.id.clone());
+        self.todos = by_id(snapshot.todos, |todo| todo.id.clone());
         self.faults = by_id(snapshot.faults, |f| f.id.clone());
         self.settings = snapshot.settings;
         self.limits = snapshot.limits;
@@ -198,6 +206,8 @@ impl Replica {
                 self.works.remove(&id);
                 return Touch::Work(id);
             }
+            Change::Todo(todo) => return self.put_todo(&todo.id.clone(), Some(todo)),
+            Change::TodoGone(id) => return self.put_todo(&id, None),
             Change::Message(m) => {
                 let pull = m.pull.clone();
                 self.messages.insert(m.id.clone(), m);
@@ -265,6 +275,14 @@ impl Replica {
         Touch::Shell
     }
 
+    fn put_todo(&mut self, id: &TodoId, todo: Option<Todo>) -> Touch {
+        match todo {
+            Some(todo) => self.todos.insert(id.clone(), todo),
+            None => self.todos.remove(id),
+        };
+        Touch::Todo
+    }
+
     /// Applies the live events that change the state. The window handles the others itself.
     pub fn apply_live(&mut self, live: &Live) -> Option<Touch> {
         match live {
@@ -305,6 +323,18 @@ impl Replica {
                 self.setup = items.clone();
                 Some(Touch::Shell)
             }
+            Live::Update(update) => {
+                self.update = update.clone();
+                Some(Touch::Shell)
+            }
+            Live::Teams(teams) => {
+                self.teams.clone_from(teams);
+                Some(Touch::Shell)
+            }
+            Live::TrackerRead(read) => {
+                self.tracker_read = Some(read.clone());
+                Some(Touch::Shell)
+            }
             _ => None,
         }
     }
@@ -322,15 +352,29 @@ impl Replica {
         threads
     }
 
+    /// The threads that a stop of the engine cut since this time.
+    pub fn cut_since(&self, at: Timestamp) -> usize {
+        let is_cut = |thread: &&Thread| {
+            matches!(thread.status, ThreadStatus::Interrupted { at: cut } if cut >= at) && !thread.archived
+        };
+        self.threads.values().filter(is_cut).count()
+    }
+
     pub fn group_of(&self, thread: &Thread) -> ThreadGroup {
         match thread.status {
             _ if self.waits_for_user(thread) => ThreadGroup::Yours,
             ThreadStatus::Working => ThreadGroup::Working,
-            _ if thread.launched > 0 => ThreadGroup::Working,
+            _ if thread.launched > 0 || thread.goes_on().is_some() => ThreadGroup::Working,
             _ if matches!(thread.activity, Activity::ReadyToShip { .. }) => ThreadGroup::Yours,
             _ if self.failing_delivery(thread).is_some() => ThreadGroup::Yours,
             _ => ThreadGroup::Recent,
         }
+    }
+
+    /// Claude, or what it launched, works now in a thread of this workspace.
+    pub fn works_in(&self, workspace: &WorkspaceId) -> bool {
+        let works = |thread: &Thread| thread.status == ThreadStatus::Working || thread.launched > 0;
+        self.threads.values().any(|thread| thread.workspace == *workspace && works(thread))
     }
 
     /// A stop of the engine would interrupt Claude: it works in a thread, or waits there in the middle of its turn.
@@ -345,7 +389,7 @@ impl Replica {
             thread.status,
             ThreadStatus::Waiting | ThreadStatus::Interrupted { .. } | ThreadStatus::Failed { .. }
         );
-        is_stopped || self.next_decision(&thread.id).is_some() || !thread.asks.is_empty()
+        is_stopped && thread.goes_on().is_none() || self.next_decision(&thread.id).is_some() || !thread.asks.is_empty()
     }
 
     /// The pull request that the thread delivered, while it is open and its checks fail.
@@ -459,6 +503,22 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_of_the_engine_counts_its_own_threads_only() {
+        let mut replica = Replica::default();
+        let stop = Timestamp::from_secs(1_000);
+        let cut = |id: &str, secs| Thread {
+            status: ThreadStatus::Interrupted { at: Timestamp::from_secs(secs) },
+            ..thread(id)
+        };
+        let threads =
+            [cut("now", 1_000), cut("before", 999), Thread { archived: true, ..cut("away", 1_001) }, thread("idle")];
+        for thread in threads {
+            replica.apply(Change::Thread(thread));
+        }
+        assert_eq!(replica.cut_since(stop), 1);
+    }
+
+    #[test]
     fn only_an_answer_that_claude_needs_holds_its_turn() {
         let mut replica = Replica::default();
         let (thread, other) = (thread("a"), thread("b"));
@@ -491,6 +551,7 @@ mod tests {
         let workspace = thread.workspace.clone();
         replica.apply(Change::Thread(Thread { status: ThreadStatus::Working, ..thread.clone() }));
         assert_eq!(replica.threads_in(&workspace, ThreadGroup::Working).len(), 1);
+        assert!(replica.works_in(&workspace) && !replica.works_in(&"other".into()));
 
         let mut decision = decision("d", &thread);
         replica.apply(Change::Decision(decision.clone()));
@@ -539,6 +600,18 @@ mod tests {
         let done = Thread { launched: 0, ..thread };
         replica.apply(Change::Thread(done.clone()));
         assert_eq!(replica.group_of(&done), ThreadGroup::Recent);
+    }
+
+    #[test]
+    fn a_thread_that_goes_on_alone_after_a_limit_does_not_wait_for_the_user() {
+        let status = ThreadStatus::Failed { reason: LIMIT_REACHED.into() };
+        let stopped = Thread { status, ..thread("a") };
+        let goes_on = Thread { goes_on_at: Some(Timestamp(9)), ..stopped.clone() };
+        let replica = Replica::default();
+        assert_eq!(replica.group_of(&goes_on), ThreadGroup::Working);
+        assert_eq!(replica.group_of(&stopped), ThreadGroup::Yours, "nothing starts it again");
+        let idle = Thread { status: ThreadStatus::Idle, ..goes_on };
+        assert_eq!((replica.group_of(&idle), idle.goes_on()), (ThreadGroup::Recent, None), "the user stopped the wait");
     }
 
     #[test]

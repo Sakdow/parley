@@ -9,14 +9,14 @@ pub use measure::{BUDGET, Frames};
 
 use anyhow::{Context as _, Result};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ElementId, Entity, HeadlessAppContext, MouseButton, PlatformTextSystem,
-    Render, ScrollDelta, Window, point, px, size,
+    AnyWindowHandle, App, AppContext as _, ElementId, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext,
+    InputEvent as _, MouseButton, Pixels, PlatformTextSystem, Point, Render, ScrollDelta, Window, point, px, size,
     test::{ClickOptions, ElementSnapshot, TestWindowExt as _},
 };
 use image::RgbaImage;
 use std::{
     cell::OnceCell,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -193,6 +193,36 @@ impl Stage {
         self.in_window(|window, cx| window.scroll(id, ScrollDelta::Pixels(point(px(0.), px(-20. * lines))), cx));
     }
 
+    /// The user holds files of another window over an element.
+    pub fn carry(&mut self, files: impl IntoIterator<Item = PathBuf>, id: impl Into<ElementId>) {
+        let position = self.center_of(id);
+        self.file_drop(FileDropEvent::Entered { position, paths: ExternalPaths(files.into_iter().collect()) });
+    }
+
+    pub fn carry_to(&mut self, id: impl Into<ElementId>) {
+        let position = self.center_of(id);
+        self.file_drop(FileDropEvent::Pending { position });
+    }
+
+    /// The files that the user holds go on this element.
+    pub fn drop_on(&mut self, id: impl Into<ElementId>) {
+        let position = self.center_of(id);
+        self.file_drop(FileDropEvent::Submit { position });
+    }
+
+    /// The files that the user holds leave the window.
+    pub fn carry_away(&mut self) {
+        self.file_drop(FileDropEvent::Exited);
+    }
+
+    fn center_of(&mut self, id: impl Into<ElementId>) -> Point<Pixels> {
+        self.in_window(|window, _| window.find(id).bounds().center())
+    }
+
+    fn file_drop(&mut self, event: FileDropEvent) {
+        self.in_window(|window, cx| window.dispatch_event(event.to_platform_input(), cx));
+    }
+
     /// Scrolls a list down until an element of it is on the screen.
     pub fn reach(&mut self, list: &'static str, id: impl Into<ElementId>) {
         let id = id.into();
@@ -226,20 +256,31 @@ impl Stage {
 
     /// Draws the window many times. `step` changes something before each frame, for example the scroll.
     pub fn frames(&mut self, count: usize, mut step: impl FnMut(usize, &mut Window, &mut App)) -> Frames {
+        Frames::new((0..count).map(|index| self.frame(|window, cx| step(index, window, cx))).collect())
+    }
+
+    /// Draws what moves in the window for this time, a frame each [`BUDGET`].
+    pub fn moving(&mut self, time: Duration) -> Frames {
+        let count = time.as_nanos() / BUDGET.as_nanos();
+        let frames = (0..count).map(|_| {
+            self.cx.advance_clock(BUDGET);
+            self.frame(|_, _| {})
+        });
+        Frames::new(frames.collect())
+    }
+
+    /// The time of one frame, after `change`.
+    fn frame(&mut self, change: impl FnOnce(&mut Window, &mut App)) -> Duration {
         let window = self.window.expect("open a window first");
-        let mut times = Vec::with_capacity(count);
-        for index in 0..count {
-            let took = self.cx.update_window(window, |_, window, cx| {
-                step(index, window, cx);
-                window.refresh();
-                let start = Instant::now();
-                window.render_frame(cx);
-                start.elapsed()
-            });
-            times.push(took.expect("the window is open"));
-            self.cx.run_until_parked();
-        }
-        Frames::new(times)
+        let took = self.cx.update_window(window, |_, window, cx| {
+            change(window, cx);
+            window.refresh();
+            let start = Instant::now();
+            window.render_frame(cx);
+            start.elapsed()
+        });
+        self.cx.run_until_parked();
+        took.expect("the window is open")
     }
 }
 

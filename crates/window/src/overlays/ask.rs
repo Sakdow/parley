@@ -120,7 +120,7 @@ impl AskView {
     fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).text(cx);
         let tickets = &cx.replica().tickets;
-        let key = act::key_in(&text).filter(|_| !tickets.is_empty());
+        let key = act::key_in(&text, cx.settings().tracker.url.as_deref()).filter(|_| !tickets.is_empty());
         let ticket = |key: &str| tickets.values().find(|ticket| ticket.key == key).map(|ticket| ticket.id.clone());
         let named = key.map(|key| {
             let step = self.named.take().filter(|named| named.key == key).map_or(Step::Offered, |named| named.step);

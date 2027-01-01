@@ -1,6 +1,8 @@
 use super::{OnClick, Waves, icon, key_hint, tip};
 use crate::{Icon, Tokens as _, Type as _, size};
-use gpui_kit::{App, ClickEvent, ElementId, SharedString, TestSupportExt as _, Window, div, prelude::*, px};
+use gpui_kit::{
+    App, ClickEvent, ElementId, MouseButton, SharedString, TestSupportExt as _, Window, div, prelude::*, px,
+};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,6 +32,7 @@ pub struct Button {
     busy: bool,
     tab_stop: bool,
     at_rest: bool,
+    keeps_keyboard: bool,
     on_click: Option<OnClick>,
 }
 
@@ -53,6 +56,7 @@ impl Button {
             busy: false,
             tab_stop: true,
             at_rest: false,
+            keeps_keyboard: false,
             on_click: None,
         }
     }
@@ -128,6 +132,19 @@ impl Button {
         self
     }
 
+    /// A click leaves the keyboard where it is, such as in the search of the page.
+    pub fn keeps_keyboard(mut self) -> Self {
+        self.keeps_keyboard = true;
+        self
+    }
+
+    /// A button that opens a menu. The open menu takes the place of the tooltip.
+    pub fn opens(mut self, is_open: bool) -> Self {
+        self.selected = is_open;
+        self.tip = self.tip.filter(|_| !is_open);
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -148,6 +165,16 @@ impl Button {
     pub fn on_click(mut self, action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(action));
         self
+    }
+
+    /// For a button whose row goes away with the click. The second press of a double click is on the next row, so it
+    /// does nothing.
+    pub fn on_one_click(self, action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click(move |event, window, cx| {
+            if event.click_count() < 2 {
+                action(event, window, cx);
+            }
+        })
     }
 }
 
@@ -196,6 +223,9 @@ impl RenderOnce for Button {
             .when(self.disabled, |el| el.opacity(0.45))
             .when(!stopped, |el| el.cursor_pointer().hover(move |s| s.bg(hover)).active(|s| s.opacity(0.75)))
             .when(self.tab_stop && !self.disabled, |el| el.tab_index(0))
+            .when(self.keeps_keyboard, |el| {
+                el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            })
             .focus_visible(move |s| s.border_color(c.text_strong))
             .when(self.busy, |el| el.child(Waves::new()))
             .when(!self.busy, |el| {

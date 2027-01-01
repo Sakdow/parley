@@ -38,7 +38,7 @@ impl Reply {
     }
 }
 
-/// A request to the API. `path` has the parts after `/rest/api/3/`.
+/// A request to the API. `path` has the parts after `/rest/api/3/`, or `agile` and the parts after `/rest/agile/1.0/`.
 pub struct Call<'a> {
     /// The name of the person. Empty for a stranger, because Jira lets a wrong token in as a stranger.
     pub by: &'a str,
@@ -78,6 +78,9 @@ fn route(state: &mut State, call: &Call) -> Result<Reply, Refused> {
         ("GET", ["search"]) => Err(refused(410, "The requested API has been removed.")),
         ("GET", ["user", "assignable", "search"]) => people(state, call),
         ("GET", ["project", key, "statuses"]) => statuses(state, key),
+        (_, ["agile", ..]) if stranger => Err(refused(401, "Client must be authenticated to access this resource.")),
+        ("GET", ["agile", "board"]) => Ok(boards(state, call)),
+        ("GET", ["agile", "board", id, "sprint"]) => sprints(state, call, id),
         (_, ["issue", ..]) if stranger => {
             Err(refused(404, "Issue does not exist or you do not have permission to see it."))
         }
@@ -174,10 +177,16 @@ fn named(state: &State, id: &Value) -> Option<String> {
 
 fn search(state: &mut State, call: &Call) -> Result<Reply, Refused> {
     let search = jql::parse(call.body["jql"].as_str().unwrap_or_default()).map_err(|e| refused(400, e))?;
-    let now = Now { by: call.by, at: state.tick() };
+    let at = state.tick();
+    let now = Now { by: call.by, at, sprints: &state.sprints };
     let is_project = |name: &str| state.tickets.iter().any(|t| t.project().eq_ignore_ascii_case(name));
-    if let Some(missing) = search.projects().into_iter().find(|name| !is_project(name)) {
+    if let Some(missing) = search.values("project").into_iter().find(|name| !is_project(name)) {
         return Err(refused(400, format!("The value '{missing}' does not exist for the field 'project'.")));
+    }
+    let is_sprint = |id: &str| (1..=state.sprints.len()).any(|known| known.to_string() == id);
+    if let Some(missing) = search.values("sprint").into_iter().find(|id| !is_sprint(id)) {
+        let reason = "does not exist or you do not have permission to view it.";
+        return Err(refused(400, format!("Sprint with name '{missing}' {reason}")));
     }
     // A stranger sees no ticket, and the answer is still a success.
     let mut found: Vec<&Ticket> =
@@ -210,6 +219,29 @@ fn statuses(state: &State, project: &str) -> Result<Reply, Refused> {
     let all: Vec<Value> = workflow::STATUSES.iter().map(json::status).collect();
     let kinds = ["Bug", "Task"].map(|name| object!({ "name": name, "subtask": false, "statuses": all }));
     Ok(Reply::json(200, kinds.as_slice().into()))
+}
+
+fn boards(state: &State, call: &Call) -> Reply {
+    let text = call.query.get("name").unwrap_or_default().to_lowercase();
+    let all = state.boards.iter().enumerate().filter(|(_, spec)| spec.name.to_lowercase().contains(&text));
+    let all = all.map(|(index, spec)| json::board(state, index, spec)).collect();
+    Reply::json(200, page(state, call, "values", all))
+}
+
+fn sprints(state: &State, call: &Call, id: &str) -> Result<Reply, Refused> {
+    let missing = || {
+        refused(
+            404,
+            "Requested board cannot be viewed because it either does not exist or you do not have permission to view it.",
+        )
+    };
+    let place = id.parse::<usize>().ok().and_then(|id| id.checked_sub(1)).ok_or_else(missing)?;
+    let board = state.boards.get(place).ok_or_else(missing)?;
+    if board.kind == "kanban" {
+        return Err(refused(400, "The board does not support sprints"));
+    }
+    let states: Vec<&str> = call.query.get("state").unwrap_or("active,closed,future").split(',').collect();
+    Ok(Reply::json(200, page(state, call, "values", json::sprints(state, board, &states))))
 }
 
 fn people(state: &State, call: &Call) -> Result<Reply, Refused> {

@@ -4,9 +4,7 @@ use crate::{
     client::{Ask as _, News},
     go::{self, Overlay, Section, Target},
     reviews::arrived::{self, Arrived},
-    setup,
-    update::{self, Restart},
-    words,
+    setup, update, words,
 };
 use protocol::{Answer, Command, Decision, DecisionId, DecisionKind, ThreadId, replica::Touch};
 use std::collections::{HashMap, HashSet};
@@ -28,7 +26,6 @@ pub struct Notices {
 enum Card {
     Undone(String),
     Setup(String),
-    Update(String),
     Arrived(Entity<Arrived>),
     Decision(Box<Decision>),
 }
@@ -53,6 +50,7 @@ impl Notices {
             };
             let update = update::entity(cx);
             cx.observe(&update, |_, _, cx| cx.notify()).detach();
+            cx.observe_global::<setup::Asked>(|_, cx| cx.notify()).detach();
             this.welcome(cx);
             this.setup = setup::ask_now(cx);
             this
@@ -62,12 +60,6 @@ impl Notices {
     /// What the page shows already gets no card.
     pub fn set_page(&mut self, thread: Option<ThreadId>, asks: bool, cx: &mut Context<Self>) {
         (self.thread, self.asks) = (thread, asks);
-        cx.notify();
-    }
-
-    /// The setup page is open: the card that leads to it goes.
-    pub fn setup_seen(&mut self, cx: &mut Context<Self>) {
-        self.setup = false;
         cx.notify();
     }
 
@@ -97,17 +89,18 @@ impl Notices {
         if !decision.is_open() || self.later.contains(&decision.id) {
             return false;
         }
+        let calls = &cx.replica().settings.notify;
+        let is_elsewhere = decision.thread.is_none() || decision.thread != self.thread;
         match &decision.kind {
-            DecisionKind::PullArrived { .. } | DecisionKind::MessagesReady { .. } => {
-                decision.thread.is_none() || decision.thread != self.thread
-            }
+            DecisionKind::PullArrived { .. } => calls.pull_arrived && is_elsewhere,
+            DecisionKind::MessagesReady { .. } => calls.messages_ready && is_elsewhere,
             DecisionKind::FaultStudied { .. } => true,
             DecisionKind::Conflict { .. } => false,
             DecisionKind::Question { .. } if self.asks => false,
             DecisionKind::Permission { .. }
             | DecisionKind::Question { .. }
             | DecisionKind::Withdraw { .. }
-            | DecisionKind::Rewrite { .. } => cx.replica().settings.notify.decisions && decision.thread != self.thread,
+            | DecisionKind::Rewrite { .. } => calls.decisions && decision.thread != self.thread,
             _ => decision.thread.is_none(),
         }
     }
@@ -122,11 +115,8 @@ impl Notices {
         let update = update.read(cx);
         let undone = update.undone.clone().map(Card::Undone);
         let missing = setup::to_ask(cx.replica());
-        let setup = (self.setup && !missing.is_empty()).then(|| Card::Setup(words::sentence(&setup::names(&missing))));
-        let ready = update.ready.clone().filter(|_| !update.later).map(Card::Update);
-        // The answers of the user let Claude end its work, so they come before a restart that waits for it.
-        let is_last = update.is_waiting() && !update.raised;
-        let (ready, last) = if is_last { (None, ready) } else { (ready, None) };
+        let asks = self.setup && !setup::is_seen(cx) && !missing.is_empty();
+        let setup = asks.then(|| Card::Setup(words::sentence(&setup::names(&missing))));
         let decisions = cx.replica().decisions.values();
         let mut decisions: Vec<&Decision> =
             decisions.filter(|one| self.waits(one, cx) || self.is_started(one, cx)).collect();
@@ -136,14 +126,13 @@ impl Notices {
             Some(arrived) => Card::Arrived(arrived.clone()),
             None => Card::Decision(Box::new(one.clone())),
         });
-        undone.into_iter().chain(setup).chain(ready).chain(decisions).chain(last).collect()
+        undone.into_iter().chain(setup).chain(decisions).collect()
     }
 
     fn draw(&self, card: Card, more: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let notice = match card {
             Card::Undone(version) => Self::undone(&version, cx),
             Card::Setup(missing) => Self::setup(missing, cx),
-            Card::Update(version) => Self::update(&version, cx),
             Card::Arrived(arrived) => {
                 arrived.update(cx, |arrived, _| arrived.set_more(more));
                 return Some(arrived.into_any_element());
@@ -154,10 +143,13 @@ impl Notices {
     }
 
     fn setup(missing: String, cx: &mut Context<Self>) -> Notice {
-        let later = cx.listener(|this, _: &ClickEvent, _, cx| this.setup_seen(cx));
+        let later = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.setup = false;
+            cx.notify();
+        });
         Notice::new("notice-setup", "Setup not finished", missing)
             .asks()
-            .child(Button::new("setup-open", "View").small().on_click(go::go(Target::Setup)))
+            .child(Button::new("setup-open", "View").small().on_click(go::go(Target::Settings(Section::Setup))))
             .child(Button::new("setup-later", "Later").small().quiet().on_click(later))
     }
 
@@ -177,32 +169,6 @@ impl Notices {
             .detail(format!("Back on {}", ::link::BUILD))
             .child(Button::new("undone-view", "View").small().on_click(view))
             .child(Button::new("undone-close", "Close").small().quiet().on_click(close))
-    }
-
-    /// The new version, until the user says later. The top bar keeps a mark that shows it again.
-    fn update(version: &str, cx: &mut Context<Self>) -> Notice {
-        let update = update::entity(cx);
-        let restart = |now| {
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                window.dispatch_action(Box::new(Restart { now }), cx);
-            }
-        };
-        let notice = Notice::new("notice-update", "Update", format!("Version {version} ready"));
-        if update.read(cx).is_waiting() {
-            let cancel =
-                move |_: &ClickEvent, _: &mut Window, cx: &mut App| update.update(cx, |update, cx| update.cancel(cx));
-            let now = Button::new("update-now", "Restart now").small().tip("Interrupts Claude");
-            return notice
-                .detail("Restarts when Claude is done")
-                .child(now.on_click(restart(true)))
-                .child(Button::new("update-cancel", "Cancel").small().quiet().on_click(cancel));
-        }
-        let later =
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| update.update(cx, |update, cx| update.later(cx));
-        notice
-            .detail("Opens at the next launch")
-            .child(Button::new("update-restart", "Restart").small().on_click(restart(false)))
-            .child(Button::new("update-later", "Later").small().quiet().on_click(later))
     }
 
     fn decision(&self, decision: &Decision, cx: &mut Context<Self>) -> Option<Notice> {

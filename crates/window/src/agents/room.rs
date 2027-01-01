@@ -204,6 +204,7 @@ fn lead(thread: &Thread, helpers: &[Row], cx: &App) -> Row {
     let paused = work.is_some_and(|work| work.paused && !work.is_done());
     let line = match &thread.kind {
         _ if asks => "Waits for you".into(),
+        _ if thread.goes_on().is_some() => crate::limits::back(thread, cx).unwrap_or_default(),
         _ if !is_at_work(thread) && paused => "Paused".into(),
         _ if !is_at_work(thread) => "Finished".into(),
         _ if paused => "Pauses after this step".into(),
@@ -260,6 +261,8 @@ impl Act {
         let id = thread.id.clone();
         match thread.status {
             ThreadStatus::Working | ThreadStatus::Waiting => Some(Self::Stop(Command::Stop { thread: id })),
+            // It starts again alone, so the user can only stop this wait.
+            ThreadStatus::Failed { .. } if thread.goes_on().is_some() => Some(Self::Stop(Command::Stop { thread: id })),
             ThreadStatus::Interrupted { .. } | ThreadStatus::Failed { .. } => {
                 Some(Self::Resume(Command::Resume { thread: id }))
             }

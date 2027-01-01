@@ -21,6 +21,10 @@ fils = "fils"
 moteur = "moteur"
 remplace = "remplace"
 choses = "choses"
+aout = "aout"
+decembre = "decembre"
+# The end of a number in a date, as in 2nd.
+nd = "nd"
 # Mistakes and broken text that the tests make on purpose.
 caf = "caf"
 nam = "nam"

@@ -39,7 +39,7 @@ impl SettingsPage {
         let fact = |name: &'static str, detail: &'static str, value: String| {
             Line::new(name, detail).control(setting_value(value, cx))
         };
-        let Some(stats) = &self.stats else { return vec![group("", [trace]), self.memory(cx)] };
+        let Some(stats) = &self.stats else { return vec![group("To find a fault", [trace]), self.memory(cx)] };
         let since = cx.now() - Duration::from_secs(stats.uptime_secs);
         let since = match words::same_day(since, cx.now(), cx.zone()) {
             true => words::time(since, cx.zone()),
@@ -50,16 +50,16 @@ impl SettingsPage {
         let own = memory.map_or(stats.memory_bytes, |report| report.engine.bytes() + window);
         let mut groups = vec![
             group(
-                "",
+                "Now",
                 [
                     fact("Running since", "", since),
                     fact("Agents", "The programs of Claude Code that run", stats.claude_processes.to_string()),
                     fact("Memory", "Engine and windows", words::bytes(own)),
                     fact("Long outputs on the disk", "", words::bytes(stats.blob_bytes)),
-                    trace,
                 ],
             ),
             self.memory(cx),
+            group("To find a fault", [trace]),
             group(
                 "Details",
                 [

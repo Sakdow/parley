@@ -3,7 +3,7 @@
 use super::{Grip, Page, Shell, Side, THREAD_MIN, open_window, open_with};
 use crate::{client::Ask as _, go::*, keys, startup, top_bar, words};
 use gpui_kit::TestSupportExt as _;
-use protocol::{ThreadId, ThreadStatus};
+use protocol::{LimitState, ThreadId, ThreadStatus};
 use std::time::Instant;
 use ui::prelude::*;
 
@@ -59,10 +59,10 @@ impl Shell {
             Page::Ticket(_) => self.ticket.clone().map(AnyView::from),
             Page::Questions => self.questions.clone().map(AnyView::from),
             Page::Agents => self.agents.clone().map(AnyView::from),
+            Page::Todo => self.todo.clone().map(AnyView::from),
             Page::Reviews => self.reviews.clone().map(AnyView::from),
             Page::Settings(_) => self.settings.clone().map(AnyView::from),
             Page::Faults => self.faults.clone().map(AnyView::from),
-            Page::Setup => self.setup.clone().map(AnyView::from),
             Page::Welcome => self.welcome.clone().map(AnyView::from),
         };
         div().size_full().children(view.map(|view| view.cached(full()))).into_any_element()
@@ -79,7 +79,8 @@ impl Shell {
     fn split(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = *cx.colors();
         let split = self.split;
-        let status = self.thread(cx).and_then(|thread| cx.replica().threads.get(&thread).map(|t| t.status.clone()));
+        let thread = self.thread(cx).and_then(|thread| cx.replica().threads.get(&thread));
+        let status = thread.map(|thread| (thread.status.clone(), thread.goes_on().is_some()));
         let pane = self.pane(window, cx);
         let open = pane.open;
         let Some(left) = pane.thread.clone().map(AnyView::from) else { return div().into_any_element() };
@@ -158,12 +159,19 @@ impl Shell {
             Page::Reviews => "Reviews".into(),
             Page::Questions => "Questions".into(),
             Page::Agents => "Agents".into(),
+            Page::Todo => "Todo".into(),
             Page::Settings(_) => "Settings".into(),
             Page::Faults => "App errors".into(),
-            Page::Setup => "Setup".into(),
             Page::Files => "Code".into(),
             Page::Welcome => "New workspace".into(),
         }
+    }
+
+    /// The page, under the line that says that the engine stopped.
+    fn page_under_line(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let is_beside = self.side() == Side::Beside;
+        let content = self.content(window, cx);
+        page_place(is_beside, self.engine_line(is_beside, window, cx), content, super::change::PAGE, cx)
     }
 
     fn update_title(&mut self, window: &mut Window, cx: &App) {
@@ -184,13 +192,15 @@ impl Render for Shell {
         self.update_title(window, cx);
         self.place_sidebar(window);
         let side = self.side();
-        let content = self.content(window, cx);
+        let page = self.page_under_line(window, cx);
         let overlay = self.overlay(cx);
         let here = crate::sign::here(self.workspace.as_ref(), cx);
         let top_line = here.filter(|(workspace, _)| workspace.look.top_line).map(|(_, sign)| sign);
         let dev = Edition::of(cx) == Edition::Dev;
         div()
             .id("shell")
+            .capture_any_mouse_down(cx.listener(Self::note_press))
+            .capture_key_down(cx.listener(Self::note_key))
             .key_context("Shell")
             .track_focus(&self.focus)
             .relative()
@@ -224,6 +234,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &OpenAgents, window, cx| this.show(Page::Agents, window, cx)))
             .on_action(cx.listener(|this, _: &OpenReviews, window, cx| this.show(Page::Reviews, window, cx)))
             .on_action(cx.listener(|this, _: &OpenCode, window, cx| this.show(Page::Files, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenTodo, window, cx| this.go(&Go(Target::Todo(None)), window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.show(Page::Settings(Section::default()), window, cx);
             }))
@@ -272,17 +283,7 @@ impl Render for Shell {
                         let width = StyleRefinement::default().w(px(self.sidebar_width())).h_full().flex_none();
                         el.child(AnyView::from(self.sidebar.clone()).cached(width))
                     })
-                    .child(
-                        div()
-                            .fill()
-                            .h_full()
-                            .overflow_hidden()
-                            .bg(c.pane)
-                            .border_t_1()
-                            .when(side == Side::Beside, |el| el.border_l_1().rounded_tl(px(size::RADIUS_CARD)))
-                            .border_color(c.line)
-                            .child(content),
-                    ),
+                    .child(page),
             )
             .when(side == Side::Over, |el| el.child(self.sidebar_over(cx)))
             .when_some(top_line, |el, sign| el.child(ui::top_line(&sign, if dev { 2. } else { 0. }, cx)))
@@ -291,18 +292,27 @@ impl Render for Shell {
             .child(self.toasts.clone())
             .when(dev, |el| el.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(c.dev_build)))
             .children(overlay)
+            .child(ui::pixel::sky(window, cx))
+            .children(self.launch.clone())
             .when(self.frames, |el| el.child(crate::meter::meter(start, window, cx)))
             .child(crate::slow::watch(start, self.page()))
     }
 }
 
-/// What stays of a folded thread, with a mark when Claude works or waits. A click brings the thread back.
-fn rail(status: Option<ThreadStatus>, cx: &App) -> impl IntoElement + use<> {
+/// What stays of a folded thread, with a mark when Claude works, waits or goes on alone later. A click brings the
+/// thread back.
+fn rail(status: Option<(ThreadStatus, bool)>, cx: &App) -> impl IntoElement + use<> {
     let c = *cx.colors();
-    let mark = match status {
+    let goes_on = status.as_ref().is_some_and(|(_, goes_on)| *goes_on);
+    let mark = match status.map(|(status, _)| status) {
+        _ if goes_on => Some((Waves::new().held(true).into_any_element(), "Claude goes on later")),
         Some(ThreadStatus::Working) => Some((Waves::new().into_any_element(), "Claude working")),
         Some(ThreadStatus::Waiting) => Some((Dot::new(Tone::Signal).into_any_element(), "Question waiting")),
         Some(status) if status.is_signed_out() => Some((Dot::new(Tone::Signal).into_any_element(), "Signed out")),
+        Some(status) if status.is_limited() => Some(match crate::limits::state(cx) {
+            LimitState::Waits(_) => (Waves::new().held(true).into_any_element(), "Waiting for the limit"),
+            _ => (Dot::new(Tone::Signal).into_any_element(), "Stopped by the limit"),
+        }),
         Some(ThreadStatus::Failed { .. }) => Some((Dot::new(Tone::Bad).into_any_element(), "Turn failed")),
         _ => None,
     };

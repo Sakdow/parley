@@ -4,7 +4,7 @@ mod draw;
 mod say;
 
 use crate::client::{Ask as _, News};
-use protocol::{BoardRow, RowKind, RowOf, Stand, WorkspaceId, replica::Touch};
+use protocol::{BoardRow, RowKind, RowOf, Stand, WorkspaceId};
 use std::time::Duration;
 use ui::prelude::*;
 
@@ -64,13 +64,8 @@ impl WorkPage {
                 list: ListState::new(0, ListAlignment::Top, px(200.)),
                 focus: cx.focus_handle(),
                 _news: cx.subscribe(&cx.client(), |this: &mut Self, _, news: &News, cx| {
-                    let is_about = |touch: &Touch| {
-                        matches!(touch, Touch::Shell | Touch::Pull(_) | Touch::Ticket(_) | Touch::Work(_))
-                    };
-                    match news {
-                        News::Touch(touch) if is_about(touch) => this.refresh(cx),
-                        News::Loaded => this.refresh(cx),
-                        _ => {}
+                    if matches!(news, News::Loaded | News::Board) {
+                        this.refresh(cx);
                     }
                 }),
                 _clock: cx.spawn(async move |this, cx| {
@@ -116,12 +111,7 @@ impl WorkPage {
             }
         }
         lines.push(Line::End);
-        if self.lines != lines {
-            let top = self.list.logical_scroll_top();
-            self.list.reset(lines.len());
-            self.list.scroll_to(top);
-            self.lines = lines;
-        }
+        crate::lines::put(&self.list, &mut self.lines, lines);
         if self.picked.as_ref().is_some_and(|picked| !self.works().any(|work| work == picked)) {
             self.picked = None;
         }

@@ -6,21 +6,40 @@ use crate::{
     shell::NOTICE,
     words,
 };
-use protocol::{Live, Refusal, RefusalCode};
+use protocol::{Live, Refusal, RefusalCode, replica::Touch};
 use ui::prelude::*;
 
-/// The toasts stay clear of the message box and of the buttons at the foot of a page.
+/// The toasts stay clear of the buttons at the foot of a page.
 const ABOVE_FOOT: f32 = 68.;
+/// A tall question leaves this place for one toast, under the head of the page.
+const UNDER_HEAD: f32 = 180.;
+/// The space between the toasts, the edge of the window and the message box.
+const BESIDE: f32 = 16.;
+/// The name of the place of a message box and of what is on it. See [`ui::pixel::spot`].
+pub const TALK: &str = "talk";
+/// The messages about the actions of the user that show at the same time.
+const MOST: usize = 4;
 
 pub struct Toasts {
     notices: Vec<(u64, Refusal)>,
     /// What the user just did, with the button that takes it back.
     told: Vec<(u64, Tell)>,
     last: u64,
+    /// The page has a message box.
+    pub talks: bool,
     _news: Subscription,
 }
 
 impl Toasts {
+    /// A message box at the right of the window keeps its buttons free, and those of its question.
+    fn bottom(&self, window: &Window, cx: &App) -> Pixels {
+        let size = window.viewport_size();
+        let talk = ui::pixel::spot_of(TALK, window, cx).filter(|talk| self.talks && talk.size.width > px(0.));
+        let under = talk.filter(|talk| talk.right() > size.width - px(BESIDE + TOAST));
+        let room = (size.height - px(UNDER_HEAD)).max(px(ABOVE_FOOT));
+        under.map_or(px(ABOVE_FOOT), |talk| (size.height - talk.top() + px(8.)).clamp(px(ABOVE_FOOT), room))
+    }
+
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let client = cx.client();
@@ -28,6 +47,7 @@ impl Toasts {
                 notices: Vec::new(),
                 told: Vec::new(),
                 last: 0,
+                talks: false,
                 _news: cx.subscribe_in(&client, window, |this: &mut Self, _, news, _, cx| this.hear(news, cx)),
             }
         })
@@ -38,6 +58,7 @@ impl Toasts {
             // The editor shows both texts and asks which one to keep.
             News::Refused(refusal) if refusal.code == RefusalCode::Changed => {}
             News::Refused(refusal) => self.notice(refusal.clone(), cx),
+            News::Touch(Touch::Todo) => self.forget_taken_back(cx),
             News::Live(live) => {
                 if let Live::Trouble { refusal, .. } = &**live {
                     self.notice(refusal.clone(), cx);
@@ -63,9 +84,11 @@ impl Toasts {
         cx.notify();
     }
 
-    /// The same message two times shows one time, with the last button.
+    /// The same message two times shows one time. Two actions with the same words keep the two ways back.
     pub fn tell(&mut self, tell: Tell, cx: &mut Context<Self>) {
-        self.told.retain(|(_, old)| old.text != tell.text);
+        let comes_back = |old: &Tell| matches!(old.then, Some((_, Then::Send(_) | Then::Run(_))));
+        self.told.retain(|(_, old)| old.text != tell.text || comes_back(old) && old.then != tell.then);
+        self.told.drain(..self.told.len().saturating_sub(MOST - 1));
         self.last += 1;
         let (id, lasts) = (self.last, tell.lasts);
         self.told.push((id, tell));
@@ -74,6 +97,14 @@ impl Toasts {
             let _ = this.update(cx, |this, cx| this.forget(id, cx));
         })
         .detach();
+        cx.notify();
+    }
+
+    /// The user can take an action back without the button of its message.
+    fn forget_taken_back(&mut self, cx: &mut Context<Self>) {
+        let replica = cx.replica();
+        let is_taken_back = |then: &Then| matches!(then, Then::Send(command) if replica.is_so(command));
+        self.told.retain(|(_, tell)| !tell.then.as_ref().is_some_and(|(_, then)| is_taken_back(then)));
         cx.notify();
     }
 
@@ -89,6 +120,8 @@ impl Toasts {
             let close = Button::icon(("told-close", id as usize), Icon::Close, "Close").small().on_click(close);
             let line = ToastLine::new(("told", id as usize), tell.text.clone());
             let Some((name, then)) = &tell.then else { return line.child(close) };
+            // Only an action that comes back counts its time.
+            let line = if matches!(then, Then::Go(_)) { line } else { line.drains(tell.lasts) };
             let then = then.clone();
             let act = cx.listener(move |_, event: &ClickEvent, window, cx| {
                 match &then {
@@ -109,7 +142,7 @@ impl Toasts {
 }
 
 impl Render for Toasts {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let notices: Vec<_> = self
             .notices
             .iter()
@@ -120,8 +153,8 @@ impl Render for Toasts {
             .collect();
         div()
             .absolute()
-            .right(px(16.))
-            .bottom(px(ABOVE_FOOT))
+            .right(px(BESIDE))
+            .bottom(self.bottom(window, cx))
             .col()
             .gap(px(6.))
             .children(notices)

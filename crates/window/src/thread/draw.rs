@@ -1,15 +1,14 @@
-use super::{Piece, ThreadView, ci, result::ResultView};
+use super::{Piece, ThreadView, result::ResultView};
 use crate::{
     agents::name_in,
     client::Ask as _,
     go::{self, Target},
-    panel::pull::info::check_mark,
     questions::say,
     words,
 };
 use gpui_kit::component::text::TextViewState;
 use protocol::*;
-use ui::prelude::*;
+use ui::{pixel::spot, prelude::*};
 
 /// A message of the user can be a long log. The rest shows after a click.
 const LINES: usize = 14;
@@ -19,7 +18,13 @@ const MESSAGE_LINE: f32 = 24.;
 const BUBBLE: f32 = 0.8;
 
 impl ThreadView {
-    pub(super) fn piece(&mut self, index: usize, piece: &Piece, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn piece(
+        &mut self,
+        index: usize,
+        piece: &Piece,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match piece {
             Piece::Branched => self.branched(cx),
             Piece::You { turn, .. } => self.you(index, *turn, cx),
@@ -32,13 +37,15 @@ impl ThreadView {
             Piece::Plan { turn, step, .. } => self.proposed_plan(*turn, *step, cx),
             Piece::Live { .. } => self.live_text(cx),
             Piece::Ended { turn } => self.ended(*turn, cx),
+            Piece::Merged { pull } => self.merged(pull, cx),
             Piece::PastChanges { turn } => self.past_changes(*turn, cx),
             Piece::Changes { turn } => self.changes(*turn, cx),
             Piece::Delivery { id, .. } => self.delivery(id, cx),
-            Piece::Checks { pull } => self.checks_card(pull, cx),
+            Piece::Checks { pull } => self.checks(index, pull, cx),
             Piece::Joined { pull, .. } => self.joined(index, pull, cx),
             Piece::Point { turn, step } => self.point(*turn, *step, cx),
-            Piece::Asked { id, .. } => self.asked(id, cx),
+            Piece::Asked { id, .. } => self.asked(id, window, cx),
+            Piece::Summary { turn, count, shown } => self.summary_card(*turn, *count, *shown, cx),
             Piece::Team { turn } => self.team_row(*turn, cx),
             Piece::Task => self.task(index, cx),
             Piece::Step { turn } => self.step_start(*turn, cx),
@@ -101,6 +108,8 @@ impl ThreadView {
             cx.new(|cx| TextViewState::markdown(&markdown, cx))
         });
         self.watch_drawn(super::find::Place::You(turn.id.clone()), &text, cx);
+        let files = self.sent_files(at, &turn, cx);
+        let flies = self.is_flying(&turn.id);
         let message = div()
             .id(("you", at as usize))
             .test_support()
@@ -116,6 +125,7 @@ impl ThreadView {
             .px(px(14.))
             .py(px(9.))
             .when(turn.state == TurnState::Queued, |el| el.opacity(0.7))
+            .when(flies, |el| el.opacity(0.).child(spot(Self::you_spot(&turn.id))))
             .children(caption.map(|(glyph, text)| {
                 div()
                     .row()
@@ -135,16 +145,7 @@ impl ThreadView {
                 let label = if opened { "Collapse" } else { "Show all" };
                 el.child(div().flex().child(Button::new(("more", at as usize), label).small().quiet().on_click(more)))
             })
-            .when(!turn.attachments.is_empty(), |el| {
-                el.child(
-                    div().row().flex_wrap().gap(px(6.)).children(
-                        turn.attachments
-                            .iter()
-                            .enumerate()
-                            .map(|(index, attachment)| super::composer::chip(("sent", index), attachment, None, cx)),
-                    ),
-                )
-            })
+            .children(files)
             .child(actions)
             .children(self.menu_at(at, cx));
         div().col().child(message).children(self.resume_card(at, cx)).into_any_element()
@@ -172,17 +173,18 @@ impl ThreadView {
     }
 
     /// A question of Claude and its answer. A click opens it where the user can change the answer.
-    fn asked(&self, id: &DecisionId, cx: &App) -> AnyElement {
+    fn asked(&self, id: &DecisionId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(decision) = cx.replica().decisions.get(id) else { return gpui_kit::Empty.into_any_element() };
         let text = decision.question().map(|(text, ..)| text.to_string()).unwrap_or_default();
         let (answer, given) = say::answer_of(decision);
         let under = if given { format!("You answered: {answer}") } else { answer };
         let at = say::moment(decision.answered_at.unwrap_or(decision.created_at), cx);
-        EventLine::new(SharedString::from(format!("asked-{id}")), Icon::Ask, text)
+        let line = EventLine::new(SharedString::from(format!("asked-{id}")), Icon::Ask, text)
             .under(under)
             .at(Some(at))
-            .on_click(go::go(Target::Question(Box::new(decision.clone()))))
-            .into_any_element()
+            .on_click(go::go(Target::Question(Box::new(decision.clone()))));
+        let comes = self.answer_comes(id, window, cx);
+        div().relative().child(spot(Self::asked_spot(id))).child(line).children(comes).into_any_element()
     }
 
     fn event(&self, at: u32, cx: &mut Context<Self>) -> AnyElement {
@@ -322,6 +324,9 @@ impl ThreadView {
         if turn.state.is_signed_out() {
             return self.signed_out(at, cx);
         }
+        if turn.state.is_limited() || self.goes_on_after(at, cx) {
+            return self.limited(at, cx);
+        }
         let c = *cx.colors();
         match &turn.state {
             TurnState::Failed { reason } => {
@@ -343,7 +348,7 @@ impl ThreadView {
                 let (glyph, text) = match state {
                     TurnState::Interrupted => (Icon::Pause, "Interrupted"),
                     TurnState::Stopped if !turn.sent => (Icon::Stop, "Not sent. Claude did not read it."),
-                    _ => (Icon::Stop, "Stopped by you"),
+                    _ => (Icon::Pause, "Paused by you"),
                 };
                 quiet_line(glyph, text.into(), cx)
                     .id(("ended", at as usize))
@@ -352,46 +357,6 @@ impl ThreadView {
                     .into_any_element()
             }
         }
-    }
-
-    fn delivery(&mut self, id: &DeliveryId, cx: &mut Context<Self>) -> AnyElement {
-        let replica = cx.replica();
-        let Some(delivery) = replica.open.get(&self.id).and_then(|open| open.deliveries.get(id)) else {
-            return gpui_kit::Empty.into_any_element();
-        };
-        let c = *cx.colors();
-        let carded: Vec<&RepoId> = ci::opened(delivery, replica).map(|(repo, _)| repo).collect();
-        // The card of the pull request shows each check, so the line that follows them goes.
-        let followed = |step: &&DeliveryStep| step.kind != DeliveryKind::Follow || !carded.contains(&&step.repo);
-        let rows = delivery.steps.iter().filter(followed).enumerate().map(|(index, step)| {
-            let (title, detail) = words::step(step, replica);
-            let start = match &step.state {
-                DeliveryState::Waiting => Dot::new(Tone::Faint).hollow().into_any_element(),
-                DeliveryState::Running if step.kind == DeliveryKind::Follow => {
-                    let (mark, color) = check_mark(CheckState::Pending, cx);
-                    icon(mark).text_color(color).into_any_element()
-                }
-                DeliveryState::Running => Waves::new().into_any_element(),
-                DeliveryState::Done => icon(Icon::Check).text_color(c.added).into_any_element(),
-                DeliveryState::Failed { .. } => icon(Icon::Warning).text_color(c.removed).into_any_element(),
-            };
-            let row = Row::new(("delivery", index))
-                .name(words::join([title.clone(), detail.clone()]))
-                .rounded(px(0.))
-                .px(px(12.))
-                .gap(px(10.))
-                .start(div().w(px(size::ICON)).flex().justify_center().child(start));
-            if matches!(step.state, DeliveryState::Failed { .. }) {
-                let reason = result_note(detail, cx).type_code().line_clamp(6).into_any_element();
-                return row
-                    .items_start()
-                    .py(px(6.))
-                    .child(plain_rows([title.into_any_element(), reason]).gap(px(0.)).fill());
-            }
-            row.child(div().flex_none().child(title))
-                .child(div().fill().text_right().truncate().type_small().text_color(c.text_faint).child(detail))
-        });
-        card_rows(rows, cx).into_any_element()
     }
 }
 

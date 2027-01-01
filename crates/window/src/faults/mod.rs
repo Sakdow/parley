@@ -3,6 +3,7 @@
 mod correction;
 mod detail;
 mod facts;
+mod fixed;
 pub mod link;
 mod list;
 
@@ -12,6 +13,7 @@ use crate::{
 };
 use detail::Detail;
 use facts::{Entry, Watch};
+use fixed::Fixed;
 use gpui_kit::TestSupportExt as _;
 use protocol::{Answer, Command, DecisionKind, Fault, FaultId, RepoId, ThreadId, replica::Touch};
 use std::time::Duration;
@@ -27,6 +29,7 @@ pub struct FaultsPage {
     /// The error that the user reads. The page opens on the first one.
     open: Option<Detail>,
     watch: Watch,
+    fixed: Fixed,
     settled: bool,
     /// The page is on the screen, so the user reads the open error.
     is_shown: bool,
@@ -43,9 +46,13 @@ impl FaultsPage {
                 cx.subscribe(&client, |this: &mut Self, _, news, cx| match news {
                     News::Loaded => {
                         this.settled = true;
+                        this.follow_fixed(true, cx);
                         this.refresh(cx);
                     }
-                    News::Touch(Touch::Shell) => this.refresh(cx),
+                    News::Touch(Touch::Shell) => {
+                        this.follow_fixed(false, cx);
+                        this.refresh(cx);
+                    }
                     _ => {}
                 }),
                 cx.observe_global::<Design>(|this: &mut Self, cx| this.color(cx)),
@@ -55,12 +62,14 @@ impl FaultsPage {
                 list: ListState::new(0, ListAlignment::Top, px(200.)),
                 open: None,
                 watch: Watch::Off,
+                fixed: Fixed::default(),
                 settled: !cx.replica().threads.is_empty(),
                 is_shown: false,
                 copied: false,
                 focus: cx.focus_handle(),
                 _watch: watch,
             };
+            this.follow_fixed(true, cx);
             this.refresh(cx);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(PATIENCE).await;
@@ -105,12 +114,7 @@ impl FaultsPage {
         let entries = facts::entries(&faults);
         self.watch = Watch::new(replica.settings.maintainer.as_ref(), &faults, cx.now());
         let open = self.open.as_ref().and_then(|open| replica.faults.get(&open.id).cloned());
-        if self.entries != entries {
-            let top = self.list.logical_scroll_top();
-            self.list.reset(entries.len());
-            self.list.scroll_to(top);
-            self.entries = entries;
-        }
+        crate::lines::put(&self.list, &mut self.entries, entries);
         match open {
             Some(fault) => {
                 if self.open.as_mut().is_some_and(|open| open.update(&fault)) {
@@ -273,14 +277,15 @@ impl Focusable for FaultsPage {
 }
 
 impl Render for FaultsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.faults").entered();
+        self.burst_fixed(window, cx);
         let fault = self.open.as_ref().and_then(|open| cx.replica().faults.get(&open.id).cloned());
         let open = match fault {
             Some(fault) => self.detail(&fault, cx),
             None => self.settled.then(|| {
                 let detail = "The next error of the app shows here.";
-                let empty = Empty::new(Icon::Check, "No errors", detail);
+                let empty = Empty::calm("No errors", detail);
                 fault_blank(empty).id("no-fault").test_support().into_any_element()
             }),
         };

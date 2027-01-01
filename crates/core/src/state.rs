@@ -2,7 +2,8 @@ use protocol::*;
 use std::collections::BTreeMap;
 
 /// All that a decision can read. The engine loads it one time at the start, then applies each change.
-/// It holds no finished step and no finished turn except the last one of each thread.
+/// It holds no finished step. Of the finished turns, it holds the last one of each thread and the messages that a stop
+/// held after it.
 #[derive(Debug, Default, Clone)]
 pub struct State {
     pub workspaces: BTreeMap<WorkspaceId, Workspace>,
@@ -19,6 +20,7 @@ pub struct State {
     pub pulls: BTreeMap<PullId, Pull>,
     pub tickets: BTreeMap<TicketId, Ticket>,
     pub works: BTreeMap<WorkId, Work>,
+    pub todos: BTreeMap<TodoId, Todo>,
     pub messages: BTreeMap<MessageId, ReviewMessage>,
     pub deliveries: BTreeMap<DeliveryId, Delivery>,
     pub posts: BTreeMap<PostId, Post>,
@@ -63,6 +65,8 @@ impl State {
             Change::TicketGone(id) => drop(self.tickets.remove(&id)),
             Change::Work(work) => drop(self.works.insert(work.id.clone(), *work)),
             Change::WorkGone(id) => drop(self.works.remove(&id)),
+            Change::Todo(todo) => drop(self.todos.insert(todo.id.clone(), todo)),
+            Change::TodoGone(id) => drop(self.todos.remove(&id)),
             Change::Message(m) => drop(self.messages.insert(m.id.clone(), m)),
             Change::MessageGone(_, id) => drop(self.messages.remove(&id)),
             Change::Delivery(d) => drop(self.deliveries.insert(d.id.clone(), d)),
@@ -81,11 +85,14 @@ impl State {
         // The next message leaves after the one that did not.
         let ended = self.turns.values().filter(|t| t.thread == thread && !t.state.is_open());
         let not_sent = ended.max_by_key(|t| t.index).filter(|t| t.is_not_sent()).map(|t| t.index);
+        // The messages that a stop held leave together when the thread goes on.
+        let last_sent = self.turns.values().filter(|t| t.thread == thread && t.sent).map(|t| t.index).max();
+        let is_held = |t: &Turn| t.is_held() && last_sent.is_none_or(|sent| t.index > sent);
         let forgotten: Vec<TurnId> = self
             .turns
             .values()
             .filter(|t| t.thread == thread && !t.state.is_open() && t.index < last)
-            .filter(|t| Some(t.index) != not_sent && !self.calls.values().any(|step| step.turn == t.id))
+            .filter(|t| Some(t.index) != not_sent && !is_held(t) && !self.calls.values().any(|step| step.turn == t.id))
             .map(|t| t.id.clone())
             .collect();
         for id in forgotten {
@@ -132,6 +139,19 @@ mod tests {
         state.apply(&Change::Turn(Turn { state: TurnState::Running, ..turn("two", &thread, 1) }));
         assert_eq!(state.turns.keys().map(TurnId::as_str).collect::<Vec<_>>(), ["two"]);
         assert_eq!(state.next_turn[&thread.id], 2);
+    }
+
+    #[test]
+    fn the_messages_that_a_stop_held_stay_until_the_next_one_leaves() {
+        let thread = thread("a");
+        let mut state = State::default();
+        let held = |id: &str, index| Turn { state: TurnState::Stopped, sent: false, ..turn(id, &thread, index) };
+        state.apply(&Change::Turn(Turn { sent: true, ..turn("one", &thread, 0) }));
+        state.apply(&Change::Turn(held("three", 2)));
+        state.apply(&Change::Turn(held("two", 1)));
+        assert!(state.turns.contains_key(&"two".into()) && state.turns.contains_key(&"three".into()));
+        state.apply(&Change::Turn(Turn { state: TurnState::Running, sent: true, ..turn("four", &thread, 3) }));
+        assert_eq!(state.turns.keys().map(TurnId::as_str).collect::<Vec<_>>(), ["four"]);
     }
 
     #[test]

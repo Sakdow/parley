@@ -1,29 +1,37 @@
 //! One afternoon of work: an incident on a support bot, a pull request to review, a document.
 //! The names of the repositories and of the people are invented.
 
+mod activity;
 mod chat;
+mod commits;
 mod context;
 mod crew;
 mod faults;
+mod limits;
+mod long_talk;
 mod map;
 mod reviews;
 mod setup;
 mod talks;
 mod threads;
 mod tickets;
+mod todos;
 mod work;
 
 use crate::{Demo, NOW};
 use protocol::*;
 
+pub use activity::activity;
 pub use chat::{drafted, failed_command, live, moved, proposed_plan, queued, read_files, remote, team, trip, waits};
+pub use commits::commits;
 pub use context::{equipment, folder, limits, models};
 pub use crew::{asks, at_work};
 pub use map::map;
 pub use reviews::{found, ran};
 pub use setup::{first_start, setup, unset};
 pub use threads::long;
-pub use tickets::{page as ticket_page, people, statuses};
+pub use tickets::{boards, page as ticket_page, people, statuses, team as team_read};
+pub use todos::many as many_todos;
 pub use work::{Moment, at_work as on_ticket, finished, held, others};
 
 const MINUTE: i64 = 60_000;
@@ -82,6 +90,7 @@ pub fn fill(demo: &mut Demo) {
     faults::fill(demo);
     tickets::fill(demo);
     crew::fill(demo);
+    todos::fill(demo);
     change(demo, "th_bug", |thread| thread.muted = vec!["tickets".into()]);
 }
 

@@ -1,14 +1,13 @@
 //! A ticket on the page Work: what it waits for, the button that goes on, and its steps.
 
-use super::{act, draw::starts, steps, view::has_start};
+use super::{act, draw::starts, step_menu, steps, view::has_start};
 use crate::{
     client::Ask as _,
-    crew,
     go::{self, Go, Target},
     reviews::act as review,
     words,
 };
-use protocol::{Command, DecisionKind, Stand, StepState, Ticket, TicketId, TicketStage, Work, WorkspaceId};
+use protocol::{Command, DecisionKind, Stand, StepState, Ticket, TicketId, Work, WorkspaceId};
 use ui::prelude::*;
 
 pub struct Row {
@@ -26,7 +25,7 @@ pub fn row(ticket: &Ticket, workspace: Option<&WorkspaceId>, cx: &App) -> Row {
         Some((line, label)) => (line, Some(open(ticket, label))),
         None => (act::said(ticket, cx).line, next(ticket, work, workspace, cx)),
     };
-    Row { place: place(ticket, work, cx), line, button, steps: pills(ticket, work, cx) }
+    Row { place: place(ticket, work, cx), line, button, steps: step_menu::line(ticket, work, cx) }
 }
 
 fn place(ticket: &Ticket, work: Option<&Work>, cx: &App) -> String {
@@ -44,6 +43,7 @@ fn waiting(work: &Work, cx: &App) -> Option<(String, &'static str)> {
     }
     let now = work.now().filter(|_| !work.is_done())?;
     match now.state {
+        StepState::Stopped if crate::limits::back_of(Some(&work.thread), cx).is_some() => None,
         StepState::Asks => {
             let has_pull = now.shown().is_some_and(|result| !result.pulls.is_empty());
             Some((steps::question(work, now, cx), if has_pull { "Choose" } else { "Read" }))
@@ -103,31 +103,4 @@ pub fn start(id: &TicketId, workspace: Option<&WorkspaceId>, window: &mut Window
         act::start(start, cx).detach();
     }
     window.dispatch_action(Box::new(Go(Target::Ticket(id.clone()))), cx);
-}
-
-/// The ticket, then each step. A ticket without a work shows the steps that Start would give it.
-fn pills(ticket: &Ticket, work: Option<&Work>, cx: &App) -> StepLine {
-    let line = StepLine::new(format!("steps-{}", ticket.id));
-    let Some(work) = work else {
-        let crew = &cx.replica().settings.crew;
-        let steps = match ticket.status.stage {
-            TicketStage::Done => Vec::new(),
-            _ => crew.planned(&crew.first_list()),
-        };
-        return steps.iter().fold(line, |line, step| {
-            line.step(crew::sign(step.model.sign), steps::name(&step.model.name), StepLook::Later)
-        });
-    };
-    let asks = cx.replica().next_decision(&work.thread).is_some();
-    work.steps.iter().fold(line.step(Icon::Ticket, "Ticket", StepLook::Done), |line, step| {
-        let look = match step.state {
-            StepState::Running if asks => StepLook::Waits,
-            StepState::Running => StepLook::Works,
-            StepState::Asks | StepState::Stopped if !work.is_done() => StepLook::Waits,
-            StepState::Done => StepLook::Done,
-            StepState::Stale => StepLook::Old,
-            StepState::Waiting | StepState::Asks | StepState::Stopped => StepLook::Later,
-        };
-        line.step(crew::sign(step.model.sign), steps::name(&step.model.name), look)
-    })
 }

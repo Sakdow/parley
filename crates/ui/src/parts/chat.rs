@@ -249,6 +249,7 @@ pub struct QueuedMessage {
     id: ElementId,
     lead: SharedString,
     text: SharedString,
+    files: Option<SharedString>,
     editor: Option<AnyElement>,
     hint: Option<SharedString>,
     actions: Vec<AnyElement>,
@@ -257,7 +258,14 @@ pub struct QueuedMessage {
 impl QueuedMessage {
     /// `lead` says when it leaves, such as "Then:".
     pub fn new(id: impl Into<ElementId>, lead: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), lead: lead.into(), text: text.into(), editor: None, hint: None, actions: Vec::new() }
+        let (id, lead, text) = (id.into(), lead.into(), text.into());
+        Self { id, lead, text, files: None, editor: None, hint: None, actions: Vec::new() }
+    }
+
+    /// What goes with the message: the name of its file, or the number of its files.
+    pub fn files(mut self, files: Option<impl Into<SharedString>>) -> Self {
+        self.files = files.map(Into::into);
+        self
     }
 
     /// The text area in place of the text. `lead` becomes the caption above it.
@@ -291,7 +299,15 @@ impl RenderOnce for QueuedMessage {
         let clock = icon(Icon::Clock).size(px(size::ICON_SMALL)).text_color(c.text_faint).flex_none();
         let lead = div().flex_none().type_small().text_color(c.text_faint).child(self.lead);
         let Some(editor) = self.editor else {
-            let text = div().fill().min_w_0().truncate().type_small().text_color(c.text).child(self.text);
+            let has_text = !self.text.is_empty();
+            let text = div().min_w_0().truncate().type_small().text_color(c.text).child(self.text);
+            let files = self.files.map(|files| {
+                let clip = icon(Icon::Attach).size(px(size::ICON_SMALL)).flex_none();
+                let name = div().min_w_0().truncate().type_small().child(files);
+                let color = if has_text { c.text_faint } else { c.text };
+                let files = div().id("queued-files").test_support().row().gap(px(5.)).min_w_0().text_color(color);
+                files.when(has_text, |el| el.flex_none().max_w(px(180.))).child(clip).child(name)
+            });
             return frame
                 .border_dashed()
                 .row()
@@ -301,7 +317,9 @@ impl RenderOnce for QueuedMessage {
                 .pr(px(6.))
                 .child(clock)
                 .child(lead)
-                .child(text)
+                .when(has_text, |el| el.child(text))
+                .children(files)
+                .child(div().fill())
                 .child(div().row().flex_none().children(self.actions));
         };
         frame

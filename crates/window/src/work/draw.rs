@@ -34,7 +34,7 @@ impl WorkPage {
     fn head(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let at = KINDS.iter().position(|(kind, ..)| *kind == self.kind).unwrap_or_default();
         let this = cx.weak_entity();
-        let kinds = KINDS.iter().fold(Segmented::new("kind", at), |kinds, (kind, name, icon)| {
+        let kinds = KINDS.iter().fold(Segmented::new("kind", at).keeps_keyboard(), |kinds, (kind, name, icon)| {
             let kinds = match kind {
                 None => kinds.option(*name),
                 Some(_) => kinds.counted(*name, self.count(*kind)),
@@ -55,7 +55,7 @@ impl WorkPage {
             None => ("Your tickets, your reviews and your threads show here.", None),
             Some(_) => ("Nothing here now.", Some(cx.listener(|this, _: &ClickEvent, _, cx| this.show(None, cx)))),
         };
-        let nothing = Empty::new(Icon::Rows, "Nothing to do", text);
+        let nothing = Empty::calm("Nothing to do", text);
         let nothing = match all {
             Some(all) => nothing.child(Button::new("show-all", "Show all").on_click(all)),
             None => nothing.child(Button::new("first-thread", "New thread").on_click(go::run(NewThread))),

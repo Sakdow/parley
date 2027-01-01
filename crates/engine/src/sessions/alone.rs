@@ -45,11 +45,17 @@ pub async fn limits(engine: &Shared) -> Result<Limits, Refusal> {
 }
 
 /// Reads the limits when a window is open and the last ones are older than the settings say. Claude Code that runs in
-/// another place uses the same plan, so the gauges change without a turn of the app.
+/// another place uses the same plan, so the gauges change without a turn of the app. The end of a limit makes them old
+/// at once, and the credits that pay change all the time.
 pub async fn keep_limits(engine: Shared) {
     let mins = engine.state().settings.claude.limits_mins;
     let age = Duration::from_secs(u64::from(mins) * 60);
-    let old = engine.known.limits().is_none_or(|limits| Timestamp::now() - age > limits.at);
+    let now = Timestamp::now();
+    let old = engine.known.limits().is_none_or(|limits| {
+        let is_paid = matches!(limits.plan(now), LimitState::Paid(_));
+        let age = if is_paid { age.min(LIMITS_AGE) } else { age };
+        limits.is_old(now) || now - age > limits.at
+    });
     let first = engine.known.limits().is_none();
     if mins == 0 || !old || (engine.hub.windows() == 0 && !first) {
         return;
@@ -59,10 +65,14 @@ pub async fn keep_limits(engine: Shared) {
     }
 }
 
-/// Reads the limits after a turn, if the last ones are old. It uses a process that runs.
+/// Reads the limits after a turn, if the last ones are old. It uses a process that runs. The turns do not say the
+/// amount of the credits, and they do not always say that a limit ended.
 pub async fn refresh_limits(engine: Shared) {
-    let old = engine.known.limits().is_none_or(|limits| Timestamp::now() - LIMITS_AGE > limits.at);
-    if old && let Some(limits) = engine.sessions.limits().await {
+    let now = Timestamp::now();
+    let old = |limits: Limits| limits.plan(now) != LimitState::Open || now - LIMITS_AGE > limits.at;
+    if engine.known.limits().is_none_or(old)
+        && let Some(limits) = engine.sessions.limits().await
+    {
         engine.show_limits(limits);
     }
 }

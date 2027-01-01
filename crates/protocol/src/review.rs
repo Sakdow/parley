@@ -69,6 +69,22 @@ pub struct Pull {
     pub review: Review,
 }
 
+/// One commit of a pull request, with the first line of its message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullCommit {
+    pub sha: String,
+    pub title: String,
+    pub author: String,
+    pub at: Timestamp,
+}
+
+/// The newest commits of a pull request, from the oldest, and the number of all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullCommits {
+    pub list: Vec<PullCommit>,
+    pub count: u32,
+}
+
 /// The messages on one line of the code, or one message of the conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Talk {

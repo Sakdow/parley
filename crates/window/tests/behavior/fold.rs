@@ -91,7 +91,7 @@ fn a_thread_opens_without_the_panel() {
     stage.press("enter");
     stage.wait(ANSWER);
     assert!(!is_there(&mut stage, "ask"));
-    assert!(is_there(&mut stage, "stop"), "the new thread shows, and Claude works");
+    assert!(is_there(&mut stage, "pause"), "the new thread shows, and Claude works");
     assert!(!is_there(&mut stage, "lens-title"), "the user opens the panel when needed");
 
     dispatch(&mut stage, TogglePanel);

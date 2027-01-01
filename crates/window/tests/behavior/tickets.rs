@@ -285,6 +285,20 @@ fn a_closed_ticket_opens_again() {
 }
 
 #[test]
+fn a_status_of_the_settings_ends_a_ticket_on_its_page_too() {
+    let mut stage = open("ticket");
+    let status = ticket(&mut stage, "STORE-214").status;
+    assert!(is_there(&mut stage, "start-work"));
+    let mut settings = replica(&mut stage, |replica| replica.settings.clone());
+    settings.tracker.set_final(&status, true);
+    command(&mut stage, Command::UpdateSettings(settings.into()));
+    stage.wait(EFFECT);
+    assert!(!is_there(&mut stage, "start-work"), "the list has it in Finished");
+    stage.click("reopen");
+    assert!(is_there(&mut stage, ("status-menu", 0usize)));
+}
+
+#[test]
 fn the_page_of_the_settings_takes_a_token() {
     let mut stage = open("settings-tickets-token");
     stage.write("a-token");
@@ -292,6 +306,20 @@ fn the_page_of_the_settings_takes_a_token() {
     stage.wait(EFFECT);
     assert!(!is_there(&mut stage, "save-tracker-token"), "the form closes");
     assert!(replica(&mut stage, |replica| replica.settings.tracker.has_token));
+}
+
+#[test]
+fn a_connection_that_works_takes_one_row_until_the_user_changes_it() {
+    let mut stage = open("settings-tickets");
+    assert!(is_there(&mut stage, "check-tracker") && !is_there(&mut stage, "tracker-token"));
+    stage.click("change-tracker");
+    stage.wait(EFFECT);
+    assert!(is_there(&mut stage, "tracker-token"));
+    stage.click("change-tracker");
+    stage.wait(EFFECT);
+    assert!(!is_there(&mut stage, "tracker-token"), "Done closes the fields");
+    let mut stage = open("settings-tickets-token");
+    assert!(!is_there(&mut stage, "change-tracker"), "without a connection the fields are there");
 }
 
 #[test]
@@ -334,4 +362,148 @@ fn a_changed_step_of_the_app_keeps_its_task_in_the_steps_of_the_user() {
     let kept = replica(&mut stage, |replica| replica.settings.crew.steps.last().cloned()).expect("the step is kept");
     assert!(!protocol::StepModel::is_of_the_app(&kept.id), "it has its own id");
     assert!(!kept.prompt.trim().is_empty(), "the text of the app came with it");
+}
+
+fn row(key: &str) -> SharedString {
+    format!("ticket-{key}").into()
+}
+
+fn teams(stage: &mut Stage) -> Vec<String> {
+    replica(stage, |replica| replica.settings.tracker.teams.iter().map(|team| team.name.clone()).collect())
+}
+
+fn squares(stage: &mut Stage) -> usize {
+    (0..400usize).filter(|at| is_there(stage, ("sprint-ticket", *at))).count()
+}
+
+#[test]
+fn the_tab_of_a_team_shows_its_open_sprint() {
+    let mut stage = open("tickets");
+    assert!(!is_there(&mut stage, row("STORE-224")), "the tab of the user has only their tickets");
+    stage.click(("tickets-tab", 1usize));
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, row("STORE-224")));
+    assert!(!is_there(&mut stage, row("STORE-226")), "the ticket is in the next sprint");
+    let sprint = replica(&mut stage, |replica| {
+        let sprint = replica.sprint_of_team(1, None).expect("the team has an open sprint");
+        replica.tickets_of_sprint(sprint).len()
+    });
+    assert_eq!(squares(&mut stage), sprint);
+    stage.click(("sprint-ticket", 0usize));
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, "ticket"), "a square opens its ticket");
+}
+
+#[test]
+fn unassigned_keeps_the_tickets_that_nobody_has() {
+    let mut stage = open("tickets-unassigned");
+    assert!(is_there(&mut stage, row("STORE-224")));
+    assert!(!is_there(&mut stage, row("STORE-219")), "a person has it");
+    let before = squares(&mut stage);
+    stage.click(("ticket-filter", 0usize));
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, row("STORE-219")));
+    assert_eq!(squares(&mut stage), before, "the squares show the whole sprint with each filter");
+}
+
+#[test]
+fn the_name_of_the_sprint_opens_the_next_one_and_comes_back() {
+    let mut stage = open("tickets-sprints");
+    let next = item(&mut stage, "sprint-menu", "Sprint 13");
+    stage.click(next);
+    stage.wait(ANSWER);
+    assert_eq!(label(&mut stage, "sprint"), "Sprint 13");
+    assert!(is_there(&mut stage, row("STORE-226")) && !is_there(&mut stage, row("STORE-224")));
+    stage.click("sprint");
+    let open = item(&mut stage, "sprint-menu", "Sprint 12");
+    stage.click(open);
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, row("STORE-224")));
+}
+
+#[test]
+fn a_team_that_the_user_follows_opens_its_tab() {
+    let mut stage = open("tickets-follow");
+    assert_eq!(label(&mut stage, ("board", 0usize)), "Lab, Store");
+    stage.write("lab");
+    stage.press("enter");
+    stage.wait(EFFECT);
+    stage.wait(EFFECT);
+    assert_eq!(teams(&mut stage), ["Orbit", "Atlas", "Lab"]);
+    assert!(!is_there(&mut stage, ("board", 0usize)), "the menu closes");
+    assert_eq!(stage.find(("tickets-tab", 3usize)).expect("the team has a tab").selected(), Some(true));
+    stage.click("look-next");
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, "sprint-none"), "the next sprint has no ticket yet");
+}
+
+#[test]
+fn a_team_goes_away_and_comes_back_at_its_place() {
+    let mut stage = open("tickets-between");
+    let before = teams(&mut stage);
+    stage.click(("tickets-tab", 2usize));
+    stage.wait(ANSWER);
+    stage.click("leave-team");
+    stage.wait(ANSWER);
+    assert_eq!(teams(&mut stage), ["Lab", "Archive"]);
+    assert!(!is_there(&mut stage, "leave-team"), "its tab is gone, so the first one opens");
+    let undo = act(&mut stage).expect("the message has Undo");
+    stage.click(undo);
+    stage.wait(ANSWER);
+    assert_eq!(teams(&mut stage), before);
+}
+
+#[test]
+fn a_board_that_jira_refuses_says_it_and_has_a_way_out() {
+    let mut stage = open("tickets-closed");
+    assert!(label(&mut stage, "sprint-none").contains("Jira refuses Archive"));
+    assert!(is_there(&mut stage, "read-again") && is_there(&mut stage, "leave-team"));
+}
+
+#[test]
+fn a_page_without_a_team_finds_one() {
+    let mut stage = open("tickets-alone");
+    stage.click("find-team");
+    stage.wait(EFFECT);
+    assert!(is_there(&mut stage, ("board", 0usize)));
+    stage.press("escape");
+    stage.wait(ANSWER);
+    assert!(!is_there(&mut stage, ("board", 0usize)));
+    stage.click("follow-team");
+    stage.wait(EFFECT);
+    stage.click("team-settings");
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, "add-team"), "the last line of the menu opens the settings");
+}
+
+#[test]
+fn a_tab_ends_the_search() {
+    let mut stage = open("tickets");
+    stage.write("receipt");
+    stage.wait(ANSWER);
+    let is_selected = |stage: &mut Stage| stage.find(("tickets-tab", 0usize)).and_then(|tab| tab.selected());
+    assert_eq!(is_selected(&mut stage), Some(false), "the search looks in all the tabs");
+    stage.click(("tickets-tab", 0usize));
+    stage.wait(ANSWER);
+    assert_eq!(is_selected(&mut stage), Some(true));
+    assert!(is_there(&mut stage, row("DOCS-37")));
+}
+
+#[test]
+fn the_finished_tickets_show_after_a_click() {
+    let mut stage = open("tickets");
+    assert!(!is_there(&mut stage, row("STORE-201")));
+    stage.click("finished");
+    stage.wait(ANSWER);
+    assert!(is_there(&mut stage, row("STORE-201")));
+    stage.click("finished");
+    stage.wait(ANSWER);
+    assert!(!is_there(&mut stage, row("STORE-201")));
+}
+
+#[test]
+fn the_ticket_of_another_person_starts_from_its_page() {
+    let mut stage = open("tickets-team");
+    assert!(is_there(&mut stage, SharedString::from("start-STORE-224")), "nobody has it");
+    assert!(!is_there(&mut stage, SharedString::from("start-STORE-219")), "a person has it");
 }

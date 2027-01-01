@@ -120,6 +120,11 @@ pub enum Action {
         five_hours: f64,
         week: f64,
     },
+    /// The credits of the account pay, because the plan has nothing left. The amounts are in cents.
+    Credits {
+        used: u64,
+        max: u64,
+    },
     /// Sends a message as it is.
     Raw {
         json: Value,
@@ -131,6 +136,10 @@ pub enum Action {
     Hang,
     /// Ends the turn because the login does not work any more.
     SignedOut,
+    /// Ends the turn because the plan has nothing left for this time.
+    Limited {
+        secs: i64,
+    },
     /// Ends the turn with an error of the service.
     Fail {
         text: String,
@@ -305,6 +314,14 @@ impl Turn {
 
     pub fn limits(self, five_hours: f64, week: f64) -> Self {
         self.then(Action::Limits { five_hours, week })
+    }
+
+    pub fn credits(self, used: u64, max: u64) -> Self {
+        self.then(Action::Credits { used, max })
+    }
+
+    pub fn limited(self, secs: i64) -> Self {
+        self.then(Action::Limited { secs })
     }
 
     pub fn fill(self, megabytes: usize) -> Self {

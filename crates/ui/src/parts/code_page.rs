@@ -527,13 +527,35 @@ impl RenderOnce for CopyRow {
     }
 }
 
-/// The page has no change to show: why, the copies that have one, then what the user can do.
+/// The page has no change to show, under the owl: why, the copies that have one, then what the user can do.
+pub fn code_calm(
+    text: impl Into<SharedString>,
+    rows: Vec<ChangedCopy>,
+    button: Option<Button>,
+    cx: &App,
+) -> impl IntoElement {
+    let text = text.into();
+    let owl = super::note::calm(&text);
+    empty_page(Some(owl), text, rows, button, cx)
+}
+
+/// The page has nothing to show: why, then what the user can do.
 pub fn code_empty(
     text: impl Into<SharedString>,
     rows: Vec<ChangedCopy>,
     button: Option<Button>,
     cx: &App,
 ) -> impl IntoElement {
+    empty_page(None, text.into(), rows, button, cx)
+}
+
+fn empty_page(
+    owl: Option<Div>,
+    text: SharedString,
+    rows: Vec<ChangedCopy>,
+    button: Option<Button>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let rows = (!rows.is_empty()).then(|| div().w_full().max_w(px(560.)).children(rows));
     div()
         .col()
@@ -543,7 +565,8 @@ pub fn code_empty(
         .gap(px(12.))
         .px(px(28.))
         .pb(px(60.))
-        .child(div().type_row().text_color(cx.colors().text_soft).child(text.into()))
+        .children(owl)
+        .child(div().type_row().text_color(cx.colors().text_soft).child(text))
         .children(rows)
         .children(button)
 }

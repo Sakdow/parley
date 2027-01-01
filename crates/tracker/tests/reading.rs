@@ -3,8 +3,8 @@
 mod common;
 
 use common::*;
-use fake_jira::{Effect, FakeJira, Fault, TicketSpec, demo};
-use protocol::{RefusalCode, SprintState, TicketStage, TicketStatus};
+use fake_jira::{BoardSpec, Effect, FakeJira, Fault, SprintSpec, TicketSpec, demo};
+use protocol::{RefusalCode, Sprint, SprintState, TicketStage, TicketStatus, TrackerBoard};
 use tracker::{
     Address, Jira, Token, Tracker, TrackerError, connect, parse_link, ticket_id,
     watch::{Search, changed},
@@ -311,4 +311,70 @@ async fn each_status_of_a_project_comes_one_time() {
     ];
     assert_eq!(names(tracker.statuses("SHOP").await.unwrap()), all.map(|(name, stage)| (name.to_string(), stage)));
     assert_eq!(tracker.statuses("NOWHERE").await, Err(TrackerError::NotFound));
+}
+
+#[tokio::test]
+async fn a_team_is_found_by_the_name_of_its_board() {
+    let server = demo::builder().start().await.unwrap();
+    let tracker = client(&server);
+    let names =
+        |boards: Vec<TrackerBoard>| boards.into_iter().map(|b| (b.id, b.name, b.has_sprints)).collect::<Vec<_>>();
+    let (team, support) = ((1, "Shop team".to_string(), true), (2, "Shop support".to_string(), false));
+    assert_eq!(names(tracker.boards("").await.unwrap()), [team.clone(), support]);
+    assert_eq!(names(tracker.boards(" TEAM ").await.unwrap()), [team]);
+    assert!(tracker.boards("nobody").await.unwrap().is_empty());
+    assert_eq!(tracker.boards("team").await.unwrap()[0].place, "Shop");
+}
+
+#[tokio::test]
+async fn a_board_gives_its_open_sprints_before_the_next_ones() {
+    let names = ["Next 1", "Open 1", "Next 2", "Open 2", "Next 3", "Old"];
+    let sprints = names.map(|name| match name.split_once(' ') {
+        Some(("Open", _)) => SprintSpec::active(name),
+        Some(_) => SprintSpec::future(name),
+        None => SprintSpec::closed(name, 3),
+    });
+    let board = names.iter().fold(BoardSpec::scrum("Shop team"), |board, name| board.sprint(name));
+    let builder = sprints.into_iter().fold(FakeJira::builder().person(ME).board(board), |all, one| all.sprint(one));
+    let server = builder.board(BoardSpec::kanban("Support")).board(BoardSpec::scrum("New")).start().await.unwrap();
+    let tracker = client(&server);
+
+    let sprints = tracker.sprints(1).await.unwrap().unwrap();
+    let found: Vec<_> = sprints.iter().map(|one| (one.id, one.name.as_str())).collect();
+    assert_eq!(found, [(Some(2), "Open 1"), (Some(4), "Open 2"), (Some(1), "Next 1"), (Some(3), "Next 2")]);
+    let days = |one: &Sprint| one.ends.unwrap().since(one.starts.unwrap()).as_secs() / 86_400;
+    assert_eq!(sprints.iter().map(days).collect::<Vec<_>>(), [14; 4]);
+
+    assert_eq!(tracker.sprints(2).await, Ok(None), "a Kanban board has no sprint");
+    assert_eq!(tracker.sprints(3).await, Ok(Some(Vec::new())));
+    let error = tracker.sprints(9).await.unwrap_err();
+    assert_eq!((error.code(), error), (RefusalCode::NotFound, TrackerError::NoBoard));
+    server.fail(Fault::new("GET", "/board", Effect::Status(403, "Not for you.".into())));
+    assert_eq!(tracker.sprints(1).await, Err(TrackerError::Forbidden("Not for you.".into())));
+}
+
+#[tokio::test]
+async fn the_tickets_of_a_sprint_come_from_any_project_with_their_end() {
+    let server = FakeJira::builder()
+        .sprint(SprintSpec::active("Sprint 1"))
+        .sprint(SprintSpec::future("Sprint 2"))
+        .ticket(TicketSpec::new("SHOP-1", "Mine").assignee(ME))
+        .ticket(TicketSpec::new("OPS-1", "In the sprint").assignee("Heron").sprint("Sprint 1"))
+        .ticket(TicketSpec::new("OPS-2", "Over").status("Done").sprint("Sprint 1").age_hours(24 * 90))
+        .ticket(TicketSpec::new("OPS-3", "Next").sprint("Sprint 2"))
+        .ticket(TicketSpec::new("OPS-4", "Free"))
+        .start()
+        .await
+        .unwrap();
+    let tracker = client(&server);
+    let keys = |found: tracker::Followed| {
+        let mut keys: Vec<_> = found.tickets.into_iter().map(|ticket| ticket.key).collect();
+        keys.sort();
+        keys.join(" ")
+    };
+    let search = |ids: &[u64]| Search::new(&[], None).sprints(ids.iter().copied());
+    assert_eq!(keys(tracker.search(&search(&[1])).await.unwrap()), "OPS-1 OPS-2 SHOP-1");
+    assert_eq!(keys(tracker.search(&search(&[1, 2])).await.unwrap()), "OPS-1 OPS-2 OPS-3 SHOP-1");
+    let error = tracker.search(&search(&[7])).await.unwrap_err();
+    assert!(matches!(error, TrackerError::Refused(_)), "{error}");
 }

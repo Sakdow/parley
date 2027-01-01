@@ -1,6 +1,8 @@
 //! The agents that work, their profiles and the steps of a work. The user owns the profiles, the steps and the lists.
 
+mod activity;
 mod draw;
+mod ends;
 mod list;
 mod place;
 mod profile;
@@ -11,6 +13,9 @@ mod talk;
 mod team_room;
 
 use crate::client::{Ask as _, News, THREAD_PAGE};
+use activity::Activity;
+use ends::Ends;
+pub use ends::lead_face;
 use list::ListPage;
 use profile::ProfilePage;
 use protocol::{Profile, Query, StepList, StepModel, ThreadId, WorkspaceId, replica::Touch};
@@ -19,8 +24,10 @@ use sheet::Open;
 use std::collections::HashSet;
 use step::StepPage;
 use talk::{AgentTalk, Pick};
-use ui::prelude::*;
+use ui::{pixel::spot_of, prelude::*};
 
+pub use draw::{copy_of, track_of};
+pub use list::sum_of;
 pub use place::Place;
 pub use room::{Row, Who, name_in, row};
 pub use sheet::step_text;
@@ -33,6 +40,7 @@ const ENDED: usize = 12;
 enum Tab {
     #[default]
     Work,
+    Activity,
     Profiles,
     Steps,
 }
@@ -68,7 +76,7 @@ pub struct AgentsPage {
     workspace: Option<WorkspaceId>,
     tab: Tab,
     /// What the user picked in each tab.
-    picked: [Option<Shown>; 3],
+    picked: [Option<Shown>; 4],
     side: Option<(Side, Subscription)>,
     /// The conversations where Claude works.
     rooms: Vec<Room>,
@@ -78,6 +86,8 @@ pub struct AgentsPage {
     ended: Vec<(Row, String)>,
     /// The threads that this page keeps in the replica.
     watched: HashSet<ThreadId>,
+    activity: Activity,
+    ends: Ends,
     /// Something changed since the last frame. A page that is not on the screen reads nothing.
     stale: bool,
     focus: FocusHandle,
@@ -98,21 +108,28 @@ impl AgentsPage {
         cx.new(|cx| Self {
             workspace,
             tab: Tab::default(),
-            picked: [const { None }; 3],
+            picked: [const { None }; 4],
             side: None,
             rooms: Vec::new(),
             folded: HashSet::new(),
             ended: Vec::new(),
             watched: HashSet::new(),
+            activity: Activity::default(),
+            ends: Ends::default(),
             stale: true,
             focus: cx.focus_handle(),
             _news: cx.subscribe(&cx.client(), |this: &mut Self, _, news: &News, cx| {
                 let is_mine = match news {
                     News::Loaded => {
                         this.watched.iter().for_each(|thread| read(thread, cx));
+                        this.activity.forget(None);
+                        this.ends.forget();
                         true
                     }
-                    News::Touch(Touch::Thread(thread)) => this.watched.contains(thread),
+                    News::Touch(Touch::Thread(thread)) => {
+                        this.activity.forget(Some(thread));
+                        this.watched.contains(thread)
+                    }
                     News::Touch(_) => true,
                     _ => false,
                 };
@@ -127,11 +144,9 @@ impl AgentsPage {
 
     /// Shows an agent, a profile, a step or a list.
     pub fn show(&mut self, shown: Shown, window: &mut Window, cx: &mut Context<Self>) {
-        self.tab = shown.tab();
+        self.turn_to(shown.tab(), cx);
         self.picked[self.tab as usize] = Some(shown);
-        self.stale = true;
         self.focus.focus(window, cx);
-        cx.notify();
     }
 
     /// The thread of the conversation on the side.
@@ -146,10 +161,16 @@ impl AgentsPage {
     pub fn rest(&mut self, cx: &mut Context<Self>) {
         self.side = None;
         self.stale = true;
+        self.activity.rest();
+        self.ends.forget();
         self.unwatch(HashSet::new(), cx);
     }
 
     fn turn_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if tab != self.tab {
+            self.activity.rest();
+            self.ends.forget();
+        }
         self.tab = tab;
         self.stale = true;
         cx.notify();
@@ -176,9 +197,20 @@ impl AgentsPage {
 
     fn lay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _span = tracing::debug_span!("agents.rows").entered();
-        if std::mem::take(&mut self.stale) && self.tab == Tab::Work {
+        if std::mem::take(&mut self.stale) && matches!(self.tab, Tab::Work | Tab::Activity) {
             self.watch(cx);
-            self.find_rooms(cx);
+            let moves = self.ends.look(self.watched.iter(), cx);
+            let place = match self.tab {
+                Tab::Activity => Some(self.activity.place()),
+                _ => spot_of(SPLIT_LIST, window, cx),
+            };
+            if let Some(place) = place {
+                moves.send(place, window, cx);
+            }
+            match self.tab {
+                Tab::Activity => self.find_activity(window, cx),
+                _ => self.find_rooms(cx),
+            }
         }
         let shown = self.shown(cx);
         if let Some(shown) = shown
@@ -236,6 +268,7 @@ impl AgentsPage {
                 };
                 picked.filter(is_here).or_else(written).or_else(first)
             }
+            Tab::Activity => None,
             Tab::Profiles => picked.filter(|shown| self.exists(shown, cx)).or_else(|| {
                 let profiles = crew.profiles(self.workspace.as_ref());
                 let own = profiles.iter().find(|profile| !Profile::is_of_the_app(&profile.id));
@@ -363,6 +396,7 @@ impl AgentsPage {
                 let rows = rooms.flat_map(Room::rows).chain(self.ended.iter().map(|(row, _)| row));
                 rows.map(|row| Shown::Agent(row.who.clone())).collect()
             }
+            Tab::Activity => Vec::new(),
             Tab::Profiles => {
                 let (own, app) =
                     draw::parted(crew.profiles(self.workspace.as_ref()), |one| &one.id, Profile::is_of_the_app);
@@ -378,14 +412,18 @@ impl AgentsPage {
 
     /// The arrows move in the list and between the tabs. Enter goes to what the page shows.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        const TABS: [Tab; 3] = [Tab::Work, Tab::Profiles, Tab::Steps];
+        const TABS: [Tab; 4] = [Tab::Work, Tab::Activity, Tab::Profiles, Tab::Steps];
         if event.keystroke.modifiers.modified() || !self.focus.is_focused(window) {
             return;
         }
-        match event.keystroke.key.as_str() {
+        let key = event.keystroke.key.as_str();
+        if self.tab == Tab::Activity && self.activity_key(key, window, cx) {
+            return cx.stop_propagation();
+        }
+        match key {
             "down" => self.step(1, window, cx),
             "up" => self.step(-1, window, cx),
-            "right" => self.turn_to(TABS[(self.tab as usize + 1).min(2)], cx),
+            "right" => self.turn_to(TABS[(self.tab as usize + 1).min(TABS.len() - 1)], cx),
             "left" => self.turn_to(TABS[(self.tab as usize).saturating_sub(1)], cx),
             "enter" => match self.side.as_ref().map(|(side, _)| side) {
                 Some(Side::Agent(page)) => page.focus_handle(cx).focus(window, cx),
@@ -430,21 +468,24 @@ impl Render for AgentsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.agents").entered();
         self.lay(window, cx);
+        if self.tab == Tab::Activity {
+            let (head, page) = (self.head(cx), self.activity_page(window, cx));
+            return score_page("agents", "Agents", &self.focus, head, page)
+                .capture_key_down(cx.listener(Self::key_down))
+                .into_any_element();
+        }
         let side = match self.side.as_ref().map(|(side, _)| side) {
             Some(Side::Agent(page)) => page.clone().into_any_element(),
             Some(Side::Profile(page)) => page.clone().into_any_element(),
             Some(Side::Step(page)) => page.clone().into_any_element(),
             Some(Side::List(page)) => page.clone().into_any_element(),
-            None => Empty::new(
-                Icon::Agents,
-                "No agent works",
-                "Each thread where Claude works shows here, with its agents.",
-            )
-            .into_any_element(),
+            None => Empty::calm("No agent works", "Each thread where Claude works shows here, with its agents.")
+                .into_any_element(),
         };
         let list = self.list(cx);
         split_page("agents", "Agents", &self.focus, list, side, cx)
             .capture_key_down(cx.listener(Self::key_down))
             .on_key_down(cx.listener(Self::leave_side))
+            .into_any_element()
     }
 }

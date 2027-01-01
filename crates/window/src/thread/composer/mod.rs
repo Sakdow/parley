@@ -1,6 +1,7 @@
 //! The message to write: the text, what goes with it, the mode and the model.
 
 mod draft;
+mod files;
 mod foot;
 mod paste;
 mod recall;
@@ -10,6 +11,7 @@ use crate::{
     go::{AddSelection, Close},
     words,
 };
+pub(crate) use files::Zone;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 pub use paste::Pastes;
 use protocol::{
@@ -59,6 +61,8 @@ pub enum Waiting {
     OwnAnswer,
     /// An answer that only has words.
     Words,
+    /// The question with its answer goes away, and another one comes.
+    Next,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -116,6 +120,16 @@ pub struct Composer {
     bare: bool,
     /// The help text of the part of the conversation where the message goes.
     hint: Option<SharedString>,
+    /// The files that show with their picture or their size, and the ones of the message that just left.
+    cards: Vec<files::Card>,
+    sent_cards: Vec<files::Card>,
+    /// The picture that the user removed, until it is gone.
+    leaving: Option<(files::Card, Task<()>)>,
+    zone: Option<Zone>,
+    /// The line above the message has the button that pauses Claude.
+    paused_above: bool,
+    /// Where the text is, for a message that flies.
+    spot: SharedString,
     _input: Subscription,
 }
 
@@ -130,6 +144,7 @@ impl Composer {
                     .submit_on_enter(true)
                     .placeholder(placeholder(thread.is_some(), Waiting::Nothing))
             });
+            let spot = thread.as_ref().map_or_else(|| "write-new".into(), |id| format!("write-{id}")).into();
             let settings = &cx.replica().settings.claude;
             let workspace = thread.as_ref().and_then(|id| cx.replica().threads.get(id)).map(|t| t.workspace.clone());
             let mut this = Self {
@@ -151,6 +166,12 @@ impl Composer {
                 restored: None,
                 bare: false,
                 hint: None,
+                cards: Vec::new(),
+                sent_cards: Vec::new(),
+                leaving: None,
+                zone: None,
+                paused_above: false,
+                spot,
             };
             this.restore_draft(window, cx);
             cx.on_release(Self::leave).detach();
@@ -198,6 +219,13 @@ impl Composer {
         }
     }
 
+    /// The button that stops Claude is above the message, so the round one only sends.
+    pub(super) fn set_paused_above(&mut self, above: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.paused_above, above) != above {
+            cx.notify();
+        }
+    }
+
     pub fn is_empty(&self, cx: &App) -> bool {
         self.input.read(cx).value().trim().is_empty()
     }
@@ -217,6 +245,9 @@ impl Composer {
     }
 
     pub fn attach(&mut self, attachment: Attachment, cx: &mut Context<Self>) {
+        if let Attachment::Image { path } | Attachment::Path { path } = &attachment {
+            self.show_file(&attachment, path.clone(), None, cx);
+        }
         if !self.attachments.contains(&attachment) {
             self.attachments.push(attachment);
         }
@@ -287,10 +318,14 @@ impl Composer {
             return;
         }
         let attachments = std::mem::take(&mut self.attachments);
+        self.sent_cards = std::mem::take(&mut self.cards);
+        self.leaving = None;
         self.input.update(cx, |input, cx| input.set_value("", window, cx));
         self.suggest = None;
-        // The engine takes the draft with the message.
         (self.keeping, self.restored) = (None, None);
+        if let Some(thread) = self.thread.clone() {
+            self.give_draft(thread, cx);
+        }
         cx.emit(ComposerEvent::Send { text, attachments, when });
         cx.notify();
     }
@@ -414,13 +449,19 @@ impl Composer {
                 window.prevent_default();
                 cx.stop_propagation();
             }
+            // This key is a second press on the question that goes away. The next one is not on the screen yet.
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+                if self.waiting == Waiting::Next && self.input.read(cx).value().is_empty() =>
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
             "escape" if self.waiting == Waiting::OwnAnswer && self.input.read(cx).value().is_empty() => {
                 cx.emit(ComposerEvent::OwnAnswer(false));
                 cx.stop_propagation();
             }
-            "backspace" if self.input.read(cx).value().is_empty() && self.attachments.pop().is_some() => {
-                cx.emit(ComposerEvent::Changed);
-                cx.notify();
+            "backspace" if self.input.read(cx).value().is_empty() && !self.attachments.is_empty() => {
+                self.remove(self.attachments.len() - 1, cx);
             }
             _ => {}
         }
@@ -458,18 +499,13 @@ impl Composer {
         let paths = cx.prompt_for_paths(options);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
-            let _ = this.update(cx, |this, cx| this.attach_paths(paths, cx));
+            let _ = this.update(cx, |this, cx| this.attach_from(paths, None, cx));
         })
         .detach();
     }
 
-    /// Files from the dialog or dropped on the thread.
     pub fn attach_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>, cx: &mut Context<Self>) {
-        for path in paths {
-            let repos = cx.replica().repos.values().map(|repo| (repo.id.clone(), repo.path.clone()));
-            let attachment = Attachment::of_path(path, repos.collect::<Vec<_>>());
-            self.attach(attachment, cx);
-        }
+        self.attach_from(paths, None, cx);
     }
 
     fn suggestions(&self, suggest: &Suggest, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -503,7 +539,7 @@ fn placeholder(exists: bool, waiting: Waiting) -> &'static str {
         (true, Waiting::Nothing) => "Write to Claude, / for a skill, @ for a file",
         (true, Waiting::Permission) => "Enter allows, or write why not",
         (true, Waiting::Plan) => "Enter runs the plan, or type changes",
-        (true, Waiting::Choice | Waiting::OwnAnswer) => "Or write your answer",
+        (true, Waiting::Choice | Waiting::OwnAnswer | Waiting::Next) => "Or write your answer",
         (true, Waiting::Words) => "Your answer",
     }
 }
@@ -532,22 +568,7 @@ impl Render for Composer {
         let c = *cx.colors();
         let focused = self.input.focus_handle(cx).is_focused(window);
         let is_new = self.thread.is_none();
-        let chips: Vec<AnyElement> = self
-            .attachments
-            .iter()
-            .enumerate()
-            .map(|(index, attachment)| {
-                let this = cx.weak_entity();
-                let remove = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.attachments.remove(index);
-                        cx.emit(ComposerEvent::Changed);
-                        cx.notify();
-                    });
-                };
-                chip(("chip", index), attachment, Some(Box::new(remove)), cx).into_any_element()
-            })
-            .collect();
+        let files = self.files(window, cx);
         let suggest = self.suggest.as_ref().map(|suggest| self.suggestions(suggest, cx).into_any_element());
         // The window that asks draws the foot of a new thread, below what its text names.
         let foot = (!is_new).then(|| self.foot(cx));
@@ -571,14 +592,18 @@ impl Render for Composer {
             })
             .children(suggest)
             .children(self.draft_note(cx))
-            .when(!chips.is_empty(), |el| el.child(div().flex().flex_wrap().gap(px(6.)).children(chips)))
-            .child(text_area(&self.input, "Message").id("message").test_support().when(
-                self.waiting == Waiting::Choice,
-                |el| {
-                    let own = cx.listener(|_, _: &MouseDownEvent, _, cx| cx.emit(ComposerEvent::OwnAnswer(true)));
-                    el.capture_any_mouse_down(own)
-                },
-            ))
+            .children(files)
+            .child(
+                text_area(&self.input, "Message")
+                    .id("message")
+                    .test_support()
+                    .relative()
+                    .child(ui::pixel::spot(self.spot.clone()))
+                    .when(self.waiting == Waiting::Choice, |el| {
+                        let own = cx.listener(|_, _: &MouseDownEvent, _, cx| cx.emit(ComposerEvent::OwnAnswer(true)));
+                        el.capture_any_mouse_down(own)
+                    }),
+            )
             .children(foot)
             .on_action(cx.listener(|_, _: &AddSelection, _, cx| cx.propagate()))
     }
@@ -589,19 +614,11 @@ type Remove = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// What goes with a message: a file, some lines, a skill.
 pub fn chip(id: impl Into<ElementId>, attachment: &Attachment, remove: Option<Remove>, cx: &App) -> impl IntoElement {
     let c = *cx.colors();
-    let (file, text) = match attachment {
-        Attachment::File { path, .. } => (Some(FileIcon::of(path)), words::file_name(path).to_string()),
-        Attachment::Lines { path, from, to, comment, .. } => {
-            let name = words::file_name(path);
-            let lines = if from == to { format!("line {from}") } else { format!("lines {from}–{to}") };
-            let what = if comment.is_some() { "Comment on " } else { "" };
-            (Some(FileIcon::of(name)), format!("{what}{name}, {lines}"))
-        }
-        Attachment::Skill { name } => (None, name.clone()),
-        Attachment::Image { path } | Attachment::Path { path } => {
-            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            (Some(FileIcon::of(&name)), name)
-        }
+    let text = words::attached(attachment);
+    let file = match attachment {
+        Attachment::File { path, .. } | Attachment::Lines { path, .. } => Some(FileIcon::of(words::file_name(path))),
+        Attachment::Skill { .. } => None,
+        Attachment::Image { .. } | Attachment::Path { .. } => Some(FileIcon::of(&text)),
     };
     let glyph = match file {
         Some(glyph) => file_icon(glyph, false).into_any_element(),

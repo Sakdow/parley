@@ -107,12 +107,12 @@ fn name(page: &Page) -> &'static str {
         Page::Ticket(_) => "ticket",
         Page::Questions => "questions",
         Page::Agents => "agents",
+        Page::Todo => "todo",
         Page::Thread(_) => "thread",
         Page::Reviews => "reviews",
         Page::Review(_) => "review",
         Page::Settings(_) => "settings",
         Page::Faults => "faults",
-        Page::Setup => "setup",
         Page::Files => "files",
         Page::Welcome => "welcome",
     }

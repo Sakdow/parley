@@ -21,7 +21,7 @@ use protocol::{
     PointKind, Pull, PullId, Query, Reply, ReviewMessage,
 };
 use sight::{Aim, DEPTHS, Sight};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Instant};
 use ui::{Design, code::Runs, prelude::*};
 
 /// What one step of the wheel and one click on a button multiply.
@@ -110,6 +110,8 @@ pub struct MapView {
     shows_same: bool,
     shows_tests: bool,
     pick: Pick,
+    /// When the user asked for the way on the screen.
+    walks: Option<Instant>,
     hovered: Option<usize>,
     /// On a small surface, the user opened the list of the changes.
     is_unfolded: bool,
@@ -146,6 +148,7 @@ impl MapView {
                 shows_same: true,
                 shows_tests: true,
                 pick: Pick::Nothing,
+                walks: None,
                 hovered: None,
                 is_unfolded: false,
                 comments: Comments::default(),
@@ -490,6 +493,7 @@ impl MapView {
                 self.paint_code(path.steps.iter().map(|step| step.at.clone()).collect(), cx);
                 (self.depth, self.hovered) = (MapDepth::Functions, None);
                 self.pick = Pick::Way(Way { comment: comment.clone(), step: path.here, path });
+                self.walks = Some(cx.background_executor().now());
                 self.comments = self.count(cx);
                 self.fit(cx);
             }
@@ -514,6 +518,13 @@ impl MapView {
         if let Some(comment) = self.comments.ways.get(next % count.max(1)).cloned() {
             self.follow(&comment, window, cx);
         }
+    }
+
+    /// The squares that go along the way, until they are at its end.
+    fn walk(&self, cx: &App) -> Option<MapWalk> {
+        let (way, start) = (self.way()?, self.walks.filter(|_| !motion::is_still(cx))?);
+        let t = cx.background_executor().now().duration_since(start).as_secs_f32();
+        Some(MapWalk { parts: way.path.steps.len(), t }).filter(|walk| !walk.is_over())
     }
 
     fn set_step(&mut self, step: usize, cx: &mut Context<Self>) {

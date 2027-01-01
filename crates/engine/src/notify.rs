@@ -22,7 +22,7 @@ pub async fn decision(engine: &Shared, id: &DecisionId) {
         (words(&decision.kind, title, |pull| state.pulls.get(pull)), target(decision))
     };
     match target {
-        Some((thread, target)) => show_with_target(engine, text, thread, target),
+        Some((thread, target)) => show_with_target(engine, text, Live::Show { thread, target }),
         None => show(text).await,
     }
 }
@@ -48,7 +48,30 @@ pub fn turn_ended(engine: &Shared, id: &TurnId) {
         let Some(thread) = state.threads.get(&turn.thread) else { return };
         (end_words(&thread.title, turn), thread.id.clone())
     };
-    show_with_target(engine, text, thread, ShowTarget::Thread);
+    show_with_target(engine, text, Live::Show { thread, target: ShowTarget::Thread });
+}
+
+/// The todos of the day. A click opens the list.
+pub fn todos(engine: &Shared, ids: &[TodoId]) {
+    if !engine.options.notify || engine.hub.is_watched() {
+        return;
+    }
+    let text = {
+        let state = engine.state();
+        let mut todos: Vec<&Todo> = ids.iter().filter_map(|id| state.todos.get(id)).collect();
+        todos.sort_by_key(|todo| todo.order);
+        todo_words(&todos)
+    };
+    show_with_target(engine, text, Live::ShowTodos);
+}
+
+fn todo_words(todos: &[&Todo]) -> (String, String) {
+    let title = match todos.len() {
+        1 => "Todo for today".into(),
+        count => format!("{count} todos for today"),
+    };
+    let names: Vec<&str> = todos.iter().map(|todo| todo.name()).collect();
+    (title, short(&names.join("\n")))
 }
 
 /// Someone wrote on a pull request of the user.
@@ -84,12 +107,12 @@ async fn show(text: (String, String)) {
 
 /// The desktop can keep a notification for hours. So its wait has its own thread, which does not hold the engine.
 #[cfg(target_os = "linux")]
-fn show_with_target(engine: &Shared, text: (String, String), thread: ThreadId, target: ShowTarget) {
+fn show_with_target(engine: &Shared, text: (String, String), opens: Live) {
     let engine = std::sync::Arc::downgrade(engine);
     let work = move || match notification(&text).action("default", OPEN).show() {
         Ok(shown) => shown.wait_for_action(|action| {
             if let Some(engine) = engine.upgrade().filter(|_| action == "default") {
-                engine.live(Live::Show { thread, target });
+                engine.live(opens);
             }
         }),
         Err(error) => tracing::info!(%error, "the desktop did not show a notification"),
@@ -100,7 +123,7 @@ fn show_with_target(engine: &Shared, text: (String, String), thread: ThreadId, t
 }
 
 #[cfg(not(target_os = "linux"))]
-fn show_with_target(engine: &Shared, text: (String, String), _: ThreadId, _: ShowTarget) {
+fn show_with_target(engine: &Shared, text: (String, String), _: Live) {
     engine.tasks.spawn(show(text));
 }
 
@@ -145,6 +168,9 @@ fn words<'a>(
 /// "“Copy a message” is done" and what waits for the user: the files to read and what Claude did not do.
 fn end_words(title: &str, turn: &Turn) -> (String, String) {
     let title = if title.is_empty() { "Thread" } else { title };
+    if turn.state.is_limited() {
+        return (short(&format!("“{title}” stopped")), format!("{LIMIT_REACHED}."));
+    }
     let title = match turn.state {
         TurnState::Failed { .. } => format!("“{title}” failed"),
         _ => format!("“{title}” is done"),
@@ -203,8 +229,18 @@ mod tests {
         let said = ("“Copy” is done".to_string(), "3 files to review. 1 item not done.".to_string());
         assert_eq!(end_words("Copy", &worked), said);
         assert_eq!(end_words("", &turn), ("“Thread” is done".into(), "Claude answered.".into()));
-        let failed = Turn { state: TurnState::Failed { reason: "x".into() }, ..turn };
-        assert_eq!(end_words("Copy", &failed).0, "“Copy” failed");
+        let failed = |reason: &str| Turn { state: TurnState::Failed { reason: reason.into() }, ..turn.clone() };
+        assert_eq!(end_words("Copy", &failed("x")).0, "“Copy” failed");
+        let limited = ("“Copy” stopped".to_string(), "Your plan reached its limit.".to_string());
+        assert_eq!(end_words("Copy", &failed(LIMIT_REACHED)), limited);
+    }
+
+    #[test]
+    fn the_reminder_names_the_todos_of_the_day() {
+        let call = Todo { title: "Call the bank".into(), ..fixtures::todo("a") };
+        let text = Todo { title: String::new(), text: "Read this\nand that".into(), ..fixtures::todo("b") };
+        assert_eq!(todo_words(&[&call]), ("Todo for today".into(), "Call the bank".into()));
+        assert_eq!(todo_words(&[&call, &text]), ("2 todos for today".into(), "Call the bank\nRead this".into()));
     }
 
     #[test]

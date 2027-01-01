@@ -28,6 +28,27 @@ pub fn all() -> Vec<Screen> {
         }),
         list("tickets-search", Demo::new, |stage| stage.write("order")),
         list("tickets-nothing", Demo::new, |stage| stage.write("invoice")),
+        list("tickets-team", Demo::new, |stage| tab(stage, 1)),
+        list("tickets-team-many", many, |stage| tab(stage, 1)),
+        list("tickets-late", Demo::new, |stage| tab(stage, 2)),
+        list("tickets-others", Demo::new, |stage| tab(stage, 3)),
+        list("tickets-unassigned", Demo::new, |stage| {
+            tab(stage, 1);
+            stage.click(("ticket-filter", 2usize));
+        }),
+        list("tickets-sprints", Demo::new, |stage| {
+            tab(stage, 1);
+            stage.click("sprint");
+        }),
+        list("tickets-between", other_teams, |stage| tab(stage, 1)),
+        list("tickets-kanban", other_teams, |stage| tab(stage, 2)),
+        list("tickets-closed", other_teams, |stage| tab(stage, 3)),
+        list("tickets-follow", Demo::new, |stage| {
+            stage.wait(LOAD);
+            stage.click("follow-team");
+            stage.wait(LOAD);
+        }),
+        list("tickets-alone", alone, |stage| stage.wait(LOAD)),
         list("tickets-link", Demo::new, |stage| {
             stage.write("https://tracker.atelier.test/browse/SHOP-7");
             stage.wait(LOAD);
@@ -88,12 +109,27 @@ pub fn all() -> Vec<Screen> {
             stage.click("check-tracker");
             stage.wait(LOAD);
         }),
+        settings("settings-tickets-connection", Demo::new, |stage| {
+            stage.reach("section", "change-tracker");
+            stage.click("change-tracker");
+            stage.wait(LOAD);
+        }),
         settings("settings-tickets-move", Demo::new, |stage| {
             stage.wait(LOAD);
-            stage.reach("section", "move-start");
+            stage.reach("section", "move-merged");
             stage.click("move-start");
         }),
         settings("settings-tickets-token", no_tracker, |stage| stage.click("tracker-token")),
+        settings("settings-tickets-teams", Demo::new, |stage| {
+            stage.wait(LOAD);
+            stage.reach("section", "add-team");
+        }),
+        settings("settings-tickets-follow", other_teams, |stage| {
+            stage.wait(LOAD);
+            stage.reach("section", "add-team");
+            stage.click("add-team");
+            stage.wait(LOAD);
+        }),
     ]
 }
 
@@ -108,6 +144,12 @@ fn id(text: &'static str) -> ui::prelude::SharedString {
 fn command(stage: &mut Stage, command: Command) {
     use crate::client::Ask as _;
     stage.update(|cx| cx.command(command));
+}
+
+fn tab(stage: &mut Stage, index: usize) {
+    stage.wait(LOAD);
+    stage.click(("tickets-tab", index));
+    stage.wait(PAUSE);
 }
 
 fn open_steps(stage: &mut Stage) {
@@ -127,6 +169,29 @@ fn many() -> Demo {
         }
     }
     demo
+}
+
+/// The user follows these boards and no other one.
+fn following(mut demo: Demo, teams: &[(u64, &str)]) -> Demo {
+    let mut settings = snapshot(&mut demo).settings;
+    let team = |(id, name): &(u64, &str)| TrackerTeam { id: *id, name: (*name).into() };
+    settings.tracker.teams = teams.iter().map(team).collect();
+    demo.put(Change::Settings(settings.into()));
+    demo
+}
+
+/// One team between two sprints, one without sprints and one that the tracker refuses.
+fn other_teams() -> Demo {
+    following(Demo::new(), &[(3, "Lab"), (4, "Support"), (5, "Archive")])
+}
+
+/// No team, and no ticket.
+fn alone() -> Demo {
+    let mut demo = Demo::new();
+    for ticket in snapshot(&mut demo).tickets {
+        demo.put(Change::TicketGone(ticket.id));
+    }
+    following(demo, &[])
 }
 
 fn refused() -> Demo {

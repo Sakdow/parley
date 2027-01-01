@@ -47,7 +47,7 @@ impl Sub<Duration> for Timestamp {
 }
 
 /// The year, the month and the day of a number of days since the Unix epoch, in the Gregorian calendar.
-fn civil(days: i64) -> (i64, i64, i64) {
+pub(crate) fn civil(days: i64) -> (i64, i64, i64) {
     let days = days + 719_468;
     let era = days.div_euclid(146_097);
     let day_of_era = days.rem_euclid(146_097);

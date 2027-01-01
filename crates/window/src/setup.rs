@@ -1,9 +1,11 @@
-//! The setup of the app: what it uses on this computer, what is ready and what does not work without the rest.
+//! The setup of the app: what it uses on this computer, what is ready and what does not work without the rest. It is a
+//! page of the settings.
 
 use crate::{
     client::{Ask as _, News},
     go::{self, NewThread, Section, Target},
     health::{self, Health},
+    settings::row::{Group, Line, Row, group},
     words,
 };
 use gpui_kit::component::input::InputState;
@@ -51,7 +53,11 @@ pub fn names(items: &[&SetupItem]) -> String {
 }
 
 /// The app asks for what is missing once a run, in one window.
-struct Asked;
+#[derive(Default)]
+pub struct Asked {
+    /// The user saw the page.
+    seen: bool,
+}
 
 impl Global for Asked {}
 
@@ -62,13 +68,28 @@ pub fn ask_now(cx: &mut App) -> bool {
         return false;
     }
     let ask = !to_ask(replica).is_empty();
-    cx.set_global(Asked);
+    cx.set_global(Asked::default());
     ask
 }
 
 /// The user saw the page. The app does not ask again in this run.
 pub fn seen(cx: &mut App) {
-    cx.set_global(Asked);
+    if !is_seen(cx) {
+        cx.set_global(Asked { seen: true });
+    }
+}
+
+pub fn is_seen(cx: &App) -> bool {
+    cx.try_global::<Asked>().is_some_and(|asked| asked.seen)
+}
+
+/// Where the setup is, for the line under the title of the page.
+pub fn says(cx: &App) -> String {
+    let replica = cx.replica();
+    match replica.setup.is_empty() {
+        true => "The app looks at what it uses on this computer.".into(),
+        false => status(not_ready(replica), to_ask(replica).len()),
+    }
 }
 
 /// The name of a need, and what does not work without it.
@@ -100,21 +121,18 @@ fn status(missing: usize, asked: usize) -> String {
     }
 }
 
-pub struct SetupPage {
+pub struct Setup {
     name: Entity<InputState>,
     email: Entity<InputState>,
     saving: Option<Task<()>>,
     /// The engine refused the name or the email.
     refused: bool,
     checking: Option<Task<()>>,
-    /// The rows of the parts that are ready show too.
-    unfolded: bool,
     health: Entity<Health>,
-    focus: FocusHandle,
     _news: Subscription,
 }
 
-impl SetupPage {
+impl Setup {
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let client = cx.client();
@@ -124,9 +142,7 @@ impl SetupPage {
                 saving: None,
                 refused: false,
                 checking: None,
-                unfolded: false,
                 health: Health::new(cx),
-                focus: cx.focus_handle(),
                 _news: cx.subscribe(&client, |_, _, news, cx| {
                     if matches!(news, News::Loaded | News::Touch(Touch::Shell)) {
                         cx.notify();
@@ -165,20 +181,7 @@ impl SetupPage {
         cx.notify();
     }
 
-    fn head(&self, cx: &mut Context<Self>) -> Div {
-        let replica = cx.replica();
-        let say = match replica.setup.is_empty() {
-            true => "The app looks at what it uses on this computer.".into(),
-            false => status(not_ready(replica), to_ask(replica).len()),
-        };
-        if self.checking.is_some() || replica.setup.is_empty() {
-            return setup_head("Setup", say, setup_wait("Looks at the computer", cx), cx);
-        }
-        let check = cx.listener(|this, _: &ClickEvent, _, cx| this.check(cx));
-        setup_head("Setup", say, Button::new("setup-check", "Check again").on_click(check), cx)
-    }
-
-    fn line(&mut self, item: &SetupItem, cx: &mut Context<Self>) -> AnyElement {
+    fn line(&mut self, item: &SetupItem, cx: &mut Context<Self>) -> Row {
         let replica = cx.replica();
         let (key, index) = (item.need.key(), item_index(item, replica));
         let later = !item.need.is_required() && replica.settings.setup_later.contains(&key);
@@ -190,16 +193,17 @@ impl SetupPage {
             _ => SetupMark::Asks,
         };
         let detail = self.detail(item, effect, replica);
+        let said = format!("{title} {detail}");
         let row = SetupRow::new(SharedString::from(format!("need-{key}")), mark, title, detail);
         if item.is_ready() {
-            return row.into_any_element();
+            return Row::said(&said, row);
         }
         let put_off = (mark == SetupMark::Asks).then(|| {
             let put_off = move |_: &ClickEvent, _: &mut Window, cx: &mut App| put_off(key.clone(), cx);
             Button::new(("setup-later", index), "Later").quiet().on_click(put_off)
         });
         let (action, below) = self.fix(item, index, cx);
-        row.actions(put_off.into_iter().chain(action)).children(below).into_any_element()
+        Row::said(&said, row.actions(put_off.into_iter().chain(action)).children(below))
     }
 
     fn detail(&self, item: &SetupItem, effect: &str, replica: &Replica) -> String {
@@ -287,27 +291,35 @@ impl SetupPage {
         )
     }
 
-    /// The rows of the parts that wait, then the ones that are ready behind one button.
-    fn rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut items = cx.replica().setup.clone();
+    /// The parts that wait, the ones that are ready, then what the user can do with the page.
+    pub fn groups(&mut self, cx: &mut Context<Self>) -> Vec<Group> {
+        let replica = cx.replica();
+        let asked: Vec<String> = to_ask(replica).iter().map(|item| item.need.key()).collect();
+        let mut items = replica.setup.clone();
         items.sort_by_key(|item| !item.need.is_required());
+        let works = !items.is_empty() && items.iter().all(|item| !item.need.is_required() || item.is_ready());
         let (ready, waits): (Vec<_>, Vec<_>) = items.into_iter().partition(SetupItem::is_ready);
-        let mut rows: Vec<_> = waits.iter().map(|item| self.line(item, cx)).collect();
-        if ready.is_empty() {
-            return rows;
+        let (missing, later): (Vec<_>, Vec<_>) = waits.into_iter().partition(|item| asked.contains(&item.need.key()));
+        let mut groups = Vec::new();
+        for (name, items) in [("Missing", missing), ("For later", later), ("Ready", ready)] {
+            if !items.is_empty() {
+                let rows: Vec<Row> = items.iter().map(|item| self.line(item, cx)).collect();
+                groups.push(group(name, rows));
+            }
         }
-        let unfold = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.unfolded = !this.unfolded;
-            cx.notify();
+        let start = works.then(|| {
+            let start = Button::new("setup-start", "New thread").on_click(go::run(NewThread));
+            Line::new("Claude can work", "The parts that it needs are ready").control(start)
         });
-        let chevron = if self.unfolded { Icon::ChevronDown } else { Icon::ChevronRight };
-        let name = format!("{} ready", words::count(ready.len(), "part"));
-        let button = Button::new("setup-ready", name).quiet().before(chevron).on_click(unfold);
-        rows.push(setup_more(button).into_any_element());
-        if self.unfolded {
-            rows.extend(ready.iter().map(|item| self.line(item, cx)));
-        }
-        rows
+        groups.push(group("", std::iter::once(self.check_line(cx)).chain(start)));
+        groups
+    }
+
+    fn check_line(&self, cx: &mut Context<Self>) -> Line {
+        let check = cx.listener(|this, _: &ClickEvent, _, cx| this.check(cx));
+        let looks = self.checking.is_some() || cx.replica().setup.is_empty();
+        let button = Button::new("setup-check", "Check again").busy(looks).on_click(check);
+        Line::new("Is it still true?", "Looks at each part again").control(button)
     }
 }
 
@@ -321,25 +333,6 @@ fn put_off(key: String, cx: &mut App) {
     if !settings.setup_later.contains(&key) {
         settings.setup_later.push(key);
         cx.command(Command::UpdateSettings(settings.into()));
-    }
-}
-
-impl Focusable for SetupPage {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-impl Render for SetupPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let looking = cx.replica().setup.is_empty();
-        let works = !looking && cx.replica().setup.iter().all(|item| !item.need.is_required() || item.is_ready());
-        let start = works.then(|| {
-            let start = Button::new("setup-start", "New thread").on_click(go::run(NewThread));
-            setup_end("Claude can work.", start, cx).into_any_element()
-        });
-        let parts = std::iter::once(self.head(cx).into_any_element()).chain(self.rows(cx)).chain(start);
-        setup_page("setup-page", parts.collect::<Vec<_>>()).track_focus(&self.focus)
     }
 }
 

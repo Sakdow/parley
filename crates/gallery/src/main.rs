@@ -3,19 +3,24 @@
 
 extern crate gpui_kit as gpui;
 
+mod app;
 mod board;
 mod crew;
 mod map;
+mod moments;
 mod overlay;
 mod pages;
 mod picture;
+mod pixels;
 mod pull;
 mod round;
 mod sign;
 mod subject;
+mod talk;
 mod team;
 mod text;
 mod ticket;
+mod todo;
 
 use anyhow::Result;
 use gpui_kit::component::input::{InputState, TextareaState};
@@ -41,6 +46,7 @@ struct Gallery {
     pictures: Vec<Entity<Picture>>,
     picture_block: Entity<Picture>,
     crew: crew::Fields,
+    todo: (FocusHandle, Entity<TextareaState>),
     viewers: Vec<Entity<PictureViewer>>,
 }
 
@@ -61,6 +67,7 @@ impl Gallery {
             pictures: picture::load(cx),
             picture_block: picture::load_block(cx),
             crew: crew::Fields::new(window, cx),
+            todo: (cx.focus_handle(), cx.new(|cx| TextareaState::new(window, cx).placeholder("New todo"))),
             viewers: picture::load_viewers(cx),
         })
     }
@@ -106,11 +113,16 @@ impl Gallery {
                         Button::new("queued-save", "Save").small().primary(),
                     ]),
             )
-            .child(QueuedMessage::new("queued", "Then:", "Run clippy and all the tests.").actions([
-                Button::icon("queued-edit-1", Icon::Edit, "Edit").small().quiet(),
-                Button::icon("queued-now-1", Icon::ArrowUp, "Send now").small().quiet(),
-                Button::icon("queued-remove-1", Icon::Close, "Remove from queue").small().quiet(),
-            ]));
+            .child(QueuedMessage::new("queued-file", "Then:", "").files(Some("readme.md")))
+            .child(
+                QueuedMessage::new("queued", "Then:", "Run clippy and all the tests.").files(Some("3 files")).actions(
+                    [
+                        Button::icon("queued-edit-1", Icon::Edit, "Edit").small().quiet(),
+                        Button::icon("queued-now-1", Icon::ArrowUp, "Send now").small().quiet(),
+                        Button::icon("queued-remove-1", Icon::Close, "Remove from queue").small().quiet(),
+                    ],
+                ),
+            );
         let printed: String = (1..=12).map(|n| format!("    Checking crate-{n:02} v0.1.0\n")).collect();
         let printed = format!("{printed}error: could not compile `window` (lib) due to 2 previous errors");
         let output = OutputBlock::new("output", printed, 4).tail().whole(false, |_, _, _| {}).actions([
@@ -270,6 +282,7 @@ impl Gallery {
             .child(Self::part("Head of a pull request", subject::pull(cx), cx))
             .child(Self::part("Head of a ticket", subject::ticket(cx), cx))
             .child(Self::part("Rows of tickets", ticket::rows(cx), cx))
+            .child(Self::part("Sprint of a team", ticket::sprint(cx), cx))
             .child(Self::part("What a ticket says", ticket::page(cx), cx))
             .child(Self::part("Fields of a ticket", ticket::fields(cx), cx))
             .child(Self::part("Result of a step", ticket::result(cx), cx))
@@ -277,6 +290,7 @@ impl Gallery {
             .child(Self::part("What the user just did", board::lines(), cx))
             .child(Self::part("Files and worktrees", pages::code(cx), cx))
             .child(Self::part("Rows of the settings", pages::settings(cx), cx))
+            .child(Self::part("Theme, sample and slider", pages::looks(cx), cx))
             .child(Self::part("Setup", pages::setup(cx), cx))
             .child(Self::part("App errors", pages::faults(cx), cx))
             .child(Self::part("Window that asks", overlay::ask(cx), cx))
@@ -480,6 +494,20 @@ impl Render for Gallery {
                     ))),
                 cx,
             ))
+            .child(Self::part("Drawings of points", pixels::page(cx), cx))
+            .child(Self::part("Limits of the plan", pixels::limits(cx), cx))
+            .child(Self::part("New version", app::updates(cx), cx))
+            .child(Self::part("Engine that stops", app::engine(), cx))
+            .child(Self::part("Minutes of the agents", moments::activity(window, cx), cx))
+            .child(Self::part("Commits of a branch", moments::commits(cx), cx))
+            .child(Self::part("Pause of a conversation", talk::pause(), cx))
+            .child(Self::part("Line under the message box", talk::foot(cx), cx))
+            .child(Self::part("What a tool got and gave back", talk::tool(cx), cx))
+            .child(Self::part("Summary of the older messages", talk::summary(), cx))
+            .child(Self::part("Branch beside a conversation", moments::stems(window, cx), cx))
+            .child(Self::part("Tests of a run", moments::tests(cx), cx))
+            .child(Self::part("Creatures of the errors", moments::creatures(), cx))
+            .child(Self::part("Empty page", moments::calm(), cx))
             .child(Self::part("Color marks", sign::hues(cx), cx))
             .child(Self::part("Workspace signs", sign::signs(cx), cx))
             .child(Self::part("Faces of the agents", crew::faces(), cx))
@@ -562,6 +590,7 @@ impl Render for Gallery {
             .child(Self::part("Page", Self::page(cx), cx))
             .child(Self::part("Images", picture::page(&self.pictures, cx), cx))
             .child(Self::part("Image viewer", picture::viewers(&self.viewers, cx), cx))
+            .child(Self::part("Page Todo", todo::page(&self.todo.0, &self.todo.1, cx), cx))
             .child(Self::part("Markdown", text::page(cx), cx))
             .child(Self::part(
                 "Command to copy",

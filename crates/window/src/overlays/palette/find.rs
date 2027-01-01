@@ -12,7 +12,7 @@ use crate::{
     reviews::say::repo_name,
     sidebar::waits_for,
     tickets::act::icon_of,
-    words,
+    todo, words,
 };
 use protocol::{
     BoardRow, Decision, Hit, Pull, PullState, RowOf, Stand, Thread, ThreadKind, Ticket,
@@ -234,6 +234,24 @@ pub fn questions(scope: &Scope, answered: &[Decision], query: &str, most: usize,
     best(rows.collect(), query, most)
 }
 
+/// The letters of a todo that the search reads.
+const TODO_LETTERS: usize = 300;
+
+/// The todos that wait, those with the nearest day first.
+pub fn todos(query: &str, most: usize, cx: &App) -> Vec<Row> {
+    let today = todo::today(cx);
+    let mut todos: Vec<_> = cx.replica().todos.values().filter(|todo| todo.is_open()).collect();
+    todos.sort_by_key(|todo| (todo.day.is_none(), todo.day, todo.order));
+    let rows = todos.into_iter().map(|one| {
+        let act = Act::Go(Target::Todo(Some(one.id.clone())));
+        let label: String = one.name().chars().take(TODO_LETTERS).collect();
+        let note = one.day.map(|day| todo::day_name(day, today)).unwrap_or_default();
+        let row = Row::new(format!("todo {}", one.id), Icon::Todo, label, act).note(note);
+        Row { words: one.text.chars().take(TODO_LETTERS).collect(), waits: one.is_due(today), ..row }
+    });
+    best(rows.collect(), query, most)
+}
+
 /// The first four show before the user types.
 pub const FIRST_ACTIONS: usize = 4;
 
@@ -302,8 +320,9 @@ pub fn pages(cx: &App) -> Vec<Row> {
         page(Icon::Ask, "Questions", Target::Questions).key::<go::OpenQuestions>(cx),
         page(Icon::Agents, "Agents", Target::Agents).key::<go::OpenAgents>(cx),
         page(Icon::Folder, "Code", Target::Files).key::<go::OpenCode>(cx),
+        page(Icon::Todo, "Todo", Target::Todo(None)).key::<go::OpenTodo>(cx),
         page(Icon::Bug, "App errors", Target::Faults(None)),
-        page(Icon::Setup, "Setup", Target::Setup),
+        page(Icon::Setup, "Setup", Target::Settings(Section::Setup)),
     ]
 }
 

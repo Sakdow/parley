@@ -25,7 +25,7 @@ pub struct ListPage {
 impl EventEmitter<Open> for ListPage {}
 
 /// How long the list is and how many times it waits for the user.
-fn sum_of(steps: &[PlannedStep]) -> String {
+pub fn sum_of(steps: &[PlannedStep]) -> String {
     let Some(first) = steps.first() else { return "No step yet".into() };
     if first.model.gives == Gives::Steps {
         return "Claude chooses the steps".into();

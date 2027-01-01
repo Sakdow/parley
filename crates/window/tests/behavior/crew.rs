@@ -134,6 +134,9 @@ fn the_arrows_move_between_the_tabs_and_the_lines() {
     let mut stage = page("tab-work");
     stage.press("right");
     stage.wait(EFFECT);
+    assert!(has(&mut stage, "tab-activity") && !has(&mut stage, "agent-page"), "the activity takes the whole page");
+    stage.press("right");
+    stage.wait(EFFECT);
     assert!(has(&mut stage, "profile-page"));
     assert!(has(&mut stage, "delete-profile"), "the profile of the user shows first");
     stage.press("down");

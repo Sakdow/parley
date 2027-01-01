@@ -16,16 +16,26 @@ const PAUSE: Duration = Duration::from_millis(700);
 impl Composer {
     /// The text that the thread kept, in an empty message box.
     pub(super) fn restore_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(thread) = &self.thread else { return };
-        let address = (thread.clone(), None);
-        let unsent = cx.client().update(cx, |client, _| client.unsent_messages.remove(&address));
-        self.attachments.extend(unsent.into_iter().flat_map(|unsent| unsent.attachments));
-        let Some(draft) = cx.replica().threads.get(thread).and_then(|thread| thread.draft.clone()) else { return };
-        if !self.input.read(cx).value().is_empty() {
-            return;
+        let Some(thread) = self.thread.clone() else { return };
+        let draft = cx.replica().threads.get(&thread).and_then(|thread| thread.draft.clone());
+        if let Some(draft) = draft.filter(|_| self.input.read(cx).value().is_empty()) {
+            write_text(&self.input, draft.text, window, cx);
+            self.restored = Some(draft.at);
         }
-        write_text(&self.input, draft.text, window, cx);
-        self.restored = Some(draft.at);
+        self.take_back(window, cx);
+    }
+
+    /// What the user wrote for this thread and the engine does not have.
+    pub(in crate::thread) fn take_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.thread.clone() else { return };
+        let unsent = cx.client().update(cx, |client, _| client.unsent_messages.remove(&(thread, None)));
+        let Some(unsent) = unsent else { return };
+        for attachment in unsent.attachments {
+            self.attach(attachment, cx);
+        }
+        if !unsent.text.is_empty() && unsent.text != self.text(cx).trim() {
+            self.quote(&unsent.text, window, cx);
+        }
     }
 
     /// Waits for a pause of the user, then gives the text to the engine.
@@ -43,7 +53,7 @@ impl Composer {
         }));
     }
 
-    fn give_draft(&self, thread: ThreadId, cx: &mut App) {
+    pub(super) fn give_draft(&self, thread: ThreadId, cx: &mut App) {
         let text = self.input.read(cx).value().to_string();
         let kept = cx.replica().threads.get(&thread).and_then(|thread| thread.draft.as_ref());
         let kept = kept.map(|draft| draft.text.as_str()).unwrap_or_default();

@@ -1,7 +1,7 @@
 //! What the server writes, in the shape of the REST API v3.
 
 use crate::{
-    SprintSpec,
+    BoardSpec, SprintSpec,
     server::{account, email},
     state::{Change, Comment, State, Ticket},
     workflow::{Move, RESOLUTIONS, Status},
@@ -140,6 +140,24 @@ fn kind(ticket: &Ticket) -> Value {
         _ => 0,
     };
     json!({ "name": name, "subtask": level < 0, "hierarchyLevel": level })
+}
+
+pub fn board(state: &State, index: usize, spec: &BoardSpec) -> Value {
+    json!({
+        "id": index + 1,
+        "self": format!("{}/rest/agile/1.0/board/{}", state.base_url, index + 1),
+        "name": spec.name,
+        "type": spec.kind,
+        "location": { "projectId": 1, "projectKey": "SHOP", "projectName": "Shop", "displayName": "Shop (SHOP)" },
+    })
+}
+
+/// The sprints of a board in one of the states.
+pub fn sprints(state: &State, board: &BoardSpec, states: &[&str]) -> Vec<Value> {
+    let all = state.sprints.iter().enumerate();
+    all.filter(|(_, spec)| board.sprints.contains(&spec.name) && states.contains(&spec.state))
+        .map(|(index, spec)| sprint(state, index, spec))
+        .collect()
 }
 
 fn sprint(state: &State, index: usize, spec: &SprintSpec) -> Value {

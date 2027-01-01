@@ -12,8 +12,7 @@ use crate::{
 };
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use protocol::{
-    Answer, Command, Decision, DecisionId, Query, QuestionPage, Reply, ThreadId, Timestamp, WorkspaceId,
-    replica::Touch, search_words,
+    Answer, Command, Decision, DecisionId, Query, QuestionPage, Reply, ThreadId, Timestamp, WorkspaceId, search_words,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -109,9 +108,7 @@ impl QuestionsPage {
                     _news: cx.subscribe_in(&cx.client(), window, |this: &mut Self, _, news: &News, window, cx| {
                         match news {
                             News::Loaded => this.read(false, window, cx),
-                            News::Touch(Touch::Shell | Touch::Pull(_) | Touch::Ticket(_) | Touch::Work(_)) => {
-                                this.lay(window, cx);
-                            }
+                            News::Board => this.lay(window, cx),
                             _ => {}
                         }
                     }),
@@ -216,12 +213,7 @@ impl QuestionsPage {
             lines.push(Line::More);
         }
         lines.push(Line::End);
-        if self.lines != lines {
-            let top = self.list.logical_scroll_top();
-            self.list.reset(lines.len());
-            self.list.scroll_to(top);
-            self.lines = lines;
-        }
+        crate::lines::put(&self.list, &mut self.lines, lines);
         let shown: HashSet<DecisionId> = self.decisions().map(|decision| decision.id.clone()).collect();
         self.ticked.retain(|id, _| shown.contains(id));
         if self.picked.as_ref().is_some_and(|picked| !shown.contains(picked)) {
@@ -477,8 +469,7 @@ impl Render for QuestionsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _span = tracing::debug_span!("render.questions").entered();
         if self.thread.is_some() && self.decisions().next().is_none() {
-            let nothing =
-                Empty::new(Icon::Ask, "No questions yet", "A question of Claude shows here, and its answer stays.");
+            let nothing = Empty::calm("No questions yet", "A question of Claude shows here, and its answer stays.");
             return side_list("questions", "Questions", &self.focus, nothing).into_any_element();
         }
         let item = cx.processor(|this: &mut Self, index: usize, window, cx| this.line(index, window, cx));

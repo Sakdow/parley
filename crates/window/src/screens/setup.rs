@@ -1,6 +1,7 @@
 //! The states of “Setup”: a new computer, a ready one, the toast at start and the first start.
 
 use super::{Page, Screen};
+use crate::go::Section;
 use demo::Demo;
 use stage::Stage;
 
@@ -11,8 +12,8 @@ pub fn all() -> Vec<Screen> {
         ..Screen::new(name, page, Vec::new())
     };
     vec![
-        screen("setup", || Page::Setup, Demo::unset, |_| {}),
-        screen("setup-ready", || Page::Setup, Demo::new, |_| {}),
+        screen("setup", || Page::Settings(Section::Setup), Demo::unset, |_| {}),
+        screen("setup-ready", || Page::Settings(Section::Setup), Demo::new, |_| {}),
         screen("setup-asked", || Page::Thread("th_bug".into()), Demo::unset, |_| {}),
         screen("welcome-first", || Page::Welcome, Demo::empty, |_| {}),
     ]

@@ -1,10 +1,10 @@
 //! The two engines that a window can have: the real one behind a socket, and the one of the demo.
 
-use crate::client::{self, Incoming, Link};
+use crate::client::{self, Failure, Incoming, Link};
 use demo::Demo;
 use gpui_kit::{App, Global, Task};
 use link::Event;
-use protocol::wire::ToEngine;
+use protocol::{Process, wire::ToEngine};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
 /// The step of the clock of the demo. Two steps fit in a frame at 60 Hz.
@@ -12,12 +12,20 @@ const STEP: Duration = Duration::from_millis(8);
 /// The longest wait for the last frames when the app quits. The engine reads the count of windows from them.
 const LAST_FRAMES: Duration = Duration::from_millis(80);
 
+/// The lines of the log that a window shows when the engine does not start.
+const LOG_LINES: usize = 12;
+
 pub fn engine(folder: PathBuf, program: PathBuf, cx: &mut App) -> Link {
     let (sender, input) = async_channel::unbounded();
+    let logs = folder.clone();
     let frames = link::keep(folder, program, client::greeting, move |event| {
         let incoming = match event {
             Event::Connected => Incoming::Connected,
             Event::Lost => Incoming::Lost,
+            Event::Failed { why, rests } => {
+                let log = if rests { trace::tail(&logs, Process::Engine, LOG_LINES) } else { Vec::new() };
+                Incoming::Failed(Failure { why, log, rests })
+            }
             Event::Handover { build } => Incoming::Handover(build),
             Event::Elsewhere { build } => Incoming::Elsewhere(build),
             Event::WentBack { version } => Incoming::WentBack(version),

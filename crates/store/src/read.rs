@@ -7,6 +7,9 @@ use std::{collections::HashSet, path::Path};
 /// The changes of one transaction and their position in the journal.
 pub type Entry = (u64, Vec<Change>);
 
+/// The most messages that a stopped thread sends again.
+const HELD: u32 = 200;
+
 pub struct Reader {
     conn: Connection,
 }
@@ -41,10 +44,18 @@ impl Reader {
         changes.extend(self.all("workspace", Change::Workspace)?);
         changes.extend(self.all("repo", Change::Repo)?);
         changes.extend(self.all("thread", Change::Thread)?);
-        changes.extend(self.rows(
+        let turns: Vec<Turn> = self.read(
             "SELECT data FROM turn WHERE open OR (thread, idx) IN (SELECT thread, max(idx) FROM turn GROUP BY thread) ORDER BY thread, idx",
-            Change::Turn,
-        )?);
+            [],
+            |turn| turn,
+        )?;
+        for last in turns {
+            if last.is_held() {
+                let before = self.turns_before(&last.thread, last.index, HELD)?;
+                changes.extend(before.into_iter().take_while(Turn::is_held).map(Change::Turn));
+            }
+            changes.push(Change::Turn(last));
+        }
         changes.extend(self.rows(
             "SELECT data FROM step WHERE turn IN (SELECT id FROM turn WHERE open) ORDER BY turn, idx",
             Change::Step,
@@ -61,6 +72,7 @@ impl Reader {
         changes.extend(self.all("pull", Change::Pull)?);
         changes.extend(self.all("ticket", Change::Ticket)?);
         changes.extend(self.all("work", Change::Work)?);
+        changes.extend(self.all("todo", Change::Todo)?);
         changes.extend(self.all("message", Change::Message)?);
         changes.extend(self.all("delivery", Change::Delivery)?);
         changes.extend(self.all("post", Change::Post)?);

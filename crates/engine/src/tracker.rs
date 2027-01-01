@@ -25,6 +25,10 @@ const MAX_PAUSE: Duration = Duration::from_secs(10 * 60);
 const MAX_ALONE: usize = 30;
 /// The projects whose statuses show in the settings. Each one costs one request.
 const MAX_PROJECTS: usize = 12;
+/// How long a board can take. The tickets and the other teams wait for it.
+const BOARD: Duration = Duration::from_secs(15);
+/// After this number of boards in a row without an answer, the others are not asked.
+const SILENT: usize = 2;
 /// How much the clock of the tracker can be late on this one, in milliseconds.
 const CLOCK: i64 = 2 * 60 * 1000;
 
@@ -135,7 +139,7 @@ async fn client(engine: &Shared) -> Result<Arc<dyn Tracker>, Refusal> {
     }
     let (engine, account) = (engine.clone(), address.url.clone());
     let token = blocking(move || engine.tracker.tokens.read(&account)).await.map_err(failed)?;
-    let (token, _) = token.ok_or_else(|| not_configured("add the token of the tracker in the settings"))?;
+    let (token, _) = token.ok_or_else(|| not_configured("Add the token of the tracker in the settings"))?;
     let new = tracker::connect(&address, &tracker::Token::new(token.expose())).map_err(refused)?;
     *client = Some((address, new.clone()));
     Ok(new)
@@ -164,6 +168,8 @@ pub async fn store_token(engine: &Shared, token: &str) -> Result<(), Refusal> {
     }
     *engine.tracker.client.lock().await = None;
     engine.tracker.set_last(LastRead::Never);
+    engine.known.set_tracker_read(None);
+    tell_teams(engine, Vec::new());
     engine.brain.told(Fact::TrackerTokenStored { present }).await
 }
 
@@ -180,11 +186,13 @@ pub async fn watch(engine: Shared) {
             let read = poll_once(&engine).await;
             let refusal = read.as_ref().err().cloned();
             let Poll { tickets, is_cut } = read.unwrap_or_default();
-            engine.live(Live::TrackerRead { at: Timestamp::now(), tickets, refusal: refusal.clone() });
+            let last = TrackerRead { at: Timestamp::now(), tickets, refusal: refusal.clone() };
+            engine.known.set_tracker_read(Some(last.clone()));
+            engine.live(Live::TrackerRead(last));
             if is_cut && !told_cut {
                 let detail = format!(
-                    "The projects have more than {tickets} tickets. The app has the newest ones and yours. \
-                     Write a filter in the settings."
+                    "The projects have more than {tickets} tickets. The app has the newest ones, yours and the ones of \
+                     your teams. Write a filter in the settings."
                 );
                 engine.trouble(None, Refusal::new(RefusalCode::TooLarge, detail));
             }
@@ -221,6 +229,68 @@ struct Poll {
 #[tracing::instrument(name = "tracker.poll", skip_all)]
 async fn poll_once(engine: &Shared) -> Result<Poll, Refusal> {
     let tracker = client(engine).await?;
+    let mut teams = read_teams(engine, &*tracker).await;
+    let poll = read_tickets(engine, tracker, &teams).await;
+    if poll.is_err() {
+        teams = without_tickets(teams, &engine.known.teams());
+    }
+    // A window that knows a sprint before its tickets would say that the sprint is empty.
+    tell_teams(engine, teams);
+    poll
+}
+
+/// The sprints of each followed team. A team that did not answer this time keeps the ones that the app knows.
+async fn read_teams(engine: &Shared, tracker: &dyn Tracker) -> Vec<TeamRead> {
+    let teams = engine.state().settings.tracker.teams.clone();
+    let teams: Vec<u64> = teams.iter().map(|team| team.id).take(TrackerSettings::TEAMS).collect();
+    let mut known = engine.known.teams();
+    known.retain(|read| teams.contains(&read.team));
+    let silence = || Err(TrackerError::Offline("no answer in time".into()));
+    let mut silent = 0;
+    let mut reads = Vec::new();
+    for team in teams {
+        let old = known.iter().find(|read| read.team == team).cloned();
+        let of = |sprints: Option<Vec<Sprint>>| TeamRead {
+            team,
+            has_sprints: sprints.is_some(),
+            sprints: sprints.unwrap_or_default(),
+            refusal: None,
+        };
+        let read = match silent < SILENT {
+            true => tokio::time::timeout(BOARD, tracker.sprints(team)).await.unwrap_or_else(|_| silence()),
+            false => silence(),
+        };
+        silent = if matches!(read, Err(TrackerError::Offline(_))) { silent + 1 } else { 0 };
+        match read {
+            Ok(sprints) => reads.push(of(sprints)),
+            Err(error) => {
+                tracing::info!(%error, "the sprints of a team were not read");
+                let refusal = refused(error);
+                let is_passing = matches!(refusal.code, RefusalCode::Failed | RefusalCode::Offline);
+                let new = TeamRead { refusal: Some(refusal), ..of(Some(Vec::new())) };
+                reads.push(old.filter(|old| is_passing && old.refusal.is_none()).unwrap_or(new));
+            }
+        }
+    }
+    reads
+}
+
+/// A sprint whose tickets did not come would look empty. A team keeps what the app knows of it, or it stays unread.
+fn without_tickets(teams: Vec<TeamRead>, known: &[TeamRead]) -> Vec<TeamRead> {
+    let of = |read: TeamRead| match read.refusal {
+        Some(_) => Some(read),
+        None => known.iter().find(|known| known.team == read.team).cloned(),
+    };
+    teams.into_iter().filter_map(of).collect()
+}
+
+fn tell_teams(engine: &Shared, teams: Vec<TeamRead>) {
+    if engine.known.set_teams(teams.clone()) {
+        engine.live(Live::Teams(teams));
+    }
+}
+
+async fn read_tickets(engine: &Shared, tracker: Arc<dyn Tracker>, teams: &[TeamRead]) -> Result<Poll, Refusal> {
     let (search, known, stored) = {
         let state = engine.state();
         let settings = &state.settings.tracker;
@@ -228,9 +298,12 @@ async fn poll_once(engine: &Shared) -> Result<Poll, Refusal> {
         let stored = state.tickets.values().any(|ticket| is_on(&*tracker, ticket) && !state.keeps_ticket(ticket));
         (search, state.tickets.values().cloned().collect::<Vec<Ticket>>(), stored)
     };
+    // A new sprint brings no ticket of the user: the search gives all of them without it.
     let follows = engine.tracker.follows(&tracker, &search, stored);
     let writes = engine.tracker.writes();
-    let Followed { tickets: mut read, is_cut } = tracker.search(&search).await.map_err(refused)?;
+    let sprints = teams.iter().flat_map(|team| &team.sprints).filter_map(|sprint| sprint.id);
+    let asked = search.clone().sprints(sprints);
+    let Followed { tickets: mut read, is_cut } = tracker.search(&asked).await.map_err(refused)?;
     let poll = Poll { tickets: u32::try_from(read.len()).unwrap_or(u32::MAX), is_cut };
     read.extend(kept_alone(engine, &*tracker, &known, &read).await);
     if engine.tracker.writes() != writes {
@@ -390,6 +463,11 @@ pub async fn statuses(engine: &Shared) -> Result<Vec<TicketStatus>, Refusal> {
             Ok(all)
         }
     }
+}
+
+/// The boards of the tracker whose name has the text.
+pub async fn boards(engine: &Shared, text: &str) -> Result<Vec<TrackerBoard>, Refusal> {
+    client(engine).await?.boards(text).await.map_err(refused)
 }
 
 /// The settings name a status without its id, and two projects can use one name.

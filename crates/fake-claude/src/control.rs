@@ -2,7 +2,7 @@
 
 use crate::{
     VERSION,
-    world::{Message, World},
+    world::{Message, WEEK_RESET, World},
 };
 use serde_json::{Value, json};
 use std::{io::BufRead, sync::PoisonError, thread, time::Duration};
@@ -173,14 +173,25 @@ fn answer(world: &World, kind: &str, body: &Value) -> Option<Value> {
             Value::Null
         }
         "get_usage" => {
-            let [five_hours, week] = world.state().limits;
-            let window = |percent: f64, resets: &str| json!({"utilization": percent, "resets_at": resets});
+            let (five_hours, resets, week, credits) = {
+                let state = world.state();
+                let (percent, resets) = state.first_limit();
+                (percent, resets, state.limits[1], state.credits)
+            };
+            let window = |percent: f64, resets: i64| {
+                let resets = jiff::Timestamp::from_second(resets).unwrap_or_default().to_string();
+                json!({"utilization": percent, "resets_at": resets})
+            };
+            let credits = credits.map_or(json!({"is_enabled": false}), |[used, max]| {
+                json!({"is_enabled": true, "used_credits": used, "monthly_limit": max, "currency": "EUR",
+                       "decimal_places": 2, "utilization": used as f64 / max as f64 * 100.})
+            });
             json!({
                 "rate_limits_available": true,
                 "rate_limits": {
-                    "five_hour": window(five_hours, "2030-01-01T05:00:00+00:00"),
-                    "seven_day": window(week, "2030-01-07T00:00:00+00:00"),
-                    "model_scoped": [], "extra_usage": {"is_enabled": false},
+                    "five_hour": window(five_hours, resets),
+                    "seven_day": window(week, WEEK_RESET),
+                    "model_scoped": [], "extra_usage": credits,
                 },
                 "behaviors": {"week": {"behaviors": [{"key": "long_context", "pct": 40}], "recommendations": [
                     {"key": "long_context", "pct": 40, "title": "Start a new session for a new subject"}]}},

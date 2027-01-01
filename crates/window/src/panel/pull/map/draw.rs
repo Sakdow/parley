@@ -1,6 +1,6 @@
 //! The surface of the map: its parts, their lines and the marks on them.
 
-use super::{Level, MapEvent, MapView, Pick, Version, light::Light, say};
+use super::{Level, MapEvent, MapView, Pick, Version, layout::Line, light::Light, say};
 use crate::panel::pull::Load;
 use protocol::{Change3, Link, MapDepth, MapPart, PartKind};
 use ui::prelude::*;
@@ -25,7 +25,7 @@ impl MapView {
         if levels.iter().all(|level| level.level.parts.is_empty()) && self.changes().is_empty() {
             return self.off(cx);
         }
-        if self.sight.is_moving(cx) {
+        if self.sight.is_moving(cx) || self.walk(cx).is_some() {
             window.request_animation_frame();
         }
         let this = cx.weak_entity();
@@ -78,9 +78,10 @@ impl MapView {
     fn drawing(&self, level: &Level, camera: MapCamera, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let light = self.light(cx);
         let shown: Vec<bool> = level.level.parts.iter().map(|part| self.shows(part)).collect();
+        let is_shown = |line: &&Line| [line.from, line.to].iter().all(|at| shown.get(*at) == Some(&true));
         let links = level.level.links.iter().zip(&level.plan.lines).enumerate();
         let lines = links.filter_map(|(at, (link, line))| {
-            let line = line.as_ref().filter(|line| shown[line.from] && shown[line.to])?;
+            let line = line.as_ref().filter(is_shown)?;
             let is_here = match self.version {
                 Version::Changes => true,
                 Version::Before => link.change != Change3::Added,
@@ -95,12 +96,22 @@ impl MapView {
                 word: word.map(Into::into),
             })
         });
-        let lines = map_lines(camera, lines.collect(), cx).into_any_element();
+        let lines: Vec<_> = lines.collect();
+        let walk = self.walk(cx).zip(self.way()).map(|(walk, way)| {
+            let calls = way.path.calls().map(|(from, to)| {
+                let at = level.level.links.iter().position(|link| link.from == from && link.to == to)?;
+                let line = level.plan.lines.get(at)?.as_ref().filter(is_shown)?;
+                let points = line.points.clone();
+                Some(MapLine { points, shape: line.shape, ink: MapInk::Walk, is_lit: true, word: None })
+            });
+            map_walk(camera, walk, &calls.collect::<Vec<_>>(), cx).into_any_element()
+        });
+        let lines = map_lines(camera, lines, cx).into_any_element();
         let parts = level.level.parts.iter().enumerate().filter(|(at, _)| shown[*at]);
         let nodes = parts.clone().map(|(at, part)| self.node(level, at, part, &light, camera, cx));
         let nodes: Vec<_> = nodes.collect();
         let marks = parts.filter_map(|(at, part)| self.mark(at, part, level.plan.parts[at], &light, camera, cx));
-        std::iter::once(lines).chain(nodes).chain(marks).collect()
+        std::iter::once(lines).chain(walk).chain(nodes).chain(marks).collect()
     }
 
     /// The look of a link, and the word on it. The code before and after has no change to show.
@@ -174,8 +185,10 @@ impl MapView {
     ) -> Option<AnyElement> {
         let is_muted = !light.has_part(at);
         if let Some(way) = self.way() {
-            let steps: Vec<_> = way.path.numbers(&part.id).iter().map(usize::to_string).collect();
-            let badge = MapBadge::steps(steps.join(", "), place, camera).muted(is_muted);
+            let numbers = way.path.numbers(&part.id);
+            let is_lit = self.walk(cx).is_some_and(|walk| numbers.iter().any(|number| walk.lights(number - 1)));
+            let steps: Vec<_> = numbers.iter().map(usize::to_string).collect();
+            let badge = MapBadge::steps(steps.join(", "), place, camera).muted(is_muted).lit(is_lit);
             return (!steps.is_empty()).then(|| badge.into_any_element());
         }
         let comments = self.comments.on.get(&part.id).filter(|_| self.version == Version::Changes)?;

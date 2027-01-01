@@ -201,13 +201,18 @@ impl MapLevel {
 }
 
 impl CodePath {
-    /// The path goes along this link, in one direction or in the other.
-    pub fn takes(&self, from: &str, to: &str) -> bool {
-        self.steps.windows(2).any(|pair| {
+    /// The calls from each step to the next one: the part that calls, then the part that it calls.
+    pub fn calls(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.steps.windows(2).map(|pair| {
             let after_comment = matches!(pair[1].way, StepWay::CalledBy(_));
             let left = if after_comment { &self.steps[self.here].part } else { &pair[0].part };
-            left == from && pair[1].part == to
+            (left.as_str(), pair[1].part.as_str())
         })
+    }
+
+    /// The path goes along this link, in one direction or in the other.
+    pub fn takes(&self, from: &str, to: &str) -> bool {
+        self.calls().any(|call| call == (from, to))
     }
 
     /// The numbers of the steps on a part, from 1.

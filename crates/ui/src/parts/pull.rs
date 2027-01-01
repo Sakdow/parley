@@ -1,6 +1,6 @@
 //! A pull request: its row in a list, what it waits for, and the facts beside its description.
 
-use super::{Avatar, Dot, OnClick, Tone, Waves, board_row, icon};
+use super::{Avatar, Dot, OnClick, Tone, Waves, board_row, icon, note::calm};
 use crate::{Icon, Layout as _, Tokens as _, Type as _, motion, size};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, SharedString, TestSupportExt as _, Window, accesskit::Role, div,
@@ -189,6 +189,14 @@ pub fn board_nothing(
         .children(title)
         .child(div().max_w(px(DOC_MIN * 1.25)).text_color(c.text_soft).child(detail))
         .children(action.map(|action| div().mt(px(12.)).child(action)))
+}
+
+/// What a list says when it has no row and nothing is wrong.
+pub fn board_calm(title: impl Into<SharedString>, detail: impl Into<SharedString>, cx: &App) -> Div {
+    let title = title.into();
+    let owl = calm(&title);
+    let text = board_nothing(title, detail, None::<Div>, cx).pt(px(14.));
+    div().col().items_center().pt(px(56.)).child(owl).child(text)
 }
 
 /// A card of a list, with the margin of its rows.

@@ -1,15 +1,16 @@
 //! The list of the tickets: what each one misses, its status and the button that starts it.
 
-use super::{Dot, OnClick, WorkMark, board_row};
+use super::{Avatar, Dot, OnClick, WorkMark, board_row};
 use crate::{Layout as _, Tokens as _, Type as _, Waves, size};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, Hsla, SharedString, TestSupportExt as _, Window, accesskit::Role, div,
-    prelude::*, px,
+    prelude::*, px, relative,
 };
 use std::rc::Rc;
 
-/// The columns of a row after its two texts.
-const STATE: f32 = 176.;
+/// The columns of a row after its two texts. The one of the status gets smaller with the page.
+const STATE: (f32, f32) = (112., 176.);
+const STATE_PART: f32 = 0.19;
 const KEY: f32 = 84.;
 
 /// A card in a list, with the margin of its rows.
@@ -35,6 +36,8 @@ pub struct TicketRow {
     title: SharedString,
     tag: Option<SharedString>,
     says: SharedString,
+    face: Option<SharedString>,
+    note: Option<SharedString>,
     works: bool,
     waits: bool,
     state: SharedString,
@@ -62,6 +65,8 @@ impl TicketRow {
             title: title.into(),
             tag: None,
             says: SharedString::default(),
+            face: None,
+            note: None,
             works: false,
             waits: false,
             state: state.into(),
@@ -84,6 +89,18 @@ impl TicketRow {
     /// What the ticket misses, or what happens on it.
     pub fn says(mut self, says: impl Into<SharedString>) -> Self {
         self.says = says.into();
+        self
+    }
+
+    /// The person that has it, before the text.
+    pub fn face(mut self, name: Option<impl Into<SharedString>>) -> Self {
+        self.face = name.map(Into::into);
+        self
+    }
+
+    /// Where it is, after the text, when the list has tickets of more than one place.
+    pub fn note(mut self, note: Option<impl Into<SharedString>>) -> Self {
+        self.note = note.map(Into::into);
         self
     }
 
@@ -154,7 +171,15 @@ impl RenderOnce for TicketRow {
             .text_color(if self.works || self.waits { c.text } else { c.text_soft })
             .when(self.works, |el| el.child(Waves::new().size(14.)))
             .when(self.waits && !self.works, |el| el.child(Dot::hue(c.signal)))
-            .child(div().min_w_0().truncate().child(self.says));
+            .children(self.face.map(|name| Avatar::new(name).size(20.)))
+            .child(
+                // The note gives its room first.
+                div()
+                    .when_else(self.note.is_some(), |el| el.flex_none().max_w(relative(0.6)), |el| el.min_w_0())
+                    .truncate()
+                    .child(self.says),
+            )
+            .children(self.note.map(|note| small_tag(note, cx).flex_shrink_1().min_w(px(40.)).truncate()));
         let state = div()
             .id(SharedString::from(format!("{}-state", self.id)))
             .test_support()
@@ -183,8 +208,9 @@ impl RenderOnce for TicketRow {
             .relative()
             .flex()
             .flex_none()
-            .w(px(STATE))
-            .min_w_0()
+            .w(relative(STATE_PART))
+            .min_w(px(STATE.0))
+            .max_w(px(STATE.1))
             .text_color(c.text_soft)
             .child(state)
             .children(self.menu);
@@ -220,7 +246,7 @@ impl RenderOnce for TicketRow {
 }
 
 /// A word in a thin edge, beside a title.
-fn small_tag(text: SharedString, cx: &App) -> Div {
+pub(super) fn small_tag(text: SharedString, cx: &App) -> Div {
     let c = cx.colors();
     div()
         .flex_none()

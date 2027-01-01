@@ -19,6 +19,23 @@ pub fn open(name: &str) -> Stage {
     stage
 }
 
+/// The window has its motion from here.
+pub fn moves(stage: &mut Stage) {
+    stage.update(|cx| {
+        let look = ui::Design::global(cx).look;
+        Look { still: false, ..look }.apply(cx);
+    });
+}
+
+const FRAME: Duration = Duration::from_millis(10);
+
+/// The window draws its motion during this time.
+pub fn frames(stage: &mut Stage, time: Duration) {
+    for _ in 0..time.as_millis() / FRAME.as_millis() {
+        stage.wait(FRAME);
+    }
+}
+
 pub fn command(stage: &mut Stage, command: Command) {
     stage.update(|cx| cx.command(command));
     stage.wait(ANSWER);

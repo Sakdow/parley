@@ -19,12 +19,14 @@ graph.workspace = true
 group.workspace = true
 image.workspace = true
 interprocess = "2"
+jiff = "1.1.1"
 link.workspace = true
 notify = "9.0.0"
 notify-rust = { version = "4", default-features = false, features = ["z"] }
 prompts.workspace = true
 protocol.workspace = true
 review.workspace = true
+roxmltree.workspace = true
 search.workspace = true
 secrets.workspace = true
 serde.workspace = true

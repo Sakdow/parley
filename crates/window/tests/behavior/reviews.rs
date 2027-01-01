@@ -294,6 +294,16 @@ fn later_closes_the_notification_and_starts_nothing() {
 }
 
 #[test]
+fn a_call_that_the_user_turned_off_shows_no_card() {
+    let mut stage = open("review-arrived");
+    set(&mut stage, |settings| settings.notify.pull_arrived = false);
+    assert!(!is_there(&mut stage, "arrived-launch"));
+    let mut stage = open("review-ready");
+    set(&mut stage, |settings| settings.notify.messages_ready = false);
+    assert!(!is_there(&mut stage, "ready-read"));
+}
+
+#[test]
 fn ready_messages_open_their_review() {
     let mut stage = open("review-ready");
     click(&mut stage, "ready-read");

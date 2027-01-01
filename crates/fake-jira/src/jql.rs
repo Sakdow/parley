@@ -1,6 +1,6 @@
 //! The part of JQL that the server understands: `AND`, `OR`, `NOT`, the parentheses, the comparisons and `ORDER BY`.
 
-use crate::{server::account, state::Ticket};
+use crate::{SprintSpec, server::account, state::Ticket};
 use std::{cmp::Ordering, iter::Peekable, vec::IntoIter};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,9 +29,11 @@ pub struct Search {
 pub struct Now<'a> {
     pub by: &'a str,
     pub at: i64,
+    /// A ticket has the names of its sprints, and a query has their ids.
+    pub sprints: &'a [SprintSpec],
 }
 
-const FIELDS: [&str; 13] = [
+const FIELDS: [&str; 14] = [
     "project",
     "key",
     "statuscategory",
@@ -45,6 +47,7 @@ const FIELDS: [&str; 13] = [
     "issuetype",
     "priority",
     "parent",
+    "sprint",
 ];
 
 type Tokens = Peekable<IntoIter<Token>>;
@@ -187,18 +190,18 @@ fn value(tokens: &mut Tokens) -> Result<String, String> {
 }
 
 impl Search {
-    /// The projects that the query names. Jira refuses a query with a project that does not exist.
-    pub fn projects(&self) -> Vec<&str> {
-        fn walk<'a>(rule: &'a Rule, out: &mut Vec<&'a str>) {
+    /// The values that the query names for a field. Jira refuses a query with a project that does not exist.
+    pub fn values(&self, of: &str) -> Vec<&str> {
+        fn walk<'a>(rule: &'a Rule, of: &str, out: &mut Vec<&'a str>) {
             match rule {
-                Rule::All(rules) | Rule::Any(rules) => rules.iter().for_each(|r| walk(r, out)),
-                Rule::Not(rule) => walk(rule, out),
-                Rule::Test { field, values, .. } if field == "project" => out.extend(values.iter().map(String::as_str)),
+                Rule::All(rules) | Rule::Any(rules) => rules.iter().for_each(|r| walk(r, of, out)),
+                Rule::Not(rule) => walk(rule, of, out),
+                Rule::Test { field, values, .. } if field == of => out.extend(values.iter().map(String::as_str)),
                 Rule::Test { .. } => {}
             }
         }
         let mut out = Vec::new();
-        walk(&self.rule, &mut out);
+        walk(&self.rule, of, &mut out);
         out
     }
 
@@ -228,7 +231,7 @@ fn holds(rule: &Rule, ticket: &Ticket, now: &Now) -> bool {
             "updated" => date(ticket.updated, sign, values, now.at),
             "created" => date(ticket.created, sign, values, now.at),
             _ => {
-                let has = facts(ticket, field);
+                let has = facts(ticket, field, now.sprints);
                 let same = |value: &String| {
                     let value = if value == "currentUser()" { account(now.by) } else { value.clone() };
                     has.iter().any(|h| h.eq_ignore_ascii_case(&value))
@@ -240,7 +243,7 @@ fn holds(rule: &Rule, ticket: &Ticket, now: &Now) -> bool {
     }
 }
 
-fn facts(ticket: &Ticket, field: &str) -> Vec<String> {
+fn facts(ticket: &Ticket, field: &str, sprints: &[SprintSpec]) -> Vec<String> {
     let spec = &ticket.spec;
     match field {
         "project" => vec![ticket.project().into()],
@@ -257,6 +260,10 @@ fn facts(ticket: &Ticket, field: &str) -> Vec<String> {
         "labels" => spec.labels.clone(),
         "issuetype" => vec![spec.kind.clone()],
         "parent" => spec.parent.iter().cloned().collect(),
+        "sprint" => {
+            let of = |(at, one): (usize, &SprintSpec)| spec.sprints.contains(&one.name).then(|| (at + 1).to_string());
+            sprints.iter().enumerate().filter_map(of).collect()
+        }
         _ => vec![spec.priority.clone()],
     }
 }
@@ -294,12 +301,18 @@ mod tests {
         for spec in [
             TicketSpec::new("SHOP-1", "Open").assignee("Wren").label("a \"b\""),
             TicketSpec::new("SHOP-2", "Old").status("Done").age_hours(24 * 30),
-            TicketSpec::new("OPS-3", "Other").status("In Progress").watcher("Wren").age_hours(48).parent("SHOP-2"),
+            TicketSpec::new("OPS-3", "Other")
+                .status("In Progress")
+                .watcher("Wren")
+                .age_hours(48)
+                .parent("SHOP-2")
+                .sprint("Two"),
         ] {
             state.add(spec);
         }
         let search = parse(jql).unwrap();
-        let now = Now { by: "Wren", at: state.tick() };
+        let sprints = [SprintSpec::closed("One", 1), SprintSpec::active("Two")];
+        let now = Now { by: "Wren", at: state.tick(), sprints: &sprints };
         let mut tickets: Vec<_> = state.tickets.iter().filter(|t| search.holds(t, &now)).collect();
         tickets.sort_by(|a, b| search.compare(a, b));
         tickets.iter().map(|t| t.spec.key.clone()).collect()
@@ -315,6 +328,8 @@ mod tests {
             ("labels = \"a \\\"b\\\"\"", vec!["SHOP-1"]),
             ("assignee not in (nobody)", vec!["SHOP-1"]),
             ("parent = \"SHOP-2\"", vec!["OPS-3"]),
+            ("sprint in (1, 2)", vec!["OPS-3"]),
+            ("sprint in (1)", vec![]),
         ] {
             assert_eq!(found(jql), keys, "{jql}");
         }

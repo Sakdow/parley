@@ -1,6 +1,6 @@
 use crate::{RepoId, Timestamp, WorkspaceId};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A named set of repositories. A window shows one workspace.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -20,6 +20,10 @@ pub struct Workspace {
 pub struct WorkspaceLook {
     /// One of the five hues of the marks, from 0.
     pub hue: Option<u8>,
+    /// The scene of the band, by its name. An unknown name shows the first scene.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene: Option<String>,
+    /// What the release draws in the band. [`Art::None`] without a scene leaves the band plain.
     pub art: Option<Art>,
     /// Another emblem from the same name. 0 is the emblem of the name.
     pub emblem: u32,
@@ -27,13 +31,25 @@ pub struct WorkspaceLook {
     pub top_line: bool,
     /// An image of the user in place of the emblem.
     pub emblem_image: Option<Picture>,
-    /// An image of the user in place of the drawing of the band.
+    /// An image of the user in place of the scene of the band.
     pub band_image: Option<Picture>,
+    /// The image of the user while the band shows a scene, so the user goes back to it with one click.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept_image: Option<Picture>,
 }
 
 impl Default for WorkspaceLook {
     fn default() -> Self {
-        Self { hue: None, art: None, emblem: 0, top_line: true, emblem_image: None, band_image: None }
+        Self {
+            hue: None,
+            scene: None,
+            art: None,
+            emblem: 0,
+            top_line: true,
+            emblem_image: None,
+            band_image: None,
+            kept_image: None,
+        }
     }
 }
 
@@ -49,6 +65,35 @@ impl WorkspaceLook {
         match slot {
             ImageSlot::Emblem => &mut self.emblem_image,
             ImageSlot::Band => &mut self.band_image,
+        }
+    }
+
+    /// The copies of the images that this look needs.
+    pub fn files(&self) -> impl Iterator<Item = &Path> {
+        let images = [&self.emblem_image, &self.band_image, &self.kept_image];
+        images.into_iter().flatten().map(|picture| picture.file.as_path())
+    }
+
+    /// The image of the user for the band, shown or not.
+    pub fn own(&self) -> Option<&Picture> {
+        self.band_image.as_ref().or(self.kept_image.as_ref())
+    }
+
+    pub fn own_mut(&mut self) -> Option<&mut Picture> {
+        self.band_image.as_mut().or(self.kept_image.as_mut())
+    }
+
+    /// The band shows something else. The image of the user stays behind it.
+    pub fn keep_image(&mut self) {
+        if let Some(image) = self.band_image.take() {
+            self.kept_image = Some(image);
+        }
+    }
+
+    /// The band shows the image of the user again.
+    pub fn show_image(&mut self) {
+        if let Some(image) = self.kept_image.take() {
+            self.band_image = Some(image);
         }
     }
 }
@@ -88,7 +133,7 @@ impl Default for Picture {
     }
 }
 
-/// The drawing behind the name of the workspace, in the sidebar.
+/// A drawing behind the name of the workspace, for the release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Art {

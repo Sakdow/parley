@@ -231,7 +231,7 @@ impl RenderOnce for RoundCard {
         let head = div()
             .row()
             .gap(px(12.))
-            .when(self.works, |el| el.child(claude_disc(true, cx)))
+            .when(self.works, |el| el.child(claude_disc(ClaudeDisc::Works, cx)))
             .child(title)
             .when(!self.time.is_empty(), |el| {
                 el.child(div().flex_none().type_row().text_color(c.text_faint).child(self.time))
@@ -259,15 +259,24 @@ impl RenderOnce for RoundCard {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaudeDisc {
+    Works,
+    /// The user did not read all that Claude proposes.
+    Proposes,
+    Rests,
+}
+
 /// The waves of Claude in a circle. They have their color while Claude works.
-pub fn claude_disc(works: bool, cx: &App) -> Div {
+pub fn claude_disc(state: ClaudeDisc, cx: &App) -> Div {
     let c = cx.colors();
+    let works = state == ClaudeDisc::Works;
     let back = if works { c.claude.opacity(0.16) } else { c.hover };
     let waves = Waves::new().size(17.);
     div().row().flex_none().justify_center().size(px(32.)).rounded_full().bg(back).child(if works {
         waves.into_any_element()
     } else {
-        waves.quiet(c.text_soft).into_any_element()
+        waves.quiet(if state == ClaudeDisc::Proposes { c.claude } else { c.text_soft }).into_any_element()
     })
 }
 

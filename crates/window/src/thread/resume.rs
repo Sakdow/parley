@@ -6,14 +6,16 @@ use protocol::*;
 use ui::prelude::*;
 
 impl ThreadView {
-    /// `None` when another card has the way out: the sign-in, the folder that is gone, or the step of a ticket.
+    /// `None` when another card has the way out: the sign-in, the limit, the next try of the app, the folder that is
+    /// gone, or the step of a ticket.
     pub(super) fn resume(&self, cx: &App) -> Option<Banner> {
         let thread = self.thread(cx).filter(|_| self.part.is_none())?;
         let (text, action) = match &thread.status {
             ThreadStatus::Interrupted { at } => {
                 (format!("Interrupted at {}. Engine restarted mid-turn.", words::time(*at, cx.zone())), "Resume")
             }
-            ThreadStatus::Failed { .. } if !thread.status.is_signed_out() => {
+            ThreadStatus::Failed { .. } if thread.goes_on().is_some() => return None,
+            status @ ThreadStatus::Failed { .. } if !status.is_signed_out() && !status.is_limited() => {
                 let last = cx.replica().open.get(&self.id).and_then(|open| open.last_turn());
                 match last.and_then(|turn| turn.failure.as_ref()) {
                     Some(TurnFailure::NotSent(refusal)) if refusal.code == RefusalCode::NotFound => return None,

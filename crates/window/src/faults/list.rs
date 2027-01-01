@@ -28,12 +28,19 @@ fn idle(watch: Watch) -> Option<String> {
     }
 }
 
-fn mark(fault: &Fault) -> FaultMark {
+pub fn mark(fault: &Fault) -> FaultMark {
     match fault.state {
         FaultState::Studying | FaultState::Fixing => FaultMark::Works,
-        _ if Kind::of(fault) == Kind::Cured => FaultMark::Asks,
-        _ => FaultMark::None,
+        _ => match Kind::of(fault) {
+            Kind::Cured => FaultMark::Asks,
+            Kind::App | Kind::Unsorted => FaultMark::None,
+            Kind::Outside | Kind::Fixed | Kind::Ignored => FaultMark::Closed,
+        },
     }
+}
+
+pub fn row_id(fault: &FaultId) -> String {
+    format!("fault-{fault}")
 }
 
 impl FaultsPage {
@@ -101,7 +108,7 @@ impl FaultsPage {
         let (title, _) = facts::headline(&fault.last.message);
         let when = words::sentence(&words::day(cx.now(), fault.last.at, cx.zone()));
         let is_open = self.open.as_ref().is_some_and(|open| open.id == id);
-        let key = SharedString::from(format!("fault-{id}"));
+        let key = SharedString::from(row_id(&id));
         let row = FaultRow::new(key, mark(fault), title.to_string(), facts::state(fault), when).selected(is_open);
         Some(row.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select(Some(id.clone()), cx))))
     }

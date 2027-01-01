@@ -32,7 +32,7 @@ impl QuestionsPage {
             Empty::new(Icon::Search, "Nothing found", "No question has these words.")
                 .child(Button::new("show-all", "Show all").key("Esc").on_click(all))
         } else {
-            Empty::new(Icon::Ask, "No questions yet", "A question of Claude shows here, and its answer stays.")
+            Empty::calm("No questions yet", "A question of Claude shows here, and its answer stays.")
         };
         board_empty(head, nothing).into_any_element()
     }

@@ -4,7 +4,7 @@
 use super::icon;
 use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
 use gpui_kit::{
-    App, Div, ElementId, SharedString, Stateful, TestSupportExt as _, accesskit::Role, div, prelude::*, px,
+    AnyElement, App, Div, ElementId, SharedString, Stateful, TestSupportExt as _, accesskit::Role, div, prelude::*, px,
 };
 
 /// Under this width the head of a page puts its actions under its title.
@@ -13,6 +13,31 @@ const TITLE_MIN: f32 = 360.;
 const TEXT_MIN: f32 = 420.;
 /// The facts above the text do not take more than this width.
 const FACTS_ABOVE: f32 = 360.;
+
+/// The place of the page beside the sidebar, with the line of the engine at its top. `spot` is its name for the points
+/// that cover it, see [`crate::pixel::spot`].
+pub fn page_place(
+    is_beside: bool,
+    line: Option<AnyElement>,
+    page: impl IntoElement,
+    spot: &'static str,
+    cx: &App,
+) -> Div {
+    let c = cx.colors();
+    div()
+        .relative()
+        .col()
+        .fill()
+        .h_full()
+        .overflow_hidden()
+        .bg(c.pane)
+        .border_t_1()
+        .when(is_beside, |el| el.border_l_1().rounded_tl(px(size::RADIUS_CARD)))
+        .border_color(c.line)
+        .children(line)
+        .child(div().flex_1().w_full().min_h_0().child(page))
+        .child(crate::pixel::spot(spot))
+}
 
 /// The width of the page, in the middle of the window.
 pub fn page_column() -> Div {
@@ -31,6 +56,18 @@ pub fn page_title(title: impl IntoElement, actions: impl IntoIterator<Item = imp
         .gap_y(px(14.))
         .child(title)
         .child(div().row().flex_wrap().max_w_full().gap(px(6.)).children(actions))
+}
+
+/// The buttons of the top bar after the mark: the sidebar, then back and forward, which are close to each other.
+pub fn top_ways(sidebar: impl IntoElement, back: impl IntoElement, forward: impl IntoElement) -> Div {
+    let ways = div().row().gap(px(2.)).child(back).child(forward);
+    div().row().flex_none().gap(px(6.)).pl(px(5.)).pr(px(4.)).child(sidebar).child(ways)
+}
+
+/// The column of what the user writes, under a conversation.
+pub fn write_dock(margin: f32, parts: impl IntoIterator<Item = AnyElement>) -> Div {
+    let column = div().relative().w_full().max_w(px(size::WRITE)).col().children(parts);
+    div().w_full().flex().justify_center().px(px(margin)).pt(px(4.)).pb(px(8.)).child(column)
 }
 
 /// The line of marks under the title of a page: its state, the place it comes from.

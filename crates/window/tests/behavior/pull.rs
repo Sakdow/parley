@@ -1,7 +1,7 @@
 //! The page of a pull request: the comments, their send, the verdict, the merge, the files and the map.
 
 use crate::{
-    common::{ANSWER, command, dispatch, is_there, item, label, open, replica},
+    common::{ANSWER, command, dispatch, frames, is_there, item, label, moves, open, replica},
     engine::{Does, Engine},
 };
 use demo::Demo;
@@ -249,6 +249,44 @@ fn a_merge_goes_to_the_forge() {
     let mut stage = open("review-merged");
     assert_eq!(pull(&mut stage, APPROVED).state, PullState::Merged);
     assert!(!is_there(&mut stage, "merge"));
+}
+
+#[test]
+fn a_page_has_the_commits_of_its_branch() {
+    let mut stage = open("review-commits");
+    let first = label(&mut stage, ("commit", 0usize));
+    assert!(first.split(", ").count() >= 3, "a title, a name and a date: {first}");
+    assert!(!is_there(&mut stage, "commit-base"), "the branch is not in its base");
+    let mut stage = open("review-commits-merged");
+    assert_eq!(label(&mut stage, "commit-base"), "Merged into main");
+}
+
+#[test]
+fn commits_that_do_not_come_can_be_asked_again() {
+    let mut stage = open("review-commits-failed");
+    assert!(is_there(&mut stage, "commits-failed") && !is_there(&mut stage, ("commit", 0usize)));
+    click(&mut stage, "commits-retry");
+    assert!(is_there(&mut stage, "commits-failed"), "the forge still refuses");
+}
+
+#[test]
+fn a_merge_on_the_page_takes_the_commits_down_then_says_it() {
+    let mut stage = open("review-commits");
+    moves(&mut stage);
+    stage.click("merge");
+    let step = Duration::from_millis(20);
+    let is_open = |stage: &mut Stage| pull(stage, APPROVED).state == PullState::Open;
+    for _ in 0..500 {
+        if is_open(&mut stage) {
+            stage.wait(step);
+        }
+    }
+    assert!(!is_open(&mut stage), "the forge merged it");
+    stage.wait(step);
+    assert_eq!(label(&mut stage, "commit-base"), "", "the commits are on their way");
+    assert!(is_there(&mut stage, ("commit", 0usize)));
+    frames(&mut stage, Duration::from_secs(1));
+    assert_eq!(label(&mut stage, "commit-base"), "Merged into main");
 }
 
 #[test]

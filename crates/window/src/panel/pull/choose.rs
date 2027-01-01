@@ -332,7 +332,8 @@ impl PullPanel {
             None if stand.phase == ReviewPhase::Sent => ("Your review", String::new()),
             None => ("Comments", String::new()),
         };
-        let disc = conclusion.map(|_| claude_disc(false, cx));
+        let state = if stand.round.unread > 0 { ClaudeDisc::Proposes } else { ClaudeDisc::Rests };
+        let disc = conclusion.map(|_| claude_disc(state, cx));
         round_top(disc, title, detail, Some(self.filter_button(cx)), cx).into_any_element()
     }
 

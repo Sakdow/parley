@@ -25,6 +25,8 @@ pub enum Change {
     TicketGone(TicketId),
     Work(Box<Work>),
     WorkGone(WorkId),
+    Todo(Todo),
+    TodoGone(TodoId),
     Message(ReviewMessage),
     MessageGone(PullId, MessageId),
     Delivery(Delivery),
@@ -55,6 +57,8 @@ impl Change {
             Self::TicketGone(_) => "ticket_gone",
             Self::Work(_) => "work",
             Self::WorkGone(_) => "work_gone",
+            Self::Todo(_) => "todo",
+            Self::TodoGone(_) => "todo_gone",
             Self::Message(_) => "message",
             Self::MessageGone(..) => "message_gone",
             Self::Delivery(_) => "delivery",
@@ -86,6 +90,8 @@ pub enum Live {
         thread: ThreadId,
         target: ShowTarget,
     },
+    /// The user clicked on the reminder of the todos.
+    ShowTodos,
     FilesChanged {
         repo: RepoId,
         paths: Vec<String>,
@@ -130,6 +136,8 @@ pub enum Live {
         weights: Vec<Weight>,
         servers: Vec<Weight>,
     },
+    /// The next version of the app came, moved or failed.
+    Update(AppUpdate),
     /// The texts that the app writes are not the same on the disk. A page that shows them asks again.
     PromptsChanged,
     /// A folder of a repository came, went or took the commits of another branch.
@@ -159,12 +167,10 @@ pub enum Live {
         text: String,
         found: Result<TicketId, Refusal>,
     },
-    /// The engine asked the tracker for its tickets. `tickets` is how many it gave.
-    TrackerRead {
-        at: Timestamp,
-        tickets: u32,
-        refusal: Option<Refusal>,
-    },
+    /// The engine asked the tracker for its tickets.
+    TrackerRead(TrackerRead),
+    /// The sprints of the followed teams changed, or a team does not answer the user any more.
+    Teams(Vec<TeamRead>),
     /// A program reached its limit of memory, or the memory of the computer was full. The turn of a thread that stopped
     /// has it too, in `Turn::failure`.
     MemoryFull(MemoryStop),

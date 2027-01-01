@@ -208,6 +208,22 @@ pub struct TestRun {
     pub at: Option<Timestamp>,
 }
 
+impl TestRun {
+    /// The tests that a page can draw.
+    const MOST: u32 = 10_000;
+
+    /// One value for each test, true if it passed. `tests` are the ones that the step names. They give the order when
+    /// they are the tests of this run.
+    pub fn results(&self, tests: &[StepTest]) -> Vec<bool> {
+        let passed = tests.iter().filter(|test| test.passes).count();
+        if (passed, tests.len() - passed) == (self.passed as usize, self.failed as usize) {
+            return tests.iter().map(|test| test.passes).collect();
+        }
+        let many = |count: u32, passes| std::iter::repeat_n(passes, count.min(Self::MOST) as usize);
+        many(self.passed, true).chain(many(self.failed, false)).collect()
+    }
+}
+
 /// The words of one pull request.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -512,6 +528,17 @@ impl CrewSettings {
 mod tests {
     use super::*;
     use crate::fixtures::{thread, ticket, work, work_step};
+
+    #[test]
+    fn a_run_has_one_result_for_each_test() {
+        let test = |passes| StepTest { passes, ..StepTest::default() };
+        let run = |passed, failed| TestRun { passed, failed, ..TestRun::default() };
+        let named = [test(true), test(false), test(true)];
+        assert_eq!(run(2, 1).results(&named), [true, false, true], "the order of the step");
+        assert_eq!(run(3, 1).results(&named), [true, true, true, false], "an older run has only its counts");
+        assert_eq!(run(0, 0).results(&[]), [false; 0]);
+        assert_eq!(run(u32::MAX, 0).results(&[]).len(), TestRun::MOST as usize);
+    }
 
     #[test]
     fn an_event_has_the_turns_since_the_one_before_it() {

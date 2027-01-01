@@ -52,6 +52,8 @@ impl Draft<'_> {
             work: None,
             draft: None,
             resume_at: None,
+            goes_on_at: None,
+            tries: 0,
             unseen: Vec::new(),
             left: Vec::new(),
             delivered: None,
@@ -155,6 +157,7 @@ impl Draft<'_> {
             checkpoint: None,
             failure: None,
             reply: None,
+            summarized: false,
             step: None,
         };
         if !busy {
@@ -163,6 +166,7 @@ impl Draft<'_> {
             self.run(Effect::Prompt { thread: thread.id.clone(), turn: id });
             thread.status = ThreadStatus::Working;
             thread.activity = Activity::Thinking;
+            thread.tries = 0;
         } else if when == SendWhen::Now {
             self.run(Effect::Prompt { thread: thread.id.clone(), turn: id });
         }
@@ -205,6 +209,7 @@ impl Draft<'_> {
     }
 
     pub fn archive(&mut self, id: &ThreadId) -> Result<(), Refusal> {
+        let goes_on_at = self.thread(id)?.goes_on();
         self.end_work_of(id)?;
         let thread = self.thread(id)?;
         let joined: Vec<PullId> =
@@ -215,11 +220,12 @@ impl Draft<'_> {
             self.put(Change::Pull(Box::new(pull)));
         }
         self.run(Effect::CloseSession { thread: id.clone() });
-        self.put(Change::Thread(Thread { archived: true, status: ThreadStatus::Idle, ..thread }));
+        self.put(Change::Thread(Thread { archived: true, status: ThreadStatus::Idle, goes_on_at, ..thread }));
         Ok(())
     }
 
-    /// The archive ends. The thread takes back its reviews that no other thread took, and its work.
+    /// The archive ends. The thread takes back its reviews that no other thread took, its work, and its wait for the end
+    /// of a limit.
     pub(crate) fn comes_back(&mut self, thread: &mut Thread) {
         if !std::mem::take(&mut thread.archived) {
             return;
@@ -234,6 +240,7 @@ impl Draft<'_> {
             }
         }
         self.work_comes_back(&thread.id);
+        self.waits_again(thread);
         self.run(Effect::BringBack { thread: thread.id.clone() });
     }
 
@@ -323,6 +330,7 @@ impl Draft<'_> {
             checkpoint: None,
             failure: None,
             reply: None,
+            summarized: false,
             step: None,
         }
     }
@@ -388,9 +396,10 @@ impl Draft<'_> {
             Fact::RepoRead { repo } => self.repo_read(repo)?,
             Fact::ImageKept { workspace, slot, file } => {
                 let mut workspace = self.workspace(&workspace)?;
-                let old = workspace.look.image_mut(slot).replace(Picture::new(file.clone()));
+                let shown = workspace.look.image_mut(slot).replace(Picture::new(file.clone()));
+                let kept = if slot == ImageSlot::Band { workspace.look.kept_image.take() } else { None };
                 self.put(Change::Workspace(workspace));
-                if old.is_some_and(|old| old.file != file) {
+                if shown.into_iter().chain(kept).any(|old| old.file != file) {
                     self.run(Effect::SweepImages);
                 }
             }
@@ -418,6 +427,7 @@ impl Draft<'_> {
             Fact::AnchorsMoved { moves, on } => self.anchors_moved(moves, &on),
 
             Fact::MinutePassed => self.study_next()?,
+            Fact::Morning { day, at } => self.remind(day, at),
             Fact::StaleFound { workspace, line } => self.stale_found(workspace, line),
             Fact::Conflicted { workspace, thread, repo, path } => {
                 self.ask(workspace, thread, None, DecisionKind::Conflict { repo, path });
@@ -436,6 +446,8 @@ impl Draft<'_> {
             }
             Fact::TrackerTokenStored { present } => self.tracker_token_stored(present),
             Fact::SignedIn { since } => self.signed_in(since)?,
+            Fact::LimitEnded => self.limit_ended(false),
+            Fact::LimitLifted => self.limit_ended(true),
             Fact::TicketsRead { changed, gone, follows } => self.tickets_read(changed, gone, follows)?,
             Fact::EditFailed { ticket, edit, before } => self.edit_failed(&ticket, &edit, *before)?,
             Fact::CommentDue { ticket } => self.comment_due(&ticket)?,
@@ -494,6 +506,10 @@ impl Draft<'_> {
             _ => ThreadStatus::Idle,
         };
         thread.activity = Activity::Quiet;
+        thread.goes_on_at = self.tries_again_at(&thread, &turn, &state);
+        if thread.goes_on_at.is_none() {
+            thread.tries = 0;
+        }
         thread.updated_at = self.now;
         if turn.has_read(finished) {
             thread.unseen.clear();
@@ -562,7 +578,7 @@ impl Draft<'_> {
         let (state, started_at) = (TurnState::Running, self.now);
         let next = Turn { state, sent: true, started_at, ended_at: None, failure: None, ..next };
         self.put(Change::Turn(next));
-        self.put(Change::Thread(at_work(thread.clone())));
+        self.put(Change::Thread(Thread { tries: 0, ..at_work(thread.clone()) }));
         self.turn_joins_step(&thread.id, &id);
         Ok(())
     }

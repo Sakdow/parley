@@ -114,9 +114,13 @@ impl SettingsPage {
         }
         let rows = programs.into_iter().enumerate().map(|(at, program)| {
             let detail = program.detail();
-            Line::new(program.name, detail)
-                .id(("memory-line", at))
-                .control(setting_value(words::bytes(program.now), cx))
+            let now = words::bytes(program.now);
+            let of = |bytes: u64, limit: u64| (bytes as f64 / limit as f64 * 100.) as f32;
+            let value = match program.limit.filter(|limit| *limit > 0) {
+                Some(limit) => setting_meter(of(program.now, limit), of(program.peak, limit), now, cx),
+                None => setting_value(now, cx),
+            };
+            Line::new(program.name, detail).id(("memory-line", at)).control(value)
         });
         let limits = Line::new("Limits", limits(report, &cx.replica().settings.memory));
         group(name, std::iter::once(all).chain(rows).chain([limits]))

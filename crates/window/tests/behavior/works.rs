@@ -503,3 +503,52 @@ fn the_page_work_opens_a_ticket_and_starts_another() {
     stage.wait(EFFECT);
     assert!(started(&mut stage));
 }
+
+#[test]
+fn the_count_of_the_steps_opens_a_step() {
+    let mut stage = open("works-steps");
+    let steps =
+        |stage: &mut Stage| (0..20usize).filter(|at| is_there(stage, ("steps-ticket_STORE-221-menu", *at))).count();
+    let all = replica(&mut stage, |replica| replica.work_on(&"ticket_STORE-221".into()).unwrap().steps.len());
+    assert_eq!(steps(&mut stage), all + 1, "each step, then the ticket");
+    let selected = |stage: &mut Stage, at: usize| {
+        stage.find(("work-tabs", at)).expect("the page of the ticket is open").selected() == Some(true)
+    };
+    stage.click(("steps-ticket_STORE-221-menu", 0usize));
+    stage.wait(EFFECT);
+    assert!(selected(&mut stage, 1), "the first tab is the ticket, the second one is the first step");
+}
+
+#[test]
+fn the_keyboard_opens_a_step() {
+    let mut stage = open("works");
+    let is_open = |stage: &mut Stage| is_there(stage, ("steps-ticket_STORE-221-menu", 0usize));
+    stage.click(id("steps-ticket_STORE-221-count"));
+    stage.wait(EFFECT);
+    stage.press("escape");
+    stage.wait(EFFECT);
+    assert!(!is_open(&mut stage));
+    stage.press("enter");
+    stage.wait(EFFECT);
+    assert!(is_open(&mut stage), "the count has the keyboard again");
+    stage.press("enter");
+    stage.wait(EFFECT);
+    let tab = stage.find(("work-tabs", 1usize)).expect("the page of the ticket is open");
+    assert_eq!(tab.selected(), Some(true));
+}
+
+#[test]
+fn the_dots_follow_the_work() {
+    let page = Page::Work;
+    let (engine, mut stage) = Engine::open(Demo::on_ticket(Moment::Review), page);
+    let count = |stage: &mut Stage| label(stage, id("steps-ticket_STORE-214-count"));
+    let before = count(&mut stage);
+    let mut work = work(&mut stage);
+    let now = work.now().map(|step| step.key.clone()).expect("the work is at a step");
+    let now = work.steps.iter().position(|step| step.key == now).unwrap();
+    work.steps[now].state = StepState::Done;
+    work.steps[now + 1].state = StepState::Running;
+    engine.put(&mut stage, Change::Work(Box::new(work)));
+    assert!(before.starts_with(&format!("Steps: {}/", now + 1)), "{before}");
+    assert!(count(&mut stage).starts_with(&format!("Steps: {}/", now + 2)));
+}

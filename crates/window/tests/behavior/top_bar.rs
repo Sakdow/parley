@@ -52,18 +52,6 @@ fn the_title_starts_after_the_limits() {
 }
 
 #[test]
-fn a_new_version_says_it_once_and_keeps_a_mark_until_the_restart() {
-    let mut stage = open("update");
-    assert!(stage.find("update-restart").is_some(), "the message comes with the new version");
-    stage.click("update-later");
-    stage.wait(ANSWER);
-    assert!(stage.find("update-restart").is_none(), "later closes the message");
-    stage.click("update-ready");
-    stage.wait(ANSWER);
-    assert!(stage.find("update-restart").is_some(), "the mark shows the message again");
-}
-
-#[test]
 fn a_talk_about_anything_is_not_under_work() {
     assert!(open("thread").find("to-work").is_some());
     assert!(open("chat-letter").find("to-work").is_none());

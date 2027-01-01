@@ -26,6 +26,15 @@ struct Told {
     pull: Option<PullId>,
 }
 
+/// Where a pull request went, and who merged it.
+fn merge(pull: &PullId, cx: &App) -> (String, String) {
+    let known = cx.replica().pulls.get(pull);
+    let base = known.map(|pull| pull.base.branch.clone()).filter(|base| !base.is_empty());
+    let by = known.and_then(|pull| pull.merged_by.clone()).filter(|by| !cx.replica().is_user(by));
+    let text = base.map_or_else(|| "Merged".into(), |base| format!("Merged into {base}"));
+    (text, by.map_or_else(|| YOU.into(), |by| act::name(&by)))
+}
+
 impl ThreadView {
     pub(super) fn did(&self, at: usize, accepted: bool, cx: &App) -> AnyElement {
         let known = self.own_work(cx).and_then(|work| Some((work, work.log.get(at)?)));
@@ -110,19 +119,23 @@ impl ThreadView {
                 Told { glyph: Icon::People, who: YOU.into(), pull: Some(pull.clone()), ..told(text) }
             }
             StepDid::Merged { pull } => {
-                let known = cx.replica().pulls.get(pull);
-                let base = known.map(|pull| pull.base.branch.clone()).unwrap_or_default();
-                let by = known.and_then(|pull| pull.merged_by.clone()).filter(|by| !cx.replica().is_user(by));
-                let text = if base.is_empty() { "Merged".to_string() } else { format!("Merged into {base}") };
-                Told {
-                    glyph: Icon::Merge,
-                    hue: Some(c.hues.violet),
-                    who: by.map_or_else(|| YOU.into(), |by| act::name(&by)),
-                    pull: Some(pull.clone()),
-                    ..told(text)
-                }
+                let (text, who) = merge(pull, cx);
+                let hue = Some(c.hues.violet);
+                Told { glyph: Icon::Merge, hue, who, pull: Some(pull.clone()), ..told(text) }
             }
         }
+    }
+
+    /// The pull request of a delivery merged.
+    pub(super) fn merged(&self, pull: &PullId, cx: &App) -> AnyElement {
+        let Some(known) = cx.replica().pulls.get(pull) else { return gpui_kit::Empty.into_any_element() };
+        let (text, who) = merge(pull, cx);
+        EventLine::new(("merged", known.number as usize), Icon::Merge, text)
+            .hue(Some(cx.colors().hues.violet))
+            .who(Some(who))
+            .at(known.closed_at.map(|at| say::moment(at, cx)))
+            .on_click(go::go(Target::Review(pull.clone())))
+            .into_any_element()
     }
 
     pub(super) fn read_ticket(&self, asked: usize, cx: &App) -> AnyElement {

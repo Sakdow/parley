@@ -25,6 +25,8 @@ use std::{
 use tokio::sync::Notify;
 
 /// The keyring can keep the token under the name of the folders that `link::take_folders` moves.
+/// The page of a pull request shows this number of commits and counts the others.
+const COMMITS: usize = 10;
 const OTHER_SERVICE: &str = "ide-forge";
 const MIN_POLL: Duration = Duration::from_secs(15);
 const MAX_PAUSE: Duration = Duration::from_secs(10 * 60);
@@ -495,6 +497,19 @@ pub async fn settle(engine: &Shared, id: &PullId, said: Anchor) -> Result<Anchor
             Ok(said)
         }
     }
+}
+
+/// The commits that the page of a pull request shows.
+#[tracing::instrument(name = "forge.commits", skip_all)]
+pub async fn shown_commits(engine: &Shared, id: &PullId) -> Result<PullCommits, Refusal> {
+    let review::Commits { list, count } = commits(engine, &engine.pull(id)?, COMMITS).await?;
+    let list = list.into_iter().map(|commit| PullCommit {
+        title: commit.message.lines().next().unwrap_or_default().trim().to_string(),
+        sha: commit.sha,
+        author: commit.author,
+        at: commit.at,
+    });
+    Ok(PullCommits { list: list.collect(), count: u32::try_from(count).unwrap_or(u32::MAX) })
 }
 
 pub async fn commits(engine: &Shared, pull: &Pull, max: usize) -> Result<review::Commits, Refusal> {

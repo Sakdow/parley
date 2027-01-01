@@ -371,8 +371,9 @@ impl Work {
         // These values are not in the journal, so a change between the snapshot and this point has no other way.
         let known = &self.seat.known;
         let mut now = vec![Live::Claude(known.claude()), Live::SettingsFile(known.settings_file())];
-        now.push(Live::Forge(known.forge()));
+        now.extend([Live::Forge(known.forge()), Live::Update(known.update()), Live::Teams(known.teams())]);
         now.extend(known.limits().map(Live::Limits));
+        now.extend(known.tracker_read().map(Live::TrackerRead));
         let setup = known.setup();
         if !setup.is_empty() {
             now.push(Live::Setup(setup));
@@ -419,6 +420,7 @@ impl Work {
             pulls: state.pulls.values().cloned().collect(),
             tickets: state.tickets.values().cloned().collect(),
             works: state.works.values().cloned().collect(),
+            todos: state.todos.values().cloned().collect(),
             faults: state.faults.values().cloned().collect(),
             settings: state.settings.clone(),
             limits: self.seat.known.limits(),

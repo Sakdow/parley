@@ -118,6 +118,14 @@ impl Demo {
                 Some(refusal) => return Err(refusal.clone()),
                 None => Reply::Statuses(scene::statuses()),
             },
+            Query::Commits { pull } => match self.twist.no_commits.clone() {
+                Some(refusal) => return Err(refusal),
+                None => Reply::Commits(scene::commits(self.state.pulls.get(&pull), self.twist.commits)),
+            },
+            Query::Boards { text } => match &self.twist.tracker_fails {
+                Some(refusal) => return Err(refusal.clone()),
+                None => Reply::Boards(scene::boards(&text)),
+            },
             Query::Talks { pull } => match self.twist.no_talks.clone() {
                 Some(refusal) => return Err(refusal),
                 None => Reply::Talks(self.talks.get(&pull).cloned().unwrap_or_default()),
@@ -262,9 +270,13 @@ impl Demo {
             pulls: self.state.pulls.values().cloned().collect(),
             tickets: self.state.tickets.values().cloned().collect(),
             works: self.state.works.values().cloned().collect(),
+            todos: self.state.todos.values().cloned().collect(),
             faults: self.state.faults.values().cloned().collect(),
             settings: self.state.settings.clone(),
-            settings_file: SettingsFile { path: format!("{CONFIG}/settings.json").into(), problem: None },
+            settings_file: SettingsFile {
+                path: format!("{CONFIG}/settings.json").into(),
+                problem: self.twist.wrong_file.clone(),
+            },
             limits: Some(self.limits.clone()),
             claude: self.claude.clone(),
         }

@@ -40,6 +40,7 @@ impl<'a> Script<'a> {
             checkpoint: None,
             failure: None,
             reply: None,
+            summarized: false,
             step: None,
         };
         self.turns += 1;
@@ -52,6 +53,14 @@ impl<'a> Script<'a> {
     pub(super) fn fails(&mut self, reason: &str) -> &mut Self {
         if let Some(turn) = self.turn.clone() {
             self.demo.put(Change::Turn(Turn { state: TurnState::Failed { reason: reason.into() }, ..turn }));
+        }
+        self
+    }
+
+    pub(super) fn with(&mut self, change: impl FnOnce(&mut Turn)) -> &mut Self {
+        if let Some(turn) = &mut self.turn {
+            change(turn);
+            self.demo.put(Change::Turn(turn.clone()));
         }
         self
     }
@@ -318,6 +327,8 @@ pub(super) fn thread(id: &str, title: &str, subjects: Vec<Subject>, updated: i64
         work: None,
         draft: None,
         resume_at: None,
+        goes_on_at: None,
+        tries: 0,
         unseen: Vec::new(),
         left: Vec::new(),
         delivered: None,

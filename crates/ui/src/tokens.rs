@@ -10,7 +10,7 @@ use std::sync::Arc;
 /// The sizes that more than one screen uses, in pixels.
 pub mod size {
     /// The width of the sidebar when it opens. The user drags its edge to change it.
-    pub const SIDEBAR: f32 = 260.;
+    pub const SIDEBAR: f32 = 268.;
     pub const TOP_BAR: f32 = 44.;
     pub const TAB_BAR: f32 = 40.;
     pub const SUBJECT_HEAD: f32 = 64.;
@@ -28,10 +28,8 @@ pub mod size {
     pub const ICON_SMALL: f32 = 14.;
     /// The band of the workspace at the top of the sidebar.
     pub const BAND: f32 = 84.;
-    pub const EMBLEM: f32 = 32.;
+    pub const EMBLEM: f32 = 24.;
     pub const EMBLEM_SMALL: f32 = 20.;
-    /// The panel of the look under the band: a name, then the widest control of the look.
-    pub const LOOK_PANEL: f32 = 440.;
     pub const TAG: f32 = 20.;
     /// The width of a text that fills a page. A longer line is hard to read.
     pub const READING: f32 = 720.;
@@ -175,6 +173,16 @@ impl Palette {
         clear(0x000000, 0.28)
     }
 
+    /// Behind the banner of a workspace: the night, or a sheet of paper.
+    pub fn banner(&self) -> Hsla {
+        hex(if self.pane.l < 0.5 { 0x000000 } else { 0xF6F7F9 })
+    }
+
+    /// A small text on a banner.
+    pub fn on_banner(&self) -> Hsla {
+        if self.pane.l < 0.5 { hex(0xB4BAC3) } else { self.text_soft }
+    }
+
     /// Behind a text to write: a hollow on a dark pane, a white sheet on a light one.
     pub fn field(&self) -> Hsla {
         if self.pane.l < 0.5 { self.window } else { self.raised }
@@ -260,47 +268,47 @@ impl Palette {
 
     pub fn light() -> Self {
         Self {
-            window: hex(0xE9EBED),
-            pane: hex(0xFCFCFD),
+            window: hex(0xECEEF0),
+            pane: hex(0xFFFFFF),
             raised: hex(0xFFFFFF),
-            hover: hex(0xE7E9EC),
-            active: hex(0xDDE1E5),
-            line: hex(0xDCDFE2),
-            line_strong: hex(0xBFC4C9),
-            text_strong: hex(0x16181B),
-            text: hex(0x272A2F),
-            text_soft: hex(0x4E545B),
-            text_faint: hex(0x5C626A),
-            signal: hex(0xF24E0C),
-            signal_text: hex(0xB83A05),
-            claude: hex(0x0B7667),
+            hover: hex(0xE4E7EA),
+            active: hex(0xD8DDE2),
+            line: hex(0xD3D8DC),
+            line_strong: hex(0xA9B0B7),
+            text_strong: hex(0x0C0E10),
+            text: hex(0x1A1D21),
+            text_soft: hex(0x3A4047),
+            text_faint: hex(0x4D545C),
+            signal: hex(0xE04306),
+            signal_text: hex(0xA33204),
+            claude: hex(0x04695B),
             dev_build: hex(0xC2620B),
             face: hex(0x4E545B),
             eyes: hex(0x45D3BF),
             inverse: hex(0x16181B),
             on_inverse: hex(0xFCFCFD),
-            added: hex(0x1F7F45),
-            added_back: clear(0x1F7F45, 0.1),
-            removed: hex(0xB93328),
-            removed_back: clear(0xB93328, 0.09),
+            added: hex(0x146C37),
+            added_back: clear(0x146C37, 0.13),
+            removed: hex(0xAD2A1F),
+            removed_back: clear(0xAD2A1F, 0.11),
             link: hex(0x1F62B8),
             selection: clear(0x1F62B8, 0.18),
             shadow: clear(0x14181C, 0.28),
             hues: Hues {
-                blue: hex(0x2A64AD),
-                violet: hex(0x6247BA),
-                rose: hex(0xA53C72),
-                amber: hex(0x7D600F),
-                sage: hex(0x2A714C),
+                blue: hex(0x245FAE),
+                violet: hex(0x6440C4),
+                rose: hex(0xA83770),
+                amber: hex(0x7C5D08),
+                sage: hex(0x256B49),
                 back: 0.1,
                 tint: 0.05,
             },
             keyword: hex(0x9A2F70),
-            string: hex(0x3A6F1D),
+            string: hex(0x336B1E),
             function: hex(0x1F58AD),
             number: hex(0x93500C),
-            type_name: hex(0x116A66),
-            comment: hex(0x666C74),
+            type_name: hex(0x0E6A62),
+            comment: hex(0x5B6269),
             punctuation: hex(0x565C64),
         }
     }
@@ -475,10 +483,14 @@ impl Tokens for App {
 }
 
 impl Look {
+    pub fn palette(&self) -> Palette {
+        let palette = if self.dark { Palette::dark() } else { Palette::light() };
+        palette.spread(self.contrast.clamp(0.8, 1.3)).tinted(self.base, self.accent)
+    }
+
     pub fn apply(self, cx: &mut App) {
         style::set(self.text.clamp(0.85, 1.2), self.fonts);
-        let palette = if self.dark { Palette::dark() } else { Palette::light() };
-        let palette = palette.spread(self.contrast.clamp(0.8, 1.3)).tinted(self.base, self.accent);
+        let palette = self.palette();
         let syntax = Arc::new(syntax(&palette, self.dark));
         toolkit(&palette, &syntax, self, cx);
         crate::code::block::install(syntax.clone(), cx);

@@ -6,66 +6,92 @@ mod claude;
 mod draw;
 mod engine;
 mod fields;
+mod find;
 mod keys;
+mod look;
 mod memory;
+mod notify;
 mod places;
 mod reviews;
-mod row;
+pub(crate) mod row;
 mod sign;
 mod steps;
 mod tickets;
+mod updates;
 
 use crate::{
-    client::{Ask as _, News},
+    client::{Ask as _, Connection, News},
     go::Section,
     health::Health,
+    setup::{self, Setup},
     texts::Texts,
 };
 use fields::{Fields, Slot};
 use gpui_kit::component::input::{InputEvent, InputState};
-use protocol::{
-    Command, EngineStats, Forge, Maintainer, MemoryReport, Query, Reply, Settings, TrackerSettings, WorkspaceId,
-    replica::Touch,
-};
+use protocol::{Command, EngineStats, MemoryReport, Query, Reply, Settings, WorkspaceId, replica::Touch};
 use std::time::{Duration, Instant};
 use ui::prelude::*;
 
 /// The numbers of the engine change all the time.
 const FRESH: Duration = Duration::from_secs(5);
 
-/// The sections of the page, in order.
+/// The sections of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
+    Look,
     Notify,
-    Reviews,
+    Keys,
+    Places,
     Tickets,
+    Reviews,
     Steps,
     Claude,
-    Places,
-    Look,
-    Keys,
-    Faults,
+    Setup,
     Engine,
+    Faults,
     About,
 }
 
+type Named = (Part, Icon, &'static str);
+
+/// The sections with the same use, in order.
+const GROUPS: [(&str, &[Named]); 3] = [
+    (
+        "General",
+        &[
+            (Part::Look, Icon::Sun, "Appearance"),
+            (Part::Notify, Icon::Bell, "Notifications"),
+            (Part::Keys, Icon::Rule, "Shortcuts"),
+        ],
+    ),
+    (
+        "Work",
+        &[
+            (Part::Places, Icon::Folder, "Workspaces and repos"),
+            (Part::Tickets, Icon::Ticket, "Tickets"),
+            (Part::Reviews, Icon::Pull, "Reviews"),
+            (Part::Steps, Icon::Plan, "Steps and agents"),
+            (Part::Claude, Icon::Message, "Claude"),
+        ],
+    ),
+    (
+        "System",
+        &[
+            (Part::Setup, Icon::Setup, "Setup"),
+            (Part::Engine, Icon::Gauge, "Engine"),
+            (Part::Faults, Icon::Bug, "App errors"),
+            (Part::About, Icon::Eye, "About"),
+        ],
+    ),
+];
+
 impl Part {
-    const ALL: [(Self, Icon, &'static str); 11] = [
-        (Self::Notify, Icon::Bell, "Notifications"),
-        (Self::Reviews, Icon::Pull, "Reviews"),
-        (Self::Tickets, Icon::Ticket, "Tickets"),
-        (Self::Steps, Icon::Plan, "Steps and agents"),
-        (Self::Claude, Icon::Message, "Claude"),
-        (Self::Places, Icon::Folder, "Workspaces and repos"),
-        (Self::Look, Icon::Sun, "Appearance"),
-        (Self::Keys, Icon::Rule, "Shortcuts"),
-        (Self::Faults, Icon::Bug, "App errors"),
-        (Self::Engine, Icon::Gauge, "Engine"),
-        (Self::About, Icon::Eye, "About"),
-    ];
+    fn all() -> impl Iterator<Item = Named> {
+        GROUPS.into_iter().flat_map(|(_, parts)| parts.iter().copied())
+    }
 
     fn name(self) -> &'static str {
-        Self::ALL.iter().find(|(part, ..)| *part == self).map_or("", |(.., name)| *name)
+        Self::all().find(|(part, ..)| *part == self).map_or("", |(.., name)| name)
     }
 }
 
@@ -80,6 +106,7 @@ fn part_of(section: Section) -> Option<Part> {
         Section::Workspaces => Part::Places,
         Section::Appearance => Part::Look,
         Section::Keys => Part::Keys,
+        Section::Setup => Part::Setup,
         Section::Maintainer => Part::Faults,
         Section::Engine | Section::Memory => Part::Engine,
         Section::About => Part::About,
@@ -89,11 +116,11 @@ fn part_of(section: Section) -> Option<Part> {
 
 pub struct SettingsPage {
     part: Part,
+    /// The field that finds a setting. With a text, the results take the place of the open section.
+    find: Entity<InputState>,
     scroll: ScrollHandle,
     /// The rows of the memory go to the top of the page when their numbers come.
     to_memory: bool,
-    /// What the user chose and what the engine did not confirm yet. A second change starts from it.
-    wanted: Option<Settings>,
     fields: Fields,
     /// What is wrong in a field.
     problem: Option<(Slot, &'static str)>,
@@ -101,15 +128,15 @@ pub struct SettingsPage {
     token: bool,
     tracker: tickets::Access,
     shared: steps::Shared,
+    calls: notify::Calls,
+    setup: Entity<Setup>,
     /// The workspace of the window.
     here: Option<WorkspaceId>,
     /// The workspace that the section shows in place of the one of the window.
     place: Option<WorkspaceId>,
     naming: Option<places::Naming>,
-    /// The user wants to delete the workspace, before the second click.
-    removing: bool,
-    /// The look of the workspace is open under its row.
-    styling: bool,
+    /// The workspace that the user wants to delete, before the second click.
+    removing: Option<WorkspaceId>,
     /// The look that the user chose and that the engine did not confirm yet.
     draft: crate::sign::Draft,
     /// The page of the texts. It keeps the drafts when the user goes back to the settings.
@@ -125,17 +152,6 @@ pub struct SettingsPage {
     _watch: Vec<Subscription>,
 }
 
-/// What the user chose, with the parts that only the engine writes.
-fn merged(wanted: &Settings, now: &Settings) -> Settings {
-    let maintainer = match (&wanted.maintainer, &now.maintainer) {
-        (Some(wanted), Some(now)) => Some(Maintainer { on: wanted.on, per_hour: wanted.per_hour, ..now.clone() }),
-        (_, now) => now.clone(),
-    };
-    let forge = Forge { has_token: now.forge.has_token, ..wanted.forge.clone() };
-    let tracker = TrackerSettings { has_token: now.tracker.has_token, ..wanted.tracker.clone() };
-    Settings { forge, tracker, maintainer, ..wanted.clone() }
-}
-
 impl SettingsPage {
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
@@ -149,21 +165,28 @@ impl SettingsPage {
             watch.push(cx.observe(&health, |_, _, cx| cx.notify()));
             let update = crate::update::entity(cx);
             watch.push(cx.observe(&update, |_, _, cx| cx.notify()));
+            let setup = Setup::new(window, cx);
+            watch.push(cx.observe(&setup, |_, _, cx| cx.notify()));
+            let find = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+            watch.push(cx.subscribe_in(&find, window, Self::searched));
+            let (calls, focused) = notify::Calls::new(window, cx);
+            watch.extend(focused);
             let mut this = Self {
-                part: Part::Notify,
+                part: Part::Look,
+                find,
                 scroll: ScrollHandle::new(),
                 to_memory: false,
-                wanted: None,
                 fields,
                 problem: None,
                 token: false,
                 tracker: Default::default(),
                 shared: Default::default(),
+                calls,
+                setup,
                 here: None,
                 place: None,
                 naming: None,
-                removing: false,
-                styling: false,
+                removing: None,
                 draft: Default::default(),
                 texts: None,
                 in_texts: false,
@@ -219,23 +242,34 @@ impl SettingsPage {
     fn go_to(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         self.in_texts = false;
         self.to_memory = false;
+        self.end_search(window, cx);
         if self.part != part {
             self.part = part;
+            self.tracker.close();
             self.scroll.set_offset(Point::default());
         }
         match part {
             Part::Places => self.show_place(None, window, cx),
             Part::Tickets => self.read_statuses(cx),
+            Part::Setup => {
+                self.setup.update(cx, Setup::check);
+                setup::seen(cx);
+            }
             _ => {}
         }
         cx.notify();
     }
 
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let settings = self.settings(cx);
-        self.fields.fill(&settings, window, cx);
-        self.fill_name(window, cx);
+        self.fill(window, cx);
         self.count(cx);
+    }
+
+    /// Shows the values of now, except where the user writes and where a wrong text has its reason under it.
+    fn fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = self.settings(cx);
+        self.fields.fill(&settings, self.problem.map(|(slot, _)| slot), window, cx);
+        self.fill_name(window, cx);
     }
 
     /// Asks for the numbers of the engine and for the memory of the app, then again while the page is on the screen.
@@ -279,37 +313,36 @@ impl SettingsPage {
                     return;
                 }
             }
-            News::Refused(_) => {
-                self.wanted = None;
-                self.draft.settle(true, cx);
+            News::Refused(_) => self.forget(window, cx),
+            // The answer of a change that was on its way does not come.
+            News::Connection if cx.client().read(cx).connection == Connection::Lost => {
+                self.tracker.stop_checking();
+                self.forget(window, cx);
             }
             News::Touch(Touch::Shell) => {
                 self.draft.settle(false, cx);
-                let now = &cx.replica().settings;
-                if self.wanted.as_ref().is_some_and(|wanted| merged(wanted, now) == *now) {
-                    self.wanted = None;
-                }
-                let settings = self.settings(cx);
-                self.fields.fill(&settings, window, cx);
-                self.fill_name(window, cx);
+                self.fill(window, cx);
             }
             _ => return,
         }
         cx.notify();
     }
 
+    /// The engine did not take what the user chose.
+    fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft.settle(true, cx);
+        self.fill(window, cx);
+    }
+
+    /// What the user chose last, also before the engine confirms it.
     fn settings(&self, cx: &App) -> Settings {
-        match &self.wanted {
-            Some(wanted) => merged(wanted, &cx.replica().settings),
-            None => cx.settings().clone(),
-        }
+        cx.settings().over(&cx.replica().settings)
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let mut settings = self.settings(cx);
         change(&mut settings);
-        cx.command(Command::UpdateSettings(settings.clone().into()));
-        self.wanted = Some(settings);
+        cx.command(Command::UpdateSettings(settings.into()));
         cx.notify();
     }
 
@@ -354,6 +387,7 @@ impl SettingsPage {
         if settings != before {
             self.change(|old| *old = settings, cx);
         }
+        self.fill(window, cx);
         cx.notify();
     }
 
@@ -392,28 +426,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_choice_keeps_what_the_engine_wrote() {
-        let link = |on, thread: Option<&str>| Maintainer {
-            on,
-            workspace: "w".into(),
-            source: "/src".into(),
-            repo: None,
-            thread: thread.map(Into::into),
-            per_hour: 6,
-        };
-        let mut now = Settings { maintainer: Some(link(true, Some("t"))), ..Settings::default() };
-        now.forge.has_token = true;
-        now.tracker.has_token = true;
-        let wanted = Settings { text_size: 1.1, maintainer: Some(link(false, None)), ..Settings::default() };
-        let merged = merged(&wanted, &now);
-        assert!(merged.forge.has_token && merged.tracker.has_token);
-        assert_eq!(merged.text_size, 1.1);
-        assert_eq!(merged.maintainer, Some(link(false, Some("t"))));
+    fn each_section_has_a_part() {
+        let sections = [Section::Notifications, Section::Reviews, Section::Setup, Section::Memory];
+        assert_eq!(sections.map(part_of), [Part::Notify, Part::Reviews, Part::Setup, Part::Engine].map(Some));
     }
 
     #[test]
-    fn each_section_has_a_part() {
-        let sections = [Section::Notifications, Section::Reviews, Section::Steps, Section::Memory];
-        assert_eq!(sections.map(part_of), [Part::Notify, Part::Reviews, Part::Steps, Part::Engine].map(Some));
+    fn each_part_has_its_own_name() {
+        let names: std::collections::BTreeSet<_> = Part::all().map(|(part, ..)| part.name()).collect();
+        assert_eq!((names.len(), Part::all().count()), (12, 12));
     }
 }

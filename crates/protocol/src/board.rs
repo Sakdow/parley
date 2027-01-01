@@ -92,17 +92,17 @@ pub fn stand_of_pull(pull: &Pull) -> Option<Stand> {
     }
 }
 
-/// `None` for a ticket that the user neither has nor keeps. The work of Claude on it says more: see
-/// `Replica::stand_of_ticket`.
-fn stand_without_work(ticket: &Ticket) -> Option<Stand> {
-    match ticket.status.stage {
-        TicketStage::Done => None,
-        _ if ticket.later => Some(Stand::Later),
-        _ => ticket.mine.then_some(Stand::ToStart),
-    }
-}
-
 impl Replica {
+    /// `None` for a ticket that the user neither has nor keeps. The work of Claude on it says more: see
+    /// `stand_of_ticket`.
+    fn stand_without_work(&self, ticket: &Ticket) -> Option<Stand> {
+        match ticket.later {
+            _ if self.is_over(ticket) => None,
+            true => Some(Stand::Later),
+            false => ticket.mine.then_some(Stand::ToStart),
+        }
+    }
+
     /// The last work of Claude on a ticket.
     pub fn work_on(&self, ticket: &TicketId) -> Option<&Work> {
         self.works.values().filter(|work| &work.ticket == ticket).max_by_key(|work| work.started_at)
@@ -110,10 +110,10 @@ impl Replica {
 
     /// A work that the user left, or that made no pull request, does not finish the ticket.
     pub fn stand_of_ticket(&self, ticket: &Ticket) -> Option<Stand> {
-        let Some(work) = self.work_on(&ticket.id) else { return stand_without_work(ticket) };
+        let Some(work) = self.work_on(&ticket.id) else { return self.stand_without_work(ticket) };
         let stand = self.stand_of_work(work);
         let is_left = stand == Stand::Done && (work.is_left() || self.pulls_of_work(work).next().is_none());
-        Some(if is_left { stand_without_work(ticket).unwrap_or(stand) } else { stand })
+        Some(if is_left { self.stand_without_work(ticket).unwrap_or(stand) } else { stand })
     }
 
     fn pulls_of_work<'a>(&'a self, work: &'a Work) -> impl Iterator<Item = &'a PullId> {
@@ -135,6 +135,9 @@ impl Replica {
         let thread = self.threads.get(&work.thread);
         if work.is_done() {
             return self.stand_of_sent(self.pulls_of_work(work)).unwrap_or(Stand::Done);
+        }
+        if thread.is_some_and(|thread| thread.goes_on().is_some() && !self.waits_for_user(thread)) {
+            return Stand::Working;
         }
         let asks = |step: &WorkStep| matches!(step.state, StepState::Asks | StepState::Stopped);
         if work.steps.iter().any(asks) || thread.is_some_and(|thread| self.waits_for_user(thread)) {

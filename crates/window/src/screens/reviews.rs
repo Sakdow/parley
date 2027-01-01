@@ -186,6 +186,19 @@ pub fn all() -> Vec<Screen> {
             stage.click("merge");
             leave(stage);
         }),
+        screen("review-commits", approved_page, approved, |stage| {
+            stage.wait(LOAD);
+            stage.scroll("pull-about", 900.);
+        }),
+        screen("review-commits-merged", approved_page, approved, |stage| {
+            stage.click("merge");
+            leave(stage);
+            stage.scroll("pull-about", 900.);
+        }),
+        screen("review-commits-failed", approved_page, no_commits, |stage| {
+            stage.wait(LOAD);
+            stage.scroll("pull-about", 900.);
+        }),
         screen("review-talks", mine, Demo::new, |stage| stage.scroll("pull-about", 900.)),
         screen("review-answer", mine, Demo::new, |stage| {
             stage.scroll("pull-about", 900.);
@@ -342,6 +355,12 @@ fn approved() -> Demo {
 fn no_merge() -> Demo {
     let mut demo = approved();
     demo.twist.end_fails = Some("Your token cannot merge on this repo. Give it the write right, then retry.".into());
+    demo
+}
+
+fn no_commits() -> Demo {
+    let mut demo = approved();
+    demo.twist.no_commits = Some(Refusal::new(RefusalCode::Offline, "The server does not answer"));
     demo
 }
 

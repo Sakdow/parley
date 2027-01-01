@@ -191,6 +191,10 @@ async fn execute(engine: &Shared, effect: Effect, again: bool) -> Result<(), Ref
             notify::turn_ended(engine, &turn);
             Ok(())
         }
+        Effect::NotifyTodos { todos } => {
+            notify::todos(engine, &todos);
+            Ok(())
+        }
     }
 }
 
@@ -302,5 +306,6 @@ fn kind(effect: &Effect) -> &'static str {
         Effect::Show { .. } => "show",
         Effect::Notify { .. } => "notify",
         Effect::NotifyEnd { .. } => "notify_end",
+        Effect::NotifyTodos { .. } => "notify_todos",
     }
 }

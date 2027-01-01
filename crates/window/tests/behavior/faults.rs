@@ -171,6 +171,20 @@ fn an_error_marked_fixed_can_come_back() {
     assert_eq!(label(&mut stage, "fixed"), "Mark as fixed");
 }
 
+/// Its creature bursts over the page, which answers all the time.
+#[test]
+fn an_error_corrected_on_the_page_leaves_it_ready() {
+    let mut stage = open("faults");
+    moves(&mut stage);
+    for expected in [FaultState::Fixed, FaultState::Studying, FaultState::Fixed] {
+        stage.click("fixed");
+        frames(&mut stage, Duration::from_millis(120));
+        assert_eq!(state(&mut stage, MEASURE), expected, "a click in the middle of the burst works");
+    }
+    frames(&mut stage, Duration::from_secs(2));
+    assert_eq!(label(&mut stage, "fixed"), "It came back");
+}
+
 #[test]
 fn the_copy_has_the_error_and_its_correction() {
     let mut stage = open("faults");

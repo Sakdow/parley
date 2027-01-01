@@ -3,7 +3,7 @@
 use super::{
     SettingsPage,
     fields::Slot,
-    row::{Group, Line, choice, group, nearest, switch},
+    row::{Group, Line, Row, choice, group, number, segments, switch},
 };
 use crate::{client::Ask as _, health, models, words};
 use protocol::{ClaudeHealth, Detail, Effort, Mode};
@@ -19,6 +19,53 @@ const EFFORTS: [(Option<Effort>, &str); 6] = [
     (Some(Effort::Xhigh), "Extra high"),
     (Some(Effort::Max), "Max"),
 ];
+
+/// The sample keeps its height, so the control under it stays in its place. It has these lines of an output of
+/// `OUTPUT_ALL` lines, and it says where the cut is.
+const OUTPUT_SHOWN: usize = 5;
+const OUTPUT_ALL: u32 = 60;
+/// What the tests of the sample print.
+const OUTPUT: &str = "tests/test_split.py::test_splits_on_a_space PASSED
+tests/test_split.py::test_keeps_the_order PASSED
+tests/test_split.py::test_a_short_text_is_one_part PASSED
+tests/test_split.py::test_a_long_word_is_cut PASSED
+tests/test_split.py::test_an_empty_text PASSED";
+
+/// Where a conversation cuts this output.
+fn cut(lines: u32) -> String {
+    match lines {
+        OUTPUT_ALL.. => "The whole output".into(),
+        _ => format!("The first {lines} lines of {OUTPUT_ALL}"),
+    }
+}
+
+/// A small turn of Claude, as a conversation shows it with these settings.
+fn work(detail: Detail, grouped: bool, output_lines: u32, cx: &App) -> Vec<AnyElement> {
+    let line = |glyph, text: &'static str, nested| sample_line(glyph, text, nested, cx);
+    if detail == Detail::Normal {
+        return vec![line(Icon::Code, "Read 1 file, changed 1 file, ran 1 command", false)];
+    }
+    let is_full = detail == Detail::Full;
+    let mut shown = vec![sample_text("I look at where the answer is cut.", cx)];
+    if grouped {
+        shown.push(line(Icon::Search, "Read 1 file", false));
+    }
+    if is_full {
+        shown.push(line(Icon::Pulse, "The limit counts bytes and the split counts letters", grouped));
+    }
+    shown.push(line(Icon::File, "Read split.py", grouped));
+    shown.push(sample_text("I cut on a space, then I run the tests.", cx));
+    if grouped {
+        shown.push(line(Icon::Code, "Changed 1 file, ran 1 command", false));
+    }
+    shown.push(line(Icon::Edit, "Edited split.py", grouped));
+    shown.push(line(Icon::Terminal, "Ran pytest tests/test_split.py", grouped));
+    if is_full {
+        let lines = OUTPUT.lines().take(OUTPUT_SHOWN.min(output_lines as usize)).map(SharedString::from);
+        shown.push(sample_output(lines, cut(output_lines), cx));
+    }
+    shown
+}
 
 /// The program that works.
 fn known(claude: &ClaudeHealth) -> String {
@@ -38,9 +85,17 @@ impl SettingsPage {
             "effort",
             &EFFORTS,
             settings.claude.effort,
+            |_| "Other".into(),
             self.set(|s, effort| s.claude.effort = effort, cx),
         ));
-        let work = Line::new("Work of Claude", "How much you see of each step").control(choice(
+        let says = DETAILS.iter().find(|(detail, _)| *detail == settings.detail).map_or("", |(_, name)| name);
+        let shown = work(settings.detail, settings.group_tools, settings.output_lines, cx);
+        let output = match settings.detail {
+            Detail::Full => format!(". {}", cut(settings.output_lines)),
+            _ => String::new(),
+        };
+        let shown = Row::sample(sample("work-sample", format!("The work of Claude: {says}{output}"), shown, cx));
+        let detail = Line::new("Detail", "A click always shows the rest").control(segments(
             "detail",
             &DETAILS,
             settings.detail,
@@ -49,16 +104,22 @@ impl SettingsPage {
         let tools = switch(
             "group-tools",
             "Group the tools",
-            "One line for the tools that Claude uses between two texts",
+            if settings.detail == Detail::Normal {
+                "“Summary” always groups them"
+            } else {
+                "One line for the tools between two texts"
+            },
             settings.group_tools,
             self.set(|s, on| s.group_tools = on, cx),
         );
-        let output = Line::new("Output of a tool", "A click shows the rest").control(choice(
+        let output = number(
             "output-lines",
+            ("Output of a tool", "A click shows the rest"),
             &OUTPUT_LINES,
-            nearest(&OUTPUT_LINES.map(|(value, _)| value), settings.output_lines),
+            settings.output_lines,
+            |lines| format!("{lines} lines"),
             self.set(|s, lines| s.output_lines = lines, cx),
-        ));
+        );
         let edit = cx.listener(|this, _: &ClickEvent, window, cx| this.open_texts(window, cx));
         let texts = Line::new("Prompts", "The texts that Claude receives")
             .control(Button::new("texts", "Edit prompts").on_click(edit));
@@ -66,7 +127,7 @@ impl SettingsPage {
             .control(setting_field(Field::new(self.fields.get(Slot::Binary), Slot::Binary.name()).code()));
         vec![
             group("New conversation", [model, mode, effort]),
-            group("In a conversation", [work, tools, output]),
+            group("Work of Claude", [shown, detail.into(), tools.into(), output.into()]),
             group("Texts and program", [texts, self.program(cx), path]),
         ]
     }

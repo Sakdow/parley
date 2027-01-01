@@ -55,10 +55,12 @@ pub async fn answer(engine: &Shared, query: Query) -> Result<Reply, Refusal> {
 
         Query::PullDiff { pull } => Reply::Diff(Vec::clone(&*forge::diff(engine, &pull).await?)),
         Query::PullMap { pull } => Reply::Map(Box::new(forge::map(engine, &pull).await?)),
+        Query::Commits { pull } => Reply::Commits(forge::shown_commits(engine, &pull).await?),
         Query::Talks { pull } => Reply::Talks(forge::talks(engine, &pull).await?),
         Query::Ticket { ticket } => Reply::Ticket(Box::new(tracker::page(engine, &ticket).await?)),
         Query::People { ticket, text } => Reply::People(tracker::people(engine, &ticket, &text).await?),
         Query::Statuses => Reply::Statuses(tracker::statuses(engine).await?),
+        Query::Boards { text } => Reply::Boards(tracker::boards(engine, &text).await?),
         Query::Prompts => Reply::Prompts(config::prompts(engine)?),
         Query::SharedProfiles { workspace } => Reply::Profiles(shared_profiles(engine, &workspace).await?),
 
@@ -312,7 +314,13 @@ async fn dump(engine: &Engine) -> Result<String, Refusal> {
 pub fn is_remote(query: &Query) -> bool {
     matches!(
         query,
-        Query::Talks { .. } | Query::Ticket { .. } | Query::People { .. } | Query::Statuses | Query::LimitsDetail
+        Query::Commits { .. }
+            | Query::Talks { .. }
+            | Query::Ticket { .. }
+            | Query::People { .. }
+            | Query::Statuses
+            | Query::Boards { .. }
+            | Query::LimitsDetail
     )
 }
 
@@ -350,10 +358,12 @@ pub fn kind(query: &Query) -> &'static str {
         Query::Format { .. } => "format",
         Query::PullDiff { .. } => "pull_diff",
         Query::PullMap { .. } => "pull_map",
+        Query::Commits { .. } => "commits",
         Query::Talks { .. } => "talks",
         Query::Ticket { .. } => "ticket",
         Query::People { .. } => "people",
         Query::Statuses => "statuses",
+        Query::Boards { .. } => "boards",
         Query::Prompts => "prompts",
         Query::SharedProfiles { .. } => "shared_profiles",
         Query::Review { .. } => "review",

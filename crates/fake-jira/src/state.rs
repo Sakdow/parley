@@ -1,4 +1,4 @@
-use crate::{Fault, SprintSpec, TicketSpec, workflow};
+use crate::{BoardSpec, Fault, SprintSpec, TicketSpec, workflow};
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -74,6 +74,7 @@ pub struct State {
     pub base_url: String,
     pub people: Vec<String>,
     pub sprints: Vec<SprintSpec>,
+    pub boards: Vec<BoardSpec>,
     pub tickets: Vec<Ticket>,
     pub many_owners: bool,
     /// The name and the type of each custom field that a ticket has.

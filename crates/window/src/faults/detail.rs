@@ -4,6 +4,7 @@ use super::{
     FaultsPage,
     correction::Drawn,
     facts::{self, DiffFile, Frame, Kind, Watch},
+    list::mark,
 };
 use crate::{
     client::Ask as _,
@@ -96,6 +97,7 @@ impl FaultsPage {
         let open = self.open.as_ref()?;
         let log = fault_part("Log", cx).child(fault_log(facts::log(&fault.last), cx));
         let parts = [
+            Some(fault_creature(mark(fault), facts::headline(&fault.last.message).0.to_string())),
             Some(self.title(fault, cx)),
             Some(self.cause(fault, cx)),
             advice(fault, cx),

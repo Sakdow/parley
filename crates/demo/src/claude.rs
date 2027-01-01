@@ -16,6 +16,11 @@ pub fn end(thread: &ThreadId, stopped: bool) -> Fact {
     }
 }
 
+fn is_stop(later: &Later, of: &ThreadId) -> bool {
+    let Later::Fact(fact) = later else { return false };
+    matches!(&**fact, Fact::Agent { thread, fact: AgentFact::TurnEnd { stopped: true, .. } } if thread == of)
+}
+
 impl Demo {
     /// Plays a turn: a file to read, a text that arrives word by word, then the end.
     pub(crate) fn false_claude(&mut self, thread: ThreadId, turn: TurnId) {
@@ -23,12 +28,17 @@ impl Demo {
         if let Some(Origin::Fault { fault }) = origin {
             return self.study(thread, turn, &fault);
         }
+        if self.state.turns.get(&turn).is_some_and(|turn| turn.text.trim() == "/compact") {
+            return self.summarize(&thread, turn);
+        }
         let step = self.state.turns.get(&turn).and_then(|turn| turn.step.clone());
         let work = self.state.threads.get(&thread).and_then(|thread| self.state.works.get(thread.work.as_ref()?));
         if let Some(step) = step.and_then(|key| work?.step(&key).cloned()) {
             return self.play_step(thread, turn, &step);
         }
-        let mut at = 200;
+        // Claude Code ends the turn that the user stopped before it reads the next message.
+        let stop = self.later.iter().find(|(_, later)| is_stop(later, &thread)).map(|(at, _)| at.since(self.now));
+        let mut at = 200 + stop.unwrap_or_default().as_millis() as u64;
         let mut fact = |demo: &mut Self, wait: u64, fact: AgentFact| {
             at += wait;
             let fact = Fact::Agent { thread: thread.clone(), fact };
@@ -61,6 +71,20 @@ impl Demo {
         let said = Fact::Agent { thread: thread.clone(), fact: AgentFact::Text { text: ANSWER.into(), parent: None } };
         self.after(live, Later::Fact(Box::new(said)));
         self.after(live + Duration::from_millis(40), Later::Fact(Box::new(end(&thread, false))));
+    }
+
+    /// Writes a summary of the context, long enough to see the line that reads the conversation.
+    fn summarize(&mut self, thread: &ThreadId, turn: TurnId) {
+        let claude = |fact| Fact::Agent { thread: thread.clone(), fact };
+        let facts = [
+            (200, claude(AgentFact::Took { turn, after: None })),
+            (8_000, claude(AgentFact::Compacted)),
+            (8_000, claude(AgentFact::Fill(ContextFill { used: 24_000, size: 200_000 }))),
+            (8_000, end(thread, false)),
+        ];
+        for (at, fact) in facts {
+            self.after(Duration::from_millis(at), Later::Fact(Box::new(fact)));
+        }
     }
 
     /// Reads a file, then gives the result of the step.

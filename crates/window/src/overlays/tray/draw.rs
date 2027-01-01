@@ -95,7 +95,7 @@ impl Tray {
         let kinds = Kind::ALL
             .iter()
             .zip(self.counts)
-            .fold(Segmented::new("kind", on), |all, ((_, label), count)| all.counted(*label, count));
+            .fold(Segmented::new("kind", on).keeps_keyboard(), |all, ((_, label), count)| all.counted(*label, count));
         let pick = cx.listener(|this, kind: &usize, _, cx| this.show(*kind, cx));
         let field = Field::new(&self.filter, FILTER).icon(Icon::Search);
         let kinds = kinds.on_pick(move |kind, window, cx| pick(&kind, window, cx));

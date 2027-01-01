@@ -26,6 +26,8 @@ const MENU_HEIGHT: f32 = 480.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     Below,
+    /// Below a button as wide as its bar. The menu keeps the space of the bar at its left.
+    BelowInset,
     BelowRight,
     Above,
     AboveRight,
@@ -96,17 +98,18 @@ pub fn floating(
     on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let anchor = match place {
-        Place::Below => Anchor::TopLeft,
+        Place::Below | Place::BelowInset => Anchor::TopLeft,
         Place::BelowRight => Anchor::TopRight,
         Place::Above => Anchor::BottomLeft,
         Place::AboveRight => Anchor::BottomRight,
     };
     let body = div()
-        .when_else(matches!(place, Place::Below | Place::BelowRight), |el| el.pt(px(4.)), |el| el.pb(px(4.)))
+        .when_else(matches!(place, Place::Above | Place::AboveRight), |el| el.pb(px(4.)), |el| el.pt(px(4.)))
         .child(element);
     let at = div().absolute();
     let at = match place {
         Place::Below => at.left_0().bottom_0(),
+        Place::BelowInset => at.left(px(8.)).bottom_0(),
         Place::BelowRight => at.right_0().bottom_0(),
         Place::Above => at.left_0().top_0(),
         Place::AboveRight => at.right_0().top_0(),
@@ -184,6 +187,7 @@ struct Item {
     end: Option<AnyElement>,
     depth: u8,
     checked: bool,
+    is_here: bool,
     is_apart: bool,
     is_disabled: bool,
     on_click: OnClick,
@@ -249,6 +253,7 @@ impl Menu {
             depth: 0,
             checked: false,
             is_apart: false,
+            is_here: false,
             is_disabled: false,
             on_click: Rc::new(on_click),
         });
@@ -292,6 +297,11 @@ impl Menu {
 
     pub fn checked(self, checked: bool) -> Self {
         self.last(|item| item.checked = checked)
+    }
+
+    /// The user is on the last item, so it has its check and a background.
+    pub fn here(self, is_here: bool) -> Self {
+        self.last(|item| (item.checked, item.is_here) = (is_here, is_here))
     }
 
     /// The last item shows and does nothing. Its detail says why.
@@ -366,6 +376,17 @@ impl RenderOnce for Menu {
             .read(cx)
             .clone();
         let before = usize::from(self.title.is_some());
+        let list = div()
+            .id(ElementId::from((ElementId::from(self.id.clone()), "list")))
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .col()
+            .children(self.title.map(|title| {
+                let title = div().type_small().text_color(c.text_faint).child(title);
+                title.flex_none().px(px(8.)).pt(px(4.)).pb(px(2.))
+            }));
+        // The footer stays in reach under a long list.
         div()
             .id(self.id.clone())
             .track_focus(&focus)
@@ -385,8 +406,6 @@ impl RenderOnce for Menu {
                 }
             })
             .max_h((window.viewport_size().height * 0.7).min(px(MENU_HEIGHT)))
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
             .floating(cx)
             .type_body()
             .text_color(c.text)
@@ -394,11 +413,7 @@ impl RenderOnce for Menu {
             .w(px(self.width))
             .p(px(4.))
             .role(gpui_kit::accesskit::Role::Menu)
-            .children(self.title.map(|title| {
-                let title = div().type_small().text_color(c.text_faint).child(title);
-                title.flex_none().px(px(8.)).pt(px(4.)).pb(px(2.))
-            }))
-            .children(self.items.into_iter().enumerate().map(|(index, item)| {
+            .child(list.children(self.items.into_iter().enumerate().map(|(index, item)| {
                 let off = item.is_disabled;
                 let row = div()
                     .id(ElementId::NamedInteger(self.id.clone(), index as u64))
@@ -414,6 +429,7 @@ impl RenderOnce for Menu {
                     .pr(px(8.))
                     .py(px(5.))
                     .rounded(px(size::RADIUS))
+                    .when(item.is_here, |el| el.bg(c.active))
                     .when_else(
                         off,
                         |el| el.text_color(c.text_faint),
@@ -450,7 +466,7 @@ impl RenderOnce for Menu {
                     });
                 let line = div().flex_none().child(row);
                 line.when(item.is_apart, |el| el.mt(px(4.)).pt(px(4.)).border_t_1().border_color(c.line))
-            }))
+            })))
             .children(
                 self.footer.map(|f| div().flex_none().mt(px(4.)).pt(px(4.)).border_t_1().border_color(c.line).child(f)),
             )

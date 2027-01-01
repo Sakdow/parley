@@ -19,8 +19,13 @@ pub enum News {
     /// The whole replica is new.
     Loaded,
     Touch(Touch),
+    /// A ticket, a work, a pull request or what all the views show changed. It comes one time for a burst, for the
+    /// pages that read all of them again.
+    Board,
     Live(Box<Live>),
     Refused(Refusal),
+    /// The engine refused a message for this thread. What the user wrote is in [`Client::unsent_messages`].
+    Returned(ThreadId),
     Connection,
 }
 
@@ -33,6 +38,23 @@ pub enum Connection {
     Handover(Edition),
     /// The engine of another build has the data. [`Client::claim`] takes them back.
     Elsewhere(Edition),
+}
+
+/// An engine that stopped while a window needed it. A stop that another build asked for is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stop {
+    pub since: Timestamp,
+    /// The last start that failed.
+    pub failure: Option<Failure>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Failure {
+    pub why: String,
+    /// The end of the log of the engine.
+    pub log: Vec<trace::Said>,
+    /// The next try is far away, so the user needs to know more.
+    pub rests: bool,
 }
 
 /// Only the CI gives a release number.
@@ -60,6 +82,7 @@ pub enum Incoming {
     Frame(Box<FromEngine>),
     Connected,
     Lost,
+    Failed(Failure),
     Handover(String),
     Elsewhere(String),
     /// This version did not start, and the launcher opens the version before it.
@@ -80,6 +103,8 @@ pub struct Client {
     pub zone: TimeZone,
     /// The build that takes the data when the engine ends the turns that run.
     pub handover: Option<Edition>,
+    /// Nothing while an engine answers.
+    pub stop: Option<Stop>,
     /// The user stops the work of the engine that this window waits for.
     pub interrupted: bool,
     out: Box<dyn Fn(ToEngine)>,
@@ -98,6 +123,8 @@ pub struct Client {
     results: HashMap<CommandId, Waiting<()>>,
     /// The link drops what leaves without a connection, so these frames wait for the next one.
     unsent: Vec<ToEngine>,
+    /// The messages of the user that the engine did not answer yet.
+    sending: Vec<ToEngine>,
     /// The commands whose refusal the view shows in its own place.
     quiet: HashSet<CommandId>,
     /// The last settings that a view sent, until the engine answers.
@@ -159,6 +186,7 @@ impl Client {
                 clock,
                 zone,
                 handover: None,
+                stop: None,
                 interrupted: false,
                 out: link.out,
                 claim: link.claim,
@@ -171,6 +199,7 @@ impl Client {
                 shown: HashMap::new(),
                 results: HashMap::new(),
                 unsent: Vec::new(),
+                sending: Vec::new(),
                 quiet: HashSet::new(),
                 changing: None,
                 unsent_messages: HashMap::new(),
@@ -189,18 +218,27 @@ impl Client {
                 Incoming::Connected => {
                     startup::mark(Step::Connected);
                     self.connection = Connection::Ready;
-                    (self.handover, self.interrupted) = (None, false);
+                    (self.handover, self.stop, self.interrupted) = (None, None, false);
                     (self.out)(ToEngine::Focus { active: self.focused });
                     (self.out)(ToEngine::Windows { count: self.windows });
                     if let Some(memory) = self.memory.clone() {
                         (self.out)(ToEngine::Memory { memory });
                     }
-                    self.unsent.drain(..).for_each(&self.out);
+                    for frame in std::mem::take(&mut self.unsent) {
+                        self.send(frame);
+                    }
                     cx.emit(News::Connection);
+                }
+                Incoming::Failed(failure) => {
+                    let since = self.stop.as_ref().map_or_else(|| self.now(), |stop| stop.since);
+                    self.stop = Some(Stop { since, failure: Some(failure) });
                 }
                 Incoming::Lost => {
                     self.connection = Connection::Lost;
-                    self.unsent.clear();
+                    if self.stop.is_none() && self.handover.is_none() {
+                        self.stop = Some(Stop { since: self.now(), failure: None });
+                    }
+                    self.keep_unsent();
                     self.live.languages.clear();
                     let lost = || Refusal::new(RefusalCode::Offline, "the engine stopped");
                     self.replies.drain().for_each(|(_, waiting)| drop(waiting.try_send(Err(lost()))));
@@ -211,10 +249,12 @@ impl Client {
                 }
                 Incoming::Handover(build) => {
                     self.connection = Connection::Handover(edition_of(&build));
+                    self.stop = None;
                     cx.emit(News::Connection);
                 }
                 Incoming::Elsewhere(build) => {
                     self.connection = Connection::Elsewhere(edition_of(&build));
+                    self.stop = None;
                     cx.emit(News::Connection);
                 }
                 Incoming::WentBack(version) => {
@@ -224,8 +264,12 @@ impl Client {
                 Incoming::Frame(frame) => self.frame(*frame, &mut touched, cx),
             }
         }
+        let is_board = touched.iter().any(is_of_board);
         for touch in touched {
             cx.emit(News::Touch(touch));
+        }
+        if is_board {
+            cx.emit(News::Board);
         }
     }
 
@@ -238,7 +282,12 @@ impl Client {
         match frame {
             FromEngine::Changes { seq, changes } => {
                 for change in changes {
+                    let is_settings = matches!(change, protocol::Change::Settings(_));
                     touch(self.replica.apply(change));
+                    if is_settings {
+                        let now = &self.replica.settings;
+                        self.changing.take_if(|(_, chosen)| chosen.over(now) == *now);
+                    }
                 }
                 self.replica.seq = seq;
             }
@@ -268,6 +317,12 @@ impl Client {
                         tracing::error!(code = "window.refused", part, error = %refusal, "The engine refused a command");
                     }
                     cx.emit(News::Refused(refusal.clone()));
+                }
+                let sent = self
+                    .sending
+                    .extract_if(.., |frame| matches!(frame, ToEngine::Command { id: sent, .. } if *sent == id));
+                if let (Some(ToEngine::Command { command, .. }), Err(_)) = (sent.last(), &result) {
+                    self.give_back(command, cx);
                 }
                 if let Some(waiting) = self.results.remove(&id) {
                     let _ = waiting.try_send(result);
@@ -309,6 +364,7 @@ impl Client {
                 self.replica.load_review(page);
                 if let Some(touch) = touch {
                     cx.emit(News::Touch(touch));
+                    cx.emit(News::Board);
                 }
                 Reply::Review(Default::default())
             }
@@ -354,6 +410,15 @@ impl Client {
     /// Takes the data back from the engine of another build.
     pub fn claim(&self) {
         (self.claim)();
+    }
+
+    /// Starts the engine now, and not after the pause of the link.
+    pub fn start_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(stop) = &mut self.stop {
+            stop.failure = None;
+        }
+        (self.claim)();
+        cx.emit(News::Connection);
     }
 
     /// Stops the engine with the turns that run. While this window waits for the engine of another build, it is that one.
@@ -422,11 +487,22 @@ impl Client {
     }
 
     fn send(&mut self, frame: ToEngine) {
-        if self.connection == Connection::Ready {
-            (self.out)(frame);
-        } else {
-            self.unsent.push(frame);
+        if self.connection != Connection::Ready {
+            return self.unsent.push(frame);
         }
+        if matches!(&frame, ToEngine::Command { command: Command::Send(_) | Command::AskStep { .. }, .. }) {
+            self.sending.push(frame.clone());
+        }
+        (self.out)(frame);
+    }
+
+    /// The engine is away. What the user did leaves when it is back. A command that a view follows fails in this view.
+    /// A message can leave two times, and the engine takes its turn one time.
+    fn keep_unsent(&mut self) {
+        let results = &self.results;
+        let is_followed = |id: &CommandId| results.get(id).is_some_and(|waiting| !waiting.is_closed());
+        let sent = self.sending.drain(..).chain(self.unsent.drain(..));
+        self.unsent = sent.filter(|frame| matches!(frame, ToEngine::Command { id, .. } if !is_followed(id))).collect();
     }
 
     fn run(
@@ -447,6 +523,19 @@ impl Client {
         self.results.insert(id.clone(), sender);
         self.send(ToEngine::Command { id, command });
         receiver
+    }
+
+    /// The engine refused a message, so it leaves the conversation and its words go to the message box.
+    fn give_back(&mut self, command: Command, cx: &mut Context<Self>) {
+        let (Command::Send(message) | Command::AskStep { message, .. }) = command else { return };
+        if let Some(open) = self.replica.open.get_mut(&message.thread) {
+            open.turns.retain(|_, turn| turn.id != message.turn);
+        }
+        let unsent = self.unsent_messages.entry((message.thread.clone(), None)).or_default();
+        unsent.text = [std::mem::take(&mut unsent.text), message.text].join("\n\n").trim().to_string();
+        unsent.attachments.extend(message.attachments);
+        cx.emit(News::Touch(Touch::Thread(message.thread.clone())));
+        cx.emit(News::Returned(message.thread));
     }
 
     /// Shows the result of a frequent command before the answer of the engine.
@@ -482,6 +571,7 @@ impl Client {
                 checkpoint: None,
                 failure: None,
                 reply: None,
+                summarized: false,
                 step: None,
             },
         );
@@ -562,6 +652,10 @@ impl Ask for App {
         let answer = self.client().update(self, |client, _| client.request(query));
         self.background_spawn(async move { answer.recv().await.unwrap_or_else(|_| offline()) })
     }
+}
+
+fn is_of_board(touch: &Touch) -> bool {
+    matches!(touch, Touch::Shell | Touch::Pull(_) | Touch::Ticket(_) | Touch::Work(_))
 }
 
 /// True if the news is about this thread, or about the object that all the views show.

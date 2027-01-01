@@ -15,7 +15,7 @@ use crate::{
     sessions::Sessions,
     tracker,
 };
-use core_logic::State;
+use core_logic::{Fact, State};
 use git::Git;
 use prompts::Prompts;
 use protocol::{wire::FromEngine, *};
@@ -157,9 +157,18 @@ impl Engine {
         }
     }
 
-    pub fn show_limits(&self, limits: Limits) {
+    /// Tells whether the credits start to pay.
+    pub fn show_limits(&self, limits: Limits) -> bool {
+        let now = Timestamp::now();
+        let before = self.known.limits().map_or(LimitState::Open, |limits| limits.plan(now));
         let limits = self.known.set_limits(limits);
+        let after = limits.plan(now);
         self.live(Live::Limits(limits));
+        // The credits that start to pay do not start a thread: the user decides what they pay for.
+        if matches!((before, after), (LimitState::Waits(_), LimitState::Open | LimitState::Back(_))) {
+            self.brain.tell(Fact::LimitLifted);
+        }
+        matches!(after, LimitState::Paid(_)) && !matches!(before, LimitState::Paid(_))
     }
 
     pub fn ask_stop(&self, stop: Stop) {

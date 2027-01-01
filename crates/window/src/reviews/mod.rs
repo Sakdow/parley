@@ -217,12 +217,7 @@ impl ReviewsPage {
             }
             Some(_) => {}
         }
-        if self.lines != lines {
-            let top = self.list.logical_scroll_top();
-            self.list.reset(lines.len());
-            self.list.scroll_to(top);
-            self.lines = lines;
-        }
+        crate::lines::put(&self.list, &mut self.lines, lines);
         let is_here = self.picked.as_ref().is_some_and(|picked| self.pulls().any(|pull| pull == picked));
         if !is_here {
             let first = self.pulls().next().cloned();

@@ -144,6 +144,10 @@ pub enum Query {
     PullMap {
         pull: PullId,
     },
+    /// The last commits of the pull request, from the forge.
+    Commits {
+        pull: PullId,
+    },
     /// What people wrote on the pull request, from the forge.
     Talks {
         pull: PullId,
@@ -159,6 +163,10 @@ pub enum Query {
     },
     /// The names that a ticket can take in the tracker.
     Statuses,
+    /// The boards of the tracker whose name has the text, for a team to follow.
+    Boards {
+        text: String,
+    },
     /// The texts that the app writes, with the changes of the user.
     Prompts,
     /// The profiles that the repositories of a workspace share in `.claude/agents`.
@@ -243,10 +251,12 @@ pub enum Reply {
     Edits(Vec<TextEdit>),
     Diff(Vec<FileDiff>),
     Map(Box<ArchMap>),
+    Commits(PullCommits),
     Talks(Vec<Talk>),
     Ticket(Box<TicketPage>),
     People(Vec<Person>),
     Statuses(Vec<TicketStatus>),
+    Boards(Vec<TrackerBoard>),
     Prompts(Vec<PromptInfo>),
     Profiles(Vec<SharedProfile>),
     Equipment(Box<Equipment>),
@@ -274,6 +284,8 @@ pub struct Snapshot {
     pub tickets: Vec<Ticket>,
     #[serde(default)]
     pub works: Vec<Work>,
+    #[serde(default)]
+    pub todos: Vec<Todo>,
     pub faults: Vec<Fault>,
     pub settings: Settings,
     #[serde(default)]

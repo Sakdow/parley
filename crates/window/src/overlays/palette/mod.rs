@@ -236,6 +236,7 @@ impl Palette {
                 ("Tickets", find::tickets(scope, &text, false, EACH, cx)),
                 ("Threads", find::threads(scope, &text, EACH, cx)),
                 ("Questions", find::questions(scope, past, &text, EACH, cx)),
+                ("Todos", find::todos(&text, EACH, cx)),
                 ("Pages", pages),
                 ("Actions", find::matching(find::actions(scope, cx), &text, EACH)),
                 ("In the threads", find::said(&self.hits, EACH)),

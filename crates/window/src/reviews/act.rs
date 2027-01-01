@@ -30,7 +30,10 @@ pub struct Said {
 }
 
 pub fn says(pull: &Pull, cx: &App) -> Said {
-    said(pull, cx.replica(), cx.now())
+    match crate::limits::back_of_pull(pull, cx) {
+        Some(text) => Said { text, asks: false, works: true },
+        None => said(pull, cx.replica(), cx.now()),
+    }
 }
 
 /// What the user must know of the pull request, in one short sentence.

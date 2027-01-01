@@ -473,19 +473,17 @@ impl Render for Panel {
         let head = has_head.then(|| self.head(window, cx));
         let content = match self.view() {
             Some(view) => view.cached(StyleRefinement::default().size_full()).into_any_element(),
-            None if !self.closed.is_empty() => {
-                Empty::new(Icon::Layers, "No subject open", "The thread keeps the ones you closed.")
-                    .child(Button::new("open-subjects", "Show subjects").on_click(cx.listener(
-                        |this, _: &ClickEvent, window, cx| {
-                            this.closed.clear();
-                            if let Some(key) = this.keys(cx).first().cloned() {
-                                this.select(key, window, cx);
-                            }
-                        },
-                    )))
-                    .into_any_element()
-            }
-            None => Empty::new(Icon::Layers, "No subject yet", "Add a repo or a PR to the thread. It shows here.")
+            None if !self.closed.is_empty() => Empty::calm("No subject open", "The thread keeps the ones you closed.")
+                .child(Button::new("open-subjects", "Show subjects").on_click(cx.listener(
+                    |this, _: &ClickEvent, window, cx| {
+                        this.closed.clear();
+                        if let Some(key) = this.keys(cx).first().cloned() {
+                            this.select(key, window, cx);
+                        }
+                    },
+                )))
+                .into_any_element(),
+            None => Empty::calm("No subject yet", "Add a repo or a PR to the thread. It shows here.")
                 .child(Button::new("first-subject", "Add subject").before(Icon::Plus).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
                         this.adding = Some(Adding::What);

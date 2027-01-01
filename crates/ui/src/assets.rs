@@ -28,14 +28,14 @@ macro_rules! icons {
 }
 
 icons! {
-    Agents "agents", Alert "alert", ArrowDown "arrow_down", ArrowLeft "arrow_left", ArrowRight "arrow_right", ArrowUp "arrow_up", Ask "ask", Attach "attach", Bell "bell", Box "box", Branch "branch", Breakpoint "breakpoint", Bug "bug", Bulb "bulb", Changes "changes", Check "check",
+    Agents "agents", Alert "alert", ArrowDown "arrow_down", ArrowLeft "arrow_left", ArrowRight "arrow_right", ArrowUp "arrow_up", Ask "ask", Attach "attach", Bell "bell", Box "box", Branch "branch", Breakpoint "breakpoint", Bug "bug", Bulb "bulb", Calendar "calendar", Changes "changes", Check "check",
     ChevronDown "chevron_down", ChevronLeft "chevron_left", ChevronRight "chevron_right", ChevronUp "chevron_up", Clock "clock", Close "close",
     Cloud "cloud", Code "code", Copy "copy", Crate "crate", Diagram "diagram", Edit "edit", External "external", Expand "expand", Eye "eye", File "file", Flag "flag", Folder "folder",
     Gauge "gauge", Goal "goal", Halt "halt", Hide "hide", Label "label", Lamp "lamp", Layers "layers", Link "link", Lock "lock", Mail "mail", Maximize "maximize", Merge "merge", Message "message",
     Minimize "minimize", Minus "minus", More "more", Panel "panel", Pause "pause", People "people", Phone "phone", Plan "plan", Play "play", Plug "plug", Plus "plus", Pull "pull", Pulse "pulse",
     Refresh "refresh", Repo "repo", Restore "restore", Rows "rows", Rule "rule", Search "search", Settings "settings", Setup "setup", Sheet "sheet", Shrink "shrink", Shuffle "shuffle",
     Sidebar "sidebar", Skill "skill", Speck "speck", Spinner "spinner", StepIn "step_in", StepOut "step_out", StepOver "step_over", Stop "stop", Sun "sun", Tack "tack",
-    Team "team", Terminal "terminal", Test "test", Ticket "ticket", Trash "trash", Tune "tune", Undo "undo", Unmaximize "unmaximize", Warning "warning", Window "window",
+    Team "team", Terminal "terminal", Test "test", Ticket "ticket", Todo "todo", Trash "trash", Tune "tune", Undo "undo", Unmaximize "unmaximize", Warning "warning", Window "window",
 }
 
 macro_rules! brand {

@@ -1,8 +1,14 @@
-use protocol::{Gauge, Limits, Share, Timestamp};
+use protocol::{Credits, Gauge, Limits, PlanLimit, Reached, Share, Timestamp};
 use serde_json::Value;
 
 /// The label of the extra credits in `Limits::others`. The other labels are names of models.
 pub const EXTRA_USAGE: &str = "extra_usage";
+
+/// The status of a limit with nothing left.
+const REFUSED: &str = "rejected";
+/// The decimals of an amount without its number of decimals.
+const CENTS: u8 = 2;
+const MOST_DECIMALS: u64 = 6;
 
 /// Habits that come from a named agent, skill, plugin or server. The second name is the list with the names.
 const NAMED: [(&str, &str); 4] =
@@ -28,13 +34,29 @@ pub(crate) fn from_usage(reply: &Value, at: Timestamp) -> Limits {
     {
         others.push((EXTRA_USAGE.to_owned(), gauge));
     }
-    Limits {
+    let limits = Limits {
         five_hours: gauge(&windows["five_hour"]),
         week: gauge(&windows["seven_day"]),
         others,
         heavy: heavy(&reply["behaviors"]["week"]),
+        reached: None,
+        credits: credits(extra),
         at,
-    }
+    };
+    Limits { reached: limits.full(), ..limits }
+}
+
+/// The credits of the account. The amounts can be absent, and an account without credits has none of it.
+fn credits(extra: &Value) -> Option<Credits> {
+    let is_on = extra["is_enabled"].as_bool()?;
+    let amount = |key: &str| Some(extra.get(key)?.as_f64()?.max(0.).round() as u64);
+    Some(Credits {
+        on: is_on && extra["disabled_reason"].is_null(),
+        used: amount("used_credits"),
+        max: amount("monthly_limit"),
+        currency: extra["currency"].as_str().unwrap_or_default().to_owned(),
+        decimals: extra["decimal_places"].as_u64().map_or(CENTS, |places| places.min(MOST_DECIMALS) as u8),
+    })
 }
 
 /// The `rate_limit_info` of a turn. It knows only the two windows of the plan, as fractions and seconds.
@@ -49,7 +71,28 @@ pub(crate) fn from_event(info: &Value, at: Timestamp) -> Limits {
         gauge(&window["utilization"], &window["resetsAt"])
             .or_else(|| gauge(&info["utilization"], &info["resetsAt"]).filter(|_| info["rateLimitType"] == name))
     };
-    Limits { five_hours: window("five_hour"), week: window("seven_day"), at, ..Limits::default() }
+    let limits = Limits { five_hours: window("five_hour"), week: window("seven_day"), at, ..Limits::default() };
+    Limits { reached: reached(info, &limits), ..limits }
+}
+
+/// The limit that refuses the plan. The credits can still pay for the work.
+fn reached(info: &Value, limits: &Limits) -> Option<Reached> {
+    let is_paid = info["isUsingOverage"].as_bool();
+    if info["status"] != REFUSED && is_paid != Some(true) {
+        return None;
+    }
+    let paid = is_paid.unwrap_or_else(|| matches!(info["overageStatus"].as_str(), Some("allowed" | "allowed_warning")));
+    let both = [("five_hour", PlanLimit::FiveHours, limits.five_hours), ("seven_day", PlanLimit::Week, limits.week)];
+    let stops = both.into_iter().filter_map(|(name, limit, gauge)| {
+        let window = &info["unifiedWindows"][name];
+        let is_named = info["rateLimitType"] == name;
+        let ends = [&window["resetsAt"], if is_named { &info["resetsAt"] } else { &Value::Null }];
+        let ends_at = ends.into_iter().find_map(Value::as_i64).map(Timestamp::from_secs);
+        let is_full = gauge.is_some_and(|gauge| gauge.percent >= 100.);
+        let stops = is_named || window["status"] == REFUSED || is_full;
+        stops.then_some(Reached { limit, since: limits.at, ends_at, paid })
+    });
+    stops.max_by_key(|reached| reached.ends_at)
 }
 
 fn gauge(window: &Value) -> Option<Gauge> {
@@ -135,6 +178,55 @@ mod tests {
     fn an_account_without_a_plan_has_no_limit() {
         let reply = json!({"rate_limits": null, "rate_limits_available": false, "behaviors": null});
         assert_eq!(from_usage(&reply, Timestamp(1)), Limits { at: Timestamp(1), ..Limits::default() });
+    }
+
+    #[test]
+    fn the_usage_gives_the_credits_and_whether_they_pay() {
+        let end = "2026-12-17T18:20:00+00:00";
+        let read = |percent: f64, extra: Value| {
+            let windows = json!({"five_hour": {"utilization": percent, "resets_at": end}, "extra_usage": extra});
+            from_usage(&json!({"rate_limits": windows}), Timestamp(7))
+        };
+        let extra = json!({"is_enabled": true, "used_credits": 1240.0, "monthly_limit": 10_000, "currency": "EUR",
+                           "decimal_places": 2, "disabled_reason": null, "utilization": 12.4});
+        let known = Credits { on: true, used: Some(1240), max: Some(10_000), currency: "EUR".into(), decimals: 2 };
+        assert_eq!(read(40., extra.clone()).credits.as_ref(), Some(&known));
+        assert_eq!(read(40., extra.clone()).reached, None);
+        let paid = read(100., extra).reached.unwrap();
+        assert_eq!((paid.limit, paid.paid, paid.since), (PlanLimit::FiveHours, true, Timestamp(7)));
+        assert_eq!(paid.ends_at, Some(Timestamp(1_797_531_600_000)));
+
+        let bare = read(100., json!({"is_enabled": true}));
+        let none = Credits { on: true, used: None, max: None, currency: String::new(), decimals: 2 };
+        assert_eq!((bare.credits, bare.reached.unwrap().paid), (Some(none), true));
+        for off in [json!({"is_enabled": false}), json!({"is_enabled": true, "disabled_reason": "out_of_credits"})] {
+            let limits = read(100., off);
+            assert_eq!((limits.credits.unwrap().on, limits.reached.unwrap().paid), (false, false));
+        }
+        assert_eq!(read(100., Value::Null).credits, None);
+    }
+
+    #[test]
+    fn the_event_of_a_refusal_names_the_limit_its_end_and_who_pays() {
+        let event = |status: &str, more: Value| {
+            let mut info = json!({"status": status, "rateLimitType": "five_hour", "resetsAt": 30, "utilization": 1.0});
+            info.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            from_event(&info, Timestamp(1)).reached.map(|reached| (reached.limit, reached.ends_at, reached.paid))
+        };
+        let end = |secs: i64| Some(Timestamp::from_secs(secs));
+        assert_eq!(event("allowed", json!({"isUsingOverage": false, "overageStatus": "allowed"})), None);
+        assert_eq!(event("allowed_warning", json!({})), None);
+        let five = PlanLimit::FiveHours;
+        assert_eq!(event("rejected", json!({})), Some((five, end(30), false)));
+        assert_eq!(event("rejected", json!({"overageStatus": "rejected"})), Some((five, end(30), false)));
+        assert_eq!(event("rejected", json!({"overageStatus": "allowed"})), Some((five, end(30), true)));
+        assert_eq!(event("rejected", json!({"isUsingOverage": true})), Some((five, end(30), true)));
+        assert_eq!(event("allowed", json!({"isUsingOverage": true})), Some((five, end(30), true)));
+        let week = json!({"unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": 30, "status": "rejected"},
+                                             "seven_day": {"utilization": 1.0, "resetsAt": 90, "status": "rejected"}}});
+        assert_eq!(event("rejected", week), Some((PlanLimit::Week, end(90), false)));
+        assert_eq!(event("rejected", json!({"rateLimitType": "seven_day_opus"})), None, "one model is not the plan");
+        assert_eq!(event("rejected", json!({"resetsAt": null})), Some((five, None, false)));
     }
 
     #[test]

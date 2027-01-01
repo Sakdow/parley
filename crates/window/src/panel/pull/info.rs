@@ -38,7 +38,11 @@ impl PullPanel {
                 body.id("pull-body").test_support().into_any_element()
             }
         };
-        let doc = plain_rows(now.into_iter().chain([text, self.talks.clone().into_any_element()]));
+        let doc = plain_rows(now.into_iter().chain([
+            text,
+            self.commits.clone().into_any_element(),
+            self.talks.clone().into_any_element(),
+        ]));
         let facts = self.facts(pull, cx);
         tab_page("pull-about", subject_body(doc, facts))
     }

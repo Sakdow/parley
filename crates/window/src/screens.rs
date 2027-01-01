@@ -27,9 +27,13 @@ mod files;
 #[cfg(feature = "stage")]
 mod launch;
 #[cfg(feature = "stage")]
+mod limits;
+#[cfg(feature = "stage")]
 mod map;
 #[cfg(feature = "stage")]
 mod overlays;
+#[cfg(feature = "stage")]
+pub use overlays::merge;
 #[cfg(feature = "stage")]
 mod reviews;
 #[cfg(feature = "stage")]
@@ -37,13 +41,17 @@ pub use reviews::bring;
 #[cfg(feature = "stage")]
 mod settings;
 #[cfg(feature = "stage")]
-pub use settings::{ready, restarting};
+pub use settings::{installed, restarting};
 #[cfg(feature = "stage")]
 mod setup;
 #[cfg(feature = "stage")]
 mod texts;
 #[cfg(feature = "stage")]
 mod tickets;
+#[cfg(feature = "stage")]
+mod todo;
+#[cfg(feature = "stage")]
+mod window;
 #[cfg(feature = "stage")]
 mod works;
 
@@ -107,6 +115,7 @@ pub fn all() -> Vec<Screen> {
         reviews::all(),
         map::all(),
         launch::all(),
+        limits::all(),
         code::all(),
         files::all(),
         broken::all(),
@@ -119,6 +128,8 @@ pub fn all() -> Vec<Screen> {
         crew::all(),
         tickets::all(),
         works::all(),
+        todo::all(),
+        window::all(),
     ];
     #[cfg(feature = "stage")]
     let screens = screens.into_iter().chain(groups.into_iter().flatten()).collect();

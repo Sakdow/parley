@@ -44,6 +44,22 @@ pub fn all() -> Vec<Screen> {
         agents("agents-asks", |stage| pick(stage, None, "agent-call_qa")),
         agents("agents-lead", |stage| pick(stage, None, "lead-th_offline")),
         Screen { scene: Demo::on_tickets, ..agents("agents-paused", |stage| pick(stage, None, "pause-all")) },
+        activity("agents-activity", || Demo::active(0), |stage| pick(stage, None, "tab-activity")),
+        activity(
+            "agents-activity-look",
+            || Demo::active(0),
+            |stage| {
+                pick(stage, None, "tab-activity");
+                stage.press("down");
+                stage.press("down");
+                for _ in 0..12 {
+                    stage.press("left");
+                }
+                stage.wait(PAUSE);
+            },
+        ),
+        activity("agents-activity-many", || Demo::active(200), |stage| pick(stage, None, "tab-activity")),
+        activity("agents-activity-empty", Demo::empty, |stage| pick(stage, None, "tab-activity")),
         agents("agents-ended", |stage| pick(stage, None, "agent-call_measure")),
         agents("agents-profiles", |stage| pick(stage, None, "tab-profiles")),
         agents("agents-profile-app", |stage| pick(stage, Some("tab-profiles"), "profile-writer")),
@@ -63,6 +79,10 @@ pub fn all() -> Vec<Screen> {
 
 fn agents(name: &'static str, steps: fn(&mut Stage)) -> Screen {
     Screen { scene: Demo::at_work, steps, ..Screen::new(name, || Page::Agents, Vec::new()) }
+}
+
+fn activity(name: &'static str, scene: fn() -> Demo, steps: fn(&mut Stage)) -> Screen {
+    Screen { scene, ..agents(name, steps) }
 }
 
 /// Goes to a tab, then clicks a line of its list.

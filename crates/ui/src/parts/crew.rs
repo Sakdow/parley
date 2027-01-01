@@ -1,7 +1,7 @@
 //! The page of the agents: a list at the left, and what the user picked in it at the right.
 
 use super::{AgentFace, OnClick, Waves, WorkMark, icon};
-use crate::{Icon, Layout as _, Tokens as _, Type as _, size};
+use crate::{Icon, Layout as _, Tokens as _, Type as _, pixel::spot, size, style};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, SharedString, Stateful, TestSupportExt as _, Window,
     accesskit::Role, base::ObservedElement, div, prelude::*, px, relative,
@@ -9,7 +9,7 @@ use gpui_kit::{
 use std::rc::Rc;
 
 /// The list takes a part of the page between these two widths.
-const LIST: (f32, f32, f32) = (300., 0.3, 380.);
+const LIST: (f32, f32, f32) = (312., 0.3, 380.);
 const LINE: f32 = 46.;
 const PICK: f32 = 34.;
 /// An agent that works for another one starts here.
@@ -25,7 +25,9 @@ pub fn split_page(
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
     let (least, part, most) = LIST;
-    let list = div().col().flex_none().w(relative(part)).min_w(px(least)).max_w(px(most)).h_full().child(list);
+    let list = div().col().flex_none().w(relative(part)).h_full().child(list);
+    // The tabs of the head keep their place with a large text.
+    let list = list.min_w(style::text(least)).max_w(style::text(most));
     div()
         .id(id)
         .test_support()
@@ -38,8 +40,12 @@ pub fn split_page(
         .child(div().col().fill().h_full().child(page))
 }
 
+/// The name of the place of the list, under the head of the page.
+pub const SPLIT_LIST: &str = "split-list";
+
 /// The list of the page, under its head.
 pub fn split_side(head: impl IntoElement, lines: impl IntoElement) -> Div {
+    let lines = div().relative().col().fill().min_h_0().child(spot(SPLIT_LIST)).child(lines);
     div().col().size_full().child(head).child(lines)
 }
 
@@ -56,6 +62,7 @@ pub fn split_head(
     let head = div().row().flex_none().min_h(px(30.)).pt(px(24.)).pl(px(20.)).pr(px(12.));
     let tabs = div()
         .id("page-tabs")
+        .test_support()
         .role(Role::TabList)
         .flex()
         .flex_none()
@@ -71,14 +78,19 @@ pub fn split_head(
 pub struct PageTab {
     id: ElementId,
     name: SharedString,
-    count: usize,
+    count: Option<usize>,
     on: bool,
     on_click: Option<OnClick>,
 }
 
 impl PageTab {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, count: usize, on: bool) -> Self {
-        Self { id: id.into(), name: name.into(), count, on, on_click: None }
+        Self { id: id.into(), name: name.into(), count: Some(count), on, on_click: None }
+    }
+
+    /// A tab that has nothing to count.
+    pub fn plain(id: impl Into<ElementId>, name: impl Into<SharedString>, on: bool) -> Self {
+        Self { id: id.into(), name: name.into(), count: None, on, on_click: None }
     }
 
     pub fn on_click(mut self, action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -112,7 +124,7 @@ impl RenderOnce for PageTab {
             .hover(move |s| s.text_color(c.text_strong))
             .focus_visible(move |s| s.text_color(c.link))
             .child(self.name)
-            .child(div().type_small().text_color(c.text_faint).child(self.count.to_string()))
+            .children(self.count.map(|count| div().type_small().text_color(c.text_faint).child(count.to_string())))
             .when_some(self.on_click, |el, action| {
                 el.cursor_pointer().on_click(move |event, window, cx| action(event, window, cx))
             })
@@ -344,12 +356,13 @@ impl RenderOnce for AgentLine {
             _ => div().type_small().text_color(c.text_faint).child(self.time),
         };
         let name = SharedString::from(format!("{}, {}", self.name, self.line));
+        let place = spot(super::face_of(&self.id.to_string()));
         picked_line(self.id, name, self.selected, cx)
             .h(px(LINE))
             .gap(px(12.))
             .pl(px(if self.helper { HELPER } else { 10. }))
             .pr(px(12.))
-            .child(self.face)
+            .child(div().relative().flex_none().child(place).child(self.face))
             .child(
                 div()
                     .col()

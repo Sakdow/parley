@@ -19,6 +19,8 @@ const SIGNATURE_HEAD: usize = 80;
 
 /// The error of a message that Claude Code writes when its login does not work.
 const NO_LOGIN: &str = "authentication_failed";
+/// The error of a message that a limit refused, of the plan or of the API.
+const NO_ROOM: &str = "rate_limit";
 
 /// What a line says. A line that the app does not need gives nothing.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +45,8 @@ pub enum Wire {
     Refused { cause: String, text: String },
     /// Claude Code has no login that works. Its text gives a command for a terminal.
     SignedOut { text: String },
+    /// A limit refused the message. The end of the turn has the same text.
+    Limited,
     /// A message of Claude in the main conversation. The conversation can start again from its `uuid`.
     Said { uuid: String },
     /// A hook starts, or it ends. `event` is the event of the hook, such as `Stop`.
@@ -63,6 +67,9 @@ pub fn decode(line: &str, cwd: &Path) -> Vec<Wire> {
         "assistant" if parent.is_none() && string(&message, "error").as_deref() == Some(NO_LOGIN) => {
             let text = message.pointer("/message/content").map(Value::to_string).unwrap_or_default();
             vec![Wire::SignedOut { text }]
+        }
+        "assistant" if parent.is_none() && string(&message, "error").as_deref() == Some(NO_ROOM) => {
+            vec![Wire::Limited]
         }
         "assistant" => {
             let said = string(&message, "uuid").filter(|_| parent.is_none()).map(|uuid| Wire::Said { uuid });

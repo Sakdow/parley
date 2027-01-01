@@ -94,6 +94,9 @@ fn a_compaction_brings_the_whole_pull_request_again() {
     assert_eq!(room.say(&thread, "Three"), "Three");
     assert_eq!(room.say(&thread, "/compact"), "/compact");
     has(&room.say(&thread, "Four"), &[WHOLE]);
+    let turns = room.window.replica.open[&thread].turns.values();
+    let summarized: Vec<&str> = turns.filter(|turn| turn.summarized).map(|turn| turn.text.as_str()).collect();
+    assert_eq!(summarized, ["Long", "/compact"]);
 }
 
 #[test]

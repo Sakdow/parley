@@ -81,8 +81,22 @@ pub struct Person {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sprint {
+    /// `None` when the tracker does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
     pub name: String,
     pub state: SprintState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<Timestamp>,
+}
+
+impl Sprint {
+    /// An open sprint without dates.
+    pub fn named(name: impl Into<String>) -> Self {
+        Self { id: None, name: name.into(), state: SprintState::Active, starts: None, ends: None }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

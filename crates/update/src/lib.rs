@@ -4,6 +4,7 @@
 
 use anyhow::{Context as _, Result, bail, ensure};
 use link::{Install, PROGRAMS};
+use protocol::UpdateStep;
 pub use reqwest::Client;
 use reqwest::{
     Response, StatusCode,
@@ -11,17 +12,25 @@ use reqwest::{
 };
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
-use std::{fs, path::Path, time::Duration};
+use std::{
+    fs, io,
+    path::Path,
+    time::{Duration, Instant},
+};
 use tokio::io::AsyncWriteExt as _;
 
 /// The address of the GitHub API.
 pub const GITHUB: &str = "https://api.github.com";
+/// The time between two parts of a download that the user sees.
+pub const PACE: Duration = Duration::from_millis(250);
 
 /// What a look at the repository found.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Found {
     /// The app has the last version.
     Latest,
+    /// This version exists, and the look did not install it.
+    Offered(String),
     /// The next launch opens this version.
     Ready(String),
     /// This version did not start on this computer, so the app keeps its own.
@@ -59,11 +68,19 @@ struct Asset {
     name: String,
     /// The address of the asset in the API. It works for a private repository too.
     url: String,
+    /// In bytes.
+    #[serde(default)]
+    size: Option<u64>,
 }
 
-/// A client for the API and the downloads. An archive has tens of megabytes, so a download has minutes.
+/// A client for the API and the downloads. An archive has tens of megabytes, so a download has minutes. A server that
+/// sends nothing for one minute ends it, and the next look starts it again.
 pub fn client() -> reqwest::Result<Client> {
-    Client::builder().connect_timeout(Duration::from_secs(15)).timeout(Duration::from_secs(15 * 60)).build()
+    Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(60))
+        .timeout(Duration::from_secs(15 * 60))
+        .build()
 }
 
 /// The archive for this system, such as `linux-x86_64.tar.gz`.
@@ -79,8 +96,18 @@ pub fn newer(candidate: &str, build: &str) -> bool {
     }
 }
 
-/// Looks for a version after `build` and installs it beside the others.
-pub async fn look(client: &Client, source: &Source<'_>, install: &Install, build: &str) -> Result<Found> {
+/// Hears the version that comes, and each step of its install.
+pub type Told<'a> = &'a (dyn Fn(&str, UpdateStep) + Send + Sync);
+
+/// Looks for a version after `build`. With `take`, it installs the version beside the others.
+pub async fn look(
+    client: &Client,
+    source: &Source<'_>,
+    install: &Install,
+    build: &str,
+    take: bool,
+    told: Told<'_>,
+) -> Result<Found> {
     let Some(release) = newest(client, source).await? else { return Ok(Found::Latest) };
     let version = release.version().to_string();
     if !newer(&version, build) {
@@ -89,12 +116,27 @@ pub async fn look(client: &Client, source: &Source<'_>, install: &Install, build
     if install.refused().as_deref() == Some(version.as_str()) {
         return Ok(Found::Refused(version));
     }
+    if !take {
+        let is_here = install.current().as_deref() == Some(version.as_str());
+        return Ok(if is_here { Found::Ready(version) } else { Found::Offered(version) });
+    }
     if !PROGRAMS.iter().all(|program| install.version(&version).join(program).is_file()) {
-        fetch(client, source, &release, install, &version).await?;
+        fetch(client, source, &release, install, &version, told).await?;
     }
     install.try_out(&version, build).context("cannot choose the new version")?;
     prune(install, &[&version, build]);
     Ok(Found::Ready(version))
+}
+
+/// Why a look or an install failed, in words for the user. The log has the whole chain.
+pub fn reason(error: &anyhow::Error) -> String {
+    if error.chain().any(|cause| cause.is::<reqwest::Error>()) {
+        return "No answer from GitHub".into();
+    }
+    match error.chain().find_map(|cause| cause.downcast_ref::<io::Error>()) {
+        Some(disk) => format!("The disk refused the new version: {disk}"),
+        None => error.to_string(),
+    }
 }
 
 /// The release for everyone, or the last one of all with the experimental ones. An experimental release that becomes
@@ -118,20 +160,23 @@ async fn fetch(
     release: &Release,
     install: &Install,
     version: &str,
+    told: Told<'_>,
 ) -> Result<()> {
+    told(version, UpdateStep::Downloading { percent: None });
     let name = archive_name();
     let asset = |name: &str| release.assets.iter().find(|asset| asset.name == name);
     let (Some(archive), Some(sum)) = (asset(&name), asset(&format!("{name}.sha256"))) else {
-        bail!("the release {version} has no {name} with its .sha256");
+        bail!("The release {version} has no {name} with its .sha256");
     };
     let sum = get(client, source, &sum.url, "application/octet-stream").await?.text().await?;
     let wanted = sum.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
-    ensure!(wanted.len() == 64, "the .sha256 of the release {version} has no sum");
+    ensure!(wanted.len() == 64, "The .sha256 of the release {version} has no sum");
 
     let versions = install.versions();
     tokio::fs::create_dir_all(&versions).await?;
     let file = versions.join(format!(".{version}.tar.gz"));
-    let found = download(client, source, &archive.url, &file).await;
+    let part = |percent| told(version, UpdateStep::Downloading { percent });
+    let found = download(client, source, archive, &file, part).await;
     let found = match found {
         Ok(found) => found,
         Err(error) => {
@@ -139,10 +184,12 @@ async fn fetch(
             return Err(error);
         }
     };
+    told(version, UpdateStep::Checking);
     if found != wanted {
         let _ = tokio::fs::remove_file(&file).await;
-        bail!("the archive of the release {version} does not have the sum of its .sha256");
+        bail!("The archive of {version} does not have the sum of its .sha256");
     }
+    told(version, UpdateStep::Installing);
     let into = install.version(version);
     let unpacked = tokio::task::spawn_blocking(move || {
         let result = unpack(&file, &into);
@@ -153,14 +200,28 @@ async fn fetch(
     unpacked.with_context(|| format!("cannot unpack the release {version}"))
 }
 
-/// Writes the asset to `to`, and gives its SHA-256.
-async fn download(client: &Client, source: &Source<'_>, url: &str, to: &Path) -> Result<String> {
-    let mut response = get(client, source, url, "application/octet-stream").await?;
+/// Writes the asset to `to`, and gives its SHA-256. `told` gets the part that is here, from 0 to 100, at most once in
+/// each `PACE`.
+async fn download(
+    client: &Client,
+    source: &Source<'_>,
+    asset: &Asset,
+    to: &Path,
+    told: impl Fn(Option<u8>),
+) -> Result<String> {
+    let mut response = get(client, source, &asset.url, "application/octet-stream").await?;
+    let whole = response.content_length().or(asset.size).filter(|whole| *whole > 0);
+    let (mut here, mut told_at) = (0, None::<Instant>);
     let mut file = tokio::fs::File::create(to).await.with_context(|| format!("cannot write {}", to.display()))?;
     let mut hash = Sha256::new();
     while let Some(chunk) = response.chunk().await? {
         hash.update(&chunk);
         file.write_all(&chunk).await?;
+        here += chunk.len() as u64;
+        if told_at.is_none_or(|at| at.elapsed() >= PACE) {
+            told(whole.map(|whole| (here * 100 / whole).min(100) as u8));
+            told_at = Some(Instant::now());
+        }
     }
     file.flush().await?;
     Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
@@ -179,9 +240,9 @@ fn unpack(archive: &Path, into: &Path) -> Result<()> {
     Ok(())
 }
 
-fn remove(folder: &Path) -> std::io::Result<()> {
+fn remove(folder: &Path) -> io::Result<()> {
     match fs::remove_dir_all(folder) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
 }
@@ -216,9 +277,13 @@ async fn get(client: &Client, source: &Source<'_>, url: &str, accept: &str) -> R
     match response.status() {
         status if status.is_success() => Ok(response),
         StatusCode::NOT_FOUND => {
-            bail!("{url} answers 404: the repository has no release, or it is private and the app has no token")
+            tracing::debug!(url, "GitHub answers 404");
+            bail!("GitHub answers 404: no release, or a private repository without a token")
         }
-        status => bail!("{url} answers {status}"),
+        status => {
+            tracing::debug!(url, %status, "GitHub refuses");
+            bail!("GitHub answers {status}")
+        }
     }
 }
 

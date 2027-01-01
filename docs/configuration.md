@@ -20,6 +20,9 @@ The app writes this guide in the folder of the settings. Claude reads it when yo
 | `repos/<owner>/<name>/prompts/<key>.md` | A text of yours, for one repository |
 | `README.md` | This guide. The app replaces your changes to it |
 
+If the file has an error, the app uses the last good settings and does not write the file. The settings page shows the
+error. When you correct the file, the app adds what you changed in the window in the meantime.
+
 If a repository has no forge, its folder is `repos/<name>`.
 
 Parley and Parley Dev read the same folder. A line that one app does not know stays in the file. If a setting has a new
@@ -125,13 +128,13 @@ that started it continues. The app shows what stopped. The limits need systemd, 
 | `output_lines` | 12 | The lines of a tool output before it opens with a click. From 3 to 200 |
 | `shortcuts` | `{}` | The keys of an action, by its name. An empty text removes the keys |
 | `alerts.context` | 80 | The percentage where the gauge of the context becomes orange |
-| `alerts.limits` | 75 | The percentage where the gauges of the plan become orange |
+| `alerts.limits` | 75 | The percentage where the gauges of the plan become orange. The bar of the credits uses it too |
 
 ### Setup
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `setup_later` | `[]` | The needs that the app does not ask for at start: `identity`, `forge` or `language.<name>`, such as `language.go`. The page "Setup" still shows them |
+| `setup_later` | `[]` | The needs that the app does not ask for at start: `identity`, `forge` or `language.<name>`, such as `language.go`. The page Setup of the settings still shows them |
 
 ### Notifications
 
@@ -142,6 +145,7 @@ that started it continues. The app shows what stopped. The limits need systemd, 
 | `notify.remarks` | `true` | A person wrote on your pull request |
 | `notify.decisions` | `true` | Claude asks a question |
 | `notify.turns` | `true` | A thread finishes the work that you asked for. The notification counts the files to read |
+| `notify.todos` | `true` | A todo is for today. One notification a day names all of them, after 9:00 |
 
 ### Claude Code
 
@@ -157,7 +161,7 @@ that started it continues. The app shows what stopped. The limits need systemd, 
 | `claude.muted` | `[]` | The MCP servers that are off in a new thread. The panel "Claude’s context" of a thread gives its own choice to the new threads |
 | `claude.memory` | `50%` | The memory of one Claude Code process, with the commands that it starts |
 | `claude.idle_mins` | 10 | Minutes without work before the process stops. The next message starts it again |
-| `claude.limits_mins` | 5 | Minutes between two reads of the gauges of the plan while a window is open. Zero reads them only after a turn |
+| `claude.limits_mins` | 5 | Minutes between two reads of the gauges of the plan while a window is open. While the credits pay, the app reads them each minute at least. Zero reads them only after a turn |
 | `rules.check_hours` | 24 | Hours between two searches for rules that are no longer true |
 | `rules.questions` | 3 | Questions that one search can ask. Zero stops the search |
 | `rules.tree_secs` | 60 | Seconds that the engine keeps the folders and files of a repository. A change on the disk ends it sooner |
@@ -194,6 +198,9 @@ The app reads the tickets of Jira Cloud. The token is not in the file. It is in 
 | `tracker.moves.start` | `null` | The name of the status that a ticket takes when its work starts. `null` leaves the ticket as it is |
 | `tracker.moves.open` | `null` | The same, when its pull request opens |
 | `tracker.moves.merged` | `null` | The same, when its last pull request is merged. A ticket never goes back |
+| `tracker.teams` | `[]` | The boards of the teams that you follow, each with its `id` and its `name`. The first one is your team. 12 at most |
+| `tracker.final_statuses` | `["In Qualif", "In Preprod"]` | The names of the statuses that end a ticket for you, with the ones that Jira counts as done |
+| `tracker.open_statuses` | `[]` | The names of the statuses that Jira counts as done and that do not end a ticket for you |
 
 ### Agents and steps
 
@@ -286,6 +293,7 @@ Only an app that its installer put in place updates itself. The new version open
 | Setting | Default | Meaning |
 |---|---|---|
 | `update.repo` | the repository of the build | The GitHub repository of the releases, as `owner/name`. Empty turns the updates off |
+| `update.automatic` | on | Install a new version alone. Off, the top bar has a button "Update". Settings, About has the switch |
 | `update.experimental` | off | Take the experimental versions too, before the other users. Settings, About has the switch |
 | `update.check_hours` | 1 | Hours between two looks at the latest release. `0` turns the updates off |
 | `update.token_command` | `["gh", "auth", "token"]` | The program that gives a GitHub token, for a private repository. `[]` sends no token |

@@ -31,6 +31,7 @@ impl Draft<'_> {
         self.expire_permissions(id);
         if self.running_turn(id).is_none() {
             thread.status = ThreadStatus::Idle;
+            (thread.goes_on_at, thread.tries) = (None, 0);
             self.put(Change::Thread(thread));
         }
         Ok(())

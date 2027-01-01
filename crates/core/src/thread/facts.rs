@@ -61,6 +61,11 @@ impl Draft<'_> {
                     self.unread(thread, turn)?;
                 }
             }
+            AgentFact::Compacted => {
+                if let Some(turn) = turn {
+                    self.put(Change::Turn(Turn { summarized: true, ..turn }));
+                }
+            }
             AgentFact::Woke => {
                 if self.open_turns(id).iter().all(|turn| !turn.sent) {
                     let turn = self.new_turn(id, Origin::Background);
@@ -211,12 +216,14 @@ impl Draft<'_> {
                 };
                 let turn = Turn { reply: reply.or(turn.reply), ..turn };
                 let state = match error {
-                    Some(reason) => TurnState::Failed { reason },
-                    None if stopped => TurnState::Stopped,
-                    None => TurnState::Done,
+                    // The end of the limit starts nothing that the user stopped.
+                    Some(reason) if !stopped || reason != LIMIT_REACHED => TurnState::Failed { reason },
+                    None if !stopped => TurnState::Done,
+                    _ => TurnState::Stopped,
                 };
                 self.end_turn(thread, turn, state, Some(usage))?;
             }
+            AgentFact::Limited { until } => self.wait_for_limit(thread, until),
             AgentFact::NotSent { turn, refusal } => {
                 let Some(turn) = self.own_turn(id, &turn) else { return Ok(()) };
                 match turn.state {

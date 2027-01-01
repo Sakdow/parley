@@ -18,7 +18,7 @@ impl Draft<'_> {
         latest!(self, Work, id, self.state.works).ok_or_else(|| missing("work", id))
     }
 
-    fn work_of(&self, thread: &ThreadId) -> Option<Work> {
+    pub(crate) fn work_of(&self, thread: &ThreadId) -> Option<Work> {
         self.work(&self.thread(thread).ok()?.work?).ok()
     }
 
@@ -198,7 +198,11 @@ impl Draft<'_> {
         let is_over = work.is_done();
         let step = work.steps.iter_mut().find(|step| step.key == key).ok_or_else(|| missing("step", key))?;
         if step.runs == 0 && !is_over {
-            step.notes.push(StepNote { text: message.text.trim().into(), attachments: message.attachments });
+            let note = StepNote { text: message.text.trim().into(), attachments: message.attachments };
+            // A message leaves again if the engine stopped before its answer.
+            if step.notes.last() != Some(&note) {
+                step.notes.push(note);
+            }
             self.keep_work(work);
             return Ok(());
         }
@@ -621,6 +625,7 @@ mod tests {
     use super::*;
     use protocol::fixtures;
     use serde_json::{Value, json};
+    use std::time::Duration;
 
     fn tool_start(call: &str, parent: Option<&str>) -> AgentFact {
         AgentFact::ToolStart {
@@ -1128,6 +1133,23 @@ mod tests {
             play.input(Input::Fact(Fact::SignedIn { since: Timestamp(0) }));
             let runs = play.state.turns.values().any(|turn| turn.state.is_open());
             assert_eq!((runs, play.work().is_done()), (!ends, ends));
+        }
+    }
+
+    #[test]
+    fn the_end_of_the_limit_does_not_start_an_ended_work() {
+        for ends in [false, true] {
+            let mut play = Play::new(FIRST_LIST);
+            fails(&mut play, LIMIT_REACHED);
+            play.agent(AgentFact::Limited { until: play.now + Duration::from_secs(1) });
+            assert_eq!(play.states(), "x....");
+            if ends {
+                play.command(Command::EndWork { work: "work".into() });
+            }
+            play.now = play.now + Duration::from_secs(60);
+            play.input(Input::Fact(Fact::LimitEnded));
+            let runs = play.state.turns.values().any(|turn| turn.state.is_open());
+            assert_eq!((runs, play.states().starts_with('r')), (!ends, !ends));
         }
     }
 

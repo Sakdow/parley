@@ -1,6 +1,9 @@
-use crate::{CrewSettings, Effort, Maintainer, MemoryLimit, Mode};
+use crate::{CrewSettings, Effort, Maintainer, MemoryLimit, Mode, TicketStage, TicketStatus};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 /// What the user can choose. The engine keeps it in the database and in `settings.json`, which has only the changes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -118,6 +121,18 @@ impl Settings {
         }
         self
     }
+
+    /// What the user chose, with the parts of `now` that only the engine writes.
+    #[must_use]
+    pub fn over(&self, now: &Self) -> Self {
+        let maintainer = match (&self.maintainer, &now.maintainer) {
+            (Some(own), Some(now)) => Some(Maintainer { on: own.on, per_hour: own.per_hour, ..now.clone() }),
+            (_, now) => now.clone(),
+        };
+        let forge = Forge { has_token: now.forge.has_token, ..self.forge.clone() };
+        let tracker = TrackerSettings { has_token: now.tracker.has_token, ..self.tracker.clone() };
+        Self { forge, tracker, maintainer, ..self.clone() }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,11 +188,13 @@ pub struct Notify {
     pub decisions: bool,
     /// A thread finished the work that the user asked for.
     pub turns: bool,
+    /// Once a day, the todos of the day.
+    pub todos: bool,
 }
 
 impl Default for Notify {
     fn default() -> Self {
-        Self { pull_arrived: true, messages_ready: true, remarks: true, decisions: true, turns: true }
+        Self { pull_arrived: true, messages_ready: true, remarks: true, decisions: true, turns: true, todos: true }
     }
 }
 
@@ -232,6 +249,23 @@ pub struct TrackerSettings {
     /// Claude starts the first step of a ticket that arrives for the user, without a click.
     pub plan_new: bool,
     pub moves: WorkMoves,
+    /// The teams that the user follows. The first one is the team of the user.
+    pub teams: Vec<TrackerTeam>,
+    /// The names of the statuses that end a ticket for the user, after the ones that the tracker counts as done.
+    pub final_statuses: Vec<String>,
+    /// The names of the statuses that the tracker counts as done and that do not end a ticket for the user.
+    pub open_statuses: Vec<String>,
+}
+
+fn is_same_name(one: &str, other: &str) -> bool {
+    one.trim().to_lowercase() == other.trim().to_lowercase()
+}
+
+/// A team that the user follows, by its board in the tracker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackerTeam {
+    pub id: u64,
+    pub name: String,
 }
 
 /// The name of the status that a ticket takes at each moment of the work. Without a name, the ticket stays as it is.
@@ -255,16 +289,74 @@ impl Default for TrackerSettings {
             owner_field: None,
             plan_new: false,
             moves: WorkMoves::default(),
+            teams: Vec::new(),
+            final_statuses: ["In Qualif", "In Preprod"].map(String::from).into(),
+            open_statuses: Vec::new(),
         }
     }
 }
 
 impl TrackerSettings {
+    /// The teams that a user can follow. The app asks the tracker for the sprints of each one at each read.
+    pub const TEAMS: usize = 12;
+
     /// The tracker gives other tickets with `other`, or other fields, so the app reads them again.
     pub fn asks_other_tickets(&self, other: &Self) -> bool {
         let asked =
             |s: &Self| (s.url.clone(), s.email.clone(), s.projects.clone(), s.query.clone(), s.owner_field.clone());
-        asked(self) != asked(other)
+        let teams = |s: &Self| s.teams.iter().map(|team| team.id).collect::<BTreeSet<_>>();
+        asked(self) != asked(other) || teams(self) != teams(other)
+    }
+
+    /// The tracker says that the ticket is done, or the user counts the status as the end.
+    pub fn is_final(&self, status: &TicketStatus) -> bool {
+        let is_in = |names: &[String]| names.iter().any(|name| is_same_name(name, &status.name));
+        (status.stage == TicketStage::Done || is_in(&self.final_statuses)) && !is_in(&self.open_statuses)
+    }
+
+    pub fn set_final(&mut self, status: &TicketStatus, on: bool) {
+        for names in [&mut self.final_statuses, &mut self.open_statuses] {
+            names.retain(|name| !is_same_name(name, &status.name));
+        }
+        // Another project can use the same name for another stage, so the choice always keeps the name.
+        let names = if on { &mut self.final_statuses } else { &mut self.open_statuses };
+        names.push(status.name.clone());
+    }
+
+    /// Reads another tracker, which has other boards.
+    pub fn move_to(&mut self, url: Option<String>) {
+        if self.url != url {
+            self.teams.clear();
+        }
+        self.url = url;
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.teams.len() >= Self::TEAMS
+    }
+
+    /// Follows a team after the others. A team that the user follows already only takes its new name.
+    pub fn follow_team(&mut self, team: TrackerTeam) {
+        self.follow_team_at(self.teams.len(), team);
+    }
+
+    /// Follows a team at this place. The first one is the team of the user.
+    pub fn follow_team_at(&mut self, place: usize, team: TrackerTeam) {
+        let is_full = self.is_full();
+        match self.teams.iter_mut().find(|known| known.id == team.id) {
+            Some(known) => known.name = team.name,
+            None if is_full => {}
+            None => self.teams.insert(place.min(self.teams.len()), team),
+        }
+    }
+
+    pub fn leave_team(&mut self, team: u64) {
+        self.teams.retain(|known| known.id != team);
+    }
+
+    /// Makes a followed team the one of the user.
+    pub fn own_team(&mut self, team: u64) {
+        self.teams.sort_by_key(|known| known.id != team);
     }
 
     pub fn is_connected(&self) -> bool {
@@ -486,6 +578,8 @@ impl Default for SlowWatch {
 pub struct UpdateSettings {
     /// The GitHub repository of the releases, as `owner/name`. The build gives the default. Empty turns the updates off.
     pub repo: String,
+    /// The engine installs a new version by itself. Without it, the window offers the version.
+    pub automatic: bool,
     /// The app also takes the experimental versions, before the other users.
     pub experimental: bool,
     /// Hours between two looks. Zero turns the updates off.
@@ -498,6 +592,7 @@ impl Default for UpdateSettings {
     fn default() -> Self {
         Self {
             repo: option_env!("APP_UPDATE_REPO").unwrap_or_default().to_string(),
+            automatic: true,
             experimental: false,
             check_hours: 1,
             token_command: vec!["gh".into(), "auth".into(), "token".into()],
@@ -510,6 +605,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_choice_keeps_what_the_engine_wrote() {
+        let link = |on, thread: Option<&str>| Maintainer {
+            on,
+            workspace: "w".into(),
+            source: "/src".into(),
+            repo: None,
+            thread: thread.map(Into::into),
+            per_hour: 6,
+        };
+        let mut now = Settings { maintainer: Some(link(true, Some("t"))), ..Settings::default() };
+        now.forge.has_token = true;
+        now.tracker.has_token = true;
+        let wanted = Settings { text_size: 1.1, maintainer: Some(link(false, None)), ..Settings::default() };
+        let merged = wanted.over(&now);
+        assert!(merged.forge.has_token && merged.tracker.has_token);
+        assert_eq!(merged.text_size, 1.1);
+        assert_eq!(merged.maintainer, Some(link(false, Some("t"))));
+    }
+
+    #[test]
     fn the_settings_of_an_app_without_tickets_keep_the_forge() {
         let mut stored = serde_json::to_value(Settings::default()).unwrap();
         let fields = stored.as_object_mut().unwrap();
@@ -519,6 +634,53 @@ mod tests {
         let read: Settings = serde_json::from_value(stored).unwrap();
         assert_eq!((read.forge.url.as_deref(), read.forge.has_token), (Some("https://git.test"), true));
         assert_eq!((read.tracker, read.crew), (TrackerSettings::default(), CrewSettings::default()));
+    }
+
+    #[test]
+    fn the_updates_install_alone_until_the_user_says_no() {
+        let read = |text: &str| serde_json::from_str::<Settings>(text).unwrap().update;
+        assert!(read("{}").automatic && read(r#"{ "update": { "experimental": true } }"#).automatic);
+        assert!(!read(r#"{ "update": { "automatic": false } }"#).automatic);
+    }
+
+    #[test]
+    fn the_final_statuses_are_the_done_ones_and_the_names_of_the_user() {
+        let status = |name: &str, stage| TicketStatus { id: String::new(), name: name.into(), stage };
+        let mut tracker = TrackerSettings::default();
+        let (done, check) = (status("Done", TicketStage::Done), status("in qualif ", TicketStage::Doing));
+        let review = status("In Review", TicketStage::Doing);
+        assert_eq!([&done, &check, &review].map(|one| tracker.is_final(one)), [true, true, false]);
+        for (one, on) in [(&done, false), (&check, false), (&review, true)] {
+            tracker.set_final(one, on);
+            tracker.set_final(one, on);
+        }
+        assert_eq!([&done, &check, &review].map(|one| tracker.is_final(one)), [false, false, true]);
+        assert_eq!((tracker.final_statuses.len(), tracker.open_statuses.len()), (2, 2));
+        tracker.set_final(&done, true);
+        assert!(tracker.is_final(&done));
+        assert_eq!((tracker.final_statuses.len(), tracker.open_statuses.len()), (3, 1));
+        let of_another_project = status("done", TicketStage::Doing);
+        assert!(tracker.is_final(&of_another_project), "the two projects share the name");
+    }
+
+    #[test]
+    fn the_first_team_is_the_one_of_the_user() {
+        let team = |id| TrackerTeam { id, name: format!("Team {id}") };
+        let mut tracker = TrackerSettings::default();
+        for id in [1, 2, 3, 2] {
+            tracker.follow_team(team(id));
+        }
+        let before = tracker.clone();
+        tracker.own_team(3);
+        assert_eq!(tracker.teams, [team(3), team(1), team(2)]);
+        assert!(!before.asks_other_tickets(&tracker), "the order changes no question");
+        tracker.leave_team(1);
+        assert_eq!(tracker.teams, [team(3), team(2)]);
+        assert!(before.asks_other_tickets(&tracker));
+        tracker.follow_team_at(1, team(1));
+        assert_eq!(tracker.teams, [team(3), team(1), team(2)]);
+        (4..100).for_each(|id| tracker.follow_team(team(id)));
+        assert_eq!(tracker.teams.len(), TrackerSettings::TEAMS);
     }
 
     #[test]

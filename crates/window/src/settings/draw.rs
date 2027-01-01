@@ -1,34 +1,83 @@
 use super::{
-    Part, SettingsPage,
+    GROUPS, Named, Part, SettingsPage,
     fields::Slot,
-    row::{Group, group},
+    row::{Group, Line},
 };
-use crate::texts::Texts;
+use crate::{client::Ask as _, setup, texts::Texts};
+use protocol::{SettingsFile, SettingsProblem};
 use ui::prelude::*;
 
+/// The parts of the setup that wait, and the ones that the user put off when nothing else waits.
+fn unset(cx: &App) -> Option<impl IntoElement> {
+    let replica = cx.replica();
+    let (unset, asked) = (setup::not_ready(replica), setup::to_ask(replica).len());
+    let count = if asked > 0 { asked } else { unset };
+    let shown = side_count(count, SideTone::Plain, cx).id("setup-count").test_support();
+    (count > 0).then(|| shown.role(accesskit::Role::Label).aria_label(count.to_string()))
+}
+
 impl SettingsPage {
-    fn groups(&self, part: Part, cx: &mut Context<Self>) -> Vec<Group> {
+    pub(super) fn groups(&self, part: Part, cx: &mut Context<Self>) -> Vec<Group> {
         match part {
             Part::Notify => self.notify(cx),
             Part::Reviews => self.reviews(cx),
-            Part::Tickets => vec![group("Jira", self.tickets(cx)), group("Move the ticket in Jira", self.moves(cx))],
+            Part::Tickets => self.tickets(cx),
             Part::Steps => self.steps(cx),
             Part::Claude => self.claude(cx),
             Part::Places => self.places(cx),
             Part::Look => self.look(cx),
             Part::Keys => super::keys::groups(cx),
+            Part::Setup => self.setup.update(cx, |setup, cx| setup.groups(cx)),
             Part::Faults => self.faults(cx),
             Part::Engine => self.engine(cx),
             Part::About => self.about(cx),
         }
     }
 
-    fn sections(&self, cx: &mut Context<Self>) -> Vec<NavRow> {
-        let section = |(at, (part, icon, name)): (usize, (Part, Icon, &'static str))| {
-            let open = cx.listener(move |this, _: &ClickEvent, window, cx| this.go_to(part, window, cx));
-            NavRow::new(("part", at), icon, name).selected(part == self.part).on_click(open)
+    /// What the section does, under its title.
+    fn under(&self, part: Part, cx: &App) -> Option<AnyElement> {
+        match part {
+            Part::Notify => Some(settings_under(
+                "They show at the bottom of the sidebar, or by the system when the app is not in front.",
+                cx,
+            )),
+            Part::Setup => Some(setup_status(setup::says(cx), cx)),
+            Part::Engine => {
+                Some(settings_under("It runs Claude for all the windows, and it ends with the last one.", cx))
+            }
+            _ => None,
+        }
+    }
+
+    /// The app cannot use the settings file, or a part of it. What the user changes here still applies.
+    fn file_problem(cx: &App) -> Option<AnyElement> {
+        let SettingsFile { path, problem } = &cx.replica().settings_file;
+        let why = match problem.as_ref()? {
+            SettingsProblem::NotReadable { reason } => {
+                format!("Not readable: {reason}. Your changes wait for a correct file.")
+            }
+            SettingsProblem::Ignored { settings } => {
+                let names: Vec<&str> = settings.iter().map(|(name, _)| name.as_str()).collect();
+                format!("These lines have no effect: {}.", names.join(", "))
+            }
         };
-        Part::ALL.into_iter().enumerate().map(section).collect()
+        let path = path.clone();
+        let open = Button::new("open-settings-file", "Open file").on_click(move |_, _, cx| cx.open_with_system(&path));
+        Some(Line::new("Settings file", "").id("settings-file").wrong(Some(why)).control(open).into_any_element())
+    }
+
+    /// The names of the sections. `open` is none while the results of a search show.
+    fn sections(&self, open: Option<Part>, cx: &mut Context<Self>) -> Vec<Div> {
+        let mut all = 0..;
+        let section = |&(part, icon, name): &Named, at: usize| {
+            let click = cx.listener(move |this, _: &ClickEvent, window, cx| this.go_to(part, window, cx));
+            let row = NavRow::new(("part", at), icon, name).selected(open == Some(part)).on_click(click);
+            row.when_some(unset(cx).filter(|_| part == Part::Setup), NavRow::end)
+        };
+        let groups = GROUPS.into_iter().map(|(name, parts)| {
+            settings_names(name, parts.iter().zip(&mut all).map(|(part, at)| section(part, at)).collect::<Vec<_>>(), cx)
+        });
+        groups.collect()
     }
 
     fn texts(&self, texts: &Entity<Texts>, cx: &mut Context<Self>) -> Div {
@@ -61,7 +110,7 @@ impl SettingsPage {
                     cx,
                 );
             });
-            let remove = Button::icon((id, at), Icon::Close, format!("Remove {word}")).on_click(remove);
+            let remove = Button::icon((id, at), Icon::Close, format!("Remove {word}")).on_one_click(remove);
             setting_chip(word.clone(), remove, cx).into_any_element()
         });
         let chips: Vec<_> = chips.collect();
@@ -81,14 +130,28 @@ impl Render for SettingsPage {
         if let Some(texts) = self.texts.clone().filter(|_| self.in_texts) {
             return self.texts(&texts, cx).into_any_element();
         }
-        let groups = self.groups(self.part, cx);
-        let groups: Vec<_> = groups.into_iter().map(|group| settings_group(group.name, group.rows, cx)).collect();
-        let open = settings_section(self.part.name(), &self.scroll, groups, cx);
-        settings_page("Settings", self.sections(cx), open, cx)
+        let wanted = self.wanted(cx);
+        let (title, under, groups) = match &wanted {
+            Some(wanted) => ("Results", None, self.results(wanted, cx)),
+            None => {
+                let groups = self.groups(self.part, cx).into_iter().map(|group| {
+                    let rows = group.rows.into_iter().map(|row| row.element);
+                    settings_group(group.name, rows, cx)
+                });
+                (self.part.name(), self.under(self.part, cx), groups.collect())
+            }
+        };
+        let problem = Self::file_problem(cx).map(|line| settings_group("", [line], cx));
+        let open = settings_section(title, under, &self.scroll, problem.into_iter().chain(groups), cx);
+        let find = Field::new(&self.find, "Search the settings").icon(Icon::Search).id("settings-find");
+        let sections = self.sections(wanted.is_none().then_some(self.part), cx);
+        settings_page("Settings", find, sections, open, cx)
             .id("settings")
             .role(accesskit::Role::Main)
             .aria_label("Settings")
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::escaped))
+            .on_action(cx.listener(Self::closed))
             .on_key_down(cx.listener(Self::pressed))
             .into_any_element()
     }

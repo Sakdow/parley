@@ -179,17 +179,40 @@ fn zoned(at: Timestamp, zone: &TimeZone) -> ZonedDateTime {
     jiff::Timestamp::from_millisecond(at.0).unwrap_or_default().to_zoned_datetime(zone.clone())
 }
 
+/// The day of a moment where the user is.
+pub fn local_day(at: Timestamp, zone: &TimeZone) -> Day {
+    Day::at(at, zoned(at, zone).offset().seconds())
+}
+
 pub fn same_day(a: Timestamp, b: Timestamp, zone: &TimeZone) -> bool {
     zoned(a, zone).date() == zoned(b, zone).date()
 }
 
-fn days(now: Timestamp, at: Timestamp, zone: &TimeZone) -> i32 {
+/// The days of the calendar from `at` to `now`. It is below zero for a time that comes.
+pub fn days(now: Timestamp, at: Timestamp, zone: &TimeZone) -> i32 {
     (zoned(now, zone).date() - zoned(at, zone).date()).get_days()
 }
 
-const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const WEEK: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+pub const WEEK: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// The name of a month from 1 to 12.
+pub fn month(month: u32) -> &'static str {
+    MONTHS.get(month as usize - 1).copied().unwrap_or_default()
+}
 
 /// 08:50
 pub fn time(at: Timestamp, zone: &TimeZone) -> String {
@@ -197,10 +220,18 @@ pub fn time(at: Timestamp, zone: &TimeZone) -> String {
     format!("{:02}:{:02}", at.hour(), at.minute())
 }
 
-/// Dec 12
+/// 12 December
 pub fn date(at: Timestamp, zone: &TimeZone) -> String {
     let at = zoned(at, zone);
-    format!("{} {}", MONTHS[(at.month() - 1) as usize], at.day())
+    format!("{} {}", at.day(), month(at.month().unsigned_abs().into()))
+}
+
+/// Two dates of a period: `8 to 24 December`, `21 December to 8 January`.
+pub fn span(from: Timestamp, to: Timestamp, zone: &TimeZone) -> String {
+    let (start, end) = (zoned(from, zone), zoned(to, zone));
+    let is_one_month = (start.year(), start.month()) == (end.year(), end.month());
+    let first = if is_one_month { start.day().to_string() } else { date(from, zone) };
+    format!("{first} to {}", date(to, zone))
 }
 
 /// When a thing of a list came last: `16:12`, `yesterday`, `Sunday`, then the date.
@@ -216,14 +247,55 @@ pub fn day(now: Timestamp, at: Timestamp, zone: &TimeZone) -> String {
     }
 }
 
+/// When a thing comes, in a sentence: `at 20:00`, `on Thursday at 08:00`.
+pub fn comes(now: Timestamp, at: Timestamp, zone: &TimeZone) -> String {
+    match comes_on(now, at, zone) {
+        Some(day) => format!("{day} at {}", time(at, zone)),
+        None => format!("at {}", time(at, zone)),
+    }
+}
+
+/// The same in a narrow place: `at 20:00`, `on Thursday`.
+pub fn comes_short(now: Timestamp, at: Timestamp, zone: &TimeZone) -> String {
+    comes_on(now, at, zone).unwrap_or_else(|| comes(now, at, zone))
+}
+
+/// The day of a thing that comes. An hour of the next 24 hours needs none.
+fn comes_on(now: Timestamp, at: Timestamp, zone: &TimeZone) -> Option<String> {
+    let days = at.since(now).as_secs() / (24 * 3600);
+    let place = |at| zoned(at, zone).weekday().to_monday_zero_offset() as usize;
+    match days {
+        0 => None,
+        1..=6 if place(at) != place(now) => Some(format!("on {}", WEEK.get(place(at)).copied().unwrap_or_default())),
+        _ => Some(format!("on {}", date(at, zone))),
+    }
+}
+
+/// An amount of the account: `€12.40`. A currency without a known sign shows its code.
+pub fn money(amount: u64, credits: &Credits) -> String {
+    let unit = 10_u64.pow(credits.decimals.into());
+    let decimals = usize::from(credits.decimals);
+    let number = match decimals {
+        0 => thousands(amount),
+        _ => format!("{}.{:0decimals$}", thousands(amount / unit), amount % unit),
+    };
+    match credits.currency.to_uppercase().as_str() {
+        "" => number,
+        "EUR" => format!("€{number}"),
+        "USD" => format!("${number}"),
+        "GBP" => format!("£{number}"),
+        "JPY" => format!("¥{number}"),
+        code => format!("{number} {code}"),
+    }
+}
+
 /// When a limit starts again from zero.
 pub fn reset(now: Timestamp, at: Timestamp, zone: &TimeZone) -> String {
     let left = at.since(now);
     if same_day(now, at, zone) {
         format!("Resets at {}, in {}", time(at, zone), duration(left))
     } else {
-        let day = DAYS[zoned(at, zone).weekday().to_monday_zero_offset() as usize];
-        format!("Resets {day} {} at {}", date(at, zone), time(at, zone))
+        format!("Resets {}", comes(now, at, zone))
     }
 }
 
@@ -236,6 +308,7 @@ pub fn activity(thread: &Thread) -> String {
         (ThreadStatus::Waiting, _) => "needs your answer".into(),
         (ThreadStatus::Interrupted { .. }, _) => "interrupted".into(),
         (status, _) if status.is_signed_out() => "signed out".into(),
+        (status, _) if status.is_limited() => "stopped by the limit".into(),
         (ThreadStatus::Failed { .. }, _) => "failed".into(),
         (ThreadStatus::Idle, Activity::Shipped) => "shipped".into(),
         (ThreadStatus::Idle, _) => "waiting for you".into(),
@@ -442,7 +515,22 @@ pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// `3 files, +63 −2`
+/// What goes with a message, such as `main.rs, lines 4–9`.
+pub fn attached(attachment: &Attachment) -> String {
+    match attachment {
+        Attachment::File { path, .. } => file_name(path).to_string(),
+        Attachment::Lines { path, from, to, comment, .. } => {
+            let lines = if from == to { format!("line {from}") } else { format!("lines {from}–{to}") };
+            let what = if comment.is_some() { "Comment on " } else { "" };
+            format!("{what}{}, {lines}", file_name(path))
+        }
+        Attachment::Skill { name } => name.clone(),
+        Attachment::Image { path } | Attachment::Path { path } => {
+            path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+        }
+    }
+}
+
 pub fn size_of(files: usize, added: u32, removed: u32) -> String {
     format!("{}, +{added} −{removed}", count(files, "file"))
 }
@@ -516,7 +604,29 @@ mod tests {
     fn a_day_of_this_week_has_its_name() {
         let now = Timestamp(1_798_534_800_000);
         let day = |minutes: i64| day(now, Timestamp(now.0 - minutes * MINUTE), &TimeZone::UTC);
-        assert_eq!([day(30), day(1440), day(2 * 1440), day(9 * 1440)], ["08:30", "yesterday", "Sunday", "Dec 20"]);
+        assert_eq!([day(30), day(1440), day(2 * 1440), day(9 * 1440)], ["08:30", "yesterday", "Sunday", "20 December"]);
+    }
+
+    #[test]
+    fn what_comes_has_its_day_only_when_it_is_far() {
+        // A Tuesday at 09:00.
+        let now = Timestamp(1_798_534_800_000);
+        let after = |hours: i64| Timestamp(now.0 + hours * 60 * MINUTE);
+        let both = |at| [comes(now, at, &TimeZone::UTC), comes_short(now, at, &TimeZone::UTC)];
+        assert_eq!(both(after(3)), ["at 12:00", "at 12:00"]);
+        assert_eq!(both(after(23)), ["at 08:00", "at 08:00"], "one hour of the next day is clear alone");
+        assert_eq!(both(after(47)), ["on Thursday at 08:00", "on Thursday"]);
+        assert_eq!(both(after(6 * 24 + 20))[1], "on 5 January", "the same day of the next week needs its date");
+    }
+
+    #[test]
+    fn an_amount_has_the_sign_and_the_decimals_of_its_currency() {
+        let of = |currency: &str, decimals| Credits { currency: currency.into(), decimals, ..Credits::default() };
+        assert_eq!(money(1_240, &of("EUR", 2)), "€12.40");
+        assert_eq!(money(123_456_705, &of("usd", 2)), "$1,234,567.05");
+        assert_eq!(money(900, &of("JPY", 0)), "¥900");
+        assert_eq!(money(5, &of("CHF", 2)), "0.05 CHF");
+        assert_eq!(money(1_000, &of("", 2)), "10.00");
     }
 
     #[test]
@@ -537,7 +647,7 @@ mod tests {
         assert_eq!(ago(now, Timestamp(now.0 - 180 * MINUTE), &zone), "3h ago");
         assert_eq!(ago(now, Timestamp(now.0 - 20 * 60 * MINUTE), &zone), "yesterday");
         assert_eq!(ago(now, Timestamp(now.0 - 3 * 24 * 60 * MINUTE), &zone), "3d ago");
-        assert_eq!(ago(now, Timestamp(now.0 - 40 * 24 * 60 * MINUTE), &zone), "Aug 25");
+        assert_eq!(ago(now, Timestamp(now.0 - 40 * 24 * 60 * MINUTE), &zone), "25 August");
     }
 
     #[test]
@@ -562,7 +672,7 @@ mod tests {
         let zone = TimeZone::UTC;
         let now = Timestamp(20_000 * 24 * 60 * MINUTE + 15 * 60 * MINUTE);
         assert_eq!(reset(now, Timestamp(now.0 + 3 * MINUTE), &zone), "Resets at 15:03, in 3 minutes");
-        assert_eq!(reset(now, Timestamp(now.0 + 2 * 24 * 60 * MINUTE), &zone), "Resets Sun Oct 6 at 15:00");
+        assert_eq!(reset(now, Timestamp(now.0 + 2 * 24 * 60 * MINUTE), &zone), "Resets on Sunday at 15:00");
     }
 
     #[test]

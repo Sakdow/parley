@@ -65,6 +65,8 @@ impl ThreadView {
             });
             let marked = HashMap::new();
             self.find = Some(Find { input, hits: Vec::new(), current: 0, reveal: false, marked, _input: watch });
+            // The messages under a summary show for the search.
+            self.refresh(cx);
             self.read_whole(cx);
         }
         if let Some(find) = &self.find {
@@ -86,7 +88,7 @@ impl ThreadView {
             view.update(cx, |view, cx| view.clear_range_highlights(cx));
         }
         self.composer.focus_handle(cx).focus(window, cx);
-        cx.notify();
+        self.refresh(cx);
     }
 
     /// The search covers the whole thread, so the older turns load while the bar is open.

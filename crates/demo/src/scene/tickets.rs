@@ -38,9 +38,14 @@ struct Row {
     priority: &'static str,
     /// `None` when nobody has it. `you` is the user.
     assignee: Option<&'static str>,
-    sprint: Option<SprintState>,
+    sprint: Option<&'static str>,
     age: i64,
 }
+
+/// The open sprint of the team of the user and its next one, then the open one of the other team.
+const NOW: &str = "Sprint 12";
+const NEXT: &str = "Sprint 13";
+const OTHER: &str = "Release 8";
 
 const ROWS: [Row; 9] = [
     Row {
@@ -50,7 +55,7 @@ const ROWS: [Row; 9] = [
         status: ("In progress", TicketStage::Doing),
         priority: "High",
         assignee: Some("you"),
-        sprint: Some(SprintState::Active),
+        sprint: Some(NOW),
         age: 2 * HOUR,
     },
     Row {
@@ -60,7 +65,7 @@ const ROWS: [Row; 9] = [
         status: ("To do", TicketStage::Todo),
         priority: "Medium",
         assignee: Some("you"),
-        sprint: Some(SprintState::Active),
+        sprint: Some(NOW),
         age: 5 * HOUR,
     },
     Row {
@@ -80,7 +85,7 @@ const ROWS: [Row; 9] = [
         status: ("To do", TicketStage::Todo),
         priority: "High",
         assignee: None,
-        sprint: Some(SprintState::Active),
+        sprint: Some(NOW),
         age: 26 * HOUR,
     },
     Row {
@@ -90,7 +95,7 @@ const ROWS: [Row; 9] = [
         status: ("To do", TicketStage::Todo),
         priority: "Medium",
         assignee: None,
-        sprint: Some(SprintState::Next),
+        sprint: Some(NEXT),
         age: 2 * DAY,
     },
     Row {
@@ -110,7 +115,7 @@ const ROWS: [Row; 9] = [
         status: ("In review", TicketStage::Doing),
         priority: "Medium",
         assignee: Some("robin"),
-        sprint: Some(SprintState::Active),
+        sprint: Some(NOW),
         age: 4 * HOUR,
     },
     Row {
@@ -130,10 +135,95 @@ const ROWS: [Row; 9] = [
         status: ("Done", TicketStage::Done),
         priority: "High",
         assignee: Some("you"),
-        sprint: Some(SprintState::Active),
+        sprint: Some(NOW),
         age: 2 * DAY,
     },
 ];
+
+const TODO: (&str, TicketStage) = ("To do", TicketStage::Todo);
+const DOING: (&str, TicketStage) = ("In progress", TicketStage::Doing);
+const REVIEW: (&str, TicketStage) = ("In review", TicketStage::Doing);
+const DONE: (&str, TicketStage) = ("Done", TicketStage::Done);
+
+type Line = (&'static str, &'static str, &'static str, (&'static str, TicketStage), Option<&'static str>, &'static str);
+
+/// The other tickets of the two teams: key, title, type, status, person and sprint.
+const TEAMS: [Line; 18] = [
+    ("STORE-224", "Print the label of a return", "Story", TODO, None, NOW),
+    ("STORE-219", "The price of a bundle ignores the sale", "Bug", TODO, Some("sam"), NOW),
+    ("STORE-217", "Move the images to the new storage", "Task", DOING, Some("noa"), NOW),
+    ("STORE-216", "A slow page of orders after 500 rows", "Bug", DOING, None, NOW),
+    ("STORE-212", "Say why a card is refused", "Story", REVIEW, Some("sam"), NOW),
+    ("STORE-211", "The menu stays open on a phone", "Bug", DONE, Some("robin"), NOW),
+    ("STORE-208", "Count the visits of a page", "Task", DONE, Some("noa"), NOW),
+    ("STORE-207", "Sort the shops by distance", "Story", DONE, Some("sam"), NOW),
+    ("STORE-205", "Remove the old checkout", "Task", DONE, Some("robin"), NOW),
+    ("STORE-226", "Choose the shop before the payment", "Story", TODO, None, NEXT),
+    ("DATA-88", "Import the sales of last year", "Story", TODO, None, OTHER),
+    ("DATA-86", "The report of the week has a hole on Sunday", "Bug", TODO, Some("alix"), OTHER),
+    ("DATA-84", "Keep two copies of each table", "Task", DOING, Some("alix"), OTHER),
+    ("DATA-83", "Show the margin in the report", "Story", DOING, Some("noa"), OTHER),
+    ("DATA-81", "A name with an accent breaks the export", "Bug", REVIEW, None, OTHER),
+    ("DATA-79", "Delete the test accounts", "Task", DONE, Some("alix"), OTHER),
+    ("DATA-77", "One id for each customer", "Story", DONE, Some("noa"), OTHER),
+    ("DATA-75", "Send the report on Monday morning", "Task", DONE, Some("alix"), OTHER),
+];
+
+fn lines() -> impl Iterator<Item = Row> {
+    TEAMS.iter().zip(1..).map(|(&(key, title, kind, status, assignee, sprint), at)| Row {
+        key,
+        title,
+        kind,
+        status,
+        priority: "Medium",
+        assignee,
+        sprint: Some(sprint),
+        age: 7 * HOUR + at * 5 * HOUR,
+    })
+}
+
+const TEAM_NAMES: [(u64, &str, &str); 5] =
+    [(1, "Orbit", "Store"), (2, "Atlas", "Data"), (3, "Lab", "Store"), (4, "Support", "Help"), (5, "Archive", "Store")];
+
+/// The boards whose name has the text. The board of the support never has a sprint.
+pub fn boards(text: &str) -> Vec<TrackerBoard> {
+    let board = |(id, name, place): (u64, &str, &str)| TrackerBoard {
+        id,
+        name: name.into(),
+        place: place.into(),
+        has_sprints: id != 4,
+    };
+    let text = text.trim().to_lowercase();
+    TEAM_NAMES.into_iter().filter(|(_, name, _)| name.to_lowercase().contains(&text)).map(board).collect()
+}
+
+/// What the tracker says about a team. The sprint of the second one is late, the third one is between two sprints, the
+/// fourth one has no sprint and the last one is closed to the user.
+pub fn team(id: u64) -> TeamRead {
+    let (next, closed) = (id == 3, "The tracker does not permit this to your account.");
+    TeamRead {
+        team: id,
+        sprints: match id {
+            1 => [NOW, NEXT].map(sprint).into(),
+            2 => vec![sprint(OTHER)],
+            _ if next => vec![sprint("Lab 4")],
+            _ => Vec::new(),
+        },
+        has_sprints: id != 4,
+        refusal: (id > 4).then(|| Refusal::new(RefusalCode::NotConfigured, closed)),
+    }
+}
+
+fn sprint(name: &str) -> Sprint {
+    let (id, state, starts, ends) = match name {
+        NOW => (12, SprintState::Active, 9, -5),
+        NEXT => (13, SprintState::Next, -6, -20),
+        OTHER => (8, SprintState::Active, 17, 3),
+        _ => (4, SprintState::Next, -4, -18),
+    };
+    let day = |days: i64| Some(ago(days * DAY));
+    Sprint { id: Some(id), name: name.into(), state, starts: day(starts), ends: day(ends) }
+}
 
 pub fn person(name: &str) -> Person {
     Person { id: format!("person_{name}"), name: if name == "you" { "You".into() } else { capital(name) } }
@@ -155,13 +245,14 @@ pub fn tracker() -> TrackerSettings {
         has_token: true,
         projects: ["STORE", "DOCS", "HELP"].map(String::from).into(),
         owner_field: Some("Owner".into()),
+        teams: TEAM_NAMES[..2].iter().map(|(id, name, _)| TrackerTeam { id: *id, name: (*name).into() }).collect(),
         ..TrackerSettings::default()
     }
 }
 
 pub fn fill(demo: &mut Demo) {
-    for row in &ROWS {
-        demo.put(Change::Ticket(Box::new(ticket(row))));
+    for row in ROWS.into_iter().chain(lines()) {
+        demo.put(Change::Ticket(Box::new(ticket(&row))));
     }
 }
 
@@ -191,15 +282,7 @@ fn ticket(row: &Row) -> Ticket {
         labels: if is_first { vec!["search".into(), "nodes".into()] } else { Vec::new() },
         versions: if is_first { vec!["Search v2".into()] } else { Vec::new() },
         points: is_first.then(|| "3".into()),
-        sprint: row.sprint.map(|state| Sprint {
-            name: match state {
-                SprintState::Active => "Sprint 12",
-                SprintState::Next => "Sprint 13",
-                SprintState::Closed => "Sprint 11",
-            }
-            .into(),
-            state,
-        }),
+        sprint: row.sprint.map(sprint),
         due: None,
         resolution: (row.status.1 == TicketStage::Done).then(|| "Fixed".into()),
         parent: if is_first { related("HELP-190") } else { None },
@@ -228,7 +311,7 @@ fn ticket(row: &Row) -> Ticket {
 }
 
 pub fn statuses() -> Vec<TicketStatus> {
-    let doing = ["In progress", "In review", "In test"].map(|name| status(name, TicketStage::Doing));
+    let doing = ["In progress", "In review", "In Preprod"].map(|name| status(name, TicketStage::Doing));
     let todo = ["To do", "Ready"].map(|name| status(name, TicketStage::Todo));
     todo.into_iter().chain(doing).chain([status("Done", TicketStage::Done)]).collect()
 }

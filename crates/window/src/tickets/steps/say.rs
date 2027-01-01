@@ -1,6 +1,6 @@
 //! The words of a step: its tab, the help of the message box, and what the work waits for.
 
-use crate::{client::Ask as _, crew, words};
+use crate::{client::Ask as _, crew, limits, words};
 use protocol::{Gives, Plan, StepResult, StepState, Work, WorkStep};
 use ui::prelude::*;
 
@@ -18,11 +18,14 @@ pub fn followed(work: &Work) -> Option<&WorkStep> {
 /// `size` is the files, the added and the removed lines of the change.
 pub fn tab(work: &Work, step: &WorkStep, size: (usize, u32, u32), cx: &App) -> SubjectTab {
     let is_held = is_held(work, step, cx);
-    let waits = is_held || matches!(step.state, StepState::Asks | StepState::Stopped) && !work.is_done();
+    let goes_on = limits::back_of(Some(&work.thread), cx).is_some();
+    let stands = matches!(step.state, StepState::Asks | StepState::Stopped) && !goes_on;
+    let waits = is_held || stands && !work.is_done();
     let tab = SubjectTab::new(crew::sign(step.model.sign), name(&step.model.name))
         .works(step.state == StepState::Running && !is_held)
         .tint(waits.then_some(cx.colors().signal))
-        .started(!matches!(step.state, StepState::Waiting | StepState::Stale));
+        .started(!matches!(step.state, StepState::Waiting | StepState::Stale))
+        .now(!work.is_done() && work.now().is_some_and(|now| now.key == step.key));
     let tab = match step.state {
         StepState::Waiting => return tab,
         StepState::Stale => return tab.short("To redo"),

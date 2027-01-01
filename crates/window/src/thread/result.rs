@@ -2,13 +2,13 @@
 //! so the view asks for them when the user opens the line. A command that failed shows its end, and a way to give it to
 //! Claude.
 
-use super::{command, composer::Composer, draw::quiet_line};
+use super::{command, composer::Composer, draw::quiet_line, given::Given};
 use crate::{
     client::Ask as _,
-    go::{Open, Overlay},
+    go::{self, Open, Overlay, Target},
     words,
 };
-use protocol::{Blob, ImageInfo, Query, Refusal, RefusalCode, Reply, StepId};
+use protocol::{Blob, ImageInfo, Query, Refusal, RefusalCode, Reply, Step, StepId, ToolState, ToolStep};
 use std::sync::Arc;
 use ui::prelude::*;
 
@@ -32,6 +32,19 @@ pub(crate) struct ResultView {
     images: Vec<Image>,
     failure: Option<Failure>,
     resized: Option<OnResize>,
+    tool: Option<OfTool>,
+}
+
+/// What the block of a tool has more than its output.
+struct OfTool {
+    given: Given,
+    /// The place of the tool in its turn.
+    index: u32,
+    file: Option<Target>,
+    is_input_whole: bool,
+    is_running: bool,
+    /// An edit that worked says its lines, and the words of the tool add nothing.
+    hides_output: bool,
 }
 
 enum Image {
@@ -58,7 +71,24 @@ impl ResultView {
             images: images.chain(is_lost.then_some(Image::Missing(NOT_KEPT))).collect(),
             failure: None,
             resized: None,
+            tool: None,
         }
+    }
+
+    /// What the tool got, then what it gave back. `file` is the file that it reads or changes.
+    pub(super) fn of_tool(step: &Step, tool: &ToolStep, file: Option<Target>) -> Self {
+        let given = Given::of(tool);
+        let hides_output = given.change.is_some() && matches!(tool.state, ToolState::Done | ToolState::Running);
+        let is_running = tool.state == ToolState::Running;
+        let of = OfTool { given, index: step.index, file, is_input_whole: false, is_running, hides_output };
+        let nothing = Blob::inline("");
+        let output = tool.output.as_ref().unwrap_or(&nothing);
+        Self { tool: Some(of), ..Self::new(step.id.clone(), output) }
+    }
+
+    /// The tool runs, so its output comes later.
+    pub(super) fn waits(&self) -> bool {
+        self.tool.as_ref().is_some_and(|tool| tool.is_running)
     }
 
     /// Runs when the height changes, before the next frame. An event comes after it, and a list that follows its end
@@ -158,8 +188,55 @@ impl ResultView {
             Button::new(("join-output", index), "Add to message").small().quiet().on_click(move |_, window, cx| {
                 composer.update(cx, |composer, cx| composer.quote(&command::quote(&command, &output), window, cx));
             });
+        if self.tool.is_some() {
+            return block.tail().actions([join.into_any_element()]);
+        }
         let copy = CopyButton::new(("copy-output", index), self.text.clone(), "Copy output");
         block.tail().actions([join.into_any_element(), copy.into_any_element()])
+    }
+
+    /// The input of a tool, then its output or the lines that it changes.
+    fn parts(&self, tool: &OfTool, cx: &mut Context<Self>) -> Vec<ToolPart> {
+        let lines = cx.replica().settings.output_lines as usize;
+        let index = tool.index as usize;
+        let mut parts: Vec<(&str, AnyElement, Option<SharedString>)> = Vec::new();
+        if !tool.given.input.is_empty() {
+            let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
+                if let Some(tool) = &mut this.tool {
+                    tool.is_input_whole = !tool.is_input_whole;
+                }
+                this.changed(cx);
+            });
+            let id = SharedString::from(format!("input-{}", self.step));
+            let block = OutputBlock::new(id, tool.given.input.clone(), lines).bare().whole(tool.is_input_whole, toggle);
+            parts.push(("Input", block.into_any_element(), None));
+        }
+        if let Some(change) = &tool.given.change {
+            let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.is_whole = !this.is_whole;
+                this.changed(cx);
+            });
+            let id = SharedString::from(format!("change-{}", self.step));
+            let block = OutputBlock::new(id, change.text.clone(), lines).bare().change(change.kinds.clone());
+            let block = block.whole(self.is_whole, toggle);
+            parts.push(("Change", block.into_any_element(), None));
+        }
+        if !tool.hides_output && !self.text.trim().is_empty() {
+            parts.push(("Output", self.block(cx).bare().into_any_element(), Some(self.text.clone())));
+        } else if !tool.hides_output && !tool.is_running && self.rest.is_none() && self.images.is_empty() {
+            let id = SharedString::from(format!("no-output-{}", self.step));
+            let block = OutputBlock::new(id, "No output", lines).bare();
+            parts.push(("Output", block.into_any_element(), None));
+        }
+        let last = parts.len().saturating_sub(1);
+        let parts = parts.into_iter().enumerate().map(|(at, (name, body, copy))| {
+            let copy = copy.map(|text| CopyButton::new(("copy-output", index), text, "Copy output").into_any_element());
+            let file = tool.file.clone().filter(|_| at == last).map(|file| {
+                Button::new(("open-file", index), "Open file").small().quiet().on_click(go::go(file)).into_any_element()
+            });
+            ToolPart::new(name, body).actions(copy.into_iter().chain(file))
+        });
+        parts.collect()
     }
 }
 
@@ -167,7 +244,10 @@ impl Render for ResultView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut parts = Vec::new();
         let missing = |text: &str, cx: &App| quiet_line(Icon::Hide, text.to_string(), cx).into_any_element();
-        if !self.text.trim().is_empty() {
+        if let Some(tool) = &self.tool {
+            let id = SharedString::from(format!("tool-{}", self.step));
+            parts.push(ToolBlock::new(id, self.parts(tool, cx)).into_any_element());
+        } else if !self.text.trim().is_empty() {
             parts.push(self.block(cx).into_any_element());
         }
         if self.is_rest_lost {

@@ -24,6 +24,7 @@ pub fn takes(command: &Command) -> bool {
             | Command::CancelSignIn
             | Command::CheckSetup
             | Command::CheckUpdate
+            | Command::InstallUpdate
             | Command::SetIdentity { .. }
             | Command::RunTest { .. }
             | Command::Debug { .. }
@@ -62,7 +63,8 @@ pub async fn run(engine: &Shared, command: Command) -> Result<(), Refusal> {
             setup::check(engine).await;
             Ok(())
         }
-        Command::CheckUpdate => releases::look_now(engine).await,
+        Command::CheckUpdate => releases::look_now(engine, false).await,
+        Command::InstallUpdate => releases::look_now(engine, true).await,
         Command::SetIdentity { name, email } => setup::set_identity(engine, name, email).await,
         Command::RunTest { repo, test } => code::run_test(engine, &repo, test),
         Command::Debug { repo, action } => code::debug(engine, &repo, action).await,

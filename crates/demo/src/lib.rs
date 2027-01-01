@@ -16,6 +16,7 @@ mod scene;
 mod scenes;
 mod texts;
 mod tracker;
+mod update;
 
 use answers::answer_changed;
 use core_logic::{Again, AgentFact, Context, Effect, Fact, Input, State, decide};
@@ -99,12 +100,22 @@ pub struct Twist {
     pub moved: Option<(RepoId, Vec<PathBuf>)>,
     /// The texts of the app never come.
     pub no_prompts: Option<Refusal>,
+    /// The forge does not give the commits of a pull request.
+    pub no_commits: Option<Refusal>,
+    /// More commits in each pull request.
+    pub commits: u32,
+    /// The next version of the app that its releases have.
+    pub release: Option<String>,
+    /// The new version of the app does not come, for this reason.
+    pub no_release: Option<String>,
     /// The forge does not give what people wrote on a pull request.
     pub no_talks: Option<Refusal>,
     /// The forge refuses each answer with this reason.
     pub answer_fails: Option<Refusal>,
     /// The tracker refuses each read, each search and each write with this reason.
     pub tracker_fails: Option<Refusal>,
+    /// What is wrong in the settings file.
+    pub wrong_file: Option<SettingsProblem>,
 }
 
 /// The time that the forge takes to answer.
@@ -172,6 +183,7 @@ impl Demo {
             ToEngine::Follow { .. } => vec![
                 FromEngine::Live(Live::Setup(self.setup.clone())),
                 FromEngine::Live(Live::Forge(self.forge_read())),
+                FromEngine::Live(self.teams_read()),
             ],
             ToEngine::Focus { .. }
             | ToEngine::Shutdown { .. }

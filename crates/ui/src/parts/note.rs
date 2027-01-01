@@ -1,8 +1,12 @@
 use super::{Dot, Tone, icon};
-use crate::{Icon, Layout as _, Tokens as _, Type as _, motion, size};
+use crate::{
+    Icon, Layout as _, Tokens as _, Type as _, motion,
+    pixel::{Drain, DrainFacts, Points, owl::Calm},
+    size,
+};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, SharedString, TestSupportExt as _, Window, div,
-    prelude::*, px, relative,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Div, ElementId, Pixels, SharedString, TestSupportExt as _,
+    Window, canvas, div, prelude::*, px, relative,
 };
 use std::time::Duration;
 
@@ -35,6 +39,7 @@ pub struct Banner {
     actions: Vec<AnyElement>,
     stacked: bool,
     bare: bool,
+    soft: bool,
     leaves: Option<Duration>,
 }
 
@@ -50,6 +55,7 @@ impl Banner {
             actions: Vec::new(),
             stacked: false,
             bare: false,
+            soft: false,
             leaves: None,
         }
     }
@@ -84,6 +90,12 @@ impl Banner {
         self
     }
 
+    /// Nothing happens now, so the text is quieter.
+    pub fn soft(mut self, soft: bool) -> Self {
+        self.soft = soft;
+        self
+    }
+
     /// A line gets shorter until the action leaves.
     pub fn leaves(mut self, after: Duration) -> Self {
         self.leaves = Some(after);
@@ -101,8 +113,12 @@ impl RenderOnce for Banner {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = *cx.colors();
         let detail = self.detail.map(|detail| div().text_color(c.text_soft).child(detail));
-        let is_calm = self.mark.is_some();
-        let words = div().text_color(if is_calm { c.text } else { c.text_strong }).child(self.text);
+        let color = match self.mark {
+            _ if self.soft => c.text_soft,
+            Some(_) => c.text,
+            None => c.text_strong,
+        };
+        let words = div().text_color(color).child(self.text);
         let words = words.when(self.stacked || self.bare, |el| el.type_row().strong());
         let text = div().col().gap(px(2.)).child(words).children(detail);
         let mark = div().row().justify_center().flex_none().h(px(20.)).map(|slot| match self.mark {
@@ -135,6 +151,9 @@ impl RenderOnce for Banner {
         motion::fade(banner, self.id, cx)
     }
 }
+
+/// The width of a toast.
+pub const TOAST: f32 = 392.;
 
 /// An event from another place of the app, at the bottom right.
 #[derive(IntoElement)]
@@ -171,7 +190,7 @@ impl RenderOnce for Toast {
             .occlude()
             .col()
             .gap(px(8.))
-            .w(px(392.))
+            .w(px(TOAST))
             .pt(px(12.))
             .pb(px(8.))
             .pl(px(14.))
@@ -197,13 +216,45 @@ impl RenderOnce for Toast {
 pub struct ToastLine {
     id: ElementId,
     text: SharedString,
+    lasts: Option<Duration>,
     actions: Vec<AnyElement>,
 }
 
 impl ToastLine {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), text: text.into(), actions: Vec::new() }
+        Self { id: id.into(), text: text.into(), lasts: None, actions: Vec::new() }
     }
+
+    /// A bar empties at the bottom of the line while its button can still take the action back.
+    pub fn drains(mut self, lasts: Duration) -> Self {
+        self.lasts = Some(lasts);
+        self
+    }
+}
+
+/// The bar of a line. It has the width of the line, which is known after the first picture.
+fn undo_bar(id: &ElementId, lasts: Duration, window: &mut Window, cx: &mut App) -> Div {
+    let key = |name: &'static str| ElementId::from((id.clone(), name));
+    let width = window.use_keyed_state(key("width"), cx, |_, _| 0_usize);
+    let known = *width.read(cx);
+    let measure = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let now = f32::from(bounds.size.width) as usize;
+        if *width.read(cx) != now {
+            let width = width.clone();
+            window.defer(cx, move |_, cx| {
+                width.update(cx, |width, cx| {
+                    *width = now;
+                    cx.notify();
+                });
+            });
+        }
+    };
+    let facts = DrainFacts { width: known, seconds: lasts.as_secs_f32(), color: None };
+    let bar = (known > 0).then(|| Points::<Drain>::new(key("drain"), facts));
+    let measure = canvas(measure, |_, (), _, _| {}).absolute().size_full();
+    // The corners of the line are round.
+    let edge = px(size::RADIUS_CARD);
+    div().absolute().left(edge).right(edge).bottom_0().h(px(4.)).child(measure).children(bar)
 }
 
 impl ParentElement for ToastLine {
@@ -213,9 +264,11 @@ impl ParentElement for ToastLine {
 }
 
 impl RenderOnce for ToastLine {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let bar = self.lasts.map(|lasts| undo_bar(&self.id, lasts, window, cx));
         let line = div()
             .floating(cx)
+            .relative()
             .occlude()
             .row()
             .self_end()
@@ -227,15 +280,22 @@ impl RenderOnce for ToastLine {
             .pr(px(if self.actions.is_empty() { 14. } else { 6. }))
             .gap(px(8.))
             .child(div().id("text").role(gpui_kit::accesskit::Role::Status).fill().truncate().child(self.text))
-            .children(self.actions);
+            .children(self.actions)
+            .children(bar);
         motion::rise(line, self.id, cx)
     }
+}
+
+/// The owl over a page with nothing to do. `name` is the title under it.
+pub fn calm(name: &SharedString) -> Div {
+    div().flex_none().child(Points::<Calm>::new(SharedString::from(format!("calm-{name}")), ()))
 }
 
 /// What a list shows when it has nothing: why, and what to do.
 #[derive(IntoElement)]
 pub struct Empty {
-    icon: Icon,
+    /// Without an icon, the owl of the app rests over the title.
+    icon: Option<Icon>,
     title: SharedString,
     detail: SharedString,
     actions: Vec<AnyElement>,
@@ -243,7 +303,12 @@ pub struct Empty {
 
 impl Empty {
     pub fn new(icon: Icon, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self {
-        Self { icon, title: title.into(), detail: detail.into(), actions: Vec::new() }
+        Self { icon: Some(icon), title: title.into(), detail: detail.into(), actions: Vec::new() }
+    }
+
+    /// Nothing waits and nothing is wrong.
+    pub fn calm(title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self {
+        Self { icon: None, title: title.into(), detail: detail.into(), actions: Vec::new() }
     }
 }
 
@@ -264,7 +329,10 @@ impl RenderOnce for Empty {
             .gap(px(4.))
             .p(px(32.))
             .text_center()
-            .child(icon(self.icon).text_color(c.text_faint).mb(px(6.)))
+            .child(match self.icon {
+                Some(glyph) => icon(glyph).text_color(c.text_faint).mb(px(6.)).into_any_element(),
+                None => calm(&self.title).mb(px(10.)).into_any_element(),
+            })
             .child(div().strong().child(self.title))
             .child(div().max_w(px(380.)).text_color(c.text_faint).child(self.detail))
             .when(!self.actions.is_empty(), |el| el.child(div().row().gap(px(8.)).mt(px(12.)).children(self.actions)))

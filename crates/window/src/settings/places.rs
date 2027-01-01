@@ -1,7 +1,8 @@
 //! The workspace of the window, its repositories, the other workspaces and the folders where the app looks for repos.
 
 use super::{
-    SettingsPage,
+    Part, SettingsPage,
+    fields::give,
     row::{Group, Line, group},
 };
 use crate::{
@@ -18,6 +19,8 @@ use ui::prelude::*;
 pub struct Naming {
     workspace: WorkspaceId,
     input: Entity<InputState>,
+    /// The name that the field got last.
+    given: String,
     _typed: Subscription,
 }
 
@@ -30,7 +33,7 @@ impl SettingsPage {
     }
 
     pub(super) fn show_place(&mut self, place: Option<WorkspaceId>, window: &mut Window, cx: &mut Context<Self>) {
-        (self.place, self.removing, self.styling) = (place, false, false);
+        (self.place, self.removing) = (place, None);
         self.fill_name(window, cx);
         cx.notify();
     }
@@ -41,19 +44,16 @@ impl SettingsPage {
             self.naming = None;
             return;
         };
-        if let Some(naming) = self.naming.as_ref().filter(|naming| naming.workspace == known.id) {
-            if !naming.input.focus_handle(cx).is_focused(window) && naming.input.read(cx).value() != known.name {
-                naming.input.update(cx, |input, cx| input.set_value(known.name, window, cx));
-            }
-            return;
+        if let Some(naming) = self.naming.as_mut().filter(|naming| naming.workspace == known.id) {
+            return give(&naming.input, &mut naming.given, known.name, window, cx);
         }
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(known.name));
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(known.name.clone()));
         let typed = cx.subscribe_in(&input, window, |this: &mut Self, input, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.rename(&input.clone(), window, cx);
             }
         });
-        self.naming = Some(Naming { workspace: known.id, input, _typed: typed });
+        self.naming = Some(Naming { workspace: known.id, input, given: known.name, _typed: typed });
     }
 
     fn rename(&mut self, input: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) {
@@ -78,10 +78,14 @@ impl SettingsPage {
         let mut others: Vec<_> = cx.replica().workspaces.values().cloned().collect();
         others.retain(|other| shown.as_ref().is_none_or(|shown| shown.id != other.id));
         others.sort_by_key(|other| other.name.to_lowercase());
+        let delete = shown.as_ref().map(|known| self.delete(known, cx));
         if !others.is_empty() {
             let rows = others.iter().enumerate().map(|(at, other)| {
                 let id = other.id.clone();
                 let show = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    if this.wanted(cx).is_some() {
+                        this.leave_search(Part::Places, window, cx);
+                    }
                     this.scroll.set_offset(Point::default());
                     this.show_place(Some(id.clone()), window, cx);
                 });
@@ -91,6 +95,8 @@ impl SettingsPage {
             });
             groups.push(group("Other workspaces", rows.collect::<Vec<_>>()));
         }
+        // At the end, far from what the user changes often.
+        groups.extend(delete.map(|delete| group("", [delete])));
         groups
     }
 
@@ -107,21 +113,15 @@ impl SettingsPage {
             Some(naming) => name.control(setting_field(Field::new(&naming.input, "Workspace name"))),
             None => name,
         };
-        let style = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.styling = !this.styling;
-            cx.notify();
-        });
-        let look = Line::new("Look", "The band and the emblem at the top of the window")
-            .control(Button::new("look", if self.styling { "Close" } else { "Change" }).on_click(style))
-            .children(self.styling.then(|| self.sign_editor(known, cx)));
-        group(if is_here { "This workspace" } else { "Another workspace" }, [name, look, self.delete(known, cx)])
+        let rows = std::iter::once(name).chain(self.look_lines(known, cx));
+        group(if is_here { "This workspace" } else { "Another workspace" }, rows.collect::<Vec<_>>())
     }
 
     /// A workspace goes away with a second click, under the text that says what goes with it.
     fn delete(&self, known: &Workspace, cx: &mut Context<Self>) -> Line {
-        let ask = |removing: bool| {
+        let ask = |removing: Option<WorkspaceId>| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
-                this.removing = removing;
+                this.removing.clone_from(&removing);
                 cx.notify();
             })
         };
@@ -130,18 +130,20 @@ impl SettingsPage {
             0 => "Its folders stay on your disk".to_string(),
             count => format!("Its {} go too. The folders stay on your disk.", words::count(count, "conversation")),
         };
-        let line = Line::new("Delete the workspace", what);
-        if !self.removing {
-            return line.control(Button::new("remove", "Delete").on_click(ask(true)));
+        let line = Line::new(format!("Delete {}", known.name), what).words("remove workspace");
+        if self.removing.as_ref() != Some(&known.id) {
+            return line.control(Button::new("remove", "Delete").on_one_click(ask(Some(known.id.clone()))));
         }
         let id = known.id.clone();
         let remove = cx.listener(move |this, _: &ClickEvent, window, cx| {
             cx.command(Command::RemoveWorkspace { workspace: id.clone() });
+            // The page now has another workspace, and its own button to delete must not come under the pointer.
+            this.scroll.set_offset(Point::default());
             this.show_place(None, window, cx);
         });
         line.control(setting_buttons([
-            Button::new("keep", "Keep").quiet().on_click(ask(false)),
-            Button::new("remove-now", "Delete now").on_click(remove),
+            Button::new("keep", "Keep").quiet().on_click(ask(None)),
+            Button::new("remove-now", "Delete now").on_one_click(remove),
         ]))
     }
 
@@ -155,11 +157,12 @@ impl SettingsPage {
             let name = repo.name.clone();
             let remove = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 cx.command(Command::RemoveRepo { workspace: workspace.clone(), repo: repo.id.clone() });
-                let back = Command::AddRepo { workspace: workspace.clone(), path: repo.path.clone() };
+                let back = Command::PutRepoBack { workspace: workspace.clone(), repo: repo.id.clone(), at };
                 let said = format!("{} leaves the workspace. Its files stay.", repo.name);
                 go::tell(said, Some(("Undo", Then::send(back))), window, cx);
             };
-            Line::new(name, detail).control(Button::new(("remove-repo", at), "Remove").on_click(remove))
+            let mark = RepoMark::new(name.clone());
+            Line::new(name, detail).lead(mark).control(Button::new(("remove-repo", at), "Remove").on_one_click(remove))
         };
         repos.into_iter().enumerate().map(row).collect()
     }
@@ -189,7 +192,7 @@ impl SettingsPage {
         });
         setting_chip(
             name.clone(),
-            Button::icon(("root", at), Icon::Close, format!("Remove {name}")).on_click(remove),
+            Button::icon(("root", at), Icon::Close, format!("Remove {name}")).on_one_click(remove),
             cx,
         )
     }

@@ -4,9 +4,12 @@ use super::{StepsView, pull, say};
 use crate::{client::Ask as _, crew, go, go::Target, reviews::act, words};
 use protocol::{
     CheckState, CheckpointId, Checks, Command, Gives, Plan, Pull, PullState, ReviewerState, StepResult, StepState,
-    TestRun, Work, WorkStep,
+    StepTest, TestRun, Work, WorkStep,
 };
-use ui::{OpenPath, prelude::*};
+use ui::{OpenPath, pixel::TestFacts, prelude::*};
+
+/// A run that ended before this time does not come on the page: it was there. In milliseconds.
+const FRESH: i64 = 2_000;
 
 impl StepsView {
     pub(super) fn result(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -221,7 +224,8 @@ impl StepsView {
             let label = result_label("Runs", command, cx);
             parts.push(label.when(parts.is_empty(), |el| el.mt(px(0.))).into_any_element());
             let last = result.runs.len() - 1;
-            parts.extend(result.runs.iter().enumerate().map(|(at, run)| test_run(at, last, run, cx)));
+            let runs = result.runs.iter().enumerate();
+            parts.extend(runs.map(|(at, run)| test_run(at, last, run, &result.tests, cx)));
         }
         let proofs: Vec<_> = result.tests.iter().filter(|test| !test.proves.is_empty()).collect();
         if !proofs.is_empty() {
@@ -310,20 +314,27 @@ fn page(step: &WorkStep, result: &StepResult, cx: &App) -> AnyElement {
 }
 
 /// One run of the tests. The runs that Claude did not name are those of the end of the step.
-fn test_run(at: usize, last: usize, run: &TestRun, cx: &App) -> AnyElement {
+fn test_run(at: usize, last: usize, run: &TestRun, tests: &[StepTest], cx: &App) -> AnyElement {
     let name = match (run.name.is_empty(), at) {
         (false, _) => run.name.clone(),
         (true, 0) => "First version".into(),
         (true, _) if at == last => "Corrected version".into(),
         (true, _) => format!("Version {}", at + 1),
     };
+    let is_empty = run.passed + run.failed == 0;
     let said = match (run.passed, run.failed) {
+        (0, 0) => "No tests ran".into(),
         (passed, 0) => format!("{passed} pass"),
         (0, failed) => format!("{failed} fail"),
         (passed, failed) => format!("{passed} pass, {failed} fail"),
     };
     let time = run.at.map(|at| words::time(at, cx.zone())).unwrap_or_default();
-    run_line(("test-run", at), mark(run.failed == 0, cx), time, name, said, cx).into_any_element()
+    let since = run.at.map(|at| cx.now().0 - at.0);
+    let fresh = at == last && since.is_some_and(|since| (0..FRESH).contains(&since));
+    let squares = TestFacts { passed: run.results(if at == last { tests } else { &[] }).into(), fresh };
+    let quiet = || icon(Icon::Clock).size(px(size::ICON)).text_color(cx.colors().text_faint).into_any_element();
+    let mark = if is_empty { quiet() } else { mark(run.failed == 0, cx) };
+    run_tests(("test-run", at), mark, time, name, said, squares, cx)
 }
 
 fn problems(step: &WorkStep, result: &StepResult, cx: &App) -> AnyElement {
