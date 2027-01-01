@@ -1824,12 +1824,13 @@ fn a_message_taken_back_is_a_draft_with_the_others_of_its_review() {
     play.see_pull(pull("p"));
     let thread = play.launch();
     let (first, second) = (play.draft(&thread, 316), play.draft(&thread, 320));
-    assert_eq!(play.refused(Command::TakeBack { message: first.clone() }), RefusalCode::WrongState);
     play.fact(Fact::MessagesSent { pull: "p".into(), sent: vec![(first.clone(), 7), (second.clone(), 8)] });
     play.command(Command::TakeBack { message: first });
     assert!(play.took(|e| matches!(e, Effect::TakeBack { remote: 7, .. })));
     play.fact(Fact::TakenBack { pull: "p".into(), remotes: vec![7, 8] });
     assert_eq!(play.state.messages[&second].state, MessageState::Draft);
+    play.command(Command::TakeBack { message: second });
+    assert!(!play.took(|e| matches!(e, Effect::TakeBack { .. })), "the message is back already");
     assert_eq!(play.state.pulls[&"p".into()].review.stage, ReviewStage::Ready);
 }
 

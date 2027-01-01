@@ -480,8 +480,11 @@ impl Draft<'_> {
     /// The forge deletes a review as a whole, so its other messages become drafts too.
     pub fn take_back(&mut self, message: &MessageId) -> Result<(), Refusal> {
         let message = self.message(message)?;
-        let MessageState::Sent { remote, .. } = message.state else {
-            return Err(wrong_state("the message is not sent"));
+        let remote = match message.state {
+            MessageState::Sent { remote, .. } => remote,
+            // The second click of a double click comes after the message is back.
+            MessageState::Draft => return Ok(()),
+            _ => return Err(wrong_state("the message is not sent")),
         };
         self.run(Effect::TakeBack { pull: message.pull, remote });
         Ok(())
