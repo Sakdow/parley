@@ -21,6 +21,8 @@ day ship in the first release after them. The newest day comes first.
 - **An agent keeps one line.** When Claude asks an agent again, the agent keeps its line and its conversation, with each
   request and each report in order. Claude is told to go on with an agent instead of starting a new one.
 - While Claude writes a long file, the thread says "Writing a file".
+- **An update waits for Claude.** "Restart" on a new version waits until Claude ends its work, and the top bar says
+  "Restart pending". "Restart now" interrupts Claude, and "Cancel" keeps the current version open.
 - A command shows without the `cd` at its start, also in the lists, and a file outside the repositories shows its name first.
 - **New versions arrive sooner.** The app looks for a new version every hour instead of every 6 hours. Settings, About
   says how often.
@@ -34,6 +36,10 @@ day ship in the first release after them. The newest day comes first.
   opens the thread with the file. The page Code does not stay on "No subject yet".
 - "Stop" on an agent that works alone in the background stops it. It showed as stopped and went on.
 - A wide table of a message wraps its cells instead of leaving the screen on the right.
+- A restart for a new version does not interrupt Claude after 30 seconds any more, and the new window opens as soon as
+  the old engine ends. The new window can interrupt the work that it waits for.
+- A turn that Claude Code stopped by itself says it in plain words, with "Resume" over the message box. A message that
+  did not leave has "Send again".
 - After the computer sleeps, the app looks for a new version in the next minute. The sleep delayed the look by hours.
 
 ## 2026-12-30

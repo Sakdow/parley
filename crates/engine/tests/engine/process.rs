@@ -1,11 +1,15 @@
 //! The program around the engine: its version, its commands and the bridge that Claude Code starts.
 
 use crate::app::App;
-use fake_claude::Scenario;
-use protocol::{Live, wire::ToEngine};
+use fake_claude::{Scenario, Turn as Plays};
+use protocol::{
+    Live, TurnState,
+    wire::{self, ClientKind, FromEngine, ToEngine},
+};
 use std::{
     fs,
-    io::Write as _,
+    io::{BufReader, Write as _},
+    os::unix::net::UnixStream,
     process::{Output, Stdio},
 };
 
@@ -81,4 +85,55 @@ fn a_hook_without_the_engine_lets_claude_continue() {
     hook.stdin.take().unwrap().write_all(call.as_bytes()).unwrap();
     let output = hook.wait_with_output().unwrap();
     assert!(output.status.success() && output.stdout.is_empty(), "{output:?}");
+}
+
+/// The window of another build that waits for the data. Its frames can have another version.
+fn next_window(app: &App, version: u32) -> UnixStream {
+    let mut stream = UnixStream::connect(link::socket_path(&app.state())).unwrap();
+    wire::write(&mut stream, &ToEngine::Hello { version, client: ClientKind::Window }).unwrap();
+    let welcome = wire::read(&mut BufReader::new(stream.try_clone().unwrap()), &mut Vec::new()).unwrap();
+    assert!(matches!(welcome, Some(FromEngine::Welcome { .. })), "{welcome:?}");
+    wire::write(&mut stream, &ToEngine::Shutdown { when_idle: true, by: Some("2026.12.18.9".into()) }).unwrap();
+    stream
+}
+
+/// Claude works, another build waits for the data, then the user closes the window of the first build. The state of the
+/// turn at the next start.
+fn turn_after_a_handover(turn: Plays, version: u32, then: Option<ToEngine>) -> TurnState {
+    let settings = r#"{ "claude": { "limits_mins": 0 }, "stop_secs": 0 }"#;
+    let mut app = App::with_settings(Scenario::new().turn(turn), Some(settings));
+    let mut window = app.window();
+    let workspace = window.workspace("Work", &[]);
+    let thread = window.thread(&workspace, Vec::new());
+    let turn = window.send(&thread, "Go");
+    window.until("the work", |window| (!window.story(&thread, &turn).is_empty()).then_some(()));
+    let mut next = next_window(&app, version);
+    window.tell(ToEngine::Windows { count: 0 });
+    drop(window);
+    if let Some(frame) = then {
+        wire::write(&mut next, &frame).unwrap();
+    }
+    assert!(app.ends());
+
+    app.start();
+    let mut window = app.window();
+    window.show(&thread);
+    window.turn(&thread, &turn).unwrap().state.clone()
+}
+
+#[test]
+fn an_update_does_not_interrupt_claude() {
+    let works = || Plays::new().say("I work.").wait(3000).say("Done.");
+    for version in [wire::VERSION, wire::VERSION + 1] {
+        assert_eq!(turn_after_a_handover(works(), version, None), TurnState::Done, "version {version}");
+    }
+}
+
+#[test]
+fn the_window_that_waits_can_stop_claude() {
+    let hangs = || Plays::new().say("I work.").hang();
+    for frame in [ToEngine::Shutdown { when_idle: false, by: None }, ToEngine::Windows { count: 0 }] {
+        let state = turn_after_a_handover(hangs(), wire::VERSION, Some(frame.clone()));
+        assert_eq!(state, TurnState::Interrupted, "{frame:?}");
+    }
 }

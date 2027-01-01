@@ -15,6 +15,8 @@ For the user, a close of the last window means "I stop working".
 - When the user closes the last window, the engine waits `stop_secs` (30 by default). Then it stops with the `claude`
   processes, the language servers and the terminals. A turn that runs becomes interrupted.
 - A window that opens within `stop_secs` keeps the work. A restart of the window or an update stops nothing.
+- The window of another build that waits for the data counts as a window of the engine that ends its work. The close of
+  this window stops the work too.
 - A window that crashes stops nothing. Then the engine stops after 30 minutes without a turn.
 - The window says that it closes: at the quit, it sends a count of zero windows and waits at most 80 ms for this frame
   to leave.

@@ -333,6 +333,12 @@ impl Replica {
         }
     }
 
+    /// A stop of the engine would interrupt Claude: it works in a thread, or waits there in the middle of its turn.
+    pub fn is_working(&self) -> bool {
+        let in_turn = |thread: &Thread| matches!(thread.status, ThreadStatus::Working | ThreadStatus::Waiting);
+        self.threads.values().any(|thread| thread.launched > 0 || in_turn(thread))
+    }
+
     /// Claude cannot go on in this thread without the user.
     pub fn waits_for_user(&self, thread: &Thread) -> bool {
         let is_stopped = matches!(
@@ -464,6 +470,18 @@ mod tests {
         assert!(!replica.holds_for_answer(&thread.id));
         replica.apply(Change::Decision(Decision { expired: true, ..asked }));
         assert!(!replica.holds_for_answer(&thread.id));
+    }
+
+    #[test]
+    fn claude_works_until_no_turn_and_no_command_runs() {
+        let mut replica = Replica::default();
+        let thread = thread("a");
+        let mut works = |status: ThreadStatus, launched: u32| {
+            replica.apply(Change::Thread(Thread { status, launched, ..thread.clone() }));
+            replica.is_working()
+        };
+        assert!(works(ThreadStatus::Working, 0) && works(ThreadStatus::Waiting, 0) && works(ThreadStatus::Idle, 1));
+        assert!(!works(ThreadStatus::Idle, 0) && !works(ThreadStatus::Failed { reason: "x".into() }, 0));
     }
 
     #[test]

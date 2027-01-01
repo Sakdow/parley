@@ -152,6 +152,15 @@ fn the_end_of_a_turn_separates_a_stop_from_an_error() {
     assert_eq!(failed.error.as_deref(), Some("API Error: 529"));
     let failed = end(json!({"type": "result", "subtype": "error_max_turns", "is_error": true, "errors": []}));
     assert_eq!(failed.error.as_deref(), Some("error_max_turns"));
+    let crash = |errors: &[&str]| {
+        let end =
+            end(json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "errors": errors}));
+        end.error.unwrap()
+    };
+    let facts = "[session_crash] error_name=AbortError api_error_status=none cause_name=none";
+    assert_eq!(crash(&["", facts]), "Claude Code stopped by itself (AbortError)");
+    assert_eq!(crash(&["[session_crash] error_name=none"]), "Claude Code stopped by itself");
+    assert_eq!(crash(&["The disk is full", facts]), "The disk is full");
     let alone = end(json!({"type": "result", "subtype": "success", "origin": {"kind": "task-notification"}}));
     assert!(alone.alone);
 }

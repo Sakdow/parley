@@ -140,15 +140,12 @@ pub fn top_bar(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> i
 fn update_mark(cx: &mut Context<Shell>) -> Option<Button> {
     let update = crate::update::entity(cx);
     let version = update.read(cx).ready.clone()?;
+    let (name, tip) = match update.read(cx).is_waiting() {
+        true => ("Restart pending", "Restarts when Claude is done".to_owned()),
+        false => ("Update ready", format!("Version {version} opens next launch")),
+    };
     let again = move |_: &ClickEvent, _: &mut Window, cx: &mut App| update.update(cx, |update, cx| update.again(cx));
-    Some(
-        Button::new("update-ready", "Update ready")
-            .small()
-            .quiet()
-            .before(Icon::ArrowUp)
-            .tip(format!("Version {version} opens next launch"))
-            .on_click(again),
-    )
+    Some(Button::new("update-ready", name).small().quiet().before(Icon::ArrowUp).tip(tip).on_click(again))
 }
 
 /// The mark of the app opens the first page. Its name is in the title of the window.

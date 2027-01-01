@@ -4,7 +4,7 @@
 //! A new version that did not start: the launcher opened this one again. The window says it until the user closes
 //! the message, and Settings, About offers to try the version again.
 
-use crate::client::Ask as _;
+use crate::client::{Ask as _, News};
 use gpui_kit::{Action, Global};
 use protocol::Command;
 use std::{
@@ -20,10 +20,13 @@ const OPENING: Duration = Duration::from_secs(10);
 const OPENING_LOOK: Duration = Duration::from_millis(50);
 
 /// Opens the new version, then closes this one once the new window is on the screen. The new window takes the data
-/// when the engine ends its work.
+/// when the engine ends its work. While Claude works, this window stays until the end of the work, or interrupts it with
+/// `now`.
 #[derive(Clone, Debug, PartialEq, Default, Action)]
 #[action(namespace = update, no_json)]
-pub struct Restart;
+pub struct Restart {
+    pub now: bool,
+}
 
 pub struct Update {
     /// The version that the next launch opens, when it is not this one.
@@ -39,6 +42,10 @@ pub struct Update {
     /// The answer of the last look that the user asked for.
     pub looked: Option<Looked>,
     restarting: bool,
+    /// The restart that waits for the end of the work of Claude.
+    waiting: Option<Subscription>,
+    /// The user asked for the message of this restart, so it comes before the decisions.
+    pub raised: bool,
     asking: Option<Task<()>>,
     _look: Task<()>,
 }
@@ -60,7 +67,28 @@ impl Update {
     }
 
     pub fn again(&mut self, cx: &mut Context<Self>) {
-        self.later = false;
+        (self.later, self.raised) = (false, !self.raised);
+        cx.notify();
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// Restarts when Claude does not work any more, unless the user cancels.
+    pub fn wait_for_claude(&mut self, cx: &mut Context<Self>) {
+        self.waiting = Some(cx.subscribe(&cx.client(), |this, _, news, cx| {
+            if !matches!(news, News::Live(_)) && this.is_waiting() && !cx.replica().is_working() {
+                this.cancel(cx);
+                cx.defer(ask_restart);
+            }
+        }));
+        (self.later, self.raised) = (false, false);
+        cx.notify();
+    }
+
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.waiting = None;
         cx.notify();
     }
 
@@ -181,6 +209,8 @@ pub fn entity(cx: &mut App) -> Entity<Update> {
         installed,
         looked: None,
         restarting: false,
+        waiting: None,
+        raised: false,
         asking: None,
         _look: cx.spawn(async move |this, cx| {
             // A copy out of an installation has no files to look at.
@@ -210,16 +240,28 @@ fn see() -> Seen {
     }
 }
 
+/// The restart goes through a window, which asks first if a text is not saved.
+fn ask_restart(cx: &mut App) {
+    if let Some(window) = cx.active_window().or_else(|| cx.windows().into_iter().next()) {
+        let _ = window.update(cx, |_, window, cx| window.dispatch_action(Box::new(Restart::default()), cx));
+    }
+}
+
 /// Opens the new version, then closes this app once the new window is on the screen, or after `OPENING`. With no
-/// window of the app in between, the dock of the desktop can lose the icon of the app.
-pub fn restart(cx: &mut App) {
+/// window of the app in between, the dock of the desktop can lose the icon of the app. With `now`, the engine stops
+/// Claude and does not end its work.
+pub fn restart(now: bool, cx: &mut App) {
     let update = entity(cx);
     if update.read(cx).restarting {
         return;
     }
-    update.update(cx, |this, _| this.restarting = true);
+    update.update(cx, |this, _| (this.restarting, this.waiting) = (true, None));
     let executor = cx.background_executor().clone();
     let started = cx.background_executor().spawn(async move {
+        // A copy out of an installation has no other version to open.
+        if ::link::Install::here().is_none() {
+            return false;
+        }
         let opening = ::link::Opening::new(&::link::state_folder())
             .inspect_err(|error| tracing::warn!(%error, "this window goes before the new one is on the screen"))
             .ok();
@@ -235,7 +277,12 @@ pub fn restart(cx: &mut App) {
     cx.spawn(async move |cx| {
         let started = started.await;
         cx.update(|cx| match started {
-            true => crate::shell::leave(cx),
+            true => {
+                if now {
+                    cx.client().update(cx, |client, cx| client.interrupt(cx));
+                }
+                crate::shell::leave(cx);
+            }
             false => update.update(cx, |this, _| this.restarting = false),
         });
     })

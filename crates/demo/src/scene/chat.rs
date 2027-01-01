@@ -69,7 +69,15 @@ impl Demo {
     /// Claude is signed out in the middle of a conversation.
     pub fn signed_out() -> Self {
         let mut demo = Self::new();
-        signed_out(&mut demo);
+        chairs(&mut demo, SIGNED_OUT);
+        demo.claude.login = Login::Out;
+        demo
+    }
+
+    /// Claude Code stopped by itself in the middle of a conversation.
+    pub fn stopped_alone() -> Self {
+        let mut demo = Self::new();
+        chairs(&mut demo, "Claude Code stopped by itself (AbortError)");
         demo
     }
 
@@ -101,9 +109,9 @@ fn letter(demo: &mut Demo) {
         .say(letter);
 }
 
-/// The login of Claude Code ended in the middle of a conversation.
-fn signed_out(demo: &mut Demo) {
-    let status = ThreadStatus::Failed { reason: SIGNED_OUT.into() };
+/// The last turn of this conversation failed for this reason.
+fn chairs(demo: &mut Demo, reason: &str) {
+    let status = ThreadStatus::Failed { reason: reason.into() };
     let thread = Thread {
         cwd: None,
         status,
@@ -114,8 +122,7 @@ fn signed_out(demo: &mut Demo) {
     script
         .ask(Origin::You, "How many chairs go in the hall with an aisle of 1.20 m?", 2 * HOUR, Some(2 * HOUR - MINUTE))
         .say("It takes 14 rows of 12 chairs, so 168 chairs. The aisle stays free up to the door.");
-    script.ask(Origin::You, "And with two aisles?", HOUR + MINUTE, Some(HOUR)).fails(SIGNED_OUT);
-    demo.claude.login = Login::Out;
+    script.ask(Origin::You, "And with two aisles?", HOUR + MINUTE, Some(HOUR)).fails(reason);
 }
 
 /// The same kind of conversation, with a question that waits in the message box.

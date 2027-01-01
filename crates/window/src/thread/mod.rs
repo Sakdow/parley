@@ -18,6 +18,7 @@ pub(crate) mod progress;
 mod queue;
 mod remote;
 pub(crate) mod result;
+mod resume;
 mod review;
 pub(crate) mod rewind;
 mod texts;
@@ -30,14 +31,13 @@ use crate::{
     client::{Ask as _, News, THREAD_PAGE, about},
     go::{self, Overlay, Target},
     health::Health,
-    words,
 };
 use composer::{Composer, ComposerEvent};
 use gpui_kit::component::{scroll::Scrollbar, text::TextViewState};
 use pieces::{Piece, Shows};
 use protocol::{
     Answer, Command, Decision, DecisionKind, Detail, Live, Outgoing, Query, Reply, SendWhen, StepId, Thread, ThreadId,
-    ThreadStatus, TurnId,
+    TurnId,
 };
 use result::ResultView;
 use std::collections::{HashMap, HashSet};
@@ -520,20 +520,7 @@ impl ThreadView {
         let team_ask = if waits { None } else { self.team_question(cx) };
         let plan = if waits { None } else { self.plan_card(cx) };
         let queue = self.queue(cx);
-        let interrupted = self.thread(cx).and_then(|thread| match &thread.status {
-            ThreadStatus::Interrupted { at } if self.part.is_none() => {
-                Some(format!("Interrupted at {}. Engine restarted mid-turn.", words::time(*at, cx.zone())))
-            }
-            _ => None,
-        });
-        let resume = interrupted.map(|text| {
-            let thread = self.id.clone();
-            Banner::new("interrupted", text).child(
-                Button::new("resume", "Resume")
-                    .small()
-                    .on_click(move |_, _, cx| cx.command(Command::Resume { thread: thread.clone() })),
-            )
-        });
+        let resume = self.resume(cx);
         let archived = self.thread(cx).is_some_and(|thread| thread.archived && self.part.is_none()).then(|| {
             let restore = Command::Unarchive { thread: self.id.clone() };
             let restore = move |_: &ClickEvent, _: &mut Window, cx: &mut App| cx.command(restore.clone());

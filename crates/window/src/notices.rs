@@ -124,6 +124,9 @@ impl Notices {
         let missing = setup::to_ask(cx.replica());
         let setup = (self.setup && !missing.is_empty()).then(|| Card::Setup(words::sentence(&setup::names(&missing))));
         let ready = update.ready.clone().filter(|_| !update.later).map(Card::Update);
+        // The answers of the user let Claude end its work, so they come before a restart that waits for it.
+        let is_last = update.is_waiting() && !update.raised;
+        let (ready, last) = if is_last { (None, ready) } else { (ready, None) };
         let decisions = cx.replica().decisions.values();
         let mut decisions: Vec<&Decision> =
             decisions.filter(|one| self.waits(one, cx) || self.is_started(one, cx)).collect();
@@ -133,7 +136,7 @@ impl Notices {
             Some(arrived) => Card::Arrived(arrived.clone()),
             None => Card::Decision(Box::new(one.clone())),
         });
-        undone.into_iter().chain(setup).chain(ready).chain(decisions).collect()
+        undone.into_iter().chain(setup).chain(ready).chain(decisions).chain(last).collect()
     }
 
     fn draw(&self, card: Card, more: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -179,12 +182,26 @@ impl Notices {
     /// The new version, until the user says later. The top bar keeps a mark that shows it again.
     fn update(version: &str, cx: &mut Context<Self>) -> Notice {
         let update = update::entity(cx);
+        let restart = |now| {
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                window.dispatch_action(Box::new(Restart { now }), cx);
+            }
+        };
+        let notice = Notice::new("notice-update", "Update", format!("Version {version} ready"));
+        if update.read(cx).is_waiting() {
+            let cancel =
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| update.update(cx, |update, cx| update.cancel(cx));
+            let now = Button::new("update-now", "Restart now").small().tip("Interrupts Claude");
+            return notice
+                .detail("Restarts when Claude is done")
+                .child(now.on_click(restart(true)))
+                .child(Button::new("update-cancel", "Cancel").small().quiet().on_click(cancel));
+        }
         let later =
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| update.update(cx, |update, cx| update.later(cx));
-        let restart = |_: &ClickEvent, window: &mut Window, cx: &mut App| window.dispatch_action(Box::new(Restart), cx);
-        Notice::new("notice-update", "Update", format!("Version {version} ready"))
+        notice
             .detail("Opens at the next launch")
-            .child(Button::new("update-restart", "Restart").small().on_click(restart))
+            .child(Button::new("update-restart", "Restart").small().on_click(restart(false)))
             .child(Button::new("update-later", "Later").small().quiet().on_click(later))
     }
 

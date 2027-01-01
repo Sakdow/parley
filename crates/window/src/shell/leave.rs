@@ -2,6 +2,7 @@
 
 use super::Shell;
 use crate::{
+    client::Ask as _,
     go::*,
     panel::code::Drafts,
     update::{self, Restart},
@@ -36,10 +37,14 @@ impl Shell {
         }
     }
 
-    pub(super) fn restart(&mut self, _: &Restart, window: &mut Window, cx: &mut Context<Self>) {
-        if self.may_quit(window, cx) {
-            update::restart(cx);
+    pub(super) fn restart(&mut self, restart: &Restart, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_quit(window, cx) {
+            return;
         }
+        if !restart.now && cx.replica().is_working() {
+            return update::entity(cx).update(cx, |update, cx| update.wait_for_claude(cx));
+        }
+        update::restart(restart.now, cx);
     }
 }
 

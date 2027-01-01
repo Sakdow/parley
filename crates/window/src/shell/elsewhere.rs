@@ -28,7 +28,7 @@ pub fn cover(cx: &App) -> Option<AnyElement> {
         true => (
             Waves::new().size(28.).into_any_element(),
             format!("{name} is finishing its work"),
-            "This window takes over next.".to_string(),
+            "This window takes over when Claude is done.".to_string(),
         ),
         false => (
             Mark::new(40.).edition(other).into_any_element(),
@@ -36,7 +36,13 @@ pub fn cover(cx: &App) -> Option<AnyElement> {
             format!("If you take over, {name} finishes its work first."),
         ),
     };
-    let take = Button::new("claim", "Take over here").primary().on_click(|_, _, cx| cx.client().read(cx).claim());
+    // The work of the other build can take hours, and this window shows nothing until its end.
+    let action = match waits {
+        true => Button::new("interrupt", "Interrupt Claude")
+            .busy(cx.client().read(cx).interrupted)
+            .on_click(|_, _, cx| cx.client().update(cx, |client, cx| client.interrupt(cx))),
+        false => Button::new("claim", "Take over here").primary().on_click(|_, _, cx| cx.client().read(cx).claim()),
+    };
     let page = div()
         .id("elsewhere")
         .test_support()
@@ -58,6 +64,6 @@ pub fn cover(cx: &App) -> Option<AnyElement> {
         .child(div().mb(px(10.)).child(sign))
         .child(div().type_title().strong().child(title))
         .child(div().max_w(px(400.)).text_color(c.text_faint).child(detail))
-        .when(!waits, |el| el.child(div().mt(px(14.)).child(take)));
+        .child(div().mt(px(14.)).child(action));
     Some(page.into_any_element())
 }

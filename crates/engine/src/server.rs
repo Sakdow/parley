@@ -49,10 +49,7 @@ fn serve(engine: &Shared, stream: Stream) {
         return;
     }
     if version != VERSION {
-        if let Ok(Some(ToEngine::Shutdown { when_idle, by })) = wire::read(&mut reader, &mut line) {
-            engine.ask_shutdown(when_idle, by);
-        }
-        return;
+        return serve_other(engine, client, &mut reader, &mut line);
     }
     let (id, outbox) = engine.hub.add(client);
     let writes = thread::Builder::new().name("client-out".into()).spawn(move || {
@@ -75,6 +72,18 @@ fn serve(engine: &Shared, stream: Stream) {
     if let Ok(writes) = writes {
         let _ = writes.join();
     }
+}
+
+/// A client of another version. The window that takes the data counts as a window until this engine ends. Only these two
+/// frames have the same form in each version.
+fn serve_other(engine: &Shared, client: ClientKind, reader: &mut link::Reader, line: &mut Vec<u8>) {
+    let (id, _) = engine.hub.add(client);
+    while let Ok(Some(frame)) = wire::read(reader, line) {
+        if matches!(frame, ToEngine::Shutdown { .. } | ToEngine::Windows { .. }) {
+            take(engine, id, frame);
+        }
+    }
+    engine.hub.remove(id);
 }
 
 /// A window waits for this answer, so a slow one is an error of the app. A debug build is slow everywhere. The time of

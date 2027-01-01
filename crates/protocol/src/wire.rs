@@ -36,7 +36,8 @@ pub enum ToEngine {
     Focus {
         active: bool,
     },
-    /// The number of windows that this client has open. A client counts as one window until it says.
+    /// The number of windows that this client has open. A client counts as one window until it says. The engine also
+    /// accepts it from a client of another version.
     Windows {
         count: u32,
     },

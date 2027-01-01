@@ -80,6 +80,8 @@ pub struct Client {
     pub zone: TimeZone,
     /// The build that takes the data when the engine ends the turns that run.
     pub handover: Option<Edition>,
+    /// The user stops the work of the engine that this window waits for.
+    pub interrupted: bool,
     out: Box<dyn Fn(ToEngine)>,
     claim: Box<dyn Fn()>,
     focused: bool,
@@ -157,6 +159,7 @@ impl Client {
                 clock,
                 zone,
                 handover: None,
+                interrupted: false,
                 out: link.out,
                 claim: link.claim,
                 focused: false,
@@ -186,7 +189,7 @@ impl Client {
                 Incoming::Connected => {
                     startup::mark(Step::Connected);
                     self.connection = Connection::Ready;
-                    self.handover = None;
+                    (self.handover, self.interrupted) = (None, false);
                     (self.out)(ToEngine::Focus { active: self.focused });
                     (self.out)(ToEngine::Windows { count: self.windows });
                     if let Some(memory) = self.memory.clone() {
@@ -216,7 +219,7 @@ impl Client {
                 }
                 Incoming::WentBack(version) => {
                     tracing::warn!(version, "this version did not start, so the window of the version before it opens");
-                    cx.defer(crate::update::restart);
+                    cx.defer(|cx| crate::update::restart(false, cx));
                 }
                 Incoming::Frame(frame) => self.frame(*frame, &mut touched, cx),
             }
@@ -351,6 +354,13 @@ impl Client {
     /// Takes the data back from the engine of another build.
     pub fn claim(&self) {
         (self.claim)();
+    }
+
+    /// Stops the engine with the turns that run. While this window waits for the engine of another build, it is that one.
+    pub fn interrupt(&mut self, cx: &mut Context<Self>) {
+        (self.out)(ToEngine::Shutdown { when_idle: false, by: None });
+        self.interrupted = true;
+        cx.emit(News::Connection);
     }
 
     /// A window of this program opens, or closes when `opened` is false.

@@ -46,6 +46,17 @@ pub fn all() -> Vec<Screen> {
         screen("settings-memory", || Page::Settings(Section::Memory), |stage| stage.wait(ANSWER)),
         screen("settings-about", || Page::Settings(Section::About), installed),
         screen("update", || Page::Thread("th_bug".into()), ready),
+        screen(
+            "update-waits",
+            || Page::Thread("th_bug".into()),
+            |stage| {
+                ready(stage);
+                stage.click("update-restart");
+                stage.wait(ANSWER);
+                stage.click("update-ready");
+                stage.wait(ANSWER);
+            },
+        ),
         screen("update-undone", || Page::Thread("th_bug".into()), undone),
         screen(
             "settings-about-skipped",
@@ -123,7 +134,7 @@ pub fn restarting(stage: &mut Stage) {
 }
 
 /// The engine put a new version beside this one.
-fn ready(stage: &mut Stage) {
+pub fn ready(stage: &mut Stage) {
     stage.update(|cx| crate::update::entity(cx).update(cx, |update, cx| update.pretend("2026.12.20.8", cx)));
     stage.wait(ANSWER);
 }

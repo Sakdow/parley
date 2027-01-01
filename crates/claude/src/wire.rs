@@ -263,7 +263,7 @@ fn result(message: &Value) -> Wire {
     let interrupted = message["terminal_reason"].as_str().is_some_and(|reason| reason.starts_with("aborted"));
     let error = (message["is_error"] == true && !interrupted).then(|| {
         let reasons = [text(message, "result"), errors(), text(message, "terminal_reason"), text(message, "subtype")];
-        reasons.into_iter().find(|reason| !reason.is_empty()).unwrap_or_default()
+        reasons.iter().map(|reason| reason.trim()).find(|reason| !reason.is_empty()).map(cause).unwrap_or_default()
     });
     let tokens = |key: &str| message["usage"][key].as_u64().unwrap_or_default();
     Wire::Event(Event::TurnEnd(Box::new(TurnEnd {
@@ -280,6 +280,21 @@ fn result(message: &Value) -> Wire {
         alone: message["origin"]["kind"].as_str().is_some_and(|kind| kind != "human"),
         reply: None,
     })))
+}
+
+/// The reason of an error without the facts that Claude Code gives to its developers about its own crash. The log keeps
+/// them.
+fn cause(reason: &str) -> String {
+    const CRASH: &str = "[session_crash]";
+    let is_crash = |line: &&str| line.trim_start().starts_with(CRASH);
+    let Some(facts) = reason.lines().find(is_crash) else { return reason.to_owned() };
+    tracing::warn!(facts, "Claude Code stopped by itself");
+    let words = reason.lines().filter(|line| !is_crash(line)).collect::<Vec<_>>().join("\n");
+    match facts.split_whitespace().find_map(|fact| fact.strip_prefix("error_name=")) {
+        _ if !words.trim().is_empty() => words.trim().to_owned(),
+        Some(name) if name != "none" => format!("Claude Code stopped by itself ({name})"),
+        _ => "Claude Code stopped by itself".to_owned(),
+    }
 }
 
 fn system(message: Value) -> Vec<Wire> {

@@ -52,6 +52,7 @@ fn talk() -> Vec<Screen> {
     vec![
         screen("chat-letter", Demo::letter, || Page::Thread("th_letter".into())),
         screen("chat-signed-out", Demo::signed_out, || Page::Thread("th_chairs".into())),
+        screen("chat-stopped-alone", Demo::stopped_alone, || Page::Thread("th_chairs".into())),
         screen("chat-question", Demo::trip, || Page::Thread("th_trip".into())),
         Screen {
             steps: |stage| {

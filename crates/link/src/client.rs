@@ -95,10 +95,13 @@ pub(crate) fn answers(folder: &Path, limit: Duration) -> bool {
         && matches!(wire::read(&mut reader, &mut Vec::new()), Ok(Some(FromEngine::Welcome { .. })))
 }
 
-/// Asks the engine of another build to stop after the turns that run, so that this build takes the data.
-fn retire(folder: &Path) -> io::Result<()> {
-    let (_reader, mut writer, _) = hello(folder, ClientKind::Tool)?;
-    wire::write(&mut writer, &ToEngine::Shutdown { when_idle: true, by: Some(BUILD.into()) })
+/// Asks the engine of another build to stop after the turns that run, so that this build takes the data. The connection
+/// stays open: the window that waits counts as a window of that engine, or the engine stops Claude when its own windows
+/// close.
+fn retire(folder: &Path) -> io::Result<(Reader, Writer)> {
+    let (reader, mut writer, _) = hello(folder, ClientKind::Window)?;
+    wire::write(&mut writer, &ToEngine::Shutdown { when_idle: true, by: Some(BUILD.into()) })?;
+    Ok((reader, writer))
 }
 
 /// The frames for the engine. A clone sends to the same connection.
@@ -170,7 +173,14 @@ pub fn keep(
     thread::spawn(move || {
         let mut stopped = 0;
         loop {
-            if let Some(wait) = owner.wait(&folder) {
+            let wait = owner.wait(&folder);
+            // A close of this window, or a stop that the user asks, goes to the engine that ends.
+            if let Some(writer) = owner.writer.take()
+                && writers.send(writer).is_err()
+            {
+                return;
+            }
+            if let Some(wait) = wait {
                 if owner.told.as_ref() != Some(&wait) {
                     on(match wait.clone() {
                         Wait::Handover(build) => Event::Handover { build },
@@ -254,12 +264,15 @@ struct Owner {
     seen: bool,
     /// The engine that this window asked to stop. It asks one time.
     retired: Option<String>,
+    /// The connection to the engine that ends. See [`retire`].
+    held: Option<Reader>,
+    writer: Option<Writer>,
     told: Option<Wait>,
 }
 
 impl Owner {
     fn new(claim: Arc<AtomicBool>) -> Self {
-        Self { claim, taker: None, seen: false, retired: None, told: None }
+        Self { claim, taker: None, seen: false, retired: None, held: None, writer: None, told: None }
     }
 
     /// What this window waits for, or `None` when it can connect to its own engine or start one.
@@ -274,7 +287,10 @@ impl Owner {
                 if self.retired.as_ref() != Some(&other.build) {
                     tracing::info!(build = other.build, "the engine has another build, so it stops after its work");
                     match retire(folder) {
-                        Ok(()) => self.retired = Some(other.build.clone()),
+                        Ok((reader, writer)) => {
+                            self.retired = Some(other.build.clone());
+                            (self.held, self.writer) = (Some(reader), Some(writer));
+                        }
                         Err(error) => tracing::debug!(%error, "the engine of another build did not get the stop"),
                     }
                 }
@@ -297,6 +313,7 @@ impl Owner {
 
     fn connected(&mut self) {
         self.retired = None;
+        self.held = None;
         self.seen = false;
     }
 
@@ -319,14 +336,18 @@ fn open(folder: &Path, engine: &Path) -> Result<(Reader, Writer, Welcome), Silen
     let mut child = start(folder, engine).map_err(Silent::Other)?;
     let limit = Instant::now() + START;
     let opened = loop {
-        match hello(folder, ClientKind::Window) {
+        let error = match hello(folder, ClientKind::Window) {
             Ok(found) => break Ok(found),
-            Err(_) if child.try_wait().is_ok_and(|status| status.is_some_and(|status| !status.success())) => {
-                break Err(Silent::Stopped);
-            }
-            Err(error) if Instant::now() > limit => break Err(Silent::Other(error)),
-            Err(_) => thread::sleep(RETRY),
+            Err(error) => error,
+        };
+        match child.try_wait() {
+            Ok(Some(status)) if !status.success() => break Err(Silent::Stopped),
+            _ if Instant::now() > limit => break Err(Silent::Other(error)),
+            // The engine before it still had the folder while it ended its programs.
+            Ok(Some(_)) => child = start(folder, engine).map_err(Silent::Other)?,
+            _ => {}
         }
+        thread::sleep(RETRY);
     };
     thread::spawn(move || child.wait());
     opened
@@ -397,6 +418,20 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let started = Instant::now();
         assert!(matches!(open(folder.path(), Path::new("false")), Err(Silent::Stopped)));
+        assert!(started.elapsed() < START);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_engine_that_finds_the_folder_taken_starts_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = tempfile::tempdir().unwrap();
+        let engine = folder.path().join("engine");
+        // The first start ends as when another engine has the folder. The second one shows that it came.
+        std::fs::write(&engine, "#!/bin/sh\n[ -e \"$0.once\" ] && exit 1\ntouch \"$0.once\"\n").unwrap();
+        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = Instant::now();
+        assert!(matches!(open(folder.path(), &engine), Err(Silent::Stopped)));
         assert!(started.elapsed() < START);
     }
 }

@@ -8,7 +8,8 @@ use protocol::{
 };
 use std::{path::PathBuf, sync::mpsc, thread, time::Duration};
 
-const LIMIT: Duration = Duration::from_secs(10);
+/// A computer with a busy disk can hold a thread for 20 seconds. Only a test that fails waits for this time.
+const LIMIT: Duration = Duration::from_secs(60);
 
 type Listener = interprocess::local_socket::Listener;
 
@@ -45,10 +46,10 @@ fn serve(listener: &Listener, frames: usize) {
 fn a_second_engine_sees_the_first_one() {
     let folder = tempfile::tempdir().unwrap();
     let first = link::listen(folder.path()).unwrap();
-    let server = thread::spawn(move || drop(welcome(&first.listener, link::BUILD)));
+    // The second engine stops its wait before the answer of a slow computer, so the end of this thread says nothing.
+    thread::spawn(move || drop(welcome(&first.listener, link::BUILD)));
     let error = link::listen(folder.path()).map(drop).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
-    server.join().unwrap();
 }
 
 #[test]
@@ -111,7 +112,9 @@ fn another_version_is_refused() {
     let folder = tempfile::tempdir().unwrap();
     let listener = link::listen(folder.path()).unwrap().listener;
     let server = thread::spawn(move || {
-        let (_reader, mut writer) = link::split(listener.accept().unwrap());
+        let (mut reader, mut writer) = link::split(listener.accept().unwrap());
+        // A close with a frame that nobody read resets the connection, and the client loses the answer.
+        wire::read::<ToEngine>(&mut reader, &mut Vec::new()).unwrap();
         wire::write(&mut writer, &FromEngine::Welcome { version: VERSION + 1, engine: "test".into(), pid: 1 }).unwrap();
     });
     let error = link::connect(folder.path(), ClientKind::Tool).map(drop).unwrap_err();
@@ -119,17 +122,21 @@ fn another_version_is_refused() {
     server.join().unwrap();
 }
 
-/// Plays the engine of another build on each connection. It sends each stop that it gets to `stops`.
-fn other_engine(listener: Listener, version: u32, stops: mpsc::Sender<ToEngine>) {
+/// Plays the engine of another build on each connection. It sends each frame that it gets from a window to `frames`.
+fn other_engine(listener: Listener, version: u32, frames: mpsc::Sender<ToEngine>) {
     thread::spawn(move || {
         while let Ok(stream) = listener.accept() {
-            let (mut reader, mut writer) = link::split(stream);
-            let mut line = Vec::new();
-            wire::read::<ToEngine>(&mut reader, &mut line).unwrap();
-            wire::write(&mut writer, &FromEngine::Welcome { version, engine: "other".into(), pid: 1 }).unwrap();
-            if let Ok(Some(stop @ ToEngine::Shutdown { .. })) = wire::read(&mut reader, &mut line) {
-                let _ = stops.send(stop);
-            }
+            let frames = frames.clone();
+            thread::spawn(move || {
+                let (mut reader, mut writer) = link::split(stream);
+                let mut line = Vec::new();
+                let hello = wire::read::<ToEngine>(&mut reader, &mut line).unwrap();
+                wire::write(&mut writer, &FromEngine::Welcome { version, engine: "other".into(), pid: 1 }).unwrap();
+                while let Ok(Some(frame)) = wire::read::<ToEngine>(&mut reader, &mut line) {
+                    assert!(matches!(hello, Some(ToEngine::Hello { client: ClientKind::Window, .. })), "{frame:?}");
+                    let _ = frames.send(frame);
+                }
+            });
         }
     });
 }
@@ -139,13 +146,16 @@ fn takes_the_data_from(version: u32) {
     let (stops, asked) = mpsc::channel();
     other_engine(link::listen(folder.path()).unwrap().listener, version, stops);
     let (events, seen) = mpsc::channel();
-    let _out = link::keep(folder.path().into(), "/no/engine".into(), Vec::new, move |event| drop(events.send(event)));
+    let out = link::keep(folder.path().into(), "/no/engine".into(), Vec::new, move |event| drop(events.send(event)));
     assert!(matches!(seen.recv_timeout(LIMIT).unwrap(), Event::Handover { build } if build == "other"));
     let stop = ToEngine::Shutdown { when_idle: true, by: Some(link::BUILD.into()) };
     assert_eq!(asked.recv_timeout(LIMIT).unwrap(), stop, "the turns that run end first");
     thread::sleep(Duration::from_secs(2));
     assert!(asked.try_recv().is_err(), "the window asks one time");
     assert!(seen.try_recv().is_err(), "the window tells it one time");
+    out.send(ToEngine::Windows { count: 0 });
+    let closed = asked.recv_timeout(LIMIT).unwrap();
+    assert_eq!(closed, ToEngine::Windows { count: 0 }, "the engine that ends hears that the user closes the window");
 }
 
 #[test]

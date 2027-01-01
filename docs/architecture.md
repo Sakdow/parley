@@ -168,7 +168,9 @@ settings, so a test of the sources works on the real threads (decision [019](dec
 
 A window talks only to an engine of its own build. The last window that opens takes the data:
 
-1. The window finds the engine of the other build. It asks this engine to stop after the turns that run.
+1. The window finds the engine of the other build. It asks this engine to stop after the turns that run. It keeps this
+   connection: it counts as a window of that engine, so Claude ends its work when the other windows close. "Interrupt
+   Claude" stops the work at once.
 2. The windows of that engine show "Parley Dev takes over after this task" in the top bar.
 3. When the turns end, the engine stops. The new window starts its own engine.
 4. The windows of the other build cover their page with "Parley Dev is using your data" and a button

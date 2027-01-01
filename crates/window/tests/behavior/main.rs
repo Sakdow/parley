@@ -40,6 +40,7 @@ mod question;
 mod questions;
 mod queued;
 mod read;
+mod resume;
 mod reviews;
 mod rewind;
 mod screens;
