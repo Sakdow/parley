@@ -116,6 +116,22 @@ fn the_arrows_take_a_day_in_the_calendar_and_escape_closes_it() {
 }
 
 #[test]
+fn the_arrows_take_a_past_day_of_this_month_and_stop_at_the_first_one() {
+    let mut stage = page(Demo::new());
+    stage.write("Call");
+    stage.click("todo-when");
+    for key in ["left", "left", "enter"] {
+        stage.press(key);
+    }
+    assert_eq!(label(&mut stage, "todo-when"), "2 days late");
+    stage.click("todo-when");
+    for key in ["up", "up", "up", "up", "up", "enter"] {
+        stage.press(key);
+    }
+    assert_eq!(label(&mut stage, "todo-when"), "17 days late", "the first day that the month shows");
+}
+
+#[test]
 fn the_months_before_today_are_closed() {
     let mut stage = page(Demo::new());
     stage.click("todo-when");

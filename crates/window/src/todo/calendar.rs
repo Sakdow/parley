@@ -124,9 +124,11 @@ impl TodoPage {
         };
         let known = self.day_of(&calendar.of, cx).filter(|day| *day >= calendar.month);
         let from = calendar.here.or(known).unwrap_or(calendar.month.max(self.today));
-        let here = from.plus(by).max(self.today);
+        // The arrows reach the same days as the pointer: a past day of this month too.
+        let first = self.today.month(0);
+        let here = from.plus(by).max(grid(first).0);
         if let Some(calendar) = &mut self.calendar {
-            (calendar.here, calendar.month) = (Some(here), here.month(0));
+            (calendar.here, calendar.month) = (Some(here), here.month(0).max(first));
         }
         cx.notify();
         true
