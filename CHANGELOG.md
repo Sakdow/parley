@@ -12,6 +12,8 @@ day ship in the first release after them. The newest day comes first.
   the next start of Claude.
 - After a stop of the computer, the agents and the commands that ran in the background are over. The line under the
   message box could say "1 agent" with no agent at work.
+- The libraries that talk to the Linux desktop have the corrections of two security faults that became public on
+  2026-12-31.
 
 ## 2026-12-31
 
