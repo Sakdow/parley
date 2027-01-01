@@ -436,3 +436,46 @@ fn a_pull_after_the_checkpoint_is_not_a_change_of_the_turn() {
     let names: Vec<_> = found().into_iter().map(|(path, ..)| path).collect();
     assert_eq!(names, ["a.txt", "own.txt"], "a commit of the turn stays its work");
 }
+
+#[test]
+fn a_commit_that_others_push_during_the_turn_is_not_a_change_of_the_turn() {
+    let sandbox = Sandbox::new();
+    let (work, theirs) = (sandbox.repo("work"), sandbox.repo("theirs"));
+    let url = theirs.repo.root().display().to_string();
+    work.run(&["remote", "add", "origin", &url]);
+    work.run(&["fetch", "--quiet", "origin"]);
+    work.run(&["reset", "--quiet", "--hard", "origin/main"]);
+    points(&work).save("cp_1").unwrap();
+    let names = || -> Vec<String> {
+        let diff = points(&work).changes_since("cp_1", None).unwrap();
+        diff.into_iter().map(|file| file.path).collect()
+    };
+    let push = |name: &str| {
+        theirs.write(name, "from another person\n");
+        theirs.run(&["add", "-A"]);
+        theirs.run(&["commit", "--quiet", "-m", name]);
+    };
+    push("theirs.txt");
+    work.run(&["pull", "--quiet", "--ff-only", "origin", "main"]);
+    assert!(names().is_empty(), "{:?}", names());
+
+    work.write("own.txt", "by claude\n");
+    work.run(&["add", "-A"]);
+    work.run(&["commit", "--quiet", "-m", "own"]);
+    push("more.txt");
+    work.run(&["pull", "--quiet", "--rebase", "origin", "main"]);
+    assert_eq!(names(), ["own.txt"], "a commit that the pull puts after the others stays work of the turn");
+
+    work.run(&["push", "--quiet", "origin", "HEAD:refs/heads/own"]);
+    work.run(&["fetch", "--quiet", "origin"]);
+    assert_eq!(names(), ["own.txt"], "a commit of the turn that is on the remote too");
+
+    work.run(&["checkout", "--quiet", "-b", "helper"]);
+    work.write("helper.txt", "by a helper\n");
+    work.run(&["add", "-A"]);
+    work.run(&["commit", "--quiet", "-m", "helper"]);
+    work.run(&["checkout", "--quiet", "main"]);
+    work.run(&["merge", "--quiet", "--ff-only", "helper"]);
+    work.run(&["push", "--quiet", "origin", "HEAD:refs/heads/own"]);
+    assert_eq!(names(), ["helper.txt", "own.txt"], "a merge of a local branch is work of the turn");
+}

@@ -244,8 +244,8 @@ impl Checkpoints<'_> {
 
     /// The changes of the files since the checkpoint. A file that the checkpoint skipped is not in the list.
     ///
-    /// A pull or another branch brings commits that existed before the checkpoint. They are not work of the thread, so
-    /// their files count only for what differs from the last commit.
+    /// A pull or another branch brings commits that are older than the checkpoint, or that come from a remote. They are
+    /// not work of the thread, so their files count only for what differs from the last commit.
     #[tracing::instrument(skip_all, fields(repo = %self.repo.name()))]
     pub fn changes_since(&self, id: &str, paths: Option<&[String]>) -> Result<Vec<FileDiff>> {
         let saved = self.find(id)?.ok_or_else(|| Error::NoCheckpoint { id: id.into() })?;
@@ -265,23 +265,35 @@ impl Checkpoints<'_> {
         Ok(files)
     }
 
-    /// The files of the commits that `HEAD` gained or lost since the checkpoint and that are older than it. A file that a
-    /// newer commit changes too stays out.
+    /// The files of the commits that `HEAD` gained or lost since the checkpoint and that the thread did not make. A file
+    /// that a commit of the thread changes too stays out.
     fn brought(&self, saved: &Saved) -> Result<HashSet<String>> {
         let (Some(old), Some(new)) = (&saved.head, self.repo.head()?) else { return Ok(HashSet::new()) };
         if *old == new {
             return Ok(HashSet::new());
         }
         let at = self.repo.read("show").args(["--no-patch", "--format=%ct", &saved.commit]).text()?;
-        let named = |merges: &str, limit: String| -> Result<HashSet<String>> {
-            let log = self.repo.read("log").args(["--format=", "--name-only", "--no-renames", "-z", merges, &limit]);
-            let names = log.arg(format!("{old}...{new}")).bytes()?;
+        let (since, moves) = (format!("--since={at}"), format!("{old}...{new}"));
+        let named = |what: &[&str]| -> Result<HashSet<String>> {
+            let log = self.repo.read("log").args(["--format=", "--name-only", "--no-renames", "-z"]);
+            let names = log.args(what).bytes()?;
             let names = names.split(|byte| *byte == 0).map(|name| lossy(name).trim().to_string());
             Ok(names.filter(|name| !name.is_empty()).collect())
         };
         // `-c` gives the files of a merge that differ from all its parents, such as a conflict that the thread solves.
-        let own = named("-c", format!("--since={at}"))?;
-        let mut brought = named("--no-merges", format!("--until={}", at.parse::<i64>().unwrap_or_default() - 1))?;
+        let mut own = vec!["-c", &since, &moves];
+        let log = self.repo.read("log").args(["-g", "--format=%H %gs", &since, "HEAD", "--branches"]).text()?;
+        // Without a log of the references, all the newer commits count as work of the thread.
+        if !log.is_empty() {
+            own.extend(["--not", "--remotes"]);
+        }
+        let mut own = named(&own)?;
+        // The last commit before the checkpoint can have the same second.
+        let made: HashSet<&str> = log.lines().filter_map(made_here).filter(|commit| commit != old).collect();
+        if !made.is_empty() {
+            own.extend(named(&["-c", "--no-walk"].into_iter().chain(made).collect::<Vec<_>>())?);
+        }
+        let mut brought = named(&["--no-merges", &moves])?;
         brought.retain(|name| !own.contains(name));
         Ok(brought)
     }
@@ -482,6 +494,17 @@ impl Checkpoints<'_> {
             }
         }
     }
+}
+
+/// The commit of a line of the log of the references, if the line tells that this repository made it. A pull, a merge or
+/// a checkout only moves to a commit.
+fn made_here(line: &str) -> Option<&str> {
+    let (commit, did) = line.split_once(' ')?;
+    let action = did.split(':').next()?;
+    let makes = ["commit", "cherry-pick", "revert", "am"].iter().any(|verb| action.split(' ').next() == Some(verb));
+    let replays =
+        ["(pick)", "(continue)", "(reword)", "(edit)", "(squash)", "(fixup)"].iter().any(|step| action.ends_with(step));
+    (makes || replays).then_some(commit)
 }
 
 fn incomplete(id: &str, error: Error) -> Error {

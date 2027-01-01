@@ -47,6 +47,8 @@ day ship in the first release after them. The newest day comes first.
 - After a stop of the computer, the agents and the commands that ran in the background are over. The line under the
   message box could say "1 agent" with no agent at work.
 - A double click on "Take back" of a review does not show an error any more.
+- The commits that other people push during a turn, and that a pull brings, do not count as changes of the thread. "Ship"
+  counted them.
 - The libraries that talk to the Linux desktop have the corrections of two security faults that became public on
   2026-12-31.
 
