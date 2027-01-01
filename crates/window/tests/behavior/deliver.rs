@@ -280,6 +280,17 @@ fn a_plan_without_a_forge_says_what_is_missing() {
 }
 
 #[test]
+fn what_a_colleague_says_of_the_pull_request_has_its_line_in_the_conversation() {
+    let mut stage = open("chat-read");
+    let said = label(&mut stage, "opinion-4-sacha");
+    assert!(said.starts_with("Commented on PR #4") && said.contains("Sacha"), "{said}");
+    let said = label(&mut stage, "opinion-4-camille");
+    assert!(said.starts_with("Approved PR #4") && said.contains("Camille"), "{said}");
+    stage.click("opinion-4-camille");
+    assert!(is_there(&mut stage, "pull-about"), "the line opens the page of the pull request");
+}
+
+#[test]
 fn a_merge_has_its_line_in_the_conversation_and_leads_to_the_pull_request() {
     let mut stage = open("chat-sent");
     let line = ("merged", 4usize);

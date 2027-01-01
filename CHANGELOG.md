@@ -11,6 +11,8 @@ day ship in the first release after them. The newest day comes first.
   correct. They were lost.
 - The page Activity of the agents moves: the bars rise when it opens, and the agents at work exchange words with Claude.
 - In the editor, the bracket at the caret and its pair have an outline. Tab takes a completion, as Enter does.
+- A conversation says what your colleagues do with the pull request that it sent: "Approved PR #4", "Asked for changes
+  on PR #4" or "Commented on PR #4", with the name and the time. A click opens the pull request.
 
 ### Changed
 

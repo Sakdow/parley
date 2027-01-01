@@ -13,7 +13,7 @@ use protocol::{
     replica::{OpenThread, Replica},
     *,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use ui::prelude::*;
 
 /// The pull requests that the delivery opened and that the state knows, with the repository of each.
@@ -29,13 +29,23 @@ pub fn opened_by(open: &OpenThread, replica: &Replica) -> HashMap<DeliveryId, Ve
     all.filter(|(_, pulls)| !pulls.is_empty()).collect()
 }
 
-/// The pull requests of the deliveries that are in their base, the last one first.
-pub fn merged(opened: &HashMap<DeliveryId, Vec<PullId>>, replica: &Replica) -> Vec<(Timestamp, PullId)> {
-    let pulls = opened.values().flatten().filter_map(|pull| replica.pulls.get(pull));
-    let merged = pulls.filter(|pull| pull.state == PullState::Merged);
-    let mut all: Vec<_> = merged.filter_map(|pull| Some((pull.closed_at?, pull.id.clone()))).collect();
-    all.sort_by(|one, two| two.cmp(one));
-    all.dedup();
+/// What happened to the pull requests of the deliveries, the last event first: what the colleagues said, then the merge.
+pub fn happened(opened: &HashMap<DeliveryId, Vec<PullId>>, replica: &Replica) -> Vec<(Timestamp, Piece)> {
+    let pulls: BTreeSet<&PullId> = opened.values().flatten().collect();
+    let mut all = Vec::new();
+    for pull in pulls.into_iter().filter_map(|pull| replica.pulls.get(pull)) {
+        let said =
+            pull.reviewers.iter().filter(|one| one.state != ReviewerState::Asked && !replica.is_user(&one.login));
+        all.extend(said.filter_map(|one| {
+            let (pull, by) = (pull.id.clone(), one.login.clone());
+            Some((one.at?, Piece::Opinion { pull, by, state: one.state }))
+        }));
+        if let Some(at) = pull.closed_at.filter(|_| pull.state == PullState::Merged) {
+            all.push((at, Piece::Merged { pull: pull.id.clone() }));
+        }
+    }
+    all.sort_by_key(|(at, _)| *at);
+    all.reverse();
     all
 }
 

@@ -6,7 +6,7 @@ use crate::{
     go::{Open, Overlay, PaletteMode},
 };
 use demo::Demo;
-use protocol::{Change, Command, DeliveryKind, DeliveryPlan, DeliveryRisk, RepoDelivery};
+use protocol::{Change, Command, DeliveryKind, DeliveryPlan, DeliveryRisk, RepoDelivery, ReviewerState};
 use stage::Stage;
 use std::time::Duration;
 use ui::prelude::ElementId;
@@ -57,6 +57,7 @@ pub fn all() -> Vec<Screen> {
         screen("chat-ci-running", Overlay::Deliver, Demo::new, |stage| leave(stage, 2_200)),
         screen("chat-ci", Overlay::Deliver, red_checks, |stage| leave(stage, 5_000)),
         screen("chat-sent", Overlay::Deliver, Demo::new, |stage| leave(stage, 5_000)),
+        screen("chat-read", Overlay::Deliver, read_by_colleagues, |stage| leave(stage, 5_000)),
         screen("chat-merged", Overlay::Deliver, Demo::new, |stage| {
             leave(stage, 5_000);
             merge(stage);
@@ -182,6 +183,10 @@ fn refused_push() -> Demo {
     let reason = "! [rejected] fix/whole-page -> fix/whole-page (non-fast-forward). The tip of your current branch is \
                   behind its remote counterpart.";
     with(|twist| twist.step_fails = Some((DeliveryKind::Push, reason.into())))
+}
+
+fn read_by_colleagues() -> Demo {
+    with(|twist| twist.opinions = vec![("sacha", ReviewerState::Commented), ("camille", ReviewerState::Approved)])
 }
 
 fn red_checks() -> Demo {

@@ -62,6 +62,7 @@ impl Trunk {
                     trunk.joins = is_last.then_some(at).or(trunk.joins);
                     Some(if is_last { Stem::Joins } else { Stem::Event })
                 }
+                Piece::Opinion { .. } => trunk.is_open.then_some(Stem::Event),
                 Piece::Checks { pull } => {
                     pulls.push(pull);
                     trunk.is_open.then_some(Stem::Event)
@@ -177,7 +178,7 @@ impl ThreadView {
 mod tests {
     use super::*;
     use Stem::{Event, Joins, Passes, Starts};
-    use protocol::DeliveryId;
+    use protocol::{DeliveryId, ReviewerState};
 
     const SAY: Piece = Piece::Say { turn: 1, step: 0 };
     const CHANGED: Piece = Piece::PastChanges { turn: 1 };
@@ -208,6 +209,13 @@ mod tests {
         assert_eq!(all[..7], on);
         assert_eq!(all[7..], [Some(Joins), None]);
         assert_eq!(rows(&[SAY, SAY], &[], false), [None, None]);
+    }
+
+    #[test]
+    fn what_a_colleague_says_has_its_place_until_the_merge() {
+        let said = || Piece::Opinion { pull: PullId::from("a"), by: "ada".into(), state: ReviewerState::Approved };
+        let pieces = [CHANGED, sent(), checks("a"), said(), merged("a"), said()];
+        assert_eq!(rows(&pieces, &[], false)[2..], [Some(Event), Some(Event), Some(Joins), None]);
     }
 
     #[test]

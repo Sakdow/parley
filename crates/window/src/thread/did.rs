@@ -9,7 +9,7 @@ use crate::{
     reviews::act,
     words,
 };
-use protocol::{PullId, StepDid, Work, WorkEvent};
+use protocol::{PullId, ReviewerState, StepDid, Work, WorkEvent};
 use std::{collections::BTreeSet, time::Duration};
 use ui::prelude::*;
 
@@ -134,6 +134,25 @@ impl ThreadView {
             .hue(Some(cx.colors().hues.violet))
             .who(Some(who))
             .at(known.closed_at.map(|at| say::moment(at, cx)))
+            .on_click(go::go(Target::Review(pull.clone())))
+            .into_any_element()
+    }
+
+    /// A colleague read the pull request of a delivery.
+    pub(super) fn opinion(&self, pull: &PullId, by: &str, state: ReviewerState, cx: &App) -> AnyElement {
+        let known = cx.replica().pulls.get(pull);
+        let one = known.and_then(|known| Some((known, known.reviewers.iter().find(|one| one.login == by)?)));
+        let Some((known, one)) = one else { return gpui_kit::Empty.into_any_element() };
+        let c = cx.colors();
+        let (glyph, hue, did) = match state {
+            ReviewerState::Approved => (Icon::Check, Some(c.added), "Approved"),
+            ReviewerState::ChangesRequested => (Icon::Halt, Some(c.removed), "Asked for changes on"),
+            ReviewerState::Commented | ReviewerState::Asked => (Icon::Message, None, "Commented on"),
+        };
+        EventLine::new(format!("opinion-{}-{by}", known.number), glyph, format!("{did} PR #{}", known.number))
+            .hue(hue)
+            .who(Some(act::name(by)))
+            .at(one.at.map(|at| say::moment(at, cx)))
             .on_click(go::go(Target::Review(pull.clone())))
             .into_any_element()
     }

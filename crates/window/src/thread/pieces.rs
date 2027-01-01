@@ -75,6 +75,12 @@ pub enum Piece {
     Merged {
         pull: PullId,
     },
+    /// What a colleague said of the pull request of a delivery.
+    Opinion {
+        pull: PullId,
+        by: String,
+        state: ReviewerState,
+    },
     /// The card of a review in a work thread. It draws again when a pass ends.
     Joined {
         pull: PullId,
@@ -142,6 +148,7 @@ impl Piece {
                 | Self::Team { .. }
                 | Self::Did { .. }
                 | Self::Merged { .. }
+                | Self::Opinion { .. }
                 | Self::Read { .. }
         )
     }
@@ -161,8 +168,8 @@ pub struct Around<'a> {
     pub concluded: Option<Timestamp>,
     /// The pull requests that each delivery opened, among those that the state knows.
     pub opened: HashMap<DeliveryId, Vec<PullId>>,
-    /// The pull requests of the deliveries that merged, the last one first.
-    pub merged: Vec<(Timestamp, PullId)>,
+    /// What happened to the pull requests of the deliveries, the last event first.
+    pub happened: Vec<(Timestamp, Piece)>,
     /// The closed questions of the thread, the first one first.
     pub asked: Vec<&'a Decision>,
     pub steps: Option<Steps<'a>>,
@@ -254,10 +261,10 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
     if thread.branched_from.is_some() && !open.more {
         pieces.push(Piece::Branched);
     }
-    // A merge before the older messages waits for them.
-    let mut merged: Vec<&(Timestamp, PullId)> = around.merged.iter().filter(|_| only.is_none()).collect();
+    // An event before the older messages waits for them.
+    let mut happened: Vec<&(Timestamp, Piece)> = around.happened.iter().filter(|_| only.is_none()).collect();
     if let Some(first) = first {
-        merged.retain(|(at, _)| *at >= first);
+        happened.retain(|(at, _)| *at >= first);
     }
     for (&index, turn) in &open.turns {
         // A message that waits shows above the message box.
@@ -269,8 +276,8 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
                 delivered(&mut pieces, delivery, around);
             }
         }
-        while let Some((_, pull)) = merged.pop_if(|(at, _)| *at < turn.started_at) {
-            pieces.push(Piece::Merged { pull: pull.clone() });
+        while let Some((_, event)) = happened.pop_if(|(at, _)| *at < turn.started_at) {
+            pieces.push(event.clone());
         }
         events.until(Some(turn.started_at), &mut pieces);
         if around.hides_passes && matches!(turn.origin, Origin::Review { .. }) {
@@ -339,7 +346,7 @@ pub fn build(thread: &Thread, open: &OpenThread, show: Show, around: &Around) ->
             delivered(&mut pieces, delivery, around);
         }
     }
-    pieces.extend(merged.into_iter().rev().map(|(_, pull)| Piece::Merged { pull: pull.clone() }));
+    pieces.extend(happened.into_iter().rev().map(|(_, event)| event.clone()));
     events.until(None, &mut pieces);
     if pieces == [Piece::Task] {
         pieces.push(Piece::Quiet);

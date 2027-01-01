@@ -82,6 +82,8 @@ pub struct Twist {
     pub step_fails: Option<(DeliveryKind, String)>,
     /// The forge has no CI for the commit.
     pub no_check: bool,
+    /// What the colleagues say of a pull request when its checks end.
+    pub opinions: Vec<(&'static str, ReviewerState)>,
     /// The language server of the files. `None` says nothing.
     pub server: Option<LanguageState>,
     /// An install of a program fails with this reason.
@@ -559,8 +561,18 @@ impl Demo {
             if step.kind == DeliveryKind::Follow
                 && let Some(pull) = opened
             {
-                for (at, checks) in [(start, Some(scene::ran(None))), (start + took, checks)] {
-                    let pull = Pull { checks, ..pull.clone() };
+                let end = Some(Timestamp(self.now.0 + (start + took).as_millis() as i64));
+                let said = |(login, state): &(&str, _)| Reviewer {
+                    login: (*login).into(),
+                    state: *state,
+                    at: end,
+                    old: false,
+                };
+                let readers = self.twist.opinions.iter().map(said).collect();
+                for (at, checks, reviewers) in
+                    [(start, Some(scene::ran(None)), Vec::new()), (start + took, checks, readers)]
+                {
+                    let pull = Pull { checks, reviewers, ..pull.clone() };
                     self.after(at, Later::Fact(Box::new(Fact::PullSeen { pull, notice: None, workspace: None })));
                 }
             }

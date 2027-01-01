@@ -38,6 +38,7 @@ impl ThreadView {
             Piece::Live { .. } => self.live_text(cx),
             Piece::Ended { turn } => self.ended(*turn, cx),
             Piece::Merged { pull } => self.merged(pull, cx),
+            Piece::Opinion { pull, by, state } => self.opinion(pull, by, *state, cx),
             Piece::PastChanges { turn } => self.past_changes(*turn, cx),
             Piece::Changes { turn } => self.changes(*turn, cx),
             Piece::Delivery { id, .. } => self.delivery(id, cx),

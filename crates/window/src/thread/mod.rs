@@ -310,8 +310,8 @@ impl ThreadView {
         // A search goes over the messages that a summary stands for.
         let unfolded = self.find.is_none().then_some(&self.unfolded);
         let opened = ci::opened_by(open, replica);
-        let merged = ci::merged(&opened, replica);
-        let around = pieces::Around { concluded, opened, merged, asked, steps, hides_passes, unfolded };
+        let happened = ci::happened(&opened, replica);
+        let around = pieces::Around { concluded, opened, happened, asked, steps, hides_passes, unfolded };
         let show = pieces::Show { detail: replica.settings.detail, group_tools: replica.settings.group_tools };
         let new = pieces::build(thread, open, show, &around);
         let is_cut = open.more || matches!(new.first(), Some(Piece::Summary { .. }));
