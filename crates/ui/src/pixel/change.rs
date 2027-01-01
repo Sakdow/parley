@@ -3,7 +3,7 @@
 
 use super::{Painter, sky::toss, smooth};
 use gpui_kit::{App, Bounds, Hsla, Pixels, Window, point, px, size};
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 /// The whole time of a new theme, and when the theme changes under the points.
 const THEME: f32 = 0.34;
@@ -48,10 +48,33 @@ fn halves(part: f32) -> (f32, f32) {
     ((part / half).min(1.), ((part - 0.5 - HOLDS) / half).clamp(0., 1.))
 }
 
+/// The points of a new theme that are on their way.
+pub struct ThemePoints {
+    off: Rc<Cell<bool>>,
+}
+
+impl ThemePoints {
+    /// The theme does not change after all: the points go back to where they started.
+    pub fn take_back(self) {
+        self.off.set(true);
+    }
+}
+
+/// The part of the way of the points that turned back at `turned`.
+fn way(part: f32, turned: Option<f32>) -> f32 {
+    turned.map_or(part, |turned| (2. * turned - part).max(0.))
+}
+
 /// Points in the colors of the new theme grow around `from`, and leave from there too. The caller changes the theme
 /// after [`THEME_TURNS`].
-pub fn theme_points(from: (f32, f32), sheet: Sheet, window: &mut Window, cx: &mut App) {
+pub fn theme_points(from: (f32, f32), sheet: Sheet, window: &mut Window, cx: &mut App) -> ThemePoints {
+    let points = ThemePoints { off: Rc::default() };
+    let (off, mut turned) = (points.off.clone(), None);
     let draw = move |painter: &mut Painter, _: f32, part: f32| {
+        if off.get() {
+            turned.get_or_insert(part);
+        }
+        let part = way(part, turned);
         let (wide, high) = painter.window_size();
         let most = from.0.max(wide - from.0).hypot(from.1.max(high - from.1)) + EDGE;
         let (comes, leaves) = halves(part);
@@ -64,6 +87,7 @@ pub fn theme_points(from: (f32, f32), sheet: Sheet, window: &mut Window, cx: &mu
         sheet.paint(painter, None, level);
     };
     toss(THEME, draw, |_, _| {}, window, cx);
+    points
 }
 
 /// Points cross the window from left to right, except the part `aside`, which changes in its own way. The caller changes
@@ -110,6 +134,12 @@ mod tests {
             assert_eq!(halves(turns.as_secs_f32() / whole), (1., 0.));
         }
         assert_eq!((halves(0.), halves(1.)), ((0., 0.), (1., 1.)));
+    }
+
+    #[test]
+    fn the_points_that_turn_back_never_cover_the_window() {
+        assert_eq!((way(0.3, None), way(0.9, None)), (0.3, 0.9));
+        assert_eq!([0.2, 0.3, 0.4, 0.9].map(|part| (way(part, Some(0.2)) * 10.).round()), [2., 1., 0., 0.]);
     }
 
     #[test]

@@ -106,6 +106,24 @@ fn two_themes_in_a_row_end_on_the_last_one() {
 }
 
 #[test]
+fn a_theme_that_comes_back_at_once_sends_its_points_back() {
+    let mut stage = open("thread");
+    moves(&mut stage);
+    let was = is_dark(&mut stage);
+    let (one, two) =
+        if was { (ThemeChoice::Light, ThemeChoice::Dark) } else { (ThemeChoice::Dark, ThemeChoice::Light) };
+    let before = stage.image().expect("an image");
+    choose(&mut stage, one);
+    frames(&mut stage, Duration::from_millis(60));
+    choose(&mut stage, two);
+    frames(&mut stage, Duration::from_millis(105));
+    let now = stage.image().expect("an image");
+    let changed = before.pixels().zip(now.pixels()).filter(|(one, two)| one != two).count();
+    let all = before.pixels().len();
+    assert!(changed * 20 < all, "the points cover the window: {changed} of {all}");
+}
+
+#[test]
 fn a_new_workspace_comes_under_the_points() {
     let mut stage = open("thread");
     let here = |stage: &mut Stage| label(stage, "workspace");

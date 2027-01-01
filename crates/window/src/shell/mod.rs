@@ -33,7 +33,10 @@ pub use elsewhere::other_name;
 pub use leave::leave;
 use protocol::{Live, PullId, ShowTarget, ThreadId, TicketId, WorkspaceId, replica::Touch};
 use std::time::{Duration, Instant};
-use ui::{pixel::Launch, prelude::*};
+use ui::{
+    pixel::{Launch, ThemePoints},
+    prelude::*,
+};
 
 /// The threads that keep their scroll and their draft when the user leaves them.
 const PANES: usize = 8;
@@ -143,7 +146,7 @@ pub struct Shell {
     /// The last press of the mouse, until a key takes over.
     pressed: Option<(Point<Pixels>, Instant)>,
     /// The points of a new theme cover the window, and the theme changes next.
-    turning: Option<Task<()>>,
+    turning: Option<(Task<()>, ThemePoints)>,
     /// The workspace that comes under the points.
     entering: Option<(WorkspaceId, Task<()>)>,
     /// The thread of the page is archived.
@@ -491,6 +494,13 @@ impl Shell {
             accent: color(&colors.accent),
             ..old
         };
+        // The user took the other theme and came back before it changed.
+        if in_view
+            && look.dark == old.dark
+            && let Some((_, points)) = self.turning.take()
+        {
+            points.take_back();
+        }
         if look != old {
             if in_view && look.dark != old.dark && !motion::is_still(cx) && !self.is_launching() {
                 if self.turning.is_none() {

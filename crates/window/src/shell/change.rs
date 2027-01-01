@@ -70,15 +70,16 @@ impl Shell {
         let middle = window.viewport_size();
         let from = pressed.unwrap_or(point(middle.width / 2., middle.height / 2.));
         let sheet = self.sheet(look, window, cx);
-        theme_points((from.x.into(), from.y.into()), sheet, window, cx);
+        let points = theme_points((from.x.into(), from.y.into()), sheet, window, cx);
         let timer = cx.background_executor().timer(THEME_TURNS);
-        self.turning = Some(cx.spawn_in(window, async move |this, cx| {
+        let turn = cx.spawn_in(window, async move |this, cx| {
             timer.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.turning = None;
                 this.apply_look(false, window, cx);
             });
-        }));
+        });
+        self.turning = Some((turn, points));
     }
 
     /// Opens a workspace on its first page. Points cross the window, and the page changes under them. A second choice

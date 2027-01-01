@@ -38,7 +38,7 @@ pub use beat::{Beat, BeatFacts};
 pub use bitmap::{Bitmap, Ink, blend, coarse, fine, front, hash, ink, mix, noise, rough, smooth};
 pub use branch::{BRANCH, Branch, BranchFacts, JOINS};
 pub use carry::{drop_floor, drop_halo, drop_zone};
-pub use change::{SPACE_TURNS, Sheet, THEME_TURNS, space_points, theme_points};
+pub use change::{SPACE_TURNS, Sheet, THEME_TURNS, ThemePoints, space_points, theme_points};
 pub use coin::Coin;
 pub use creature::{Creature, CreatureFacts, CreatureMood, burst};
 pub use dash::Dashes;
