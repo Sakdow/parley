@@ -1,17 +1,14 @@
 //! The only way from the text of an SVG to its pixels. An SVG can name any file of the disk, and the library would put
 //! this file in the image. Here an image inside a drawing comes from the drawing itself, or it does not show.
 
-use super::load;
-use crate::assets::{self, MONO, SANS};
+use super::{letters::Letters, load};
+use crate::assets::SANS;
 use anyhow::{Context as _, Result};
 use gpui_kit::{Pixels, RenderImage, Size, px, size};
 use image::RgbaImage;
 use resvg::{
     tiny_skia::{Pixmap, Transform},
-    usvg::{
-        FontFamily, FontResolver, ImageHrefResolver, Options, Tree,
-        fontdb::{Database, Family, Query, Source, Style, Weight},
-    },
+    usvg::{ImageHrefResolver, Options, Resolvers, Tree},
 };
 use std::sync::{Arc, OnceLock};
 
@@ -22,7 +19,7 @@ pub struct SafeSvg(Tree);
 impl SafeSvg {
     #[tracing::instrument(name = "svg", skip_all, fields(bytes = bytes.len()))]
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        Ok(Self(Tree::from_data(bytes, options())?))
+        Ok(Self(Tree::from_data(bytes, options(), resolvers())?))
     }
 
     pub fn size(&self) -> Size<Pixels> {
@@ -50,59 +47,27 @@ impl SafeSvg {
     }
 }
 
-fn options() -> &'static Options<'static> {
+fn options() -> &'static Options {
     static OPTIONS: OnceLock<Options> = OnceLock::new();
-    OPTIONS.get_or_init(|| Options {
-        image_href_resolver: ImageHrefResolver {
-            resolve_data: ImageHrefResolver::default_data_resolver(),
-            resolve_string: Box::new(|_, _| None),
-        },
-        font_family: SANS.into(),
-        font_resolver: FontResolver {
-            select_font: Box::new(|font, faces| {
-                // To list the fonts of the system takes time, so only a drawing with a text pays for it.
-                if faces.is_empty() {
-                    *faces = all_faces().clone();
-                }
-                let families = font.families().iter().map(|family| match family {
-                    FontFamily::Serif => Family::Serif,
-                    FontFamily::SansSerif => Family::SansSerif,
-                    FontFamily::Cursive => Family::Cursive,
-                    FontFamily::Fantasy => Family::Fantasy,
-                    FontFamily::Monospace => Family::Monospace,
-                    FontFamily::Named(name) => Family::Name(name),
-                });
-                let families: Vec<Family> = families.chain([Family::SansSerif]).collect();
-                faces.query(&Query {
-                    families: &families,
-                    weight: Weight(font.weight()),
-                    stretch: font.stretch().into(),
-                    style: Style::from(font.style()),
-                })
-            }),
-            select_fallback: FontResolver::default_fallback_selector(),
-        },
-        ..Options::default()
-    })
+    OPTIONS.get_or_init(|| Options { font_family: SANS.into(), ..Options::default() })
 }
 
-fn all_faces() -> &'static Arc<Database> {
-    static FACES: OnceLock<Arc<Database>> = OnceLock::new();
-    FACES.get_or_init(|| {
-        let mut faces = Database::new();
-        for font in assets::fonts() {
-            faces.load_font_source(Source::Binary(Arc::new(font)));
-        }
-        faces.load_system_fonts();
-        faces.set_sans_serif_family(SANS);
-        faces.set_monospace_family(MONO);
-        Arc::new(faces)
+/// An image that names a file or an address does not show.
+fn resolvers() -> &'static Resolvers<'static> {
+    static RESOLVERS: OnceLock<Resolvers> = OnceLock::new();
+    RESOLVERS.get_or_init(|| Resolvers {
+        image_href: ImageHrefResolver {
+            resolve_data: ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+        font: &Letters,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{super::PictureSource, *};
+    use crate::assets::MONO;
     use image::Rgba;
     use std::path::Path;
 
@@ -153,7 +118,7 @@ mod tests {
             let stolen = seen.is_ok_and(|seen| seen.image.as_bytes(0).unwrap().chunks(4).any(|pixel| pixel == red));
             assert!(!stolen, "{text}");
         }
-        let open = Tree::from_data(thieves(&file)[0].as_bytes(), &Options::default()).unwrap();
+        let open = Tree::from_data(thieves(&file)[0].as_bytes(), &Options::default(), &Resolvers::default()).unwrap();
         assert_eq!(center(SafeSvg(open)), RED, "the library opens the file without the guard");
     }
 
@@ -169,6 +134,18 @@ mod tests {
         let text = svg(r#"<text x="0" y="8" font-size="12" font-family="No Such Font">M</text>"#);
         let pixels = SafeSvg::parse(text.as_bytes()).unwrap().pixels(2.).unwrap();
         assert!(pixels.pixels().any(|pixel| pixel.0[3] > 200));
+    }
+
+    #[test]
+    fn a_letter_that_the_font_does_not_have_comes_from_another_one() {
+        let draw = |family: &str, letter: &str| {
+            let text = format!(r#"<text x="1" y="7" font-size="8" font-family="{family}">{letter}</text>"#);
+            SafeSvg::parse(svg(&text).as_bytes()).unwrap().pixels(4.).unwrap()
+        };
+        let line = draw(SANS, "┃");
+        assert!(line == draw(MONO, "┃"), "only the font of the code has this letter");
+        // U+10FFFF is no letter, so no font has it and it draws the empty box of the first one.
+        assert!(line != draw(SANS, "\u{10FFFF}"));
     }
 
     #[test]

@@ -13,12 +13,9 @@ use merman::{
 };
 use resvg::{
     tiny_skia::{Pixmap, Transform},
-    usvg::{ImageHrefResolver, Options, Tree},
+    usvg::{ImageHrefResolver, Options, Resolvers, Tree},
 };
-use std::{
-    panic::{AssertUnwindSafe, catch_unwind},
-    sync::Arc,
-};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub mod limits {
     /// Bytes of the text of one diagram.
@@ -85,7 +82,7 @@ impl Painter {
     fn lay_out(&self, source: &str, style: &Style) -> Result<Drawing, Fault> {
         let source = contrast::readable(source, style);
         let fonts = self.fonts.for_text(&source, style);
-        let ruler = Ruler::new(fonts.clone());
+        let ruler = Ruler::new(fonts);
         let theme = style.theme().map_err(|error| Fault::new(error.to_string()))?;
         let request = SvgRequest::default()
             .with_environment(SvgEnvironment::default().with_line_width_measurer(move |text, style| {
@@ -106,16 +103,11 @@ impl Painter {
             }
             Err(error) => return Err(Fault::new(one_line(&error.to_string()))),
         };
-        let options = Options {
-            font_family: style.sans.clone(),
-            fontdb: fonts,
-            image_href_resolver: ImageHrefResolver {
-                resolve_data: Box::new(|_, _, _| None),
-                resolve_string: Box::new(|_, _| None),
-            },
-            ..Options::default()
-        };
-        let tree = Tree::from_str(svg.svg(), &options).map_err(|error| Fault::new(error.to_string()))?;
+        let options = Options { font_family: style.sans.clone(), ..Options::default() };
+        let image_href =
+            ImageHrefResolver { resolve_data: Box::new(|_, _, _, _| None), resolve_string: Box::new(|_, _, _| None) };
+        let resolvers = Resolvers { image_href, font: &fonts.resolver };
+        let tree = Tree::from_str(svg.svg(), &options, &resolvers).map_err(|error| Fault::new(error.to_string()))?;
         Ok(Drawing { tree })
     }
 }
@@ -148,6 +140,3 @@ impl Drawing {
 fn one_line(text: &str) -> String {
     text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_string()
 }
-
-/// The fonts that a drawing uses. The app shares them between the diagrams.
-pub(crate) type Faces = Arc<resvg::usvg::fontdb::Database>;

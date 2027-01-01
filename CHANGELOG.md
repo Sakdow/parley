@@ -5,6 +5,10 @@ day ship in the first release after them. The newest day comes first.
 
 ## 2027-01-01
 
+### Added
+
+- In the editor, the bracket at the caret and its pair have an outline. Tab takes a completion, as Enter does.
+
 ### Fixed
 
 - The number beside Agents counts the agents only. It counted the commands in the background too.
@@ -18,6 +22,8 @@ day ship in the first release after them. The newest day comes first.
 
 ### Development
 
+- The libraries have their newest versions, and the build uses Rust 1.101. Four libraries keep their version, because
+  others ask for it.
 - The tests of the interface do not leave threads behind. Each screen that a test opened left 15 threads, and a test that
   opens all the screens had 5 000 of them.
 

@@ -2,6 +2,7 @@
 //! size. A film moves only while the window draws it.
 
 mod copy;
+mod letters;
 mod load;
 mod svg;
 mod viewer;

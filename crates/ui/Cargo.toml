@@ -21,6 +21,7 @@ async-channel = "2"
 gif.workspace = true
 image.workspace = true
 resvg.workspace = true
+skrifa.workspace = true
 ropey = "2.0.0-beta.1"
 tree-sitter = "0.27.3"
 regex = "1.13"

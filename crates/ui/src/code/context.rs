@@ -13,6 +13,7 @@ use gpui_kit::{
     },
 };
 use regex::Regex;
+use ropey::extra::esoterica::ropes_are_instances;
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::LazyLock};
 use tree_sitter::{Node, Parser, Tree};
 
@@ -80,9 +81,9 @@ impl SyntaxContextProvider for Near {
     fn context_at(&self, text: &Rope, offset: usize) -> SyntaxContext {
         let offset = offset.min(text.len());
         let mut last = self.last.borrow_mut();
-        let reuse = last
-            .as_ref()
-            .is_some_and(|(seen, bytes, _)| bytes.contains(&offset) && seen.len() == text.len() && seen == text);
+        let reuse = last.as_mut().is_some_and(|(seen, bytes, _)| {
+            bytes.contains(&offset) && (ropes_are_instances(seen, text) || same_text(seen, text))
+        });
         if !reuse {
             let row = text.offset_to_point(offset).row;
             let first = row.saturating_sub(BEFORE);
@@ -97,6 +98,16 @@ impl SyntaxContextProvider for Near {
         let source = |byte: usize| text.get_byte(bytes.start + byte);
         classify_at(tree.root_node(), at, source)
     }
+}
+
+/// Reads both texts whole, so the next question about this text compares only its instance. The search for the pair of a
+/// bracket asks about each bracket on its way.
+fn same_text(seen: &mut Rope, text: &Rope) -> bool {
+    let same = seen.len() == text.len() && *seen == *text;
+    if same {
+        *seen = text.clone();
+    }
+    same
 }
 
 /// The context of the innermost string or comment around a byte. A string starts after its first quote.
@@ -177,5 +188,14 @@ mod tests {
         let found = provider.context_at(&Rope::from(text.as_str()), offset);
         assert_eq!(found, SyntaxContext::String);
         assert!(start.elapsed() < std::time::Duration::from_millis(50), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_text_that_was_read_is_known_by_its_instance() {
+        let (mut seen, text) = (Rope::from("let a = 1;"), Rope::from("let a = 1;"));
+        assert!(!ropes_are_instances(&seen, &text));
+        assert!(same_text(&mut seen, &text));
+        assert!(ropes_are_instances(&seen, &text));
+        assert!(!same_text(&mut seen, &Rope::from("let b = 1;")));
     }
 }

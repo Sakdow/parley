@@ -324,12 +324,14 @@ fn the_pointer_shows_the_card_and_ctrl_click_opens_the_definition() {
 
 #[test]
 fn a_completion_replaces_the_word() {
-    let mut stage = open("file-complete");
-    stage.press("enter");
-    stage.wait(LOAD);
-    let text = editor(&mut stage);
-    let found = line(&text, 134);
-    assert!(found.starts_with("re") && !found.starts_with("rere") && found.len() > 8, "{found}");
+    for key in ["enter", "tab"] {
+        let mut stage = open("file-complete");
+        stage.press(key);
+        stage.wait(LOAD);
+        let text = editor(&mut stage);
+        let found = line(&text, 134);
+        assert!(found.starts_with("re") && !found.starts_with("rere") && found.len() > 8, "{key}: {found}");
+    }
 }
 
 #[test]

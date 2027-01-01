@@ -1,12 +1,29 @@
 //! The letters of a diagram: which fonts draw them and how wide they are.
 
-use crate::{Faces, Style};
-use resvg::usvg::fontdb::{Database, Family, Query, Source, Style as Slant, Weight};
+use crate::Style;
+use resvg::usvg::{
+    FontdbResolver,
+    fontdb::{Database, Family, Query, Source, Style as Slant, Weight},
+};
 use skrifa::{
     FontRef, MetadataProvider as _,
     instance::{LocationRef, Size},
 };
 use std::sync::{Arc, OnceLock};
+
+/// The fonts that a drawing uses, and the same ones for the library that turns it into pixels.
+pub struct Faces {
+    known: Arc<Database>,
+    pub resolver: FontdbResolver,
+}
+
+impl Faces {
+    fn new(known: Database) -> Self {
+        let known = Arc::new(known);
+        let shared = known.clone();
+        Self { known, resolver: FontdbResolver::new(move || shared) }
+    }
+}
 
 pub struct Fonts {
     own: Faces,
@@ -20,26 +37,25 @@ impl Fonts {
         for font in fonts {
             own.load_font_source(Source::Binary(Arc::new(font)));
         }
-        Self { own: Arc::new(own), all: OnceLock::new() }
+        Self { own: Faces::new(own), all: OnceLock::new() }
     }
 
-    pub fn for_text(&self, text: &str, style: &Style) -> Faces {
+    pub fn for_text(&self, text: &str, style: &Style) -> &Faces {
         let own = |family: &str| {
             let covers = |face: &FontRef| {
                 let letters = face.charmap();
                 text.chars().all(|c| c.is_control() || letters.map(c).is_some())
             };
-            with_face(&self.own, family, 400, false, covers).unwrap_or_default()
+            with_face(&self.own.known, family, 400, false, covers).unwrap_or_default()
         };
         if own(&style.sans) && own(&style.mono) {
-            return self.own.clone();
+            return &self.own;
         }
-        let all = self.all.get_or_init(|| {
-            let mut all = Database::clone(&self.own);
+        self.all.get_or_init(|| {
+            let mut all = Database::clone(&self.own.known);
             all.load_system_fonts();
-            Arc::new(all)
-        });
-        all.clone()
+            Faces::new(all)
+        })
     }
 }
 
@@ -53,12 +69,12 @@ pub struct Letters<'a> {
 
 /// Gives the width of a text, so a box has the size of its label.
 pub struct Ruler {
-    faces: Faces,
+    known: Arc<Database>,
 }
 
 impl Ruler {
-    pub fn new(faces: Faces) -> Self {
-        Self { faces }
+    pub fn new(faces: &Faces) -> Self {
+        Self { known: faces.known.clone() }
     }
 
     /// `None` if a letter comes from another font than the one of the style.
@@ -70,7 +86,7 @@ impl Ruler {
             None => 400,
         };
         let italic = letters.slant == Some("italic");
-        with_face(&self.faces, family, weight, italic, |face| {
+        with_face(&self.known, family, weight, italic, |face| {
             let (glyphs, sizes) = (face.charmap(), face.glyph_metrics(Size::unscaled(), LocationRef::default()));
             let advance = |c| sizes.advance_width(glyphs.map(c)?).map(f64::from);
             let sum: Option<f64> = text.chars().map(advance).sum();

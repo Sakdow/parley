@@ -12,6 +12,6 @@ resvg.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 
-merman = { version = "=0.13.1", features = ["parity-svg"] }
-skrifa = "0.50"
+merman = { version = "=0.14.0", features = ["parity-svg"] }
+skrifa.workspace = true
 svgtypes = "0.16"
