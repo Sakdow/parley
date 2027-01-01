@@ -1,6 +1,6 @@
 //! What the page of the tickets draws: its head with the tabs, the sprint of a team, the groups, and why it is empty.
 
-use super::{Line, Named, Nothing, Row, Step, TicketsPage, act, sprint, teams};
+use super::{Line, Named, Nothing, Row, Step, TicketsPage, act, sprint, tabs::cut, teams};
 use crate::{
     client::Ask as _,
     go::{Section, Target, go},
@@ -8,9 +8,6 @@ use crate::{
 };
 use protocol::{Command, RefusalCode, Sprint, TicketFilter, TicketGroup, TicketId, TicketStep, TicketTab, TrackerTeam};
 use ui::prelude::*;
-
-/// A longer name of a team is cut in its tab. The title of its groups has the whole name.
-const TAB: usize = 22;
 
 const FILTERS: [(TicketFilter, &str); 3] =
     [(TicketFilter::All, "All"), (TicketFilter::Yours, "Yours"), (TicketFilter::Unassigned, "Unassigned")];
@@ -44,13 +41,6 @@ fn name_of(group: &TicketGroup) -> String {
     }
 }
 
-fn cut(name: &str) -> String {
-    match name.char_indices().nth(TAB) {
-        Some((end, _)) => format!("{}…", name[..end].trim_end()),
-        None => name.into(),
-    }
-}
-
 impl TicketsPage {
     pub(super) fn line(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let line = match self.lines.get(index).cloned() {
@@ -73,45 +63,12 @@ impl TicketsPage {
         board_line(line).into_any_element()
     }
 
-    fn searches(&self, cx: &App) -> bool {
+    pub(super) fn searches(&self, cx: &App) -> bool {
         !self.search.read(cx).value().trim().is_empty()
     }
 
-    fn team(&self, id: u64, cx: &App) -> Option<TrackerTeam> {
+    pub(super) fn team(&self, id: u64, cx: &App) -> Option<TrackerTeam> {
         cx.replica().settings.tracker.teams.iter().find(|team| team.id == id).cloned()
-    }
-
-    fn head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let tracker = &cx.replica().settings.tracker;
-        let (has_teams, is_connected) = (!tracker.teams.is_empty(), tracker.is_connected());
-        let at = self.tabs.iter().position(|(tab, _)| *tab == self.tab).filter(|_| !self.searches(cx));
-        let tabs =
-            self.tabs.iter().fold(Segmented::new("tickets-tab", at.unwrap_or(usize::MAX)), |tabs, (tab, count)| {
-                let name = match tab {
-                    TicketTab::Mine => "Mine".into(),
-                    TicketTab::Team(team) => self.team(*team, cx).map(|team| cut(&team.name)).unwrap_or_default(),
-                    TicketTab::Others => "Others".into(),
-                };
-                tabs.counted(name, *count)
-            });
-        let this = cx.weak_entity();
-        let tabs = tabs.on_pick(move |index, window, cx| {
-            let _ = this.update(cx, |this, cx| {
-                if let Some((tab, _)) = this.tabs.get(index) {
-                    this.show(*tab, window, cx);
-                }
-            });
-        });
-        let find = cx.listener(|this, _: &ClickEvent, window, cx| this.find_team(window, cx));
-        let button = match has_teams {
-            true => Button::icon("follow-team", Icon::Plus, "Follow another team"),
-            false => Button::new("follow-team", "Follow a team").before(Icon::Plus),
-        };
-        let menu = self.finds.as_ref().map(|(menu, _)| menu.clone());
-        let button = button.quiet().opens(menu.is_some()).on_click(find);
-        let button = is_connected.then(|| with_menu(button, menu));
-        let field = Field::new(&self.search, "Search, or paste a link").icon(Icon::Search);
-        tabs_head("Tickets", tabs, button, field)
     }
 
     fn trouble(&self, cx: &mut Context<Self>) -> AnyElement {

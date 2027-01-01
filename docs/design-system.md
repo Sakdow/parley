@@ -134,7 +134,7 @@ text takes `READING`. A conversation takes `TALK`, with a thread or with an agen
 | `SubjectTabs`, `SubjectTab` | The tabs under this head. A tab says what it holds, and shows waves while Claude works in it |
 | `StepLine`, `StepLook`, `step_end` | The steps of a work on one line: a dot for each one and the icon of the current one. Their count opens the list of the steps. `step_end` is the state and the time of a step in this list |
 | `step_marks` | The icons of the steps of a list, such as the one that a new ticket gets |
-| `tabs_head` | The head of a page of lists with tabs: its title, the tabs, what adds one, and the search. Without room, the search goes under the tabs |
+| `tabs_head`, `MoreTabs`, `hear_width` | The head of a page of lists with tabs: its title, the tabs, what comes after them, and the search. Without room, the search goes under the tabs. `MoreTabs` holds the tabs that have no room in a menu, and `hear_width` tells the page how wide the head is |
 | `sprint_bar`, `SprintName`, `SprintSquares` | The line of a sprint with its dates, its name that opens the other sprints, one square for each ticket |
 | `ticket_group`, `group_fold`, `calm_none` | The name of a group with its count, a group that opens, a calm empty page with its ways out |
 | `TeamPick`, `menu_end`, `StatusChip` | A team in a menu, the last line of a menu, a status that is on or off |

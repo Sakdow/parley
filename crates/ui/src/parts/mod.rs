@@ -208,8 +208,8 @@ pub use sign::{
 };
 pub use slider::{Slid, Slider};
 pub use sprint::{
-    SprintName, SprintSquare, SprintSquares, StatusChip, TeamPick, calm_none, group_fold, menu_end, sprint_bar,
-    tabs_head, ticket_group,
+    MoreTabs, SprintName, SprintSquare, SprintSquares, StatusChip, TeamPick, calm_none, group_fold, menu_end,
+    sprint_bar, tabs_head, ticket_group,
 };
 pub use step::{ResultLine, TaskCard, message_card, old_band, part_bar, parting, said};
 pub use step_line::{StepLine, StepLook, step_end, step_marks};
@@ -226,10 +226,10 @@ pub use ticket_fields::{
     FieldRow, PickRow, field_card, field_column, field_foot, field_form, field_group, menu_dot, pick_menu, text_link,
 };
 pub use ticket_page::{
-    TicketLinkRow, TicketTalk, check_line, check_title, dock_box, ends, plain_lines, question_card, question_line,
-    story_bar, talk_state, ticket_answers, ticket_beside, ticket_dock, ticket_event, ticket_facts, ticket_fold,
-    ticket_has_side, ticket_line, ticket_page, ticket_quiet, ticket_rest, ticket_root, ticket_rows, ticket_section,
-    ticket_side, ticket_text, ticket_top, track_line, write_box, write_end,
+    TicketLinkRow, TicketTalk, check_line, check_title, dock_box, ends, hear_width, plain_lines, question_card,
+    question_line, story_bar, talk_state, ticket_answers, ticket_beside, ticket_dock, ticket_event, ticket_facts,
+    ticket_fold, ticket_has_side, ticket_line, ticket_page, ticket_quiet, ticket_rest, ticket_root, ticket_rows,
+    ticket_section, ticket_side, ticket_text, ticket_top, track_line, write_box, write_end,
 };
 pub use todo::{
     DayCell, DayChip, DayPicker, TodoCard, TodoFold, TodoRow, todo_box, todo_foot, todo_group, todo_head, todo_line,

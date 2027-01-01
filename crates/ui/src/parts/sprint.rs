@@ -71,7 +71,7 @@ pub(super) fn drop_menu<E: IntoElement>(
 pub fn tabs_head(
     title: impl Into<SharedString>,
     tabs: Segmented,
-    add: Option<impl IntoElement>,
+    after: impl IntoIterator<Item = AnyElement>,
     search: impl IntoElement,
 ) -> Div {
     let tabs = div()
@@ -79,8 +79,9 @@ pub fn tabs_head(
         .min_w_0()
         .gap(px(6.))
         .child(tabs.wraps().keeps_keyboard())
-        .children(add.map(|add| div().flex_none().child(add)));
+        .children(after.into_iter().map(|one| div().flex_none().child(one)));
     div()
+        .relative()
         .row()
         .flex_wrap()
         .justify_between()
@@ -90,6 +91,47 @@ pub fn tabs_head(
         .px(px(12.))
         .child(div().row().min_w_0().gap(px(20.)).child(BigTitle(title.into())).child(tabs))
         .child(div().flex_1().flex_basis(px(160.)).max_w(px(320.)).child(search))
+}
+
+/// The tabs that have no room, behind their count.
+#[derive(IntoElement)]
+pub struct MoreTabs {
+    id: SharedString,
+    tabs: Vec<(SharedString, usize, OnClick)>,
+}
+
+impl MoreTabs {
+    /// The items of the menu have the id `<id>-menu` and their place.
+    pub fn new(id: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), tabs: Vec::new() }
+    }
+
+    pub fn tab(
+        mut self,
+        name: impl Into<SharedString>,
+        count: usize,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.tabs.push((name.into(), count, Rc::new(on_click)));
+        self
+    }
+}
+
+impl RenderOnce for MoreTabs {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let button = Button::new(self.id.clone(), format!("{} more", self.tabs.len())).quiet();
+        let button = button.after(Icon::ChevronDown).keeps_keyboard();
+        let faint = cx.colors().text_faint;
+        let menu = Menu::new(SharedString::from(format!("{}-menu", self.id))).width(280.);
+        let menu = self.tabs.into_iter().fold(menu, |menu, (name, count, open)| {
+            let menu = menu.item(name, move |event, window, cx| open(event, window, cx));
+            menu.end(div().text_color(faint).child(count.to_string()))
+        });
+        let part = |is_open, toggle: OnClick| {
+            button.selected(is_open).on_click(move |event, window, cx| toggle(event, window, cx))
+        };
+        drop_menu(&self.id, menu, Place::Below, part, window, cx)
+    }
 }
 
 /// The line of a sprint: its name, its dates, then a quieter note. A child goes to the right end.

@@ -159,6 +159,7 @@ pub fn sprint(cx: &App) -> impl IntoElement {
     };
     let tabs = Segmented::new("gallery-tabs", 1).option("Mine").option("Orbit").option("Others");
     let follow = Button::icon("gallery-follow", Icon::Plus, "Follow another team").quiet();
+    let more = MoreTabs::new("gallery-more").tab("Atlas", 3, nothing()).tab("Lab", 0, nothing());
     let find = Button::new("gallery-find", "Search").before(Icon::Search);
     let name = SprintName::new("gallery-sprint", "Sprint 12")
         .menu(|menu| menu.item("Sprint 12", nothing()).checked(true).item("Sprint 13", nothing()));
@@ -178,7 +179,7 @@ pub fn sprint(cx: &App) -> impl IntoElement {
     let chips = [status("gallery-end-1", "In Preprod", true), status("gallery-end-2", "In progress", false)];
     div()
         .col()
-        .child(tabs_head("Tickets", tabs, Some(follow), find))
+        .child(tabs_head("Tickets", tabs, [more.into_any_element(), follow.into_any_element()], find))
         .child(sprint_bar(name, "8 to 24 December", "5 days left", cx))
         .child(squares)
         .child(ticket_group("In progress", 4, "2 of yours", None::<Div>, cx))

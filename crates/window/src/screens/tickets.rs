@@ -40,6 +40,7 @@ pub fn all() -> Vec<Screen> {
             tab(stage, 1);
             stage.click("sprint");
         }),
+        list("tickets-many-teams", many_teams, |stage| tab(stage, 1)),
         list("tickets-between", other_teams, |stage| tab(stage, 1)),
         list("tickets-kanban", other_teams, |stage| tab(stage, 2)),
         list("tickets-closed", other_teams, |stage| tab(stage, 3)),
@@ -183,6 +184,26 @@ fn following(mut demo: Demo, teams: &[(u64, &str)]) -> Demo {
 /// One team between two sprints, one without sprints and one that the tracker refuses.
 fn other_teams() -> Demo {
     following(Demo::new(), &[(3, "Lab"), (4, "Support"), (5, "Archive")])
+}
+
+/// As many teams as the settings keep, with long names.
+fn many_teams() -> Demo {
+    let names = [
+        "Checkout and payment",
+        "Warehouse of the north",
+        "Lab",
+        "Support",
+        "Archive",
+        "Search and discovery",
+        "Delivery promises",
+        "Mobile application",
+        "Customer accounts",
+        "Design system",
+        "Data platform",
+        "Returns",
+    ];
+    let teams: Vec<(u64, &str)> = (1..).zip(names).collect();
+    following(Demo::new(), &teams)
 }
 
 /// No team, and no ticket.

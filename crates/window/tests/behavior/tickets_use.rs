@@ -8,7 +8,7 @@ use crate::{
 use demo::{Demo, NOW};
 use protocol::{wire::ToEngine, *};
 use stage::Stage;
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 use ui::prelude::*;
 use window::{
     Page,
@@ -248,4 +248,30 @@ fn a_run_without_a_test_says_so() {
     stage.click(("work-tabs", 3usize));
     stage.wait(EFFECT);
     assert_eq!(label(&mut stage, ("test-run", 0usize)), "First version, No tests ran");
+}
+
+#[test]
+fn the_teams_without_room_are_in_a_menu_and_the_open_one_has_its_tab() {
+    let screen = window::screens::all().into_iter().find(|screen| screen.name == "tickets-many-teams");
+    let mut stage = screen.expect("the screen exists").open_at(Look::default(), (960., 700.)).expect("it opens");
+    let tabs = |stage: &mut Stage| -> Vec<(i32, bool, String)> {
+        let found = (0..14usize).filter_map(|at| Some((at, stage.find(("tickets-tab", at))?)));
+        let found: Vec<_> = found
+            .map(|(at, tab)| (at, f32::from(tab.bounds().top()).round() as i32, tab.selected() == Some(true)))
+            .collect();
+        found.into_iter().map(|(at, top, is_open)| (top, is_open, label(stage, ("tickets-tab", at)))).collect()
+    };
+    let lines = |tabs: &[(i32, bool, String)]| tabs.iter().map(|(top, ..)| *top).collect::<BTreeSet<_>>().len();
+    let before = tabs(&mut stage);
+    assert_eq!(lines(&before), 2, "{before:?}");
+    assert_eq!(label(&mut stage, "more-tabs"), format!("{} more", 14 - before.len()));
+
+    stage.click("more-tabs");
+    let team = label(&mut stage, ("more-tabs-menu", 2usize));
+    stage.click(("more-tabs-menu", 2usize));
+    stage.wait(ANSWER);
+    let after = tabs(&mut stage);
+    assert_eq!(lines(&after), 2, "{after:?}");
+    let (_, is_open, name) = after.last().expect("a tab");
+    assert!(*is_open && team.contains(name.as_str()), "{team} is not {name}");
 }

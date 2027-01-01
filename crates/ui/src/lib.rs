@@ -130,11 +130,11 @@ pub mod prelude {
     };
     pub use crate::{
         FieldRow, PickRow, TicketLinkRow, TicketRow, TicketTalk, board_none, board_note, check_line, check_title,
-        dock_box, end_switch, ends, field_card, field_column, field_foot, field_form, field_group, menu_dot, pick_menu,
-        plain_lines, question_card, question_line, story_bar, talk_state, text_link, ticket_answers, ticket_beside,
-        ticket_dock, ticket_event, ticket_facts, ticket_fold, ticket_has_side, ticket_line, ticket_page, ticket_quiet,
-        ticket_rest, ticket_root, ticket_rows, ticket_section, ticket_side, ticket_text, ticket_top, track_line,
-        write_box, write_end,
+        dock_box, end_switch, ends, field_card, field_column, field_foot, field_form, field_group, hear_width,
+        menu_dot, pick_menu, plain_lines, question_card, question_line, story_bar, talk_state, text_link,
+        ticket_answers, ticket_beside, ticket_dock, ticket_event, ticket_facts, ticket_fold, ticket_has_side,
+        ticket_line, ticket_page, ticket_quiet, ticket_rest, ticket_root, ticket_rows, ticket_section, ticket_side,
+        ticket_text, ticket_top, track_line, write_box, write_end,
     };
     pub use crate::{FlowCard, flow_bar, flow_foot, flow_gap, flow_name, flow_page, flow_sheet, step_form};
     pub use crate::{JOINED, commit_base, commit_list, commit_part, commit_row};
@@ -146,6 +146,10 @@ pub mod prelude {
         MapShape, MapStep, MapWalk, behind_bar, map_actions, map_card, map_changes, map_code, map_find, map_folded,
         map_foot, map_group, map_legend, map_lines, map_off, map_picked, map_place, map_reads, map_says, map_size,
         map_surface, map_title, map_tools, map_walk, map_way, map_zoom,
+    };
+    pub use crate::{
+        MoreTabs, SprintName, SprintSquare, SprintSquares, StatusChip, TeamPick, calm_none, group_fold, menu_end,
+        sprint_bar, tabs_head, ticket_group,
     };
     pub use crate::{
         Moved, Pick, Radio, SettingRow, Slid, Slider, ThemeCard, memory_chart, sample, sample_comment, sample_line,
@@ -165,10 +169,6 @@ pub mod prelude {
         score_page, score_part, score_reveal, score_rise, score_seen, score_title,
     };
     pub use crate::{SetupMark, SetupRow, setup_form, setup_status};
-    pub use crate::{
-        SprintName, SprintSquare, SprintSquares, StatusChip, TeamPick, calm_none, group_fold, menu_end, sprint_bar,
-        tabs_head, ticket_group,
-    };
     pub use crate::{SubjectChip, SubjectFact, SubjectHead, SubjectTab, SubjectTabs};
     pub use crate::{
         WorkSplit, code_word, file_place, plan_step, result_bar, result_fact, result_label, result_none, result_note,

@@ -28,6 +28,7 @@ day ship in the first release after them. The newest day comes first.
 - The list of the workspaces marks the one that you are in.
 - "Restart pending" shows beside the mark of the app, with "Restart now" and "Cancel" in its menu. Settings, About has
   them too.
+- Tickets keeps its tabs on two lines. The teams that have no room are in a menu beside them.
 
 ### Fixed
 

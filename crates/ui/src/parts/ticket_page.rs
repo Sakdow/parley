@@ -65,6 +65,17 @@ pub fn ticket_side(fields: impl IntoElement, width: f32) -> Div {
     div().absolute().inset_0().child(columns(div(), Some(div().h_full().child(fields)), width).h_full())
 }
 
+/// Put it in a part to hear its width when it is not `width` any more.
+pub fn hear_width(width: f32, on_width: impl FnOnce(f32, &mut Window, &mut App) + 'static) -> impl IntoElement {
+    let measure = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let now = f32::from(bounds.size.width);
+        if (now - width).abs() > 0.5 {
+            window.defer(cx, move |window, cx| on_width(now, window, cx));
+        }
+    };
+    canvas(measure, |_, (), _, _| {}).absolute().top_0().left_0().size_full()
+}
+
 /// The page of a ticket: its text, and its fields over it. `on_width` hears the width of the page when it changes.
 pub fn ticket_page(
     list: impl IntoElement,
@@ -72,16 +83,7 @@ pub fn ticket_page(
     width: f32,
     on_width: impl FnOnce(f32, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let measure = canvas(
-        move |bounds: Bounds<Pixels>, window, cx| {
-            let now = f32::from(bounds.size.width);
-            if (now - width).abs() > 0.5 {
-                window.defer(cx, move |window, cx| on_width(now, window, cx));
-            }
-        },
-        |_, (), _, _| {},
-    );
-    div().relative().flex_1().min_h_0().child(list).child(measure.absolute().size_full()).children(side)
+    div().relative().flex_1().min_h_0().child(list).child(hear_width(width, on_width)).children(side)
 }
 
 /// The whole page of a ticket: its head, its tabs, then what the open tab holds.

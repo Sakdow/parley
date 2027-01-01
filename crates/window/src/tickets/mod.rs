@@ -12,6 +12,7 @@ mod start;
 pub mod step_form;
 mod step_menu;
 mod steps;
+mod tabs;
 pub mod teams;
 mod view;
 
@@ -126,6 +127,8 @@ pub struct TicketsPage {
     tab: TicketTab,
     /// The tabs of the page, with the tickets that are not over.
     tabs: Vec<(TicketTab, usize)>,
+    /// The width of the head, for the tabs that have room.
+    width: f32,
     filter: TicketFilter,
     /// The sprint that the user chose for a team. Without a choice, the tab shows the open one.
     chosen: HashMap<u64, Sprint>,
@@ -175,6 +178,7 @@ impl TicketsPage {
                 typed: 0,
                 tab: TicketTab::default(),
                 tabs: Vec::new(),
+                width: 0.,
                 filter: TicketFilter::default(),
                 chosen: HashMap::new(),
                 shown: None,
